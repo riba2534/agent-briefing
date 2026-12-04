@@ -742,7 +742,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     } else if (conflict) {
       chip = (
         <span className="status is-conflict">
-          <span className="mark conflict" aria-hidden="true" />
+          <StatusMark kind="conflict" />
           有新版本
         </span>
       );
@@ -979,8 +979,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
               批注 <span className="n">{annotations.length}</span>
             </h4>
             {annotations.length === 0 ? (
-              <div className="empty">
-                {editable ? '选中正文里的文字，点「批注」写下意见；悬停段落时右侧也有整段批注按钮。批注会和你的选择一起提交。' : '这一版没有批注。'}
+              <div className="side-empty">
+                {editable ? '选中正文里的文字，点「批注」写下意见；也可以给整段加批注。批注会和你的选择一起提交。' : '这一版没有批注。'}
               </div>
             ) : (
               <div className="anno-list">

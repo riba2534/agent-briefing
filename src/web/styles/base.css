@@ -113,7 +113,10 @@ input,textarea,select{font:inherit;color:inherit}
 ::selection{background:var(--accent-ring)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 kbd,.kbd{display:inline-block;min-width:1.6em;padding:0 .4em;border-radius:5px;background:var(--fill);color:var(--ink-2);font-family:var(--font);font-size:.8em;font-weight:560;line-height:1.55;text-align:center;letter-spacing:.02em}
-.btn.primary kbd{background:rgb(255 255 255 / .16);color:rgb(255 255 255 / .8)}
+/* 按钮里的键帽：不加底色，像「再看看 Esc」；触屏没有实体键，不显示 */
+.btn kbd{min-width:0;padding:0;background:none;color:var(--ink-3)}
+.btn.primary kbd{color:rgb(255 255 255 / .7)}
+@media (pointer:coarse){.btn kbd{display:none}}
 
 /* 文字 */
 .muted{color:var(--ink-2)}
@@ -235,6 +238,8 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .mark.idle{box-shadow:inset 0 0 0 1.5px var(--ink-3)}
 .mark.revise{background:var(--orange);color:#fff}
 .mark.reject{background:var(--red);color:#fff}
+/* 有新版本：橙点 */
+.mark.conflict::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--orange);box-shadow:0 0 0 3px var(--orange-weak)}
 .mark svg{width:9px;height:9px;display:block}
 @keyframes mark-spin{to{transform:rotate(360deg)}}
 /* 状态 = 记号 + 文字 */
@@ -258,11 +263,33 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .glass-row{background:rgb(255 255 255 / .42);border-radius:var(--r-md)}
 .glass-row.on{background:rgb(255 255 255 / .78);box-shadow:var(--shadow-thumb)}
 
+/* ---------- 空状态：一小块色板承载记号，下面标题、一句话、按钮；compact 是列表里的白纸版 ---------- */
+.empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:var(--s-16) var(--s-6)}
+.empty.is-page{padding-top:14vh}
+.empty-tile.plate-soft{width:64px;height:64px;margin-bottom:var(--s-5);border-radius:20px;display:grid;place-items:center;color:var(--ink-2)}
+.empty-tile .svg-ico{width:26px;height:26px}
+.empty-tile .mark{transform:scale(1.7)}
+.empty.is-error .empty-tile{color:var(--red-ink)}
+.empty-title{margin:0;font-size:var(--fs-xl);line-height:1.35;letter-spacing:var(--tracking-tight)}
+.empty-text{margin-top:var(--s-2);max-width:480px;color:var(--ink-2);font-size:var(--fs-base);line-height:1.7;overflow-wrap:anywhere}
+.empty-acts{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--s-2);margin-top:var(--s-6)}
+.empty.compact{padding:var(--s-10) var(--s-6);background:var(--paper);border-radius:var(--r-lg);box-shadow:var(--shadow-paper)}
+.empty.compact .empty-tile.plate-soft{width:48px;height:48px;margin-bottom:var(--s-4);border-radius:15px}
+.empty.compact .empty-tile .svg-ico{width:20px;height:20px}
+.empty.compact .empty-tile .mark{transform:scale(1.35)}
+.empty.compact .empty-title{font-size:var(--fs-md)}
+.empty.compact .empty-text{font-size:var(--fs-sm)}
+.empty.compact .empty-acts{margin-top:var(--s-4)}
+@media (max-width:760px){
+  .empty{padding:var(--s-12) var(--s-4)}
+  .empty.compact{padding:var(--s-8) var(--s-4)}
+}
+
 /* ---------- 提示条：白纸 + 左侧彩色记号块 ---------- */
 .banner{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-radius:var(--r-md);background:var(--paper);box-shadow:var(--shadow-paper);font-size:14px;line-height:1.6;color:var(--ink)}
-.banner .grow{flex:1;min-width:0}
+.banner .grow{flex:1;min-width:0;padding-top:2px}
 .banner .sub{color:var(--ink-2);margin-top:2px;font-size:var(--fs-sm)}
-.banner .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.banner .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;align-self:center}
 .banner b{font-weight:600}
 .banner-ico,.banner .ico{flex:none;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:var(--fill);color:var(--ink-2);font-size:13px;font-weight:700;line-height:1}
 .banner-ico svg,.banner .ico svg{width:13px;height:13px}
@@ -311,24 +338,4 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
   .btn:active:not(:disabled),.icon-btn:active{transform:none}
-}
-
-/*
-  迁移期别名：旧变量名映射到新设计变量，让还没改完的页面也能用。
-  F1（app.css）和 F2（review.css）改完后删除这一段，并确认仓库里不再引用这些名字。
-*/
-:root{
-  --bg:var(--backboard); --surface:var(--paper); --surface-2:var(--sheen); --border:var(--hair); --border-strong:var(--edge-2);
-  --text:var(--ink); --text-2:var(--ink-2); --text-3:var(--ink-3);
-  --primary:var(--accent); --primary-hover:var(--accent-ink); --primary-weak:var(--accent-weak);
-  --rec:var(--accent-ink); --rec-bg:var(--accent-weak); --rec-border:var(--accent-ring);
-  --hl:var(--highlight); --hl-strong:var(--highlight-strong);
-  --pending:var(--amber-ink); --pending-bg:var(--amber-weak);
-  --reviewed:var(--green-ink); --reviewed-bg:var(--green-weak);
-  --collected:var(--accent-ink); --collected-bg:var(--accent-weak);
-  --archived:var(--ink-3); --archived-bg:var(--fill);
-  --revise:var(--orange-ink); --revise-bg:var(--orange-weak);
-  --reject:var(--red-ink); --reject-bg:var(--red-weak);
-  --radius:var(--r-lg); --radius-sm:var(--r-sm);
-  --shadow:var(--shadow-paper); --shadow-pop:var(--shadow-raise);
 }

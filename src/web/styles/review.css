@@ -35,8 +35,6 @@
 /* ---------- 提示条（base 的 .banner：白纸 + 左侧彩色记号块） ---------- */
 .review-page .r-banners{display:flex;flex-direction:column;gap:10px;margin:0 0 22px}
 .review-page .r-banners:empty{display:none}
-.review-page .banner .grow{padding-top:2px}
-.review-page .banner .acts{align-self:center}
 .review-page .banner .ico svg{width:13px;height:13px}
 .review-page .banner .ico .mark{width:12px;height:12px}
 .review-page .banner.collected .ico{background:var(--ink);color:var(--paper)}
@@ -274,7 +272,7 @@
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease)
 }
 .review-page .outline a:hover{background:var(--fill);color:var(--ink);box-shadow:inset 2px 0 0 var(--ink)}
-.review-page .empty{padding:2px 2px 0;font-size:13px;line-height:1.65;color:var(--ink-3)}
+.review-page .side-empty{padding:2px 2px 0;font-size:13px;line-height:1.65;color:var(--ink-3)}
 .review-page .sheet-head,.review-page .sheet-mask,.review-page .fab{display:none}
 
 /* 批注卡：白纸小卡，引文左边荧光笔细线 */
@@ -355,7 +353,6 @@
 .review-page .ro-tag{padding-right:8px;font-size:13px;color:var(--ink-3)}
 .review-page .status.is-conflict{color:var(--orange-ink)}
 .review-page .status.is-old{color:var(--ink-2)}
-.review-page .mark.conflict::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--orange);box-shadow:0 0 0 3px var(--orange-weak)}
 /* 轻提示避开 dock */
 body:has(.review-page .dock) .toast{bottom:104px}
 
@@ -368,7 +365,6 @@ body:has(.review-page .dock) .toast{bottom:104px}
 .review-page .rc-n{flex:none;min-width:12px;color:var(--ink-3);font-size:12.5px;font-variant-numeric:tabular-nums;line-height:1.75}
 .review-page .recap .rnote{display:block;margin-top:3px;color:var(--ink-3);font-size:12.5px;font-weight:400}
 .review-page .modal-foot .btn{height:40px;padding:0 18px}
-.review-page .modal-foot .btn kbd{min-width:0;padding:0;background:none;color:var(--ink-3);font-weight:560}
 .review-page .prompt-box{margin-top:4px;background:var(--sheen);font-family:var(--mono);font-size:12.5px;line-height:1.6;resize:vertical}
 
 /* ---------- 状态页：加载中、页面不存在、无权访问 ---------- */

@@ -21,24 +21,6 @@
 .loading-line{padding:var(--s-8) var(--s-1);color:var(--ink-3);font-size:var(--fs-sm)}
 .loading-inner{display:inline-flex;align-items:center;gap:var(--s-2);font-size:var(--fs-sm);color:var(--ink-3)}
 
-/* 空状态：一小块色板承载记号，下面标题、一句话、按钮；compact 是列表里的白纸版 */
-.empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:var(--s-16) var(--s-6)}
-.empty.is-page{padding-top:14vh}
-.empty-tile.plate-soft{width:64px;height:64px;margin-bottom:var(--s-5);border-radius:20px;display:grid;place-items:center;color:var(--ink-2)}
-.empty-tile .svg-ico{width:26px;height:26px}
-.empty-tile .mark{transform:scale(1.7)}
-.empty.is-error .empty-tile{color:var(--red-ink)}
-.empty-title{margin:0;font-size:var(--fs-xl);line-height:1.35;letter-spacing:var(--tracking-tight)}
-.empty-text{margin-top:var(--s-2);max-width:480px;color:var(--ink-2);font-size:var(--fs-base);line-height:1.7;overflow-wrap:anywhere}
-.empty-acts{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--s-2);margin-top:var(--s-6)}
-.empty.compact{padding:var(--s-10) var(--s-6);background:var(--paper);border-radius:var(--r-lg);box-shadow:var(--shadow-paper)}
-.empty.compact .empty-tile.plate-soft{width:48px;height:48px;margin-bottom:var(--s-4);border-radius:15px}
-.empty.compact .empty-tile .svg-ico{width:20px;height:20px}
-.empty.compact .empty-tile .mark{transform:scale(1.35)}
-.empty.compact .empty-title{font-size:var(--fs-md)}
-.empty.compact .empty-text{font-size:var(--fs-sm)}
-.empty.compact .empty-acts{margin-top:var(--s-4)}
-
 /* 弹窗正文里的说明、提示行 */
 .dialog-text{margin:0 0 var(--s-1);color:var(--ink-2);font-size:var(--fs-base);line-height:1.7}
 .note-line{margin:var(--s-3) 0 0;padding:9px 12px;border-radius:10px;background:var(--fill);color:var(--ink-2);font-size:var(--fs-sm);line-height:1.6}
@@ -76,8 +58,6 @@
 .menu-check .svg-ico{width:14px;height:14px}
 .menu-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .menu-count{font-size:var(--fs-xs);color:var(--ink-3);font-variant-numeric:tabular-nums}
-.menu-count.hot{display:inline-flex;align-items:center;gap:5px;color:var(--amber-ink);font-weight:650}
-.menu-count.hot::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--amber)}
 
 /* 头像：圆形 fill 按钮 */
 .avatar{display:inline-grid;place-items:center;flex:none;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:var(--fill);color:var(--ink);font-size:13px;font-weight:650;cursor:pointer;transition:background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease)}
@@ -169,8 +149,9 @@
 .side-link .label,.tree .label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 数字：页面数用浅墨；待批阅数用琥珀点 + 数字 */
 .side-link .count,.tree .count{margin-left:auto;padding-left:6px;color:var(--ink-3);font-size:var(--fs-xs);font-weight:500;font-variant-numeric:tabular-nums}
-.side-link .count.hot,.tree .count.hot{display:inline-flex;align-items:center;gap:6px;color:var(--amber-ink);font-weight:650}
-.side-link .count.hot::before,.tree .count.hot::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 2.5px var(--amber-weak)}
+/* 待批阅数：琥珀点 + 数字（侧栏、目录树、空间切换菜单、分段控件共用） */
+.side-link .count.hot,.tree .count.hot,.menu-count.hot,.seg .n.hot{display:inline-flex;align-items:center;gap:5px;color:var(--amber-ink);font-weight:650}
+.side-link .count.hot::before,.tree .count.hot::before,.menu-count.hot::before,.seg .n.hot::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 2px var(--amber-weak)}
 
 /* 目录树 */
 .tree{display:flex;flex-direction:column;gap:1px}
@@ -200,8 +181,6 @@
 .pane-foot{margin:var(--s-4) 0 0;color:var(--ink-3);font-size:var(--fs-sm);line-height:1.7}
 .pane-foot a{margin-left:6px}
 /* 分段控件里待批阅的数字：琥珀点 + 数字 */
-.seg .n.hot{display:inline-flex;align-items:center;gap:4px;color:var(--amber-ink);font-weight:650}
-.seg .n.hot::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--amber)}
 
 /* 页面表格：一张白纸，行之间极细分隔线，悬停变亮。行内有下拉菜单，所以不裁切，首尾两行自己带圆角 */
 .list{background:var(--paper);border-radius:var(--r-lg);box-shadow:var(--shadow-paper)}
@@ -363,8 +342,6 @@
   .page-head{align-items:flex-start;margin-bottom:var(--s-6)}
   .page-title{font-size:28px}
   .page-lead{font-size:var(--fs-base)}
-  .empty{padding:var(--s-12) var(--s-4)}
-  .empty.compact{padding:var(--s-8) var(--s-4)}
 
   /* 登录注册：色板几乎占满宽度、圆角收小 */
   .auth{padding:6px}
@@ -410,9 +387,5 @@
   .sess-act-ph{display:none}
 }
 
-/* 触屏没有 Esc 键：弹窗按钮里的键帽不显示 */
-@media (pointer:coarse){
-  .modal-foot kbd{display:none}
-}
 
 @keyframes drawer-in{from{opacity:0;transform:translateX(-14px)}}

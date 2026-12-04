@@ -12,9 +12,9 @@ export const STATUS_LABEL: Record<PageStatusDTO, string> = {
 /**
  * 状态记号（设计系统 §状态）：
  * needs 需要你处理（琥珀圆点）、halo 进行中/等 Agent（光环）、done 完成（墨色对勾）、idle 归档（空心圈），
- * 以及三种结论 ok / revise / reject。spin 只给光环加转动，列表里不转。
+ * 三种结论 ok / revise / reject，以及 conflict 有新版本（橙点）。spin 只给光环加转动，列表里不转。
  */
-export type MarkKind = 'needs' | 'halo' | 'done' | 'idle' | 'ok' | 'revise' | 'reject';
+export type MarkKind = 'needs' | 'halo' | 'done' | 'idle' | 'ok' | 'revise' | 'reject' | 'conflict';
 
 export function StatusMark({ kind, spin = false, className }: { kind: MarkKind; spin?: boolean; className?: string }) {
   const cls = ['mark', kind === 'ok' ? 'done ok' : kind];

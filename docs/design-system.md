@@ -59,10 +59,11 @@
 | 图标按钮、文字按钮 | `.icon-btn`、`.link-btn` / `.linkish` | |
 | 输入 | `.input`（input、textarea、select）、`.field`、`.form-error` | 聚焦是强调色描边 + 光晕 |
 | 分段控件 | `.seg` + 子元素 `.on` 或 `aria-pressed/selected/checked/current` | 代替下划线 tab |
-| 键盘按键 | `<kbd>` | 只标真实可用的按键 |
+| 键盘按键 | `<kbd>` | 只标真实可用的按键；按钮里的键帽不加底色，触屏上不显示 |
 | 标签 | `.chip`、`.chip.rec`（Agent 推荐）、`.chip.needs`、`.chip.ok`、`.chip.revise`、`.chip.reject`、`.chip.outline` | |
-| 状态记号 | `StatusMark`、`StatusChip`、`VerdictChip`（`src/web/ui/StatusChip.tsx`） | 待批阅=琥珀点，已批阅（等 Agent 取走）=光环，已被取走=对勾，已归档=空心圈 |
+| 状态记号 | `StatusMark`、`StatusChip`、`VerdictChip`（`src/web/ui/StatusChip.tsx`） | 待批阅=琥珀点，已批阅（等 Agent 取走）=光环，已被取走=对勾，已归档=空心圈，有新版本=橙点 |
 | 纸面、色板 | `.card`、`.paper`、`.plate`、`.plate-soft`、`.glass-row` | |
+| 空状态 | `.empty`（`.is-page` 整页、`.compact` 白纸版）、`.empty-tile`、`.empty-title`、`.empty-text`、`.empty-acts` | 小色板记号 + 标题 + 一句话 + 按钮 |
 | 提示条 | `.banner` + `.info` / `.ok` / `.warn` / `.revise` / `.reject`，左侧 `.ico` | 白纸 + 彩色记号块 |
 | 表格 | `.table`、`.tr`、`.th` | 纸面上的行列表 |
 | 弹窗、菜单、轻提示 | `.modal`、`.menu`、`.menu-item`、`.toast` | |
