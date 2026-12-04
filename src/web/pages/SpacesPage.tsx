@@ -8,7 +8,8 @@ import { AppShell } from '../components/AppShell';
 import { useApiGet, usePageTitle } from '../components/hooks';
 import { FormFooter, useGuardedClose, useInitialFocus } from '../components/dialogs';
 import { IconPlus } from '../components/icons';
-import { LoadError } from '../components/StateViews';
+import { Loading, LoadError } from '../components/StateViews';
+import { StatusMark } from '../ui/StatusChip';
 import { SPACE_DESC_MAX, SPACE_NAME_MAX, spaceHref } from './lib/space-view';
 
 /** 新建空间弹窗：名称、说明。成功后进入新空间。 */
@@ -74,27 +75,92 @@ function NewSpaceDialog({ onClose, onCreated }: { onClose: () => void; onCreated
   );
 }
 
+/** 空间卡片：上面一小块色板承载待批阅数（琥珀点 + 大数字），下面是名称、说明和统计。 */
 export function SpaceCard({ space }: { space: SpaceDTO }) {
   const c = space.counts;
+  const hot = c.pending > 0;
+  const quiet = c.reviewed > 0 ? `${c.reviewed} 份等 Agent 取走` : c.pages > 0 ? '都处理完了' : '还没有页面';
   return (
-    <Link to={spaceHref(space.id, { kind: 'all' })} className="card space-card">
-      <div className="space-card-top">
-        <h3>{space.name}</h3>
-        {c.pending > 0 ? <span className="chip pending">待批阅 {c.pending}</span> : <span className="chip plain">无待办</span>}
+    <Link to={spaceHref(space.id, { kind: 'all' })} className="space-card">
+      <div className={`sc-plate plate-soft${hot ? ' is-hot' : ''}`}>
+        {hot ? (
+          <>
+            <span className="sc-label">
+              <StatusMark kind="needs" />
+              待批阅
+            </span>
+            <span className="sc-big">
+              <span className="sc-num">{c.pending}</span>
+              <span className="sc-unit">份</span>
+            </span>
+            {c.reviewed > 0 ? (
+              <span className="sc-side">
+                <StatusMark kind="halo" />
+                {c.reviewed} 份等 Agent 取走
+              </span>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <span className="sc-label">
+              <StatusMark kind="done" />
+              没有待批阅
+            </span>
+            <span className="sc-quiet">{quiet}</span>
+          </>
+        )}
       </div>
-      {space.description ? <div className="muted space-desc">{space.description}</div> : <div className="faint space-desc">没有说明</div>}
-      <div className="stats">
-        <span>
-          <b>{c.pages}</b> 个页面
-        </span>
-        <span>
-          <b>{c.folders}</b> 个目录
-        </span>
-        <span>
-          <b>{c.keys}</b> 个 key
-        </span>
+      <div className="sc-body">
+        <h3 className="sc-name">{space.name}</h3>
+        {space.description ? <p className="sc-desc">{space.description}</p> : <p className="sc-desc is-empty">没有说明</p>}
+        <div className="sc-stats">
+          <span>
+            <b>{c.pages}</b> 个页面
+          </span>
+          <span>
+            <b>{c.folders}</b> 个目录
+          </span>
+          <span>
+            <b>{c.keys}</b> 个 key
+          </span>
+        </div>
       </div>
     </Link>
+  );
+}
+
+/** 新用户还没有空间：左边一句话和按钮，右边三步。 */
+function SpacesEmpty({ onCreate }: { onCreate: () => void }) {
+  return (
+    <section className="spaces-empty plate-soft">
+      <div className="se-text">
+        <h2>还没有项目空间</h2>
+        <p>空间是放页面的地方。用起来分三步：</p>
+        <button type="button" className="btn primary lg" onClick={onCreate}>
+          <IconPlus /> 新建空间
+        </button>
+      </div>
+      <ol className="se-steps">
+        <li>
+          <span className="se-n" aria-hidden="true">
+            1
+          </span>
+          <span>新建一个空间，比如「个人基础设施」。</span>
+        </li>
+        <li>
+          <span className="se-n" aria-hidden="true">
+            2
+          </span>
+          <span>在空间设置里新建 API key，把弹窗里「交给 Agent 的说明」发给你的 Agent。</span>
+        </li>
+        <li>
+          <span className="se-n" aria-hidden="true">
+            3
+          </span>
+          <span>Agent 把需要你拍板的方案发成页面，你在这里批阅。</span>
+        </li>
+      </ol>
+    </section>
   );
 }
 
@@ -112,44 +178,46 @@ export default function SpacesPage() {
     navigate(spaceHref(space.id, { kind: 'all' }));
   };
 
+  const empty = !!spaces.data && spaces.data.items.length === 0;
   let body;
   if (spaces.data) {
     const items = spaces.data.items;
     body =
       items.length === 0 ? (
-        <div className="card empty-state">
-          <h2>还没有项目空间</h2>
-          <p className="muted">空间是放页面的地方。用起来分三步：</p>
-          <ol className="steps">
-            <li>新建一个空间，比如「个人基础设施」。</li>
-            <li>在空间设置里新建 API key，把弹窗里「交给 Agent 的说明」发给你的 Agent。</li>
-            <li>Agent 把需要你拍板的方案发成页面，你在这里批阅。</li>
-          </ol>
-          <button type="button" className="btn primary" onClick={() => setCreating(true)}>
-            <IconPlus /> 新建空间
-          </button>
-        </div>
+        <SpacesEmpty onCreate={() => setCreating(true)} />
       ) : (
         <div className="grid-spaces">
           {items.map((s) => (
             <SpaceCard key={s.id} space={s} />
           ))}
-          <button type="button" className="card space-card new" onClick={() => setCreating(true)}>
-            <IconPlus /> 新建空间
+          <button type="button" className="space-card new" onClick={() => setCreating(true)}>
+            <span className="new-ico" aria-hidden="true">
+              <IconPlus />
+            </span>
+            新建空间
           </button>
         </div>
       );
   } else if (spaces.error) {
     body = <LoadError error={spaces.error} onRetry={spaces.reload} />;
   } else {
-    body = <div className="loading-line">加载中…</div>;
+    body = <Loading />;
   }
 
   return (
     <AppShell>
       <div className="page-pad">
-        <h1>我的项目空间</h1>
-        <p className="muted page-lead">每个空间有自己的目录、页面和 API key，空间之间互不可见。</p>
+        <header className="page-head">
+          <div className="page-head-text">
+            <h1 className="page-title">我的项目空间</h1>
+            <p className="page-lead">每个空间有自己的目录、页面和 API key，空间之间互不可见。</p>
+          </div>
+          {spaces.data && !empty ? (
+            <button type="button" className="btn primary" onClick={() => setCreating(true)}>
+              <IconPlus /> 新建空间
+            </button>
+          ) : null}
+        </header>
         {body}
       </div>
       {creating ? <NewSpaceDialog onClose={() => setCreating(false)} onCreated={onCreated} /> : null}

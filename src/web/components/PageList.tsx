@@ -5,7 +5,7 @@ import { formatDateTime, formatRelative } from '../ui/format';
 import { displayPath } from '../pages/lib/folders';
 import { pageHref } from '../pages/lib/space-view';
 import { Dropdown } from './Dropdown';
-import { IconMore } from './icons';
+import { IconArchive, IconFolder, IconMore, IconMove, IconRestore } from './icons';
 
 export interface PageListProps {
   /** 排在最前的子目录（目录视图的「全部」标签下才传） */
@@ -27,19 +27,34 @@ export function decisionText(page: Pick<PageListItemDTO, 'status' | 'requiredCou
   return page.status === 'pending' && page.requiredCount > 0 ? `${page.requiredCount} 项必答` : null;
 }
 
-/** 页面列表（桌面是表格，≤760px 变卡片）。Agent 给的标题、摘要、路径都按纯文本显示。 */
+/**
+ * 页面列表：一张白纸表格，行之间极细分隔线，悬停变亮；≤760px 每行折成两行（标题摘要 / 状态与时间）。
+ * Agent 给的标题、摘要、路径都按纯文本显示。
+ */
 export function PageList({ folders, pages, showPath, folderHref, onMove, onArchive, onRestore, busyId, now }: PageListProps) {
   const navigate = useNavigate();
   return (
-    <div className="card list" role="table" aria-label="页面列表">
+    <div className="list" role="table" aria-label="页面列表">
       <div className="row head" role="row">
-        <div role="columnheader">状态</div>
-        <div role="columnheader">页面</div>
-        <div role="columnheader">待你决定</div>
-        <div role="columnheader">版本</div>
-        <div role="columnheader">来源 key</div>
-        <div role="columnheader">更新</div>
-        <div role="columnheader">
+        <div className="c-status" role="columnheader">
+          状态
+        </div>
+        <div className="c-title" role="columnheader">
+          页面
+        </div>
+        <div className="c-dec" role="columnheader">
+          待你决定
+        </div>
+        <div className="c-ver" role="columnheader">
+          版本
+        </div>
+        <div className="c-src" role="columnheader">
+          来源 key
+        </div>
+        <div className="c-time" role="columnheader">
+          更新
+        </div>
+        <div className="c-act" role="columnheader">
           <span className="sr-only">操作</span>
         </div>
       </div>
@@ -49,11 +64,13 @@ export function PageList({ folders, pages, showPath, folderHref, onMove, onArchi
         return (
           <div key={f.id} className="row folder" role="row" onClick={() => navigate(href)}>
             <div className="c-status" role="cell">
-              <span className="chip plain">目录</span>
+              <span className="status is-folder">
+                <IconFolder />
+                目录
+              </span>
             </div>
             <div className="c-title" role="cell">
               <div className="title">
-                <i className="folder-ico" aria-hidden="true" />
                 <Link to={href} onClick={(e) => e.stopPropagation()}>
                   {f.name}
                 </Link>
@@ -105,7 +122,7 @@ export function PageList({ folders, pages, showPath, folderHref, onMove, onArchi
             <div className="c-act" role="cell">
               <Dropdown
                 align="right"
-                buttonClassName="btn ghost sm more-btn"
+                buttonClassName="icon-btn more-btn"
                 label={`「${p.title}」的操作`}
                 button={<IconMore />}
               >
@@ -121,6 +138,7 @@ export function PageList({ folders, pages, showPath, folderHref, onMove, onArchi
                         onMove(p);
                       }}
                     >
+                      <IconMove />
                       移动到…
                     </button>
                     {archived ? (
@@ -134,6 +152,7 @@ export function PageList({ folders, pages, showPath, folderHref, onMove, onArchi
                           onRestore(p);
                         }}
                       >
+                        <IconRestore />
                         恢复
                       </button>
                     ) : (
@@ -147,6 +166,7 @@ export function PageList({ folders, pages, showPath, folderHref, onMove, onArchi
                           onArchive(p);
                         }}
                       >
+                        <IconArchive />
                         归档
                       </button>
                     )}
