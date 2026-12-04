@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer } from '../../shared/briefing/types';
-import { ANSWER_TEXT_MAX_CHARS } from '../../shared/briefing/answers';
-import { IconCheck, IconSparkle } from '../components/icons';
+import { ANSWER_TEXT_MAX_CHARS, isDecisionAnswered } from '../../shared/briefing/answers';
+import { IconCaretRight, IconCheck, IconSparkle } from '../components/icons';
 import { StatusMark } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
 import { patchAnswer } from './draft';
@@ -30,10 +30,52 @@ export interface DecisionCardProps {
   /** 提交「同意」时还没答：琥珀色环 + 一句提示。 */
   need: boolean;
   onChange: (decisionId: string, answer: DecisionAnswer | null) => void;
+  /** 答完这题之后的去向：下一道还没答的题（见 nextUnanswered）；null 表示全部答完了，该去提交。 */
+  next: NextTarget | null;
+  /** viaKeyboard：用键盘（Enter/空格）触发的，跳过去后把焦点放进题目 */
+  onNext: (decisionId: string, viaKeyboard: boolean) => void;
+  onGoSubmit: (viaKeyboard: boolean) => void;
+}
+
+export interface NextTarget {
+  id: string;
+  /** 第几题（从 1 开始）。 */
+  index: number;
+  question: string;
+  required: boolean;
+}
+
+/**
+ * 题目答完后卡片底部的去向：下一道没答的必答题；必答都答了，「去提交」排前面，还没答的可不答题排后面；全部答完只有「去提交」。
+ * 不在选完时自动滚走：用户可能还要写备注或改选，由他点一下再走。
+ */
+function NextStep({ next, onNext, onGoSubmit }: Pick<DecisionCardProps, 'next' | 'onNext' | 'onGoSubmit'>) {
+  const toNext = next ? (
+    <button type="button" className={`btn sm${next.required ? '' : ' fill'} dn-btn`} onClick={(e) => onNext(next.id, e.detail === 0)}>
+      <span className="dn-k">{next.required ? '下一题' : '下一题（可不答）'}</span>
+      <span className="dn-q">
+        第 {next.index} 题：{next.question}
+      </span>
+      <IconCaretRight />
+    </button>
+  ) : null;
+  const toSubmit =
+    !next || !next.required ? (
+      <button type="button" className="btn sm dn-btn dn-submit" onClick={(e) => onGoSubmit(e.detail === 0)}>
+        {next ? '必答都答完了，去提交' : '全部答完了，去提交'}
+        <IconCaretRight />
+      </button>
+    ) : null;
+  return (
+    <div className="dec-next">
+      {toSubmit}
+      {toNext}
+    </div>
+  );
 }
 
 /** 选择题卡片：单选 / 多选 / 自由填写，推荐项、推荐理由、「其他」、备注。 */
-export function DecisionCard({ decision: d, index, answer, editable, carriedFrom, need, onChange }: DecisionCardProps) {
+export function DecisionCard({ decision: d, index, answer, editable, carriedFrom, need, onChange, next, onNext, onGoSubmit }: DecisionCardProps) {
   const toast = useToast();
   const [noteOpen, setNoteOpen] = useState(false);
   const selected = answer?.selected ?? [];
@@ -167,7 +209,7 @@ export function DecisionCard({ decision: d, index, answer, editable, carriedFrom
       {carriedFrom !== null ? <div className="prev-ans">答案沿用第 {carriedFrom} 版，可以直接修改。</div> : null}
 
       {editable ? (
-        <>
+        <div className="dec-end">
           <div className="dec-foot">
             {hasRec ? (
               <button type="button" className="link-btn" onClick={() => set({ selected: [...d.recommended] })}>
@@ -195,7 +237,8 @@ export function DecisionCard({ decision: d, index, answer, editable, carriedFrom
               }}
             />
           ) : null}
-        </>
+          {isDecisionAnswered(d, answer) ? <NextStep next={next} onNext={onNext} onGoSubmit={onGoSubmit} /> : null}
+        </div>
       ) : answer?.note ? (
         <div className="note-ro">备注：{answer.note}</div>
       ) : null}
