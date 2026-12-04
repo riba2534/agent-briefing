@@ -939,7 +939,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             </div>
             <button type="button" ref={fabRef} className="fab" aria-expanded={sheetOpen} onClick={() => setSheetOpen(true)}>
               <PencilIcon />
-              批注 <b>{annotations.length + openPrev.length}</b>
+              <span>
+                批注 <b>{annotations.length + openPrev.length}</b>
+              </span>
             </button>
           </div>
         </div>
