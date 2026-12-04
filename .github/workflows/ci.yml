@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: 类型检查、测试、构建
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    name: Docker 镜像
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IMAGE: agent-briefing:ci
+      EXPECTED_VERSION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: 构建镜像（不推送）
+        run: docker build --build-arg "APP_COMMIT=$EXPECTED_VERSION" -t "$IMAGE" .
+      - name: 启动容器并核对 /healthz 返回的版本号
+        run: |
+          docker run -d --name ab-ci -p 127.0.0.1:8080:8080 -e PUBLIC_URL=http://localhost:8080 "$IMAGE"
+          body=""
+          for _ in $(seq 1 30); do
+            if body=$(curl -fsS http://127.0.0.1:8080/healthz 2>/dev/null); then break; fi
+            sleep 1
+          done
+          echo "healthz: ${body:-（没有响应）}"
+          version=$(printf '%s' "$body" | jq -r '.version // empty')
+          if [ "$version" != "$EXPECTED_VERSION" ]; then
+            echo "::error::/healthz 返回的版本是「${version}」，期望 ${EXPECTED_VERSION}"
+            exit 1
+          fi
+      - name: 容器日志
+        if: always()
+        run: docker logs ab-ci || true
