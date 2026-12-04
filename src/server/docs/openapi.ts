@@ -1,0 +1,430 @@
+/** /openapi.json：OpenAPI 3.1 描述 Agent API 的 10 个接口、Bearer 鉴权和统一的错误格式。 */
+
+type Schema = Record<string, unknown>;
+
+const ref = (name: string): Schema => ({ $ref: `#/components/schemas/${name}` });
+const str = (description?: string): Schema => (description ? { type: 'string', description } : { type: 'string' });
+const nullable = (s: Schema): Schema => ({ anyOf: [s, { type: 'null' }] });
+const strArray: Schema = { type: 'array', items: { type: 'string' } };
+
+const next = str('一句话说明下一步该做什么');
+
+function json(schema: Schema, description: string) {
+  return { description, content: { 'application/json': { schema } } };
+}
+
+export function openApiDocument(publicUrl: string): Record<string, unknown> {
+  const guide = `${publicUrl}/agent-guide.md`;
+  const refParam = {
+    name: 'ref',
+    in: 'path',
+    required: true,
+    description: '页面 id（pg_ 开头）或 slug',
+    schema: { type: 'string' },
+  };
+  const versionParam = {
+    name: 'version',
+    in: 'query',
+    required: false,
+    description: '版本号，默认当前版本',
+    schema: { type: 'integer', minimum: 1 },
+  };
+  const dryRunParam = {
+    name: 'dry_run',
+    in: 'query',
+    required: false,
+    description: 'true 时只校验，不写库',
+    schema: { type: 'boolean', default: false },
+  };
+  const publishBody = {
+    required: true,
+    description: 'Markdown 原文（front matter + 正文 + decision 代码块），或 JSON 信封。可以用 Content-Encoding: gzip，解压后最多 1 MiB。',
+    content: {
+      'text/markdown': { schema: { type: 'string' } },
+      'text/plain': { schema: { type: 'string' } },
+      'application/json': { schema: ref('PublishEnvelope') },
+    },
+  };
+
+  const errorCodes = [400, 401, 404, 409, 413, 415, 429];
+  const errorText: Record<number, string> = {
+    400: '请求或 Markdown 不合法（errors 一次列出全部问题）',
+    401: '缺少 key（missing_key）、key 无效（invalid_key）或已吊销（key_revoked）',
+    404: '页面或版本不存在（page_not_found / version_not_found）；不属于这个 key 所在空间的页面也是 404',
+    409: 'slug_taken 或 idempotency_conflict',
+    413: 'too_large：内容超过 1 MiB',
+    415: 'unsupported_media_type：不支持的 Content-Type 或 Content-Encoding',
+    429: 'rate_limited（写操作每个 key 每分钟 60 次）或 too_many_waits（每个 key 同时最多 5 个等待）；带 Retry-After',
+  };
+  const errors = (...codes: number[]) => Object.fromEntries(codes.map((c) => [String(c), { $ref: `#/components/responses/E${c}` }]));
+
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'Agent Briefing Agent API',
+      version: '1',
+      description:
+        `Agent 用 API key 把 Markdown 方案发布成网页，用户在网页上批阅，Agent 再取回结果。每个成功响应都带 next 字段。完整说明：${guide}`,
+    },
+    servers: [{ url: publicUrl }],
+    externalDocs: { description: '给 Agent 的使用说明', url: guide },
+    security: [{ bearerAuth: [] }],
+    paths: {
+      '/agent-guide.md': {
+        get: {
+          operationId: 'getAgentGuide',
+          summary: '给 Agent 的使用说明（Markdown）',
+          security: [],
+          responses: { '200': { description: '说明文档', content: { 'text/markdown': { schema: { type: 'string' } } } } },
+        },
+      },
+      '/llms.txt': {
+        get: {
+          operationId: 'getLlmsTxt',
+          summary: '索引',
+          security: [],
+          responses: { '200': { description: '索引', content: { 'text/plain': { schema: { type: 'string' } } } } },
+        },
+      },
+      '/openapi.json': {
+        get: {
+          operationId: 'getOpenApi',
+          summary: '本文档',
+          security: [],
+          responses: { '200': json({ type: 'object' }, 'OpenAPI 文档') },
+        },
+      },
+      '/api/v1/me': {
+        get: {
+          operationId: 'getMe',
+          summary: '这个 key 属于哪个空间',
+          responses: { '200': json(ref('MeResponse'), '空间和 key 的信息'), ...errors(401) },
+        },
+      },
+      '/api/v1/pages': {
+        post: {
+          operationId: 'createPage',
+          summary: '建页面（或 dry_run 只校验）',
+          description:
+            '带 slug 且空间里已存在：内容相同返回 200 和 replayed: true，内容不同返回 409 slug_taken。不带 slug 时可以用 Idempotency-Key 头防重复创建（24 小时）。',
+          parameters: [
+            dryRunParam,
+            {
+              name: 'Idempotency-Key',
+              in: 'header',
+              required: false,
+              description: '1–200 个字符；24 小时内同值同请求体原样重放，同值不同请求体 409 idempotency_conflict',
+              schema: { type: 'string', minLength: 1, maxLength: 200 },
+            },
+          ],
+          requestBody: publishBody,
+          responses: {
+            '201': json(ref('CreatePageResponse'), '已创建'),
+            '200': json(ref('CreatePageResponse'), 'dry_run 校验通过，或同 slug 同内容的重放（replayed: true）'),
+            ...errors(400, 401, 409, 413, 415, 429),
+          },
+        },
+        get: {
+          operationId: 'listPages',
+          summary: '列页面（按更新时间倒序，游标翻页）',
+          parameters: [
+            { name: 'path', in: 'query', required: false, description: '目录路径，例如 /基础设施；不传为整个空间', schema: { type: 'string' } },
+            {
+              name: 'recursive',
+              in: 'query',
+              required: false,
+              description: '是否包含子目录；不传 path 时为 true，传了 path 时默认 false',
+              schema: { type: 'boolean' },
+            },
+            {
+              name: 'status',
+              in: 'query',
+              required: false,
+              description: 'all（默认，不含已归档）',
+              schema: { type: 'string', enum: ['all', 'pending', 'reviewed', 'collected', 'archived'], default: 'all' },
+            },
+            { name: 'cursor', in: 'query', required: false, description: '上一页的 next_cursor', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 } },
+          ],
+          responses: { '200': json(ref('ListPagesResponse'), '页面列表'), ...errors(400, 401) },
+        },
+      },
+      '/api/v1/pages/{ref}': {
+        put: {
+          operationId: 'publishVersion',
+          summary: '发布新版本（或 dry_run 只校验）',
+          description: '内容和当前版本相同时不产生新版本（changed: false）。front matter 的 replies 写回上一版批注的回复。',
+          parameters: [refParam, dryRunParam],
+          requestBody: publishBody,
+          responses: { '200': json(ref('PublishVersionResponse'), '已发布，或内容没变'), ...errors(400, 401, 404, 413, 415, 429) },
+        },
+        get: {
+          operationId: 'getPage',
+          summary: '页面状态',
+          parameters: [refParam],
+          responses: { '200': json(ref('PageStatusResponse'), '页面状态和当前版本的批阅状态'), ...errors(401, 404) },
+        },
+      },
+      '/api/v1/pages/{ref}/review': {
+        get: {
+          operationId: 'getReview',
+          summary: '取批阅结果（默认标记为已取走，peek=true 不标记）',
+          parameters: [
+            refParam,
+            {
+              name: 'wait',
+              in: 'query',
+              required: false,
+              description: '还没提交时最多等几秒（0–50，超过按 50）；期间用户一提交就立即返回',
+              schema: { type: 'integer', minimum: 0, maximum: 50, default: 0 },
+            },
+            versionParam,
+            { name: 'peek', in: 'query', required: false, description: 'true 时只看不标记', schema: { type: 'boolean', default: false } },
+          ],
+          responses: {
+            '200': json(
+              { oneOf: [ref('ReviewResultResponse'), ref('ReviewPendingResponse')] },
+              '已提交时返回结果（status 为 collected 或 reviewed），没提交时返回 status: pending',
+            ),
+            ...errors(400, 401, 404, 429),
+          },
+        },
+      },
+      '/api/v1/folders': {
+        get: {
+          operationId: 'listFolders',
+          summary: '目录树',
+          parameters: [{ name: 'path', in: 'query', required: false, schema: { type: 'string', default: '/' } }],
+          responses: { '200': json(ref('FoldersResponse'), '目录树'), ...errors(400, 401) },
+        },
+      },
+      '/api/v1/pages/{ref}/source': {
+        get: {
+          operationId: 'getSource',
+          summary: '取某一版的 Markdown 原文',
+          parameters: [refParam, versionParam],
+          responses: {
+            '200': {
+              description: 'Markdown 原文',
+              headers: { 'X-Page-Version': { description: '返回的版本号', schema: { type: 'integer' } } },
+              content: { 'text/markdown': { schema: { type: 'string' } } },
+            },
+            ...errors(401, 404),
+          },
+        },
+      },
+      '/api/v1/pages/{ref}/archive': {
+        post: {
+          operationId: 'archivePage',
+          summary: '归档（用户可以在网站上恢复；发布新版本时自动取消归档）',
+          parameters: [refParam],
+          responses: { '200': json(ref('ArchiveResponse'), '已归档'), ...errors(401, 404, 429) },
+        },
+      },
+    },
+    components: {
+      securitySchemes: {
+        bearerAuth: { type: 'http', scheme: 'bearer', description: 'API key，形如 abk_<8 位>_<43 位>；在网站的「空间设置 · API key」创建' },
+      },
+      responses: Object.fromEntries(
+        errorCodes.map((c) => [`E${c}`, json(ref('ErrorResponse'), errorText[c]!)]),
+      ),
+      schemas: {
+        ErrorItem: {
+          type: 'object',
+          required: ['code', 'message'],
+          properties: {
+            code: str('错误码，例如 invalid_decision、page_not_found'),
+            message: str(),
+            line: { type: 'integer', description: 'Markdown 里的行号（从 1 开始）' },
+            field: str('出错的字段'),
+            hint: str('怎么改对'),
+            docs: str('说明文档的小节链接'),
+          },
+        },
+        ErrorResponse: {
+          type: 'object',
+          required: ['error', 'errors'],
+          properties: { error: ref('ErrorItem'), errors: { type: 'array', items: ref('ErrorItem') } },
+        },
+        Warning: ref('ErrorItem'),
+        PublishEnvelope: {
+          type: 'object',
+          required: ['markdown'],
+          properties: {
+            markdown: str('Markdown 原文'),
+            path: nullable(str('覆盖 front matter 的 path')),
+            slug: nullable(str('覆盖 front matter 的 slug')),
+          },
+        },
+        PageStatus: { type: 'string', enum: ['pending', 'reviewed', 'collected', 'archived'] },
+        PageSummary: {
+          type: 'object',
+          properties: {
+            id: str(),
+            slug: nullable(str()),
+            title: str(),
+            path: str(),
+            status: ref('PageStatus'),
+            version: { type: 'integer' },
+            url: str('给用户打开的页面链接'),
+          },
+        },
+        DecisionSummary: {
+          type: 'object',
+          properties: {
+            id: str(),
+            type: { type: 'string', enum: ['single', 'multi', 'text'] },
+            options: { ...strArray, description: '选项 id；简写的选项自动编号 o1、o2……' },
+            recommended: strArray,
+          },
+        },
+        MeResponse: {
+          type: 'object',
+          properties: {
+            space: { type: 'object', properties: { id: str(), name: str() } },
+            key: {
+              type: 'object',
+              properties: { name: str(), prefix: str(), scopes: strArray, expires_at: { type: 'null' } },
+            },
+            guide: str(),
+            next,
+          },
+        },
+        CreatePageResponse: {
+          type: 'object',
+          properties: {
+            page: ref('PageSummary'),
+            created_folders: strArray,
+            decisions: { type: 'array', items: ref('DecisionSummary') },
+            warnings: { type: 'array', items: ref('ErrorItem') },
+            replayed: { type: 'boolean', description: '同 slug 同内容的重放' },
+            dry_run: { type: 'boolean' },
+            valid: { type: 'boolean' },
+            next,
+          },
+        },
+        PublishVersionResponse: {
+          type: 'object',
+          properties: {
+            page: ref('PageSummary'),
+            changed: { type: 'boolean' },
+            annotations_carried: { type: 'object', properties: { open: { type: 'integer' } } },
+            replies_applied: { type: 'integer' },
+            uncollected_review: nullable({
+              type: 'object',
+              properties: { version: { type: 'integer' }, verdict: str(), submitted_at: str() },
+            }),
+            warnings: { type: 'array', items: ref('ErrorItem') },
+            dry_run: { type: 'boolean' },
+            valid: { type: 'boolean' },
+            next,
+          },
+        },
+        PageStatusResponse: {
+          type: 'object',
+          properties: {
+            page: { allOf: [ref('PageSummary'), { type: 'object', properties: { updated_at: str() } }] },
+            review: nullable({
+              type: 'object',
+              properties: {
+                version: { type: 'integer' },
+                state: { type: 'string', enum: ['draft', 'submitted'] },
+                verdict: nullable({ type: 'string', enum: ['approve', 'revise', 'reject'] }),
+                submitted_at: nullable(str()),
+                collected_at: nullable(str()),
+              },
+            }),
+            next,
+          },
+        },
+        ReviewDecision: {
+          type: 'object',
+          properties: {
+            id: str(),
+            question: str(),
+            type: { type: 'string', enum: ['single', 'multi', 'text'] },
+            answer: nullable(strArray),
+            answer_labels: nullable(strArray),
+            other: nullable(str()),
+            text: nullable(str()),
+            note: nullable(str()),
+            recommended: strArray,
+            followed_recommendation: nullable({ type: 'boolean' }),
+            skipped: { type: 'boolean' },
+          },
+        },
+        ReviewAnnotation: {
+          type: 'object',
+          properties: {
+            id: str(),
+            kind: { type: 'string', enum: ['comment', 'change_request', 'question'] },
+            section: nullable(str()),
+            block: str(),
+            quote: nullable(str()),
+            body: str(),
+          },
+        },
+        ReviewResultResponse: {
+          type: 'object',
+          properties: {
+            status: { type: 'string', enum: ['collected', 'reviewed'] },
+            version: { type: 'integer' },
+            review: {
+              type: 'object',
+              properties: {
+                id: str(),
+                verdict: { type: 'string', enum: ['approve', 'revise', 'reject'] },
+                submitted_at: str(),
+                collected_at: nullable(str()),
+                comment: str(),
+                decisions: { type: 'array', items: ref('ReviewDecision') },
+                annotations: { type: 'array', items: ref('ReviewAnnotation') },
+              },
+            },
+            markdown: str('给模型读的摘要'),
+            next,
+          },
+        },
+        ReviewPendingResponse: {
+          type: 'object',
+          properties: {
+            status: { type: 'string', enum: ['pending'] },
+            version: { type: 'integer' },
+            review: { type: 'null' },
+            waited_seconds: { type: 'integer' },
+            current_version: { type: 'integer', description: '请求的版本已经不是最新时给出' },
+            next,
+          },
+        },
+        ListPagesResponse: {
+          type: 'object',
+          properties: {
+            items: {
+              type: 'array',
+              items: { allOf: [ref('PageSummary'), { type: 'object', properties: { updated_at: str() } }] },
+            },
+            next_cursor: nullable(str()),
+            next,
+          },
+        },
+        FolderNode: {
+          type: 'object',
+          properties: {
+            path: str(),
+            pages: { type: 'integer', description: '直接放在这个目录下、未归档的页面数' },
+            children: { type: 'array', items: ref('FolderNode') },
+          },
+        },
+        FoldersResponse: {
+          type: 'object',
+          properties: { path: str(), pages: { type: 'integer' }, folders: { type: 'array', items: ref('FolderNode') }, next },
+        },
+        ArchiveResponse: {
+          type: 'object',
+          properties: { page: { type: 'object', properties: { id: str(), status: { type: 'string', enum: ['archived'] } } }, next },
+        },
+      },
+    },
+  };
+}
