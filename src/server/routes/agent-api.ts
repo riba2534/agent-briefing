@@ -1,9 +1,303 @@
-import { Hono } from 'hono';
-import type { AppDeps, AppEnv } from '../context';
+import { Hono, type MiddlewareHandler } from 'hono';
+import type { AppDeps, AppEnv, ApiKeyContext } from '../context';
+import { requireApiKey } from '../auth/api-keys';
+import { findPageByRef } from '../auth/access';
+import type { PageRow, ReviewRow, SpaceRow } from '../auth/rows';
+import { folderPath } from '../folders';
+import { ApiError, badRequest, notFound } from '../lib/errors';
+import { RateLimiter } from '../lib/rate-limit';
+import { normalizeFolderPath } from '../../shared/folder-path';
+import { readPublishInput } from '../pages/body';
+import { effectiveStatus, getPageVersion, getReview, guideUrl, pageRef, pageUrl, parsePositiveInt } from '../pages/common';
+import { findIdempotent, readIdempotencyKey, saveIdempotent } from '../pages/idempotency';
+import { decodeCursor, folderTreeForAgent, isStatusFilter, listPagesForAgent } from '../pages/listing';
+import { createPage, preparePublish, publishVersion } from '../pages/publish';
+import { tryCollect } from '../pages/result';
+import { MAX_WAIT_SECONDS, ReviewWaiters } from '../pages/wait';
 
-/** Agent API /api/v1/*（子项 B2）：只认 Bearer key。 */
+export const WRITE_LIMIT_PER_MINUTE = 60;
+
+function pageNotFound(deps: AppDeps, ref: string): ApiError {
+  return notFound('page_not_found', `这个空间里没有页面 ${ref}`, {
+    hint: `用 GET /api/v1/pages 列出这个空间的页面，或用 POST /api/v1/pages 新建；用法见 ${guideUrl(deps)}`,
+    docs: guideUrl(deps, 'list'),
+  });
+}
+
+function versionNotFound(deps: AppDeps, page: PageRow, version: number | null): ApiError {
+  return notFound('version_not_found', version === null ? 'version 必须是正整数' : `页面没有第 ${version} 版`, {
+    field: 'version',
+    hint: `页面当前是第 ${page.current_version} 版；用 GET /api/v1/pages/${pageRef(page)} 查看。用法见 ${guideUrl(deps)}`,
+    docs: guideUrl(deps, 'review'),
+  });
+}
+
+/** 查询参数里的布尔值：true/1/yes 为真，false/0/no 或不传为假。 */
+function boolParam(deps: AppDeps, name: string, value: string | undefined, fallback: boolean): boolean {
+  if (value === undefined || value === '') return fallback;
+  const v = value.toLowerCase();
+  if (v === 'true' || v === '1' || v === 'yes') return true;
+  if (v === 'false' || v === '0' || v === 'no') return false;
+  throw badRequest('invalid_request', `${name} 只能是 true 或 false`, {
+    field: name,
+    hint: `写成 ${name}=true 或 ${name}=false`,
+    docs: guideUrl(deps, 'api'),
+  });
+}
+
+function pageStatusNext(page: PageRow, review: ReviewRow | undefined): string {
+  const ref = pageRef(page);
+  if (page.archived_at) return '页面已归档。用户可以在网站上恢复；你也可以用 PUT 发布新版本，发布后会自动取消归档。';
+  if (page.status === 'reviewed') return `用户已提交批阅，用 GET /api/v1/pages/${ref}/review 取结果。`;
+  if (page.status === 'collected') return `批阅结果已经取走。需要修改时用 PUT /api/v1/pages/${ref} 发布新版本。`;
+  if (review?.state === 'draft') return `用户正在批阅（有草稿，还没提交）。用 GET /api/v1/pages/${ref}/review?wait=50 等结果。`;
+  return `用户还没开始批阅。把 url 发给用户；之后用 GET /api/v1/pages/${ref}/review?wait=50 等结果。`;
+}
+
+/** Agent API /api/v1/*（子项 B2）：只认 Bearer key，所有查询限定在 key 所属的空间。 */
 export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
-  void deps;
   const app = new Hono<AppEnv>();
+  const { db } = deps;
+  const auth = requireApiKey(deps);
+  const writeLimiter = new RateLimiter(WRITE_LIMIT_PER_MINUTE, 60_000, () => deps.now().getTime());
+  const waiters = new ReviewWaiters(deps.events);
+
+  /** 写操作限速：每个 key 每分钟 60 次。挂在 auth 之后。 */
+  const writeLimit: MiddlewareHandler<AppEnv> = async (c, next) => {
+    const key = c.get('apiKey');
+    const r = writeLimiter.hit(key.id);
+    if (!r.ok) {
+      throw new ApiError(429, 'rate_limited', `写操作太频繁：每个 key 每分钟最多 ${WRITE_LIMIT_PER_MINUTE} 次`, {
+        hint: `${r.retryAfterSec} 秒后再试；不要在循环里反复提交，先用 dry_run 校验好再发`,
+        docs: guideUrl(deps, 'limits'),
+        headers: { 'Retry-After': String(r.retryAfterSec) },
+      });
+    }
+    return next();
+  };
+
+  const requirePage = (key: ApiKeyContext, ref: string): PageRow => {
+    const page = findPageByRef(db, key.spaceId, ref);
+    if (!page) throw pageNotFound(deps, ref);
+    return page;
+  };
+
+  app.get('/me', auth, (c) => {
+    const key = c.get('apiKey');
+    const space = db.get<SpaceRow>('SELECT * FROM spaces WHERE id = ?', key.spaceId)!;
+    return c.json({
+      space: { id: space.id, name: space.name },
+      key: { name: key.name, prefix: `abk_${key.publicId}`, scopes: ['publish', 'read'], expires_at: null },
+      guide: guideUrl(deps),
+      next: '建页面：POST /api/v1/pages，请求体是 Markdown（-H "Content-Type: text/markdown" --data-binary @plan.md）。格式见说明文档的 #format 一节。',
+    });
+  });
+
+  app.post('/pages', auth, writeLimit, async (c) => {
+    const key = c.get('apiKey');
+    const dryRun = boolParam(deps, 'dry_run', c.req.query('dry_run'), false);
+    const idemKey = readIdempotencyKey(deps, c.req.header('idempotency-key'));
+    const input = await readPublishInput(deps, c);
+    const prep = preparePublish(deps, input);
+    const useIdem = idemKey !== null && !prep.slug && !dryRun;
+    if (useIdem) {
+      const saved = findIdempotent(deps, key.id, idemKey, input.requestHash);
+      if (saved) {
+        c.header('Idempotent-Replayed', 'true');
+        return c.json(saved.body as object, saved.status as 201);
+      }
+    }
+    const result = db.tx(() => {
+      const r = createPage(deps, key, prep, { dryRun });
+      if (useIdem) saveIdempotent(deps, key.id, idemKey, input.requestHash, r.status, r.body);
+      return r;
+    });
+    return c.json(result.body, result.status);
+  });
+
+  app.put('/pages/:ref', auth, writeLimit, async (c) => {
+    const key = c.get('apiKey');
+    const dryRun = boolParam(deps, 'dry_run', c.req.query('dry_run'), false);
+    const page = requirePage(key, c.req.param('ref'));
+    const input = await readPublishInput(deps, c);
+    const prep = preparePublish(deps, input);
+    const result = publishVersion(deps, key, page.id, prep, { dryRun });
+    if (result.published) deps.events.emitReviewChanged(page.id);
+    return c.json(result.body);
+  });
+
+  app.get('/pages/:ref', auth, (c) => {
+    const page = requirePage(c.get('apiKey'), c.req.param('ref'));
+    const review = getReview(db, page.id, page.current_version);
+    return c.json({
+      page: {
+        id: page.id,
+        slug: page.slug,
+        title: page.title,
+        path: folderPath(db, page.folder_id),
+        status: effectiveStatus(page),
+        version: page.current_version,
+        url: pageUrl(deps, page.id),
+        updated_at: page.updated_at,
+      },
+      review: review
+        ? {
+            version: review.version,
+            state: review.state,
+            verdict: review.verdict,
+            submitted_at: review.submitted_at,
+            collected_at: review.collected_at,
+          }
+        : null,
+      next: pageStatusNext(page, review),
+    });
+  });
+
+  app.get('/pages/:ref/review', auth, async (c) => {
+    const key = c.get('apiKey');
+    const page = requirePage(key, c.req.param('ref'));
+    const waitRaw = c.req.query('wait');
+    let wait = 0;
+    if (waitRaw !== undefined && waitRaw !== '') {
+      if (!/^\d{1,6}$/.test(waitRaw)) {
+        throw badRequest('invalid_request', 'wait 必须是 0–50 的整数（秒）', {
+          field: 'wait',
+          hint: '例如 ?wait=50；超过 50 按 50 处理',
+          docs: guideUrl(deps, 'review'),
+        });
+      }
+      wait = Math.min(Number(waitRaw), MAX_WAIT_SECONDS);
+    }
+    const versionParam = parsePositiveInt(c.req.query('version'));
+    if (versionParam === null) throw versionNotFound(deps, page, null);
+    const version = versionParam ?? page.current_version;
+    if (!getPageVersion(db, page.id, version)) throw versionNotFound(deps, page, version);
+    const peek = boolParam(deps, 'peek', c.req.query('peek'), false);
+    const ref = pageRef(page);
+
+    const pending = (waitedSeconds: number) => {
+      // 等待期间空间可能被删除
+      const fresh = db.get<PageRow>('SELECT * FROM pages WHERE id = ? AND space_id = ?', page.id, key.spaceId);
+      if (!fresh) throw pageNotFound(deps, ref);
+      const stale = version < fresh.current_version;
+      const body: Record<string, unknown> = {
+        status: 'pending',
+        version,
+        review: null,
+        waited_seconds: waitedSeconds,
+        next: stale
+          ? `第 ${version} 版已经不是最新版本（现在是第 ${fresh.current_version} 版），用户只能批阅最新版本，这一版不会再有新的结果。改用 GET /api/v1/pages/${ref}/review?wait=50 等最新版本。`
+          : `用户还没提交。可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50 继续等（wait 最多 50），或者先做别的事，等用户说批完了再来取。不要高频轮询。`,
+      };
+      if (stale) body.current_version = fresh.current_version;
+      return body;
+    };
+
+    // 检查和订阅之间没有 await，提交事件不会漏掉
+    const immediate = tryCollect(deps, key, page.id, version, peek);
+    if (immediate) return c.json(immediate);
+    if (wait === 0 || version < page.current_version) return c.json(pending(0));
+    if (!waiters.tryAcquire(key.id)) {
+      throw new ApiError(429, 'too_many_waits', `这个 key 已经有 ${waiters.maxPerKey} 个请求在等待批阅结果`, {
+        hint: '等已有的请求返回后再发起新的等待；同一个页面只需要一个等待',
+        docs: guideUrl(deps, 'review'),
+        headers: { 'Retry-After': String(wait) },
+      });
+    }
+    const started = Date.now();
+    try {
+      const STALE = Symbol('stale');
+      const result = await waiters.wait<Record<string, unknown> | typeof STALE>({
+        pageId: page.id,
+        timeoutMs: wait * 1000,
+        signal: c.req.raw.signal,
+        check: () => {
+          const collected = tryCollect(deps, key, page.id, version, peek);
+          if (collected) return collected;
+          const fresh = db.get<{ current_version: number }>('SELECT current_version FROM pages WHERE id = ?', page.id);
+          return fresh && fresh.current_version > version ? STALE : null;
+        },
+      });
+      const waited = Math.min(wait, Math.round((Date.now() - started) / 1000));
+      if (result === null || result === STALE) return c.json(pending(waited));
+      return c.json(result);
+    } finally {
+      waiters.release(key.id);
+    }
+  });
+
+  app.get('/pages', auth, (c) => {
+    const key = c.get('apiKey');
+    const pathRaw = c.req.query('path');
+    let path: string | undefined;
+    if (pathRaw !== undefined && pathRaw !== '') {
+      const n = normalizeFolderPath(pathRaw);
+      if (!n.ok) throw badRequest('invalid_request', n.message, { field: 'path', hint: n.hint, docs: guideUrl(deps, 'list') });
+      path = n.path;
+    }
+    const recursive = boolParam(deps, 'recursive', c.req.query('recursive'), path === undefined);
+    const status = c.req.query('status') || 'all';
+    if (!isStatusFilter(status)) {
+      throw badRequest('invalid_request', 'status 只能是 pending、reviewed、collected、archived、all 之一', {
+        field: 'status',
+        hint: '例如 status=reviewed；不传为 all（不含已归档）',
+        docs: guideUrl(deps, 'list'),
+      });
+    }
+    const cursorRaw = c.req.query('cursor');
+    const cursor = cursorRaw ? decodeCursor(cursorRaw) : null;
+    if (cursorRaw && !cursor) {
+      throw badRequest('invalid_request', 'cursor 不合法', {
+        field: 'cursor',
+        hint: 'cursor 原样使用上一页响应里的 next_cursor',
+        docs: guideUrl(deps, 'list'),
+      });
+    }
+    const limitRaw = c.req.query('limit');
+    let limit = 50;
+    if (limitRaw !== undefined && limitRaw !== '') {
+      const n = parsePositiveInt(limitRaw);
+      if (!n) {
+        throw badRequest('invalid_request', 'limit 必须是 1–200 的整数', { field: 'limit', hint: '例如 limit=50；超过 200 按 200 处理', docs: guideUrl(deps, 'list') });
+      }
+      limit = Math.min(n, 200);
+    }
+    return c.json(listPagesForAgent(deps, key.spaceId, { path, recursive, status, cursor, limit }));
+  });
+
+  app.get('/folders', auth, (c) => {
+    const key = c.get('apiKey');
+    const raw = c.req.query('path') || '/';
+    const n = normalizeFolderPath(raw);
+    if (!n.ok) throw badRequest('invalid_request', n.message, { field: 'path', hint: n.hint, docs: guideUrl(deps, 'folders') });
+    const tree = folderTreeForAgent(db, key.spaceId, n.path);
+    const next = tree.exists
+      ? '目录在建页面时按 front matter 的 path 自动创建，不需要单独建。用 GET /api/v1/pages?path=<目录> 列出某个目录下的页面。'
+      : `目录 ${n.path} 不存在。建页面时在 front matter 里写 path: ${n.path}，会自动创建。`;
+    return c.json({ path: tree.path, pages: tree.pages, folders: tree.folders, next });
+  });
+
+  app.get('/pages/:ref/source', auth, (c) => {
+    const page = requirePage(c.get('apiKey'), c.req.param('ref'));
+    const versionParam = parsePositiveInt(c.req.query('version'));
+    if (versionParam === null) throw versionNotFound(deps, page, null);
+    const version = versionParam ?? page.current_version;
+    const row = getPageVersion(db, page.id, version);
+    if (!row) throw versionNotFound(deps, page, version);
+    return c.body(row.source_md, 200, {
+      'Content-Type': 'text/markdown; charset=utf-8',
+      'X-Page-Version': String(version),
+    });
+  });
+
+  app.post('/pages/:ref/archive', auth, writeLimit, (c) => {
+    const page = requirePage(c.get('apiKey'), c.req.param('ref'));
+    if (!page.archived_at) {
+      const now = deps.now().toISOString();
+      db.run('UPDATE pages SET archived_at = ?, updated_at = ? WHERE id = ? AND space_id = ?', now, now, page.id, page.space_id);
+    }
+    return c.json({ page: { id: page.id, status: 'archived' }, next: '已归档。用户可以在网站上恢复；你用 PUT 发布新版本时也会自动取消归档。' });
+  });
+
   return app;
 }

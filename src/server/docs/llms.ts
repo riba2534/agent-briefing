@@ -1,0 +1,15 @@
+/** /llms.txt：几行索引，指向主说明和 OpenAPI。格式参照 llmstxt.org。 */
+export function llmsTxt(publicUrl: string): string {
+  return `# Agent Briefing
+
+> 把 Agent 写的方案（Markdown）做成网页给用户批阅；用户选择、批注并给出结论（同意 / 要求修改 / 否决），Agent 再用 API 取回结果。网站不会主动通知 Agent。
+
+先读使用说明，里面有完整流程、Markdown 格式、每个接口的 curl 示例和错误码。鉴权用请求头 Authorization: Bearer <API key>。
+
+- [使用说明](${publicUrl}/agent-guide.md): 给 Agent 的完整说明，从这里开始
+- [Markdown 格式](${publicUrl}/agent-guide.md#format): front matter、7 种内容块、选择题
+- [取批阅结果](${publicUrl}/agent-guide.md#review): GET /api/v1/pages/{ref}/review?wait=50
+- [错误码](${publicUrl}/agent-guide.md#errors): 错误格式和常见错误的改法
+- [OpenAPI](${publicUrl}/openapi.json): 机器可读的接口描述（OpenAPI 3.1）
+`;
+}

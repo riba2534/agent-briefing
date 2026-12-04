@@ -1,9 +1,176 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
 import type { AppDeps, AppEnv } from '../context';
+import { currentUser, requireUser } from '../auth/session';
+import { getOwnedAnnotation, getOwnedFolder, getOwnedPage, getOwnedSpace } from '../auth/access';
+import { badRequest, notFound } from '../lib/errors';
+import { readJson } from '../lib/validate';
+import type {
+  AnnotationResponse,
+  OkResponse,
+  PageDetailResponse,
+  PageListResponse,
+  PageResponse,
+  ReviewDTO,
+  ReviewMutationResponse,
+} from '../../shared/web-api';
+import type { ReviewAnswers } from '../../shared/briefing/types';
+import { parsePositiveInt } from '../pages/common';
+import { loadPageListItem } from '../pages/dto';
+import { getPageDetail } from '../pages/detail';
+import { isStatusFilter, listPagesForWeb } from '../pages/listing';
+import { reopenReview, saveDraft, submitReview } from '../pages/review';
+import { createAnnotation, deleteAnnotation, resolveAnnotation, updateAnnotation } from '../pages/annotations';
+
+const versionSchema = z.number().int().min(1);
+const answerSchema = z.object({
+  selected: z.array(z.string().max(200)).max(200).default([]),
+  other: z.string().max(20_000).nullable().default(null),
+  text: z.string().max(20_000).nullable().default(null),
+  note: z.string().max(20_000).nullable().default(null),
+});
+const answersSchema = z
+  .record(z.string().max(200), answerSchema)
+  .refine((v) => Object.keys(v).length <= 500, { message: '答案里的题目太多' });
+const commentSchema = z.string().max(100_000).default('');
+const kindSchema = z.enum(['comment', 'change_request', 'question']);
+
+const draftSchema = z.object({ version: versionSchema, answers: answersSchema, comment: commentSchema });
+const submitSchema = z.object({
+  version: versionSchema,
+  verdict: z.enum(['approve', 'revise', 'reject']),
+  answers: answersSchema,
+  comment: commentSchema,
+});
+const reopenSchema = z.object({ version: versionSchema });
+const anchorSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('text'),
+    block: z.string().min(1).max(50),
+    section: z.string().max(500).nullable().default(null),
+    quote: z.object({
+      exact: z.string().min(1).max(4000),
+      prefix: z.string().max(200).default(''),
+      suffix: z.string().max(200).default(''),
+    }),
+  }),
+  z.object({
+    type: z.literal('block'),
+    block: z.string().min(1).max(50),
+    section: z.string().max(500).nullable().default(null),
+  }),
+]);
+const createAnnotationSchema = z.object({ version: versionSchema, anchor: anchorSchema, kind: kindSchema, body: z.string().max(20_000) });
+const updateAnnotationSchema = z.object({ kind: kindSchema.optional(), body: z.string().max(20_000).optional() });
+const resolveSchema = z.object({ resolved: z.boolean() });
+const moveSchema = z.object({ folderId: z.string().max(100).nullable() });
 
 /** 页面列表、页面详情、批阅草稿与提交、批注、移动归档恢复的网页接口（子项 B2）。 */
 export function webPageRoutes(deps: AppDeps): Hono<AppEnv> {
-  void deps;
   const app = new Hono<AppEnv>();
+  const { db } = deps;
+
+  app.get('/spaces/:spaceId/pages', requireUser, (c) => {
+    const user = currentUser(c);
+    const space = getOwnedSpace(db, user, c.req.param('spaceId'));
+    const folderParam = c.req.query('folderId');
+    let folder: string | null | undefined;
+    if (folderParam === undefined || folderParam === '') folder = undefined;
+    else if (folderParam === 'root') folder = null;
+    else {
+      const f = getOwnedFolder(db, user, folderParam);
+      if (f.space_id !== space.id) throw notFound('folder_not_found', '目录不存在');
+      folder = f.id;
+    }
+    const status = c.req.query('status') || 'all';
+    if (!isStatusFilter(status)) {
+      throw badRequest('invalid_request', 'status 只能是 all、pending、reviewed、collected、archived 之一', { field: 'status' });
+    }
+    return c.json<PageListResponse>(listPagesForWeb(db, space.id, folder, status));
+  });
+
+  app.get('/pages/:pageId', requireUser, (c) => {
+    const page = getOwnedPage(db, currentUser(c), c.req.param('pageId'));
+    const version = parsePositiveInt(c.req.query('version'));
+    if (version === null) throw notFound('version_not_found', '版本号不合法');
+    return c.json<PageDetailResponse>(getPageDetail(deps, page, version));
+  });
+
+  app.put('/pages/:pageId/review/draft', requireUser, async (c) => {
+    const page = getOwnedPage(db, currentUser(c), c.req.param('pageId'));
+    const body = await readJson(c, draftSchema);
+    const review = saveDraft(deps, page.id, { ...body, answers: body.answers as ReviewAnswers });
+    return c.json<{ review: ReviewDTO }>({ review });
+  });
+
+  app.post('/pages/:pageId/review/submit', requireUser, async (c) => {
+    const page = getOwnedPage(db, currentUser(c), c.req.param('pageId'));
+    const body = await readJson(c, submitSchema);
+    return c.json<ReviewMutationResponse>(submitReview(deps, page.id, { ...body, answers: body.answers as ReviewAnswers }));
+  });
+
+  app.post('/pages/:pageId/review/reopen', requireUser, async (c) => {
+    const page = getOwnedPage(db, currentUser(c), c.req.param('pageId'));
+    const body = await readJson(c, reopenSchema);
+    return c.json<ReviewMutationResponse>(reopenReview(deps, page.id, body));
+  });
+
+  app.post('/pages/:pageId/annotations', requireUser, async (c) => {
+    const page = getOwnedPage(db, currentUser(c), c.req.param('pageId'));
+    const body = await readJson(c, createAnnotationSchema);
+    return c.json<AnnotationResponse>({ annotation: createAnnotation(deps, page.id, body) }, 201);
+  });
+
+  app.patch('/annotations/:annotationId', requireUser, async (c) => {
+    const annotation = getOwnedAnnotation(db, currentUser(c), c.req.param('annotationId'));
+    const body = await readJson(c, updateAnnotationSchema);
+    return c.json<AnnotationResponse>({ annotation: updateAnnotation(deps, annotation, body) });
+  });
+
+  app.delete('/annotations/:annotationId', requireUser, (c) => {
+    const annotation = getOwnedAnnotation(db, currentUser(c), c.req.param('annotationId'));
+    deleteAnnotation(deps, annotation);
+    return c.json<OkResponse>({ ok: true });
+  });
+
+  app.post('/annotations/:annotationId/resolve', requireUser, async (c) => {
+    const annotation = getOwnedAnnotation(db, currentUser(c), c.req.param('annotationId'));
+    const body = await readJson(c, resolveSchema);
+    return c.json<AnnotationResponse>({ annotation: resolveAnnotation(deps, annotation, body.resolved) });
+  });
+
+  app.post('/pages/:pageId/move', requireUser, async (c) => {
+    const user = currentUser(c);
+    const page = getOwnedPage(db, user, c.req.param('pageId'));
+    const body = await readJson(c, moveSchema);
+    let folderId: string | null = null;
+    if (body.folderId !== null) {
+      const folder = getOwnedFolder(db, user, body.folderId);
+      if (folder.space_id !== page.space_id) {
+        throw badRequest('invalid_move', '只能移到同一个空间里的目录', { field: 'folderId' });
+      }
+      folderId = folder.id;
+    }
+    db.run('UPDATE pages SET folder_id = ?, updated_at = ? WHERE id = ?', folderId, deps.now().toISOString(), page.id);
+    return c.json<PageResponse>({ page: loadPageListItem(db, page.id) });
+  });
+
+  app.post('/pages/:pageId/archive', requireUser, (c) => {
+    const page = getOwnedPage(db, currentUser(c), c.req.param('pageId'));
+    if (!page.archived_at) {
+      const now = deps.now().toISOString();
+      db.run('UPDATE pages SET archived_at = ?, updated_at = ? WHERE id = ?', now, now, page.id);
+    }
+    return c.json<PageResponse>({ page: loadPageListItem(db, page.id) });
+  });
+
+  app.post('/pages/:pageId/restore', requireUser, (c) => {
+    const page = getOwnedPage(db, currentUser(c), c.req.param('pageId'));
+    if (page.archived_at) {
+      db.run('UPDATE pages SET archived_at = NULL, updated_at = ? WHERE id = ?', deps.now().toISOString(), page.id);
+    }
+    return c.json<PageResponse>({ page: loadPageListItem(db, page.id) });
+  });
+
   return app;
 }

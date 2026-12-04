@@ -1,0 +1,77 @@
+/**
+ * 页面相关服务共用的小工具：行查询、状态换算、链接、答案和锚点的反序列化。
+ */
+import type { AppDeps } from '../context';
+import type { Db } from '../db/db';
+import type { PageRow, PageVersionRow, ReviewRow } from '../auth/rows';
+import { parseBriefing } from '../../shared/briefing';
+import type { AnnotationAnchor, ParsedBriefing, ReviewAnswers } from '../../shared/briefing/types';
+import type { PageStatusDTO } from '../../shared/web-api';
+
+/** 界面和 API 上显示的状态：已归档优先。 */
+export function effectiveStatus(page: Pick<PageRow, 'status' | 'archived_at'>): PageStatusDTO {
+  return page.archived_at ? 'archived' : page.status;
+}
+
+export function pageUrl(deps: AppDeps, pageId: string): string {
+  return `${deps.config.publicUrl}/p/${pageId}`;
+}
+
+/** 说明文档的地址；anchor 是小节锚点（不带 #）。 */
+export function guideUrl(deps: AppDeps, anchor?: string): string {
+  const base = `${deps.config.publicUrl}/agent-guide.md`;
+  return anchor ? `${base}#${anchor}` : base;
+}
+
+/** 给 Agent 看的页面引用：有 slug 用 slug，否则用 id。 */
+export function pageRef(page: Pick<PageRow, 'id' | 'slug'>): string {
+  return page.slug ?? page.id;
+}
+
+export function getPageVersion(db: Db, pageId: string, version: number): PageVersionRow | undefined {
+  return db.get<PageVersionRow>('SELECT * FROM page_versions WHERE page_id = ? AND version = ?', pageId, version);
+}
+
+export function getReview(db: Db, pageId: string, version: number): ReviewRow | undefined {
+  return db.get<ReviewRow>('SELECT * FROM reviews WHERE page_id = ? AND version = ?', pageId, version);
+}
+
+export function getPage(db: Db, pageId: string): PageRow | undefined {
+  return db.get<PageRow>('SELECT * FROM pages WHERE id = ?', pageId);
+}
+
+/** 解析某个版本的原文。入库前已经校验过，这里不再报错，只取块和选择题。 */
+export function parseSource(deps: AppDeps, source: string): ParsedBriefing {
+  return parseBriefing(source, { docsUrl: guideUrl(deps) });
+}
+
+export function parseAnswersJson(json: string): ReviewAnswers {
+  try {
+    const v = JSON.parse(json) as unknown;
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v as ReviewAnswers;
+  } catch {
+    /* 损坏的数据按空答案处理 */
+  }
+  return {};
+}
+
+export function parseAnchorJson(json: string): AnnotationAnchor {
+  try {
+    const v = JSON.parse(json) as AnnotationAnchor;
+    if (v && typeof v === 'object' && (v.type === 'text' || v.type === 'block')) return v;
+  } catch {
+    /* 落到下面的兜底 */
+  }
+  return { type: 'block', block: '', section: null };
+}
+
+/** 查询参数里的正整数；没传返回 undefined，不合法返回 null。 */
+export function parsePositiveInt(value: string | undefined): number | undefined | null {
+  if (value === undefined || value === '') return undefined;
+  if (!/^\d{1,9}$/.test(value)) return null;
+  const n = Number(value);
+  return n >= 1 ? n : null;
+}
+
+export const VERDICT_LABELS = { approve: '同意', revise: '要求修改', reject: '否决' } as const;
+export const KIND_LABELS = { comment: '评论', change_request: '要求修改', question: '疑问' } as const;
