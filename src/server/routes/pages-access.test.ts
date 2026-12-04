@@ -184,6 +184,29 @@ describe('网页接口越权', () => {
     expect(filter.status).toBe(404);
   });
 
+  it('「下一份」用到的查询只看得到自己的：别人空间的待批阅列表 404，空间列表和自己的待批阅里都没有别人的空间和页面标题', async () => {
+    const { t, alice, bob } = await setup();
+    const created = await publish(t, alice.key.secret, EXAMPLE_MD.replace(/^title: .*$/m, 'title: A 的秘密方案'));
+    await publish(t, bob.key.secret);
+    const leak = (body: unknown) => JSON.stringify(body).includes('A 的秘密方案') || JSON.stringify(body).includes(alice.space.name);
+
+    const theirs = await call(webRequest(t, bob.auth, 'GET', `/api/web/spaces/${alice.space.id}/pages?status=pending`));
+    expect(theirs.status).toBe(404);
+    expect(leak(theirs.body)).toBe(false);
+    const spaces = await call(webRequest(t, bob.auth, 'GET', '/api/web/spaces'));
+    expect(spaces.status).toBe(200);
+    expect(spaces.body.items.map((s: { id: string }) => s.id)).toEqual([bob.space.id]);
+    expect(leak(spaces.body)).toBe(false);
+    const mine = await call(webRequest(t, bob.auth, 'GET', `/api/web/spaces/${bob.space.id}/pages?status=pending`));
+    expect(mine.status).toBe(200);
+    expect(mine.body.counts.pending).toBe(1);
+    expect(leak(mine.body)).toBe(false);
+
+    // 对照：A 自己看得到
+    const own = await call(webRequest(t, alice.auth, 'GET', `/api/web/spaces/${alice.space.id}/pages?status=pending`));
+    expect(own.body.items.map((p: { id: string; title: string }) => [p.id, p.title])).toEqual([[created.page.id, 'A 的秘密方案']]);
+  });
+
   it('移到自己另一个空间的目录：400 invalid_move', async () => {
     const { t, alice } = await setup();
     const created = await publish(t, alice.key.secret);

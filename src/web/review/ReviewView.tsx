@@ -4,7 +4,7 @@
  */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { countRequired, isDecisionAnswered } from '../../shared/briefing';
 import type { AnnotationAnchor, AnnotationKind, BriefingBlock, DecisionAnswer, ParsedBriefing, ReviewAnswers, Verdict } from '../../shared/briefing/types';
 import type {
@@ -20,17 +20,17 @@ import type {
   UpdateAnnotationRequest,
 } from '../../shared/web-api';
 import { api, errorCode, errorField, errorMessage } from '../api';
-import { spaceHref } from '../pages/lib/space-view';
+import { pageHref, spaceHref } from '../pages/lib/space-view';
 import { useSession } from '../session';
 import { copyText } from '../ui/clipboard';
 import { CancelButton } from '../components/dialogs';
-import { IconCheck, IconClose, IconPencil, IconSparkle } from '../components/icons';
+import { IconCaretRight, IconCheck, IconClose, IconPencil, IconSparkle } from '../components/icons';
 import { formatDateTime, formatRelative } from '../ui/format';
 import { Modal } from '../ui/Modal';
 import { MarkLabel, StatusChip, StatusMark, VerdictChip } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
 import { AnnotationItem, AnnotationPopover, PreviousAnnotationItem, type PopoverState } from './annotations';
-import { DecisionCard } from './DecisionCard';
+import { DecisionCard, type NextTarget } from './DecisionCard';
 import { blockText, highlightSupported, rangeFromOffsets, selectionOffsets, setHighlight } from './dom-text';
 import {
   answersForDraftSave,
@@ -45,6 +45,8 @@ import {
   writeLocalDraft,
 } from './draft';
 import { blockSnippet, BriefingDocument, headingAnchorId } from './markdown';
+import { isTypingTarget, nextUnanswered, previousDecision } from './navigation';
+import { cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
 import { buildQuote, locateQuote } from './quote';
 import { Overview } from './Overview';
 import { VERDICT_LABEL } from '../../shared/review';
@@ -76,8 +78,12 @@ export function atTime(iso: string | null | undefined): string {
   return digit ? `在 ${rel} ` : `在${rel} `;
 }
 
-/** 滚到题目并闪一下。focus 为 true 时（用键盘在概要卡上跳转）把焦点放进题目的选项或输入框，可以直接作答；否则焦点落在题目卡片上，免得手机弹出键盘。 */
-function scrollToDecision(id: string, focus = false) {
+/**
+ * 滚到题目并闪一下。focus 为 true 时（用键盘在概要卡上跳转）把焦点放进题目的选项或输入框，可以直接作答；
+ * 为 'choice' 时（快捷键 J / K）只放进单选、多选框，填空题落在卡片上，免得接着按 J 把字母打进答案里；
+ * 否则焦点落在题目卡片上，免得手机弹出键盘。
+ */
+function scrollToDecision(id: string, focus: boolean | 'choice' = false) {
   const el = document.getElementById(`dec-${id}`);
   if (!el) return;
   el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -86,7 +92,8 @@ function scrollToDecision(id: string, focus = false) {
   el.classList.add('dec-flash');
   window.setTimeout(() => el.classList.remove('dec-flash'), 1400);
   const input = focus
-    ? (el.querySelector<HTMLElement>('input:checked:not(:disabled)') ?? el.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled)'))
+    ? (el.querySelector<HTMLElement>('input:checked:not(:disabled)') ??
+      el.querySelector<HTMLElement>(focus === 'choice' ? 'input.opt-input:not(:disabled)' : 'input:not(:disabled), textarea:not(:disabled)'))
     : null;
   if (input) {
     input.focus({ preventScroll: true });
@@ -95,6 +102,15 @@ function scrollToDecision(id: string, focus = false) {
     if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
     el.focus({ preventScroll: true });
   }
+}
+
+/** 给元素重新播放一次闪烁动画（连续触发时也会重播）。 */
+function flash(el: HTMLElement | null, cls: string, ms: number) {
+  if (!el) return;
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+  window.setTimeout(() => el.classList.remove(cls), ms);
 }
 
 /** 底部提交栏的进度小圆环；必答题全部答完时环里打勾。 */
@@ -138,6 +154,23 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   const submitted = review?.state === 'submitted';
   const collected = !!review?.collectedAt;
   const editable = isCurrent && !submitted && !conflict;
+
+  /** 这个空间的待批阅队列（页头的上一份、下一份，提交后的「下一份」）。锚点用打开页面时的更新时间，提交后也按原来的位置找下一份。 */
+  const queueState = useReviewQueue(data.page.space.id, { id: pageId, updatedAt: data.page.updatedAt });
+  const h1Ref = useRef<HTMLHeadingElement>(null);
+  const nextActionRef = useRef<HTMLAnchorElement>(null);
+  const [focusNextUp, setFocusNextUp] = useState(false);
+  useFocusWhenFresh(focusNextUp, queueState.fresh, nextActionRef, h1Ref, () => setFocusNextUp(false));
+  const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    // 从上一份、下一份跳过来：焦点放到标题上，键盘和读屏从这一份的开头开始。
+    // 用过就清掉这个标记，之后重新加载（版本冲突、刷新）时不再抢焦点。
+    if (!cameFromQueue(location.state)) return;
+    h1Ref.current?.focus({ preventScroll: true });
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    // 只在挂载时执行一次
+  }, []);
 
   /* ---------------- 草稿 ---------------- */
 
@@ -204,8 +237,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
 
   const [need, setNeed] = useState<ReadonlySet<string>>(new Set());
 
+  /** 最近一次作答、聚焦或跳到的题：「下一题」「上一题」从这里算起（见 currentDecision）。 */
+  const lastDecRef = useRef<string | null>(null);
+
   const onAnswer = useCallback(
     (decisionId: string, answer: DecisionAnswer | null) => {
+      lastDecRef.current = decisionId;
       const answers = { ...draftRef.current.answers };
       if (answer) answers[decisionId] = answer;
       else delete answers[decisionId];
@@ -560,6 +597,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       clearLocalDraft(storage, pageId, version);
       setNeed(new Set());
       setConfirm(null);
+      // 回到顶部看「下一份待批阅」：等最新的队列回来后焦点放到「打开下一份」上
+      setFocusNextUp(true);
+      queueState.reload();
       window.scrollTo({ top: 0, behavior: 'smooth' });
       toast('已提交批阅');
     } catch (err) {
@@ -589,6 +629,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       baseRef.current = res.review.updatedAt;
       setReview(res.review);
       setPageStatus(res.page.status);
+      // 提交后还没等到队列就撤回了：不再把焦点挪到「下一份」上
+      setFocusNextUp(false);
+      queueState.reload();
       toast('已撤回提交，可以继续修改；改完需要重新提交');
     } catch (err) {
       handleWriteError(err);
@@ -604,6 +647,83 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     if (await copyText(text)) toast('已复制，发给 Agent 即可');
     else setPromptFallback(text);
   };
+
+  /* ---------------- 题目之间：下一题、上一题、去提交 ---------------- */
+
+  const barRef = useRef<HTMLDivElement>(null);
+  const submitBtnRef = useRef<HTMLButtonElement>(null);
+
+  /** 当前所在的题：最近作答、聚焦或跳到的那题还在屏幕上就用它；否则按滚动位置，取屏幕中线以上的最后一题。 */
+  const currentDecision = (): string | null => {
+    const vh = window.innerHeight;
+    const last = lastDecRef.current;
+    const rect = (id: string) => document.getElementById(`dec-${id}`)?.getBoundingClientRect();
+    const r = last ? rect(last) : undefined;
+    if (last && r && r.bottom > 0 && r.top < vh) return last;
+    let cur: string | null = null;
+    for (const d of decisions) {
+      const rd = rect(d.id);
+      if (rd && rd.top < vh / 2) cur = d.id;
+    }
+    return cur;
+  };
+
+  const jumpTo = (id: string, focus: boolean | 'choice') => {
+    lastDecRef.current = id;
+    scrollToDecision(id, focus);
+  };
+
+  /** 去提交：提交栏悬浮在底部，焦点放到「同意并提交」，提交栏闪一下。 */
+  const goSubmit = () => {
+    const btn = submitBtnRef.current;
+    if (!btn) return;
+    btn.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    btn.focus({ preventScroll: true });
+    flash(barRef.current, 'bar-flash', 1400);
+  };
+
+  /** 下一题：下一道还没答的题（必答优先），全部答完就去提交。 */
+  const goNext = (focus: boolean | 'choice') => {
+    const target = nextUnanswered(decisions, draftRef.current.answers, currentDecision());
+    if (target) jumpTo(target.id, focus);
+    else goSubmit();
+  };
+
+  /** 上一题：文档顺序里的前一题；焦点在提交栏时回到最后一题。 */
+  const goPrev = () => {
+    const inBar = !!barRef.current?.contains(document.activeElement);
+    const cur = inBar ? null : currentDecision();
+    let target = inBar ? (decisions[decisions.length - 1] ?? null) : null;
+    if (cur) {
+      // 当前这题已经整个滚出了屏幕上方：先回到它
+      const r = document.getElementById(`dec-${cur}`)?.getBoundingClientRect();
+      target = r && r.bottom <= 0 ? (decisions.find((d) => d.id === cur) ?? null) : previousDecision(decisions, cur);
+      if (!target) toast('已经是第一题了');
+    } else if (!inBar) {
+      toast('前面没有题了');
+    }
+    if (target) jumpTo(target.id, 'choice');
+  };
+
+  // 快捷键 J 下一题、K 上一题：只在能作答时生效；在输入框里打字、弹窗或批注框打开时不触发
+  const navRef = useRef({ jumpTo, goSubmit, goNext, goPrev, blocked: false });
+  navRef.current = { jumpTo, goSubmit, goNext, goPrev, blocked: confirm !== null || promptFallback !== null || sheetOpen || pop !== null };
+  // 引用不变的回调，题目卡片不会因为它们每次渲染都重画
+  const onCardNext = useCallback((id: string, viaKeyboard: boolean) => navRef.current.jumpTo(id, viaKeyboard), []);
+  const onGoSubmit = useCallback(() => navRef.current.goSubmit(), []);
+  useEffect(() => {
+    if (!editable || decisions.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const key = e.key.toLowerCase();
+      if ((key !== 'j' && key !== 'k') || isTypingTarget(e.target) || navRef.current.blocked) return;
+      e.preventDefault();
+      if (key === 'j') navRef.current.goNext('choice');
+      else navRef.current.goPrev();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [editable, decisions.length]);
 
   /* ---------------- 渲染 ---------------- */
 
@@ -622,6 +742,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     (block: BriefingBlock) => {
       const d = decisions.find((x) => x.id === block.decisionId);
       if (!d) return null;
+      const n = editable ? nextUnanswered(decisions, answers, d.id) : null;
+      const next: NextTarget | null = n ? { id: n.id, index: (decisionIndex.get(n.id) ?? 0) + 1, question: n.question, required: n.required } : null;
       return (
         <DecisionCard
           decision={d}
@@ -631,10 +753,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
           carriedFrom={editable && carried.includes(d.id) ? init.carriedFrom : null}
           need={need.has(d.id)}
           onChange={onAnswer}
+          next={next}
+          onNext={onCardNext}
+          onGoSubmit={onGoSubmit}
         />
       );
     },
-    [decisions, decisionIndex, answers, editable, carried, init.carriedFrom, need, onAnswer],
+    [decisions, decisionIndex, answers, editable, carried, init.carriedFrom, need, onAnswer, onCardNext, onGoSubmit],
   );
 
   const versions = [...data.page.versions].sort((a, b) => b.version - a.version);
@@ -683,9 +808,14 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     }
   }
 
+  /** 批完之后的下一份待批阅（队列是最新的才显示，免得提交后先闪一下旧的）。 */
+  const nextPage = submitted && isCurrent && !conflict && queueState.fresh ? (queueState.queue?.next ?? null) : null;
+
   let bar: ReactNode;
   if (editable) {
     const pct = required.total === 0 ? 100 : Math.round((required.answered / required.total) * 100);
+    const hasOpen = nextUnanswered(decisions, answers, null) !== null;
+    const ready = required.total > 0 && required.answered === required.total;
     bar = (
       <>
         <div className="progress">
@@ -700,6 +830,19 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             ) : null}
           </div>
         </div>
+        {hasOpen ? (
+          <button
+            type="button"
+            className="btn sm fill next-btn"
+            aria-label="下一题：跳到下一道还没答的题"
+            aria-keyshortcuts="J"
+            title="跳到下一道还没答的题（快捷键 J）"
+            onClick={(e) => goNext(e.detail === 0)}
+          >
+            下一题
+            <kbd aria-hidden="true">J</kbd>
+          </button>
+        ) : null}
         <input
           ref={commentRef}
           className="input comment"
@@ -716,7 +859,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
           <button type="button" className="btn warn" disabled={busy} onClick={() => startSubmit('revise')}>
             要求修改
           </button>
-          <button type="button" className="btn primary" disabled={busy} onClick={() => startSubmit('approve')}>
+          <button type="button" ref={submitBtnRef} className={`btn primary${ready ? ' ready' : ''}`} disabled={busy} onClick={() => startSubmit('approve')}>
             同意并提交
           </button>
         </div>
@@ -732,17 +875,37 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       text = collected
         ? `${review.collectedByKeyName ?? 'Agent'} ${formatRelative(review.collectedAt)}取走 · 结论：${VERDICT_LABEL[verdict]} · ${summary}`
         : `结论：${VERDICT_LABEL[verdict]} · ${summary}`;
+      const nextLink = nextPage ? (
+        <Link
+          className="btn sm primary"
+          to={pageHref(nextPage.id)}
+          state={FROM_QUEUE}
+          aria-label={`下一份待批阅：${nextPage.title || '（无标题）'}`}
+          title={nextPage.title || undefined}
+        >
+          下一份
+          <IconCaretRight />
+        </Link>
+      ) : null;
       if (!isCurrent || conflict) actions = null;
-      else if (collected) actions = <span className="ro-tag">只读</span>;
+      else if (collected)
+        actions = (
+          <>
+            <span className="ro-tag">只读</span>
+            {nextLink}
+          </>
+        );
       else
         actions = (
           <>
             <button type="button" className="btn sm" disabled={busy} onClick={() => void reopen()}>
               修改批阅
             </button>
-            <button type="button" className="btn sm primary" onClick={() => void copyPrompt()}>
-              复制给 Agent 的提示
+            <button type="button" className={`btn sm${nextLink ? '' : ' primary'}`} onClick={() => void copyPrompt()}>
+              <span className="lbl-long">复制给 Agent 的提示</span>
+              <span className="lbl-short">复制提示</span>
             </button>
+            {nextLink}
           </>
         );
     } else if (conflict) {
@@ -767,7 +930,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       <div className="done-bar">
         {chip}
         <span className="grow">{text}</span>
-        {actions ? <span className="done-acts">{actions}</span> : null}
+        {actions ? <span className={`done-acts${nextPage ? ' has-next' : ''}`}>{actions}</span> : null}
       </div>
     );
   }
@@ -789,19 +952,24 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       <div className="review-wrap">
         <div className="review-main">
           <header className="r-header">
-            <nav className="crumbs" aria-label="所在位置">
-              <Link to={spaceHref(space.id, { kind: 'all' })}>{space.name}</Link>
-              {breadcrumbs.map((b) => (
-                <Fragment key={b.id}>
-                  <span className="sep" aria-hidden="true">
-                    /
-                  </span>
-                  <Link to={spaceHref(space.id, { kind: 'folder', id: b.id })}>{b.name}</Link>
-                </Fragment>
-              ))}
-            </nav>
+            <div className="r-top">
+              <nav className="crumbs" aria-label="所在位置">
+                <Link to={spaceHref(space.id, { kind: 'all' })}>{space.name}</Link>
+                {breadcrumbs.map((b) => (
+                  <Fragment key={b.id}>
+                    <span className="sep" aria-hidden="true">
+                      /
+                    </span>
+                    <Link to={spaceHref(space.id, { kind: 'folder', id: b.id })}>{b.name}</Link>
+                  </Fragment>
+                ))}
+              </nav>
+              <QueueNav queue={queueState.queue} />
+            </div>
             <div className="r-head">
-              <h1>{title}</h1>
+              <h1 ref={h1Ref} tabIndex={-1}>
+                {title}
+              </h1>
               <div className="r-status">
                 {isCurrent ? <StatusChip status={pageStatus} /> : <MarkLabel kind="idle">旧版本 · 只读</MarkLabel>}
               </div>
@@ -887,6 +1055,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
 
             {stateBanner}
 
+            {submitted && isCurrent && !conflict && queueState.fresh && queueState.queue ? (
+              <NextUp queue={queueState.queue} others={queueState.others} space={space} actionRef={nextActionRef} />
+            ) : null}
+
             {editable && openPrev.length > 0 ? (
               <div className="banner info">
                 <span className="ico" aria-hidden="true">
@@ -910,11 +1082,19 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             decisions={decisions}
             answers={answers}
             editable={editable}
-            onJump={(id, viaKeyboard) => scrollToDecision(id, viaKeyboard)}
+            onJump={jumpTo}
             onAllRecommended={onAllRecommended}
           />
 
-          <article className="doc" ref={docRef}>
+          <article
+            className="doc"
+            ref={docRef}
+            onFocus={(e) => {
+              // 用 Tab 或点选进到某道题里：「下一题」「上一题」从这道题算起
+              const id = (e.target as Element).closest('.dec')?.id;
+              if (id?.startsWith('dec-')) lastDecRef.current = id.slice(4);
+            }}
+          >
             <div className="doc-body">
               <BriefingDocument
                 blocks={blocks}
@@ -927,7 +1107,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
           </article>
 
           <div className="dock">
-            <div className={`submit-bar${editable ? '' : ' ro'}`} role="region" aria-label={editable ? '提交批阅' : '批阅状态'}>
+            <div ref={barRef} className={`submit-bar${editable ? '' : ' ro'}`} role="region" aria-label={editable ? '提交批阅' : '批阅状态'}>
               {bar}
             </div>
             <button type="button" ref={fabRef} className="fab" aria-expanded={sheetOpen} onClick={() => setSheetOpen(true)}>

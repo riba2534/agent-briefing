@@ -46,6 +46,11 @@ export default function ReviewPage() {
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [reloadKey, setReloadKey] = useState(0);
 
+  // 换到另一份页面（例如点了「下一份」）时从页面顶部开始
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pageId]);
+
   useEffect(() => {
     let alive = true;
     setState({ status: 'loading' });
