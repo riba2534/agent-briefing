@@ -5,8 +5,8 @@ import type { AnnotationDTO } from '../../shared/web-api';
 import { IconSparkle } from '../components/icons';
 import { StatusMark } from '../ui/StatusChip';
 
-/** 批注类型标签：评论=中性，要修改=橙（和「要求修改」同色），提问=描边。 */
-const KIND_CLASS: Record<AnnotationKind, string> = { comment: 'kind', change_request: 'kind change', question: 'kind ask' };
+/** 批注类型标签（base 的 .chip 变体）：评论=中性，要修改=橙（和「要求修改」同色），提问=描边。 */
+const KIND_CLASS: Record<AnnotationKind, string> = { comment: 'chip kind', change_request: 'chip revise kind', question: 'chip outline kind' };
 const KINDS: AnnotationKind[] = ['comment', 'change_request', 'question'];
 /** 保存快捷键的修饰键：苹果设备显示 ⌘，其他显示 Ctrl。 */
 const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl';

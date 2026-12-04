@@ -233,7 +233,7 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .mark.reject{background:var(--red);color:#fff}
 /* 有新版本：橙点 */
 .mark.conflict::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--orange);box-shadow:0 0 0 3px var(--orange-weak)}
-.mark svg{width:9px;height:9px;display:block}
+.mark .svg-ico{width:9px;height:9px;display:block;stroke-width:2.4}
 @keyframes mark-spin{to{transform:rotate(360deg)}}
 /* 状态 = 记号 + 文字 */
 .status{display:inline-flex;align-items:center;gap:7px;font-size:var(--fs-sm);font-weight:560;color:var(--ink-2);white-space:nowrap;line-height:1.3}
@@ -260,7 +260,7 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:var(--s-16) var(--s-6)}
 .empty.is-page{padding-top:14vh}
 .empty-tile.plate-soft{width:64px;height:64px;margin-bottom:var(--s-5);border-radius:20px;display:grid;place-items:center;color:var(--ink-2)}
-.empty-tile .svg-ico{width:26px;height:26px}
+.empty-tile>.svg-ico{width:26px;height:26px}
 .empty-tile .mark{transform:scale(1.7)}
 .empty.is-error .empty-tile{color:var(--red-ink)}
 .empty-title{margin:0;font-size:var(--fs-xl);line-height:1.35;letter-spacing:var(--tracking-tight)}
@@ -268,7 +268,7 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .empty-acts{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--s-2);margin-top:var(--s-6)}
 .empty.compact{padding:var(--s-10) var(--s-6);background:var(--paper);border-radius:var(--r-lg);box-shadow:var(--shadow-paper)}
 .empty.compact .empty-tile.plate-soft{width:48px;height:48px;margin-bottom:var(--s-4);border-radius:15px}
-.empty.compact .empty-tile .svg-ico{width:20px;height:20px}
+.empty.compact .empty-tile>.svg-ico{width:20px;height:20px}
 .empty.compact .empty-tile .mark{transform:scale(1.35)}
 .empty.compact .empty-title{font-size:var(--fs-md)}
 .empty.compact .empty-text{font-size:var(--fs-sm)}
@@ -298,6 +298,8 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .modal{max-width:min(100%, calc(100vw - 32px));max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow:auto;background:var(--paper);border-radius:var(--r-xl);box-shadow:var(--shadow-raise);padding:24px 26px 22px;outline:none;animation:ab-pop var(--t-mid) var(--ease) both}
 .modal-title{margin:0 0 10px;font-size:19px;font-weight:600;letter-spacing:var(--tracking-tight);line-height:1.35}
 .modal-foot{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:22px;flex-wrap:wrap}
+/* 手机上底部按钮撑满一行 */
+@media (max-width:760px){.modal-foot .btn{flex:1}}
 @keyframes ab-fade{from{opacity:0}}
 @keyframes ab-pop{from{opacity:0;transform:translateY(6px) scale(.98)}}
 

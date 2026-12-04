@@ -4,7 +4,7 @@ import { useSession } from '../session';
 import { Modal } from '../ui/Modal';
 import { useToast } from '../ui/toast';
 import { formatDateTime, formatRelative } from '../ui/format';
-import { StatusMark, type MarkKind } from '../ui/StatusChip';
+import { MarkLabel, type MarkKind } from '../ui/StatusChip';
 import type { ChangePasswordRequest, CreateInviteResponse, InviteDTO, UserDTO } from '../../shared/web-api';
 import { AppShell, useLogout } from '../components/AppShell';
 import { ConfirmDialog, FormFooter, useGuardedClose, useInitialFocus } from '../components/dialogs';
@@ -155,10 +155,9 @@ function InvitesCard() {
                     创建于 {formatRelative(inv.createdAt, now)}
                   </div>
                 </div>
-                <span className={`status sess-state${st.tone === 'archived' ? ' is-archived' : ''}`}>
-                  <StatusMark kind={INVITE_MARK[st.tone]} />
+                <MarkLabel kind={INVITE_MARK[st.tone]} tone={st.tone === 'archived' ? 'archived' : undefined}>
                   {st.label}
-                </span>
+                </MarkLabel>
                 {inv.status === 'active' ? (
                   <button type="button" className="btn sm ghost sess-act" onClick={() => setRevoking(inv)}>
                     撤销

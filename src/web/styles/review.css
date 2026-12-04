@@ -173,7 +173,8 @@
 }
 .review-page .blk:hover>.blk-add,.review-page .blk-add:focus-visible{opacity:1;transform:none}
 .review-page .blk-add:hover{color:var(--ink);box-shadow:0 0 0 .5px var(--edge-2), 0 4px 12px var(--hair)}
-.review-page.locked .blk-add{display:none}
+/* 整段批注、选中文字的「批注」浮钮、右下角「批注 N」里的铅笔 */
+.review-page :is(.blk-add, .sel-btn, .fab) .svg-ico{width:14px;height:14px}
 /* 有整段批注的块：左侧荧光笔细条 */
 .review-page .blk.anno-block::before{content:"";position:absolute;top:5px;bottom:5px;left:-18px;width:3px;border-radius:2px;background:var(--highlight-line)}
 /* 从批注栏跳回原文时闪一下 */
@@ -224,7 +225,7 @@
 .review-page .opt-input{position:absolute;top:15px;left:16px;width:18px;height:18px;margin:0;opacity:0;pointer-events:none}
 .review-page .opt-box{display:grid;place-items:center;width:18px;height:18px;margin-top:2.5px;border-radius:50%;background:var(--paper);box-shadow:inset 0 0 0 1.5px var(--edge-control);color:var(--paper);transition:box-shadow var(--t-fast) var(--ease), background var(--t-fast) var(--ease)}
 .review-page .opt-box.checkbox{border-radius:6px}
-.review-page .opt-box svg{width:12px;height:12px;opacity:0;transform:scale(.5);transition:opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease)}
+.review-page .opt-box svg{width:12px;height:12px;stroke-width:2.4;opacity:0;transform:scale(.5);transition:opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease)}
 .review-page .opt-input:checked+.opt-box.radio{box-shadow:inset 0 0 0 5.5px var(--ink)}
 .review-page .opt-input:checked+.opt-box.checkbox{background:var(--ink);box-shadow:none}
 .review-page .opt-input:checked+.opt-box svg{opacity:1;transform:none}
@@ -282,9 +283,8 @@
 .review-page .anno-item .row2-meta{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .review-page .anno-item .row2-meta .mark{width:12px;height:12px}
 .review-page .anno-item .row2-meta .mark svg{width:8px;height:8px}
-.review-page .kind{display:inline-flex;align-items:center;height:19px;margin-right:4px;padding:0 7px;border-radius:var(--r-pill);background:var(--fill);color:var(--ink-2);font-size:11.5px;font-weight:600;white-space:nowrap;vertical-align:1px}
-.review-page .kind.change{background:var(--orange-weak);color:var(--orange-ink)}
-.review-page .kind.ask{background:transparent;box-shadow:inset 0 0 0 1px var(--edge-2)}
+/* 批注类型：base 的 .chip（评论）、.chip.revise（要修改）、.chip.outline（提问），这里只改小一号 */
+.review-page .kind{height:19px;margin-right:4px;padding:0 7px;font-size:11.5px;font-weight:600;vertical-align:1px}
 /* Agent 的回复：强调色淡底 + ✦ */
 .review-page .anno-item .reply{margin-top:10px;padding:9px 11px 10px;border-radius:var(--r-md);background:var(--accent-weak);color:var(--ink)}
 .review-page .anno-item .reply b{display:flex;align-items:center;gap:5px;margin-bottom:2px;font-size:12px;font-weight:650;color:var(--accent-ink)}
@@ -344,25 +344,14 @@
 /* 轻提示避开 dock */
 body:has(.review-page .dock) .toast{bottom:104px}
 
-/* ---------- 确认提交弹窗 ---------- */
-.review-page .cf-sub{margin:0 0 16px;font-size:14px;line-height:1.6;color:var(--ink-2)}
-.review-page .recap{margin:0;border-top:1px solid var(--hair)}
+/* ---------- 确认提交弹窗（说明文字用 app.css 的 .dialog-text） ---------- */
+.review-page .recap{margin:var(--s-4) 0 0;border-top:1px solid var(--hair)}
 .review-page .rc-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:18px;padding:11px 0;border-bottom:1px solid var(--hair);font-size:14px;line-height:1.55}
 .review-page .recap dt{display:flex;gap:8px;color:var(--ink-2);overflow-wrap:anywhere}
 .review-page .recap dd{margin:0;color:var(--ink);font-weight:560;white-space:pre-wrap;overflow-wrap:anywhere}
 .review-page .rc-n{flex:none;min-width:12px;color:var(--ink-3);font-size:12.5px;font-variant-numeric:tabular-nums;line-height:1.75}
 .review-page .recap .rnote{display:block;margin-top:3px;color:var(--ink-3);font-size:12.5px;font-weight:400}
-.review-page .modal-foot .btn{height:40px;padding:0 18px}
-.review-page .prompt-box{margin-top:4px;background:var(--sheen);font-family:var(--mono);font-size:12.5px;line-height:1.6;resize:vertical}
-
-/* ---------- 状态页：加载中、页面不存在、无权访问 ---------- */
-.review-page .state-pad{display:grid;place-items:center;min-height:calc(100vh - var(--topbar-h));min-height:calc(100dvh - var(--topbar-h));padding:24px 24px 10vh}
-.review-page .state-card{display:flex;flex-direction:column;align-items:center;max-width:380px;text-align:center}
-.review-page .state-art{width:84px;height:84px;margin-bottom:20px;padding:12px;border-radius:24px;background:var(--paper);box-shadow:var(--shadow-paper);color:var(--ink-3)}
-.review-page .state-spin{width:22px;height:22px;margin-bottom:14px}
-.review-page .state-title{font-size:17px;font-weight:600;line-height:1.45;color:var(--ink);letter-spacing:var(--tracking-tight);text-wrap:balance}
-.review-page .state-sub{margin-top:6px;font-size:14px;line-height:1.6;color:var(--ink-2);text-wrap:pretty}
-.review-page .state-card .acts{display:flex;justify-content:center;gap:8px;margin-top:22px}
+.review-page .prompt-box{margin-top:var(--s-4);background:var(--sheen);font-family:var(--mono);font-size:12.5px;line-height:1.6}
 
 /* ---------- ≤1080px：右侧栏收进右下角浮动按钮 + 底部面板 ---------- */
 @media (max-width:1080px){
@@ -442,7 +431,6 @@ body:has(.review-page .dock) .toast{bottom:104px}
   .review-page .ro-tag{display:none}
   .review-page .fab{right:16px}
   .review-page .rc-row{grid-template-columns:minmax(0,1fr);gap:3px}
-  .review-page .modal-foot .btn{flex:1}
   body:has(.review-page .dock) .toast{bottom:calc(200px + env(safe-area-inset-bottom))}
   body:has(.review-page .submit-bar.ro) .toast{bottom:calc(172px + env(safe-area-inset-bottom))}
 }

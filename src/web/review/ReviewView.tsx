@@ -23,10 +23,11 @@ import { api, errorCode, errorField, errorMessage } from '../api';
 import { spaceHref } from '../pages/lib/space-view';
 import { useSession } from '../session';
 import { copyText } from '../ui/clipboard';
-import { IconCheck, IconClose, IconSparkle } from '../components/icons';
+import { CancelButton } from '../components/dialogs';
+import { IconCheck, IconClose, IconPencil, IconSparkle } from '../components/icons';
 import { formatDateTime, formatRelative } from '../ui/format';
 import { Modal } from '../ui/Modal';
-import { StatusChip, StatusMark, VerdictChip } from '../ui/StatusChip';
+import { MarkLabel, StatusChip, StatusMark, VerdictChip } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
 import { AnnotationItem, AnnotationPopover, PreviousAnnotationItem, type PopoverState } from './annotations';
 import { DecisionCard } from './DecisionCard';
@@ -43,7 +44,7 @@ import {
   sanitizeAnswers,
   writeLocalDraft,
 } from './draft';
-import { blockSnippet, BriefingDocument, headingAnchorId, PencilIcon } from './markdown';
+import { blockSnippet, BriefingDocument, headingAnchorId } from './markdown';
 import { buildQuote, locateQuote } from './quote';
 import { Overview } from './Overview';
 import { VERDICT_LABEL } from '../../shared/review';
@@ -634,7 +635,6 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   const breadcrumbs = data.page.breadcrumbs;
   const space = data.page.space;
   const verdict = review?.verdict ?? null;
-  const verdictClass = verdict === 'approve' ? 'ok' : verdict ?? 'ok';
 
   let stateBanner: ReactNode = null;
   if (submitted && verdict) {
@@ -653,9 +653,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       );
     } else {
       stateBanner = (
-        <div className={`banner ${verdictClass}`}>
+        <div className={`banner ${verdict === 'approve' ? 'ok' : verdict}`}>
           <span className="ico" aria-hidden="true">
-            {verdict === 'approve' ? <IconCheck /> : verdict === 'reject' ? <IconClose /> : <PencilIcon />}
+            {verdict === 'approve' ? <IconCheck /> : verdict === 'reject' ? <IconClose /> : <IconPencil />}
           </span>
           <div className="grow">
             你{atTime(review.submittedAt)}提交了批阅，结论 <VerdictChip verdict={verdict} />。
@@ -741,19 +741,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
         );
     } else if (conflict) {
       chip = (
-        <span className="status is-conflict">
-          <StatusMark kind="conflict" />
+        <MarkLabel kind="conflict" tone="conflict">
           有新版本
-        </span>
+        </MarkLabel>
       );
       text = conflict.latest ? `Agent 刚发布了第 ${conflict.latest} 版，这一版不能再提交` : 'Agent 刚发布了新版本，这一版不能再提交';
     } else {
-      chip = (
-        <span className="status is-old">
-          <StatusMark kind="idle" />
-          只读
-        </span>
-      );
+      chip = <MarkLabel kind="idle">只读</MarkLabel>;
       text = `第 ${version} 版是旧版本，没有提交过批阅`;
     }
     if (!isCurrent || conflict) {
@@ -776,7 +770,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     <div className="review-page">
       {selBtn && !pop ? (
         <button type="button" className="sel-btn" style={{ left: selBtn.x, top: selBtn.y }} onMouseDown={(e) => e.preventDefault()} onClick={openPopFromSelection}>
-          <PencilIcon />
+          <IconPencil />
           批注
         </button>
       ) : null}
@@ -803,14 +797,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             <div className="r-head">
               <h1>{title}</h1>
               <div className="r-status">
-                {isCurrent ? (
-                  <StatusChip status={pageStatus} spin={pageStatus === 'reviewed' && !conflict} />
-                ) : (
-                  <span className="status is-old">
-                    <StatusMark kind="idle" />
-                    旧版本 · 只读
-                  </span>
-                )}
+                {isCurrent ? <StatusChip status={pageStatus} spin={pageStatus === 'reviewed' && !conflict} /> : <MarkLabel kind="idle">旧版本 · 只读</MarkLabel>}
               </div>
             </div>
             <div className="r-meta">
@@ -938,7 +925,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
               {bar}
             </div>
             <button type="button" ref={fabRef} className="fab" aria-expanded={sheetOpen} onClick={() => setSheetOpen(true)}>
-              <PencilIcon />
+              <IconPencil />
               <span>
                 批注 <b>{annotations.length + openPrev.length}</b>
               </span>
@@ -1024,17 +1011,14 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
           onClose={() => !busy && setConfirm(null)}
           footer={
             <>
-              <button type="button" className="btn fill" aria-label="再看看" aria-keyshortcuts="Escape" disabled={busy} onClick={() => setConfirm(null)}>
-                再看看
-                <kbd aria-hidden="true">Esc</kbd>
-              </button>
+              <CancelButton label="再看看" aria-label="再看看" aria-keyshortcuts="Escape" disabled={busy} onClick={() => setConfirm(null)} />
               <button type="button" className="btn primary" disabled={busy} onClick={() => void doSubmit()}>
                 {busy ? '提交中…' : '确认提交'}
               </button>
             </>
           }
         >
-          <p className="cf-sub">提交后 Agent 就能取走结果。Agent 取走之前，你还可以修改。</p>
+          <p className="dialog-text">提交后 Agent 就能取走结果。Agent 取走之前，你还可以修改。</p>
           <dl className="recap">
             <div className="rc-row">
               <dt>结论</dt>
@@ -1082,7 +1066,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             </button>
           }
         >
-          <p className="cf-sub">浏览器没有允许自动复制，请手动选中下面的文字复制。</p>
+          <p className="dialog-text">浏览器没有允许自动复制，请手动选中下面的文字复制。</p>
           <textarea className="input prompt-box" readOnly value={promptFallback} rows={5} onFocus={(e) => e.currentTarget.select()} />
         </Modal>
       ) : null}

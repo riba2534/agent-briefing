@@ -60,13 +60,13 @@
 | 输入 | `.input`（input、textarea、select）、`.field`、`.form-error` | 聚焦是强调色描边 + 光晕 |
 | 分段控件 | `.seg` + 子元素 `.on` 或 `aria-pressed/selected/checked/current` | 代替下划线 tab |
 | 键盘按键 | `<kbd>` | 只标真实可用的按键；按钮里的键帽不加底色，触屏上不显示 |
-| 标签 | `.chip`、`.chip.rec`（Agent 推荐）、`.chip.needs`、`.chip.ok`、`.chip.revise`、`.chip.reject`、`.chip.outline` | |
-| 状态记号 | `StatusMark`、`StatusChip`、`VerdictChip`（`src/web/ui/StatusChip.tsx`） | 待批阅=琥珀点，已批阅（等 Agent 取走）=光环，已被取走=对勾，已归档=空心圈，有新版本=橙点 |
+| 标签 | `.chip`、`.chip.rec`（Agent 推荐）、`.chip.revise`、`.chip.outline` | 外层可用 `--chip-bg` 换默认底色 |
+| 状态记号 | `StatusMark`、`MarkLabel`（记号 + 文字）、`StatusChip`、`VerdictChip`（`src/web/ui/StatusChip.tsx`） | 待批阅=琥珀点，已批阅（等 Agent 取走）=光环，已被取走=对勾，已归档=空心圈，有新版本=橙点；记号里的图形用 `icons.tsx`。光环 `spin` 转 4 圈后停住，只有加载中一直转 |
 | 纸面、色板 | `.card`、`.paper`、`.plate`、`.plate-soft`、`.glass-row` | |
 | 空状态 | `.empty`（`.is-page` 整页、`.compact` 白纸版）、`.empty-tile`、`.empty-title`、`.empty-text`、`.empty-acts` | 小色板记号 + 标题 + 一句话 + 按钮 |
 | 提示条 | `.banner` + `.info` / `.ok` / `.warn` / `.revise` / `.reject`，左侧 `.ico` | 白纸 + 彩色记号块 |
-| 表格 | `.table`、`.tr`、`.th` | 纸面上的行列表 |
-| 弹窗、菜单、轻提示 | `.modal`、`.menu`、`.menu-item`、`.toast` | |
+| 弹窗、菜单、轻提示 | `.modal`、`.menu`、`.menu-item`、`.toast` | 弹窗的取消按钮用 `CancelButton`（`src/web/components/dialogs.tsx`）；手机上弹窗底部按钮撑满一行 |
+| 伸展位 | `.grow` | flex 行里占满剩余宽度（`flex:1; min-width:0`） |
 | 品牌 | `LogoMark`（`src/web/components/Logo.tsx`）、`public/favicon.svg` | 色板底上一张白纸，右下角一枚墨色对勾 |
 
 颗粒纹理 `src/web/assets/grain.png` 由 `node scripts/make-grain.mjs` 生成（64×64，约 2.5 KB），随构建打包，由本站提供。
