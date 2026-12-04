@@ -7,8 +7,7 @@ import { EmptyState } from '../components/StateViews';
 import { InvitesTab } from '../components/admin/InvitesTab';
 import { RequestsTab } from '../components/admin/RequestsTab';
 import { UsersTab } from '../components/admin/UsersTab';
-import { useAdminSummary } from '../components/admin/summary';
-import { adminHref, parseAdminTab, type AdminTab } from './lib/admin';
+import { adminHref, parseAdminTab, type AdminTab } from '../components/admin/nav';
 import '../styles/admin.css';
 
 const TABS: { tab: AdminTab; label: string }[] = [
@@ -20,10 +19,9 @@ const TABS: { tab: AdminTab; label: string }[] = [
 /** 管理后台（/admin?tab=requests|invites|users），只有管理员能用。 */
 export default function AdminPage() {
   usePageTitle('管理后台');
-  const { user } = useSession();
+  const { user, adminPending: pending } = useSession();
   const [params] = useSearchParams();
   const tab = parseAdminTab(params.get('tab'));
-  const summary = useAdminSummary();
   if (!user) return null;
 
   if (!user.isAdmin) {
@@ -47,7 +45,6 @@ export default function AdminPage() {
     );
   }
 
-  const pending = summary?.pending ?? 0;
   return (
     <AppShell>
       <div className="settings admin-page">
@@ -66,7 +63,7 @@ export default function AdminPage() {
             </Link>
           ))}
         </div>
-        {tab === 'requests' ? <RequestsTab userId={user.id} /> : tab === 'invites' ? <InvitesTab /> : <UsersTab currentUserId={user.id} />}
+        {tab === 'requests' ? <RequestsTab /> : tab === 'invites' ? <InvitesTab /> : <UsersTab currentUserId={user.id} />}
       </div>
     </AppShell>
   );

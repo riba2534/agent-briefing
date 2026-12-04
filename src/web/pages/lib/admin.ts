@@ -1,29 +1,13 @@
-/** 管理后台（/admin）、账号页的管理后台卡片、头像菜单用到的纯函数。归 F2。 */
+/** 管理后台（邀请码、申请、用户）用到的纯函数。 */
 import type { AdminUserDTO, InviteDTO, InviteRequestDTO, InviteRequestStatusDTO, InviteStatusDTO } from '../../../shared/web-api';
-import { checkExpiresInDays, checkInviteNote, checkMaxUses, INVITE_NOTE_MAX } from '../../../shared/invite-code';
-
-/* ---------------- 分段 ---------------- */
-
-export type AdminTab = 'requests' | 'invites' | 'users';
-
-/** 地址里的 ?tab=，不认识的一律回到「申请」。 */
-export function parseAdminTab(v: string | null): AdminTab {
-  return v === 'invites' || v === 'users' ? v : 'requests';
-}
-
-export function adminHref(tab: AdminTab = 'requests'): string {
-  return tab === 'requests' ? '/admin' : `/admin?tab=${tab}`;
-}
-
-/** 读屏念的待处理数：「3 条待处理申请」。 */
-export function pendingLabel(n: number): string {
-  return `${n} 条待处理申请`;
-}
+import { checkExpiresInDays, checkInviteNote, checkMaxUses } from '../../../shared/invite-code';
+import { formatDate } from '../../ui/format';
+import type { FieldErrors } from './account';
 
 /* ---------------- 邀请码 ---------------- */
 
 /** 状态记号（MarkKind 的子集）：有效=光环（等人来注册），已用完=对勾，过期或吊销=空心圈。 */
-export type InviteMark = 'halo' | 'done' | 'idle';
+type InviteMark = 'halo' | 'done' | 'idle';
 
 export const INVITE_STATUS_TEXT: Record<InviteStatusDTO, { label: string; mark: InviteMark; dim: boolean }> = {
   active: { label: '有效', mark: 'halo', dim: false },
@@ -37,14 +21,6 @@ export function effectiveInviteStatus(invite: Pick<InviteDTO, 'status' | 'expire
   if (invite.status !== 'active' || invite.expiresAt === null) return invite.status;
   const t = new Date(invite.expiresAt).getTime();
   return Number.isFinite(t) && t <= now.getTime() ? 'expired' : 'active';
-}
-
-/** 本地日期 2026-12-12。 */
-export function formatDate(iso: string): string {
-  const t = new Date(iso);
-  if (Number.isNaN(t.getTime())) return '—';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
 }
 
 /** 离到期还有多久：「剩 6 天」「剩 5 小时」；已到期或长期有效为 null。 */
@@ -62,7 +38,7 @@ export function expiryText(expiresAt: string | null, now: Date = new Date()): { 
   return { text: formatDate(expiresAt), left: timeLeft(expiresAt, now) };
 }
 
-/** 新建成功后的一句说明：「可用 3 次，30 天内有效」。 */
+/** 新建邀请码、通过申请成功后的一句说明：「30 天内有效，可以注册 3 个账号」。 */
 export function inviteTermsText(maxUses: number, expiresInDays: number | null): string {
   const uses = maxUses === 1 ? '只能注册一个账号' : `可以注册 ${maxUses} 个账号`;
   return `${expiresInDays === null ? '长期有效' : `${expiresInDays} 天内有效`}，${uses}`;
@@ -105,13 +81,11 @@ export interface InviteTermsForm {
   expiresInDays: number | null;
 }
 
-export type InviteTermsErrors = Partial<Record<keyof InviteTermsForm, string>>;
-
 /** 用 shared 的规则校验；通过时给出请求体里的三项（备注已 trim）。 */
 export function checkInviteTerms(
   form: InviteTermsForm,
-): { ok: true; value: { note: string; maxUses: number; expiresInDays: number | null } } | { ok: false; errors: InviteTermsErrors } {
-  const errors: InviteTermsErrors = {};
+): { ok: true; value: { note: string; maxUses: number; expiresInDays: number | null } } | { ok: false; errors: FieldErrors<keyof InviteTermsForm> } {
+  const errors: FieldErrors<keyof InviteTermsForm> = {};
   const note = form.note.trim();
   const noteError = checkInviteNote(note);
   if (noteError) errors.note = noteError;
@@ -123,25 +97,18 @@ export function checkInviteTerms(
   return { ok: true, value: { note, maxUses: uses.value, expiresInDays: form.expiresInDays } };
 }
 
-/** 通过申请时邀请码的默认备注「申请：<称呼>」，按字符（不是 UTF-16 码元）截到上限。 */
-export function defaultApproveNote(name: string): string {
-  return Array.from(`申请：${name}`).slice(0, INVITE_NOTE_MAX).join('');
-}
-
 /* ---------------- 申请 ---------------- */
 
-export const REQUEST_STATUS_TEXT: Record<InviteRequestStatusDTO, { label: string; mark: 'needs' | 'done' | 'idle' }> = {
-  pending: { label: '待处理', mark: 'needs' },
-  approved: { label: '已通过', mark: 'done' },
-  rejected: { label: '未通过', mark: 'idle' },
+/** 申请的状态记号：待处理=琥珀点，已通过=对勾，未通过=空心圈。 */
+export const REQUEST_STATUS_MARK: Record<InviteRequestStatusDTO, 'needs' | 'done' | 'idle'> = {
+  pending: 'needs',
+  approved: 'done',
+  rejected: 'idle',
 };
 
-/** 分成待处理（按提交时间升序，先来的先处理）和已处理（按处理时间倒序）。 */
+/** 分成待处理和已处理，保持服务端的顺序（待处理按提交时间升序，其余按处理时间倒序）。 */
 export function groupRequests(items: InviteRequestDTO[]): { pending: InviteRequestDTO[]; decided: InviteRequestDTO[] } {
-  const time = (s: string | null) => (s ? new Date(s).getTime() || 0 : 0);
-  const pending = items.filter((r) => r.status === 'pending').sort((a, b) => time(a.createdAt) - time(b.createdAt));
-  const decided = items.filter((r) => r.status !== 'pending').sort((a, b) => time(b.decidedAt) - time(a.decidedAt));
-  return { pending, decided };
+  return { pending: items.filter((r) => r.status === 'pending'), decided: items.filter((r) => r.status !== 'pending') };
 }
 
 /* ---------------- 用户 ---------------- */

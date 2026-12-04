@@ -1,22 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { AdminUserDTO, InviteRequestDTO } from '../../../shared/web-api';
-import { INVITE_EXPIRY_CHOICES, INVITE_NOTE_MAX } from '../../../shared/invite-code';
+import { defaultApproveNote, INVITE_EXPIRY_CHOICES, INVITE_NOTE_MAX } from '../../../shared/invite-code';
+import { formatDate } from '../../ui/format';
+import { adminHref, parseAdminTab, pendingLabel } from '../../components/admin/nav';
 import {
-  adminHref,
   canDeleteUser,
   checkInviteTerms,
-  defaultApproveNote,
   effectiveInviteStatus,
   expiryText,
   expiryValue,
-  formatDate,
   groupRequests,
   INVITE_STATUS_TEXT,
   inviteTermsText,
-  parseAdminTab,
   parseExpiryValue,
   parseMaxUses,
-  pendingLabel,
   timeLeft,
   userInviteText,
   usersText,
@@ -143,7 +140,7 @@ describe('申请', () => {
     rejectReason: null,
     invite: null,
   });
-  it('待处理按提交时间升序，已处理按处理时间倒序', () => {
+  it('按状态分成待处理和已处理，不重新排序（顺序由服务端排好）', () => {
     const items = [
       req('r1', 'approved', '2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z'),
       req('r2', 'pending', '2026-12-03T00:00:00Z'),
@@ -151,8 +148,8 @@ describe('申请', () => {
       req('r4', 'pending', '2026-12-02T00:00:00Z'),
     ];
     const g = groupRequests(items);
-    expect(g.pending.map((r) => r.id)).toEqual(['r4', 'r2']);
-    expect(g.decided.map((r) => r.id)).toEqual(['r3', 'r1']);
+    expect(g.pending.map((r) => r.id)).toEqual(['r2', 'r4']);
+    expect(g.decided.map((r) => r.id)).toEqual(['r1', 'r3']);
     // 不改动传入的数组
     expect(items.map((r) => r.id)).toEqual(['r1', 'r2', 'r3', 'r4']);
   });
