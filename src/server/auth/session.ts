@@ -32,6 +32,11 @@ export function createSession(deps: AppDeps, c: Context<AppEnv>, user: UserRow):
      VALUES (:id, :user_id, :csrf_token, :created_at, :expires_at, :last_seen_at, :user_agent, :ip)`,
     { ...row },
   );
+  setSessionCookie(deps, c, token);
+  return row;
+}
+
+function setSessionCookie(deps: AppDeps, c: Context<AppEnv>, token: string): void {
   setCookie(c, sessionCookieName(deps), token, {
     httpOnly: true,
     secure: deps.config.cookieSecure,
@@ -39,7 +44,6 @@ export function createSession(deps: AppDeps, c: Context<AppEnv>, user: UserRow):
     path: '/',
     maxAge: Math.floor(SESSION_TTL_MS / 1000),
   });
-  return row;
 }
 
 /** 删除当前会话并清 cookie。 */
@@ -83,6 +87,8 @@ export function sessionMiddleware(deps: AppDeps): MiddlewareHandler<AppEnv> {
               new Date(now.getTime() + SESSION_TTL_MS).toISOString(),
               id,
             );
+            // 服务端续期后，浏览器里的 cookie 也要跟着续期
+            setSessionCookie(deps, c, token);
           }
         }
       } else if (session) {

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
+import { bodyLimit } from 'hono/body-limit';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import type { AppDeps, AppEnv } from './context';
@@ -31,6 +32,9 @@ export const CONTENT_SECURITY_POLICY = [
   "require-trusted-types-for 'script'",
   "trusted-types 'none'",
 ].join('; ');
+
+/** 网页接口单个请求体的上限。 */
+export const WEB_BODY_MAX_BYTES = 1024 * 1024;
 
 export function createDeps(input: { db: Db; config: Config; now?: () => Date }): AppDeps {
   return { db: input.db, config: input.config, now: input.now ?? (() => new Date()), events: new AppEvents() };
@@ -98,6 +102,16 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   // 网页接口：只认会话 cookie + CSRF
   const web = new Hono<AppEnv>();
+  // 网页接口的请求体都是小 JSON；限制大小，防止未登录的请求把整个请求体读进内存
+  web.use(
+    '*',
+    bodyLimit({
+      maxSize: WEB_BODY_MAX_BYTES,
+      onError: () => {
+        throw new ApiError(413, 'too_large', `请求体超过 ${WEB_BODY_MAX_BYTES / 1024 / 1024} MiB`);
+      },
+    }),
+  );
   web.use('*', sessionMiddleware(deps));
   web.use('*', csrfProtection(deps));
   web.route('/', webAuthRoutes(deps));

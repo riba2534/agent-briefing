@@ -64,7 +64,14 @@ export function requireApiKey(deps: AppDeps): MiddlewareHandler<AppEnv> {
     }
     const presented = m[1]!;
     const parsed = API_KEY_RE.exec(presented);
-    const row = parsed ? deps.db.get<ApiKeyRow>('SELECT * FROM api_keys WHERE public_id = ?', parsed[1]!) : undefined;
+    // 空间所有者被停用时，他的 key 一并失效（和网页登录一致）
+    const row = parsed
+      ? deps.db.get<ApiKeyRow>(
+          `SELECT k.* FROM api_keys k JOIN spaces s ON s.id = k.space_id JOIN users u ON u.id = s.owner_id
+           WHERE k.public_id = ? AND u.disabled_at IS NULL`,
+          parsed[1]!,
+        )
+      : undefined;
     if (!row || !safeEqual(sha256Hex(presented), row.secret_hash)) {
       throw unauthorized('invalid_key', 'API key 无效', {
         hint: '检查 key 是否完整复制（以 abk_ 开头）；找不到原 key 就在网站上新建一个',

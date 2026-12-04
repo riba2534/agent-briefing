@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export interface Config {
   /** 监听地址。容器里用 0.0.0.0，本机开发默认 127.0.0.1。 */
@@ -52,7 +53,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     commit: env.APP_COMMIT || 'dev',
     adminUsername: env.ADMIN_USERNAME?.trim() || null,
     adminPassword: env.ADMIN_PASSWORD || null,
-    webDistDir: env.WEB_DIST_DIR ?? path.resolve(path.dirname(new URL(import.meta.url).pathname), '../web'),
+    webDistDir: env.WEB_DIST_DIR ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../web'),
   };
 }
 

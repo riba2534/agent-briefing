@@ -174,3 +174,38 @@ describe('归属与管理员初始化', () => {
     expect(await ensureAdmin(t.deps, () => {})).toBe('exists');
   });
 });
+
+describe('审查修复的回归测试', () => {
+  it('网页接口拒绝超过 1 MiB 的请求体（未登录也一样）', async () => {
+    const t = makeTestContext();
+    const big = JSON.stringify({ username: 'a'.repeat(2 * 1024 * 1024), password: 'x' });
+    const res = await t.app.request('/api/web/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: big });
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('too_large');
+  });
+
+  it('会话续期时重新下发 cookie', async () => {
+    const t = makeTestContext();
+    const u = await createUser(t, { username: 'alice' });
+    const auth = sessionFor(t, u);
+    const first = await t.app.request('/api/web/session', { headers: { cookie: auth.cookie } });
+    expect(first.headers.get('set-cookie')).toBeNull();
+    t.clock.now = new Date(t.clock.now.getTime() + 10 * 60 * 1000);
+    const later = await t.app.request('/api/web/session', { headers: { cookie: auth.cookie } });
+    const setCookie = later.headers.get('set-cookie') ?? '';
+    expect(setCookie).toContain(auth.cookie);
+    expect(setCookie).toContain('Max-Age=2592000');
+  });
+
+  it('空间所有者被停用后，他的 key 失效', async () => {
+    const t = makeTestContext();
+    const u = await createUser(t, { username: 'alice' });
+    const sp = createSpace(t, u);
+    const key = createKey(t, sp);
+    const ok = await t.app.request('/api/v1/me', { headers: { authorization: `Bearer ${key.secret}` } });
+    expect(ok.status).toBe(200);
+    t.deps.db.run('UPDATE users SET disabled_at = ? WHERE id = ?', t.deps.now().toISOString(), u.id);
+    const res = await t.app.request('/api/v1/me', { headers: { authorization: `Bearer ${key.secret}` } });
+    expect(res.status).toBe(401);
+  });
+});

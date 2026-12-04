@@ -32,7 +32,17 @@ export function setUnauthorizedHandler(fn: (() => void) | null): void {
   onUnauthorized = fn;
 }
 
-export async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+export interface ApiOptions {
+  /** 页面关闭时仍要发出的请求（例如离开页面前保存草稿）用 keepalive。请求体要小于 64 KiB。 */
+  keepalive?: boolean;
+}
+
+export async function api<T>(
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+  options: ApiOptions = {},
+): Promise<T> {
   const headers: Record<string, string> = { accept: 'application/json' };
   if (method !== 'GET') {
     headers['content-type'] = 'application/json';
@@ -42,6 +52,7 @@ export async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
     method,
     headers,
     credentials: 'same-origin',
+    keepalive: options.keepalive,
     body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
   });
   const text = await res.text();
