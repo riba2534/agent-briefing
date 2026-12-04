@@ -944,7 +944,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
           {parsed.toc.length > 0 ? (
             <section className="side-sec outline-sec">
               <h4 className="side-h">本页</h4>
-              <nav className="outline" aria-label="本页目录">
+              <nav className="toc" aria-label="本页目录">
                 {parsed.toc.map((t) => (
                   <a
                     key={t.blockId}

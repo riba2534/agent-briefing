@@ -259,12 +259,12 @@
 }
 .review-page .side-h{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:0 2px;font-size:12.5px;font-weight:600;color:var(--ink-3);letter-spacing:.02em}
 .review-page .side-h .n{min-width:20px;padding:0 6px;border-radius:var(--r-pill);background:var(--fill);color:var(--ink-2);font-size:12px;line-height:20px;text-align:center;font-variant-numeric:tabular-nums}
-.review-page .outline{display:flex;flex-direction:column;gap:1px;box-shadow:inset 1px 0 0 var(--edge)}
-.review-page .outline a{
+.review-page .toc{display:flex;flex-direction:column;gap:1px;box-shadow:inset 1px 0 0 var(--edge)}
+.review-page .toc a{
   display:block;padding:5px 12px;border-radius:0 var(--r-sm) var(--r-sm) 0;color:var(--ink-2);font-size:13.5px;line-height:1.5;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease)
 }
-.review-page .outline a:hover{background:var(--fill);color:var(--ink);box-shadow:inset 2px 0 0 var(--ink)}
+.review-page .toc a:hover{background:var(--fill);color:var(--ink);box-shadow:inset 2px 0 0 var(--ink)}
 .review-page .side-empty{padding:2px 2px 0;font-size:13px;line-height:1.65;color:var(--ink-3)}
 .review-page .sheet-head,.review-page .sheet-mask,.review-page .fab{display:none}
 
