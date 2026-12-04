@@ -232,7 +232,7 @@ describe('LoginPage', () => {
     const html = render(<LoginPage />, '/login?next=%2Fs%2Fsp_1');
     expect(html).toContain('name="username"');
     expect(html).toContain('type="password"');
-    expect(html).toContain('向管理员索取邀请链接');
+    expect(html).toContain('用邀请码注册');
   });
 
   it('会话还在加载时不显示表单', () => {

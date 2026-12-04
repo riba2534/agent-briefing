@@ -1,9 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router';
+import { useState, type FormEvent } from 'react';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage, errorStatus } from '../api';
 import { useSession } from '../session';
 import type { AuthResponse, LoginRequest } from '../../shared/web-api';
-import { AuthLayout } from '../components/AuthLayout';
+import { AuthLayout, useRetryLock, waitText } from '../components/AuthLayout';
 import { usePageTitle } from '../components/hooks';
 import { Loading } from '../components/EmptyState';
 import { retryAfterSeconds, safeNextPath } from './lib/nav';
@@ -12,7 +12,7 @@ import '../styles/app.css';
 /** 登录：用户名 + 密码。成功后回到 ?next= 指定的站内地址。 */
 export default function LoginPage() {
   usePageTitle('登录');
-  const { status, user, setAuth } = useSession();
+  const { status, user, setAuth, inviteRequestsOpen } = useSession();
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const next = safeNextPath(params.get('next'));
@@ -20,20 +20,12 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** 被限速时，到这个时间点（毫秒）之前不能再提交 */
-  const [lockedUntil, setLockedUntil] = useState(0);
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (lockedUntil <= now) return;
-    const t = window.setTimeout(() => setNow(Date.now()), 1000);
-    return () => window.clearTimeout(t);
-  }, [lockedUntil, now]);
+  /** 被限速时的倒计时，归零前不能再提交 */
+  const { waitSec, lock } = useRetryLock();
 
   if (status === 'loading') return <Loading block />;
   if (user) return <Navigate to={next} replace />;
 
-  const waitSec = Math.max(0, Math.ceil((lockedUntil - now) / 1000));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy || waitSec > 0) return;
@@ -51,9 +43,7 @@ export default function LoginPage() {
     } catch (err) {
       const sec = retryAfterSeconds(err);
       if (sec !== null) {
-        const t = Date.now();
-        setNow(t);
-        setLockedUntil(t + sec * 1000);
+        lock(sec);
         setError(null);
       } else if (errorStatus(err) === 429) {
         setError('尝试次数过多，请稍后再试');
@@ -102,7 +92,7 @@ export default function LoginPage() {
         </label>
         {waitSec > 0 ? (
           <p className="form-error" role="alert">
-            尝试次数过多，请 {waitSec} 秒后再试
+            尝试次数过多，请 {waitText(waitSec)}后再试
           </p>
         ) : error ? (
           <p className="form-error" role="alert">
@@ -112,7 +102,17 @@ export default function LoginPage() {
         <button type="submit" className="btn primary block lg auth-submit" disabled={busy || waitSec > 0}>
           {busy ? '登录中…' : '登录'}
         </button>
-        <p className="auth-foot">没有账号？请向管理员索取邀请链接。</p>
+        <p className="auth-foot">
+          没有账号？<Link to="/register">用邀请码注册</Link>
+          {inviteRequestsOpen ? (
+            <>
+              <span className="auth-foot-sep" aria-hidden="true">
+                ·
+              </span>
+              <Link to="/apply">申请邀请码</Link>
+            </>
+          ) : null}
+        </p>
       </form>
     </AuthLayout>
   );
