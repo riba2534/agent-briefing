@@ -3,14 +3,15 @@ import { api, errorCode, errorMessage } from '../api';
 import { useSession } from '../session';
 import { Modal } from '../ui/Modal';
 import { useToast } from '../ui/toast';
-import { copyWithToast } from '../ui/clipboard';
 import { formatDateTime, formatRelative } from '../ui/format';
+import { StatusMark, type MarkKind } from '../ui/StatusChip';
 import type { ChangePasswordRequest, CreateInviteResponse, InviteDTO, UserDTO } from '../../shared/web-api';
 import { AppShell, useLogout } from '../components/AppShell';
 import { ConfirmDialog, FormFooter, useGuardedClose, useInitialFocus } from '../components/dialogs';
 import { useApiGet, usePageTitle } from '../components/hooks';
-import { IconPlus } from '../components/icons';
-import { LoadError } from '../components/StateViews';
+import { IconLogout, IconPlus } from '../components/icons';
+import { Groove, OnceBanner } from '../components/KeyCreated';
+import { Loading, LoadError } from '../components/StateViews';
 import { PASSWORD_MIN } from '../../shared/account';
 import { inviteStatus, validatePasswordChange, type FieldErrors, type PasswordForm } from './lib/account';
 
@@ -24,7 +25,8 @@ export default function AccountPage() {
   return (
     <AppShell>
       <div className="settings">
-        <h1 className="settings-title account-title">用户设置</h1>
+        <h1 className="settings-title">用户设置</h1>
+        <p className="page-lead account-lead">账号信息和密码{user.isAdmin ? '；你是管理员，下面还有邀请和用户' : ''}。</p>
         <div className="two-col">
           <div className="card set-card">
             <h3>账号</h3>
@@ -39,7 +41,8 @@ export default function AccountPage() {
               <dd>{formatDateTime(user.createdAt)}</dd>
             </dl>
             <div className="card-actions">
-              <button type="button" className="btn sm" onClick={() => void logout()} disabled={loggingOut}>
+              <button type="button" className="btn fill" onClick={() => void logout()} disabled={loggingOut}>
+                <IconLogout />
                 {loggingOut ? '正在退出…' : '退出登录'}
               </button>
             </div>
@@ -52,7 +55,7 @@ export default function AccountPage() {
             <UsersCard currentUserId={user.id} />
           </div>
         ) : null}
-        <p className="faint version-line">Agent Briefing · 版本 {version || '未知'}</p>
+        <p className="version-line">Agent Briefing · 版本 {version || '未知'}</p>
       </div>
     </AppShell>
   );
@@ -114,16 +117,19 @@ function PasswordCard({ username }: { username: string }) {
       {field('confirm', '确认新密码', 'new-password')}
       {error ? <p className="form-error">{error}</p> : null}
       <div className="card-actions">
-        <button type="submit" className="btn sm primary" disabled={busy}>
+        <button type="submit" className="btn primary" disabled={busy}>
           {busy ? '修改中…' : '修改密码'}
         </button>
-        <span className="faint">修改后其他设备需要重新登录</span>
+        <span className="card-note">修改后其他设备需要重新登录</span>
       </div>
     </form>
   );
 }
 
 /* ---------------- 管理员：邀请 ---------------- */
+
+/** 邀请状态的记号：未使用=光环（等对方注册），已使用=对勾，撤销或过期=空心圈。 */
+const INVITE_MARK: Record<'pending' | 'reviewed' | 'archived', MarkKind> = { pending: 'halo', reviewed: 'done', archived: 'idle' };
 
 function InvitesCard() {
   const toast = useToast();
@@ -136,22 +142,25 @@ function InvitesCard() {
   if (invites.data) {
     body =
       invites.data.items.length === 0 ? (
-        <p className="faint card-empty">还没有邀请。生成链接发给对方，对方打开后设置用户名和密码就能用。</p>
+        <p className="card-empty">还没有邀请。生成链接发给对方，对方打开后设置用户名和密码就能用。</p>
       ) : (
         <div className="lines">
           {invites.data.items.map((inv) => {
             const st = inviteStatus(inv, now);
             return (
-              <div key={inv.id} className="sess">
+              <div key={inv.id} className={`sess${st.tone === 'archived' ? ' is-dim' : ''}`}>
                 <div className="sess-main">
                   <div className="sess-title">{inv.note || <span className="faint">（无备注）</span>}</div>
-                  <div className="faint sess-sub" title={formatDateTime(inv.createdAt)}>
+                  <div className="sess-sub" title={formatDateTime(inv.createdAt)}>
                     创建于 {formatRelative(inv.createdAt, now)}
                   </div>
                 </div>
-                <span className={`chip ${st.tone}`}>{st.label}</span>
+                <span className={`status sess-state${st.tone === 'archived' ? ' is-archived' : ''}`}>
+                  <StatusMark kind={INVITE_MARK[st.tone]} />
+                  {st.label}
+                </span>
                 {inv.status === 'active' ? (
-                  <button type="button" className="btn sm ghost" onClick={() => setRevoking(inv)}>
+                  <button type="button" className="btn sm ghost sess-act" onClick={() => setRevoking(inv)}>
                     撤销
                   </button>
                 ) : (
@@ -163,20 +172,22 @@ function InvitesCard() {
         </div>
       );
   } else if (invites.error) {
-    body = <LoadError error={invites.error} onRetry={invites.reload} />;
+    body = <LoadError compact error={invites.error} onRetry={invites.reload} />;
   } else {
-    body = <div className="loading-line">加载中…</div>;
+    body = <Loading />;
   }
 
   return (
     <div className="card set-card">
       <div className="card-head">
-        <h3>邀请</h3>
+        <div>
+          <h3>邀请</h3>
+          <p className="card-lead">只有管理员能看到这一栏。邀请链接只能用一次，7 天后过期。</p>
+        </div>
         <button type="button" className="btn sm primary" onClick={() => setCreating(true)}>
           <IconPlus /> 生成邀请链接
         </button>
       </div>
-      <p className="muted card-lead">只有管理员能看到这一栏。邀请链接只能用一次，7 天后过期。</p>
       {body}
       {creating ? <NewInviteDialog onCreated={invites.reload} onClose={() => setCreating(false)} /> : null}
       {revoking ? (
@@ -200,7 +211,6 @@ function InvitesCard() {
 
 /** 生成邀请：可填备注；生成后只显示一次链接。 */
 function NewInviteDialog({ onCreated, onClose }: { onCreated: () => void; onClose: () => void }) {
-  const toast = useToast();
   const formId = useId();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -238,13 +248,12 @@ function NewInviteDialog({ onCreated, onClose }: { onCreated: () => void; onClos
           </button>
         }
       >
-        <div className="warnline">链接只显示这一次，7 天内有效，只能注册一个账号。</div>
-        <div className="secret">
-          <span className="grow">{created.url}</span>
-          <button type="button" className="btn sm" onClick={() => copyWithToast(created.url, toast, '已复制链接')}>
-            复制
-          </button>
-        </div>
+        <OnceBanner>
+          <b>链接只显示这一次。</b>
+          <div className="sub">7 天内有效，只能注册一个账号。</div>
+        </OnceBanner>
+        <div className="groove-label">邀请链接</div>
+        <Groove text={created.url} copyLabel="复制邀请链接" toastText="已复制链接" />
       </Modal>
     );
   }
@@ -285,15 +294,18 @@ function UsersCard({ currentUserId }: { currentUserId: string }) {
       <div className="lines">
         {users.data.items.map((u) => (
           <div key={u.id} className="sess">
+            <span className="sess-avatar" aria-hidden="true">
+              {u.username.slice(0, 1).toUpperCase()}
+            </span>
             <div className="sess-main">
               <div className="sess-title">
                 {u.username}
                 {u.id === currentUserId ? <span className="faint">（你）</span> : null}
               </div>
-              <div className="faint sess-sub">{u.email ?? '未填写邮箱'}</div>
+              <div className="sess-sub">{u.email ?? '未填写邮箱'}</div>
             </div>
-            {u.isAdmin ? <span className="chip collected">管理员</span> : <span className="chip plain">用户</span>}
-            <span className="faint sess-time" title={formatDateTime(u.createdAt)}>
+            <span className={`chip${u.isAdmin ? '' : ' outline'}`}>{u.isAdmin ? '管理员' : '用户'}</span>
+            <span className="sess-time" title={formatDateTime(u.createdAt)}>
               {formatRelative(u.createdAt)} 注册
             </span>
           </div>
@@ -301,9 +313,9 @@ function UsersCard({ currentUserId }: { currentUserId: string }) {
       </div>
     );
   } else if (users.error) {
-    body = <LoadError error={users.error} onRetry={users.reload} />;
+    body = <LoadError compact error={users.error} onRetry={users.reload} />;
   } else {
-    body = <div className="loading-line">加载中…</div>;
+    body = <Loading />;
   }
   return (
     <div className="card set-card">
