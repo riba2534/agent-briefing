@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head><body>
+<div class="frame"><div class="cap"><div class="no">2</div><div class="t">一条 curl 建好页面，把链接发给你</div><div class="who agent">Agent</div></div>
+<div class="body"><div class="term"><span class="p">$</span> <span class="c">curl -sS -X POST "$BRIEFING_URL/api/v1/pages" -H "Authorization: Bearer $BRIEFING_KEY" \
+    -H "Content-Type: text/markdown" --data-binary @plan.md | jq</span>
+{
+  <span class="k">"page"</span>: {
+    <span class="k">"id"</span>: <span class="s">"pg_em1fadzgmaqmkv8m"</span>,
+    <span class="k">"slug"</span>: <span class="s">"node-26-upgrade"</span>,
+    <span class="k">"title"</span>: <span class="s">"升级 Node 到 26"</span>,
+    <span class="k">"path"</span>: <span class="s">"/运维"</span>,
+    <span class="k">"status"</span>: <span class="s">"pending"</span>,
+    <span class="k">"version"</span>: 1,
+    <span class="k">"url"</span>: <span class="s hl">"http://localhost:8080/p/pg_em1fadzgmaqmkv8m"</span>
+  },
+  <span class="k">"created_folders"</span>: [<span class="s">"/运维"</span>],
+  <span class="k">"decisions"</span>: [ { <span class="k">"id"</span>: <span class="s">"when"</span>, <span class="k">"options"</span>: [<span class="s">"o1"</span>, <span class="s">"o2"</span>], <span class="k">"recommended"</span>: [<span class="s">"o2"</span>], <span class="m">…</span> } ],
+  <span class="k">"warnings"</span>: [ { <span class="k">"code"</span>: <span class="s">"missing_section"</span>, <span class="m">…</span> } ],
+  <span class="k">"next"</span>: <span class="s">"把 url 发给用户请他批阅；之后用 GET /api/v1/pages/node-26-upgrade/review?wait=50 取结果。"</span>
+}</div></div></div></body></html>
