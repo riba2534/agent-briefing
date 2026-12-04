@@ -109,9 +109,11 @@ describe('渲染 fixtures/example.md', () => {
     expect(html).toMatch(/step cur.*出方案/);
     expect(html).toContain('每天 03:00 用 VACUUM INTO 生成快照');
     expect(html).toContain('需要你决定 · 必答 0/2');
-    expect(html).toContain('★ 推荐 对象存储（S3 兼容）');
+    // Agent 的推荐 = 强调色 + ✦；没答的必答题 = 琥珀点（needs），两者分开
+    expect(html).toMatch(/<span class="ans rec"><svg[^>]*>.*?<\/svg>推荐 对象存储（S3 兼容）<\/span>/);
+    expect(html).toMatch(/<button type="button" class="todo glass-row"><span class="mark needs"/);
     expect(html).toContain('（可不答）');
-    expect(html).toContain('★ 全部按推荐');
+    expect(html).toMatch(/<button type="button" class="btn accent"><svg[^>]*>.*?<\/svg>全部按推荐<\/button>/);
   });
 
   it('任务列表、表格、提示框、行内代码', () => {
@@ -129,7 +131,7 @@ describe('渲染 fixtures/example.md', () => {
   it('选择题卡片：推荐项、推荐理由、其他、多选、填空', () => {
     expect(html).toContain('id="dec-storage"');
     expect(html).toContain('id="dec-extra"');
-    expect(html).toContain('★ 推荐：对象存储（S3 兼容）');
+    expect(html).toMatch(/<span class="chip rec"><svg[^>]*>.*?<\/svg>推荐：对象存储（S3 兼容）<\/span>/);
     expect(html).toContain('推荐理由：成本低，而且和服务器分开放，整机故障也能恢复。');
     expect(html).toMatch(/class="opt is-rec"/);
     expect(html).toContain('value="_other"');
@@ -294,7 +296,7 @@ describe('批阅状态', () => {
         page: { ...detail().page, status: 'collected' },
       }),
     );
-    expect(html).toContain('已被取走 · laptop-agent');
+    expect(html).toMatch(/已被取走<\/span><span class="grow">laptop-agent /);
     expect(html).toContain('取走了批阅结果');
     expect(html).not.toContain('修改批阅');
   });
