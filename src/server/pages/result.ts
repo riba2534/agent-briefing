@@ -6,11 +6,12 @@ import type { AppDeps, ApiKeyContext } from '../context';
 import type { AnnotationRow, PageRow, ReviewRow } from '../auth/rows';
 import { isDecisionAnswered } from '../../shared/briefing';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type Verdict } from '../../shared/briefing/types';
+import { ANNOTATION_KIND_LABEL, VERDICT_LABEL } from '../../shared/review';
 import {
-  KIND_LABELS,
-  VERDICT_LABELS,
+  getPage,
   getPageVersion,
   getReview,
+  listAnnotations,
   pageRef,
   parseAnchorJson,
   parseAnswersJson,
@@ -134,7 +135,7 @@ export function buildResultMarkdown(
   recommendedLabels: Record<string, string[]> = {},
 ): string {
   const out: string[] = [];
-  out.push(`# 批阅结果：${VERDICT_LABELS[review.verdict]}（第 ${version} 版）`);
+  out.push(`# 批阅结果：${VERDICT_LABEL[review.verdict]}（第 ${version} 版）`);
   out.push(MARKDOWN_NOTICE);
   out.push('');
   out.push('## 决定');
@@ -163,7 +164,7 @@ export function buildResultMarkdown(
   review.annotations.forEach((a, i) => {
     const where = [a.section ? `「${oneLine(a.section)}」一节` : null, a.block ? `块 ${a.block}` : null].filter(Boolean).join('，');
     const quote = a.quote ? `，原文「${oneLine(a.quote)}」` : '';
-    out.push(`${i + 1}. [${KIND_LABELS[a.kind]}] ${a.id}（${where || '整块'}${quote}）`);
+    out.push(`${i + 1}. [${ANNOTATION_KIND_LABEL[a.kind]}] ${a.id}（${where || '整块'}${quote}）`);
     out.push(quoteBlock(a.body, '   '));
   });
   out.push('');
@@ -206,9 +207,7 @@ export function buildReviewResult(
   const version = getPageVersion(deps.db, page.id, review.version);
   const decisions = version ? parseSource(deps, version.source_md).decisions : [];
   const answers = parseAnswersJson(review.answers);
-  const annotations = deps.db
-    .all<AnnotationRow>('SELECT * FROM annotations WHERE page_id = ? AND version = ? ORDER BY created_at, id', page.id, review.version)
-    .map(buildAnnotation);
+  const annotations = listAnnotations(deps.db, page.id, review.version).map(buildAnnotation);
   // 按在文档里的位置排列（块编号 b1、b2……），同一块里按写的先后
   const blockNo = (a: ResultAnnotation) => Number(/^b(\d+)$/.exec(a.block)?.[1] ?? Number.MAX_SAFE_INTEGER);
   annotations.sort((a, b) => blockNo(a) - blockNo(b));
@@ -264,7 +263,7 @@ export function tryCollect(
       return db.get<ReviewRow>('SELECT * FROM reviews WHERE id = ?', review.id)!;
     });
   }
-  const page = db.get<PageRow>('SELECT * FROM pages WHERE id = ?', pageId)!;
+  const page = getPage(db, pageId)!;
   const built = buildReviewResult(deps, page, row);
   return {
     status: row.collected_at ? 'collected' : 'reviewed',

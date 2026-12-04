@@ -6,7 +6,7 @@ import type { AppDeps } from '../context';
 import type { Db } from '../db/db';
 import type { FolderRow, SpaceRow } from '../auth/rows';
 import { ApiError, badRequest, conflict, notFound } from '../lib/errors';
-import { newId } from '../lib/ids';
+import { findFolderByPath, insertFolder } from '../folders';
 import { checkFolderName, FOLDER_MAX_DEPTH } from '../../shared/folder-path';
 import type { FolderNodeDTO, FolderTreeResponse } from '../../shared/web-api';
 
@@ -99,7 +99,7 @@ function parentNotFound(): ApiError {
 }
 
 function pathTaken(db: Db, spaceId: string, path: string, exceptId: string | null): boolean {
-  const row = db.get<{ id: string }>('SELECT id FROM folders WHERE space_id = ? AND path_lower = ?', spaceId, path.toLowerCase());
+  const row = findFolderByPath(db, spaceId, path);
   return !!row && row.id !== exceptId;
 }
 
@@ -109,20 +109,15 @@ export function createFolder(deps: AppDeps, space: SpaceRow, parent: FolderRow |
   if (parent && parent.space_id !== space.id) throw parentNotFound();
   const path = `${parent ? parent.path : ''}/${name}`;
   if (depthOf(path) > FOLDER_MAX_DEPTH) throw tooDeep();
-  const id = newId('fd');
-  deps.db.tx(() => {
+  const id = deps.db.tx(() => {
     if (pathTaken(deps.db, space.id, path, null)) throw folderExists(path);
-    deps.db.run(
-      `INSERT INTO folders (id, space_id, parent_id, name, path, path_lower, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      id,
-      space.id,
-      parent ? parent.id : null,
+    return insertFolder(deps.db, {
+      spaceId: space.id,
+      parentId: parent ? parent.id : null,
       name,
       path,
-      path.toLowerCase(),
-      deps.now().toISOString(),
-    );
+      nowIso: deps.now().toISOString(),
+    });
   });
   return folderNode(deps.db, space.id, id);
 }

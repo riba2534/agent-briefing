@@ -4,7 +4,7 @@ import type { AppDeps, AppEnv } from '../context';
 import { getOwnedApiKey, getOwnedFolder, getOwnedSpace } from '../auth/access';
 import { currentUser, requireUser } from '../auth/session';
 import type { FolderRow, SpaceRow } from '../auth/rows';
-import { readJson } from '../lib/validate';
+import { bodyObject, readJson } from '../lib/validate';
 import { buildFolderTree, createFolder, deleteFolder, updateFolder } from '../accounts/folders';
 import {
   createKeyForSpace,
@@ -25,7 +25,6 @@ import type {
   SpaceDTO,
 } from '../../shared/web-api';
 
-const bodyObject = { error: '请求体必须是 JSON 对象' };
 const spaceName = z
   .string({ error: '空间名称必须是字符串' })
   .trim()

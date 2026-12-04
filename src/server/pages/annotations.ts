@@ -6,17 +6,17 @@ import type { AppDeps } from '../context';
 import type { AnnotationRow, PageRow } from '../auth/rows';
 import { badRequest } from '../lib/errors';
 import { newId } from '../lib/ids';
+import { charCount } from '../../shared/briefing/issues';
 import type { AnnotationAnchor, AnnotationKind } from '../../shared/briefing/types';
+import { ANNOTATION_BODY_MAX } from '../../shared/review';
 import type { AnnotationDTO } from '../../shared/web-api';
 import { getPage, getPageVersion, getReview, parseSource } from './common';
 import { toAnnotationDTO } from './dto';
 import { assertCurrentVersion, assertNotSubmitted } from './review';
 
-export const ANNOTATION_BODY_MAX = 4000;
-
 function checkBody(body: string): string {
   const text = body.trim();
-  const chars = [...text].length;
+  const chars = charCount(text);
   if (chars < 1 || chars > ANNOTATION_BODY_MAX) {
     throw badRequest('invalid_request', `批注内容要在 1–${ANNOTATION_BODY_MAX} 个字之间`, { field: 'body' });
   }

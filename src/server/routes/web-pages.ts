@@ -15,7 +15,7 @@ import type {
   ReviewMutationResponse,
 } from '../../shared/web-api';
 import type { ReviewAnswers } from '../../shared/briefing/types';
-import { parsePositiveInt } from '../pages/common';
+import { archivePage, parsePositiveInt } from '../pages/common';
 import { loadPageListItem } from '../pages/dto';
 import { getPageDetail } from '../pages/detail';
 import { isStatusFilter, listPagesForWeb } from '../pages/listing';
@@ -157,10 +157,7 @@ export function webPageRoutes(deps: AppDeps): Hono<AppEnv> {
 
   app.post('/pages/:pageId/archive', requireUser, (c) => {
     const page = getOwnedPage(db, currentUser(c), c.req.param('pageId'));
-    if (!page.archived_at) {
-      const now = deps.now().toISOString();
-      db.run('UPDATE pages SET archived_at = ?, updated_at = ? WHERE id = ?', now, now, page.id);
-    }
+    archivePage(deps, page);
     return c.json<PageResponse>({ page: loadPageListItem(db, page.id) });
   });
 

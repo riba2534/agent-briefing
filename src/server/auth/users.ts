@@ -1,10 +1,20 @@
 import type { AppDeps } from '../context';
+import type { Db } from '../db/db';
 import { newId } from '../lib/ids';
-import { checkNewPassword, checkUsername, hashPassword } from './password';
+import { checkNewPassword, checkUsername } from '../../shared/account';
+import { hashPassword } from './password';
 import type { UserRow } from './rows';
 
 export function findUserByUsername(deps: AppDeps, username: string): UserRow | undefined {
   return deps.db.get<UserRow>('SELECT * FROM users WHERE username_lower = ?', username.trim().toLowerCase());
+}
+
+export function insertUserRow(db: Db, row: UserRow): void {
+  db.run(
+    `INSERT INTO users (id, username, username_lower, email, password_hash, is_admin, disabled_at, created_at, password_changed_at)
+     VALUES (:id, :username, :username_lower, :email, :password_hash, :is_admin, :disabled_at, :created_at, :password_changed_at)`,
+    { ...row },
+  );
 }
 
 /** 建用户。调用方负责先校验用户名、密码格式和用户名是否已被占用。 */
@@ -24,11 +34,7 @@ export async function insertUser(
     created_at: now,
     password_changed_at: now,
   };
-  deps.db.run(
-    `INSERT INTO users (id, username, username_lower, email, password_hash, is_admin, disabled_at, created_at, password_changed_at)
-     VALUES (:id, :username, :username_lower, :email, :password_hash, :is_admin, :disabled_at, :created_at, :password_changed_at)`,
-    { ...row },
-  );
+  insertUserRow(deps.db, row);
   return row;
 }
 

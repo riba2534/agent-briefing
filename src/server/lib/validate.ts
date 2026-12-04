@@ -2,6 +2,9 @@ import type { Context } from 'hono';
 import type { z } from 'zod';
 import { ApiError, badRequest } from './errors';
 
+/** z.object 的第二个参数：请求体不是 JSON 对象时的错误信息。 */
+export const bodyObject = { error: '请求体必须是 JSON 对象' };
+
 /**
  * 读取并校验 JSON 请求体。解析失败返回 400 invalid_json；校验失败返回 400 invalid_request，
  * errors 里逐条列出字段（field 用点号路径，例如 answers.storage.selected）。

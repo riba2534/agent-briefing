@@ -1,14 +1,13 @@
 import { Hono, type MiddlewareHandler } from 'hono';
 import type { AppDeps, AppEnv, ApiKeyContext } from '../context';
-import { requireApiKey } from '../auth/api-keys';
+import { keyPrefix, requireApiKey } from '../auth/api-keys';
 import { findPageByRef } from '../auth/access';
-import type { PageRow, ReviewRow, SpaceRow } from '../auth/rows';
-import { folderPath } from '../folders';
+import type { PageRow, PageVersionRow, ReviewRow, SpaceRow } from '../auth/rows';
 import { ApiError, badRequest, notFound } from '../lib/errors';
 import { RateLimiter } from '../lib/rate-limit';
 import { normalizeFolderPath } from '../../shared/folder-path';
 import { readPublishInput } from '../pages/body';
-import { effectiveStatus, getPageVersion, getReview, guideUrl, pageRef, pageUrl, parsePositiveInt } from '../pages/common';
+import { archivePage, getPageVersion, getReview, guideUrl, pageRef, pageSummary, parsePositiveInt } from '../pages/common';
 import { findIdempotent, readIdempotencyKey, saveIdempotent } from '../pages/idempotency';
 import { decodeCursor, folderTreeForAgent, isStatusFilter, listPagesForAgent } from '../pages/listing';
 import { createPage, preparePublish, publishVersion } from '../pages/publish';
@@ -82,12 +81,22 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     return page;
   };
 
+  /** 查询参数 version 指定的版本；不传为当前版本。 */
+  const requireVersion = (page: PageRow, raw: string | undefined): PageVersionRow => {
+    const n = parsePositiveInt(raw);
+    if (n === null) throw versionNotFound(deps, page, null);
+    const version = n ?? page.current_version;
+    const row = getPageVersion(db, page.id, version);
+    if (!row) throw versionNotFound(deps, page, version);
+    return row;
+  };
+
   app.get('/me', auth, (c) => {
     const key = c.get('apiKey');
     const space = db.get<SpaceRow>('SELECT * FROM spaces WHERE id = ?', key.spaceId)!;
     return c.json({
       space: { id: space.id, name: space.name },
-      key: { name: key.name, prefix: `abk_${key.publicId}`, scopes: ['publish', 'read'], expires_at: null },
+      key: { name: key.name, prefix: keyPrefix({ public_id: key.publicId }), scopes: ['publish', 'read'], expires_at: null },
       guide: guideUrl(deps),
       next: '建页面：POST /api/v1/pages，请求体是 Markdown（-H "Content-Type: text/markdown" --data-binary @plan.md）。格式见说明文档的 #format 一节。',
     });
@@ -130,16 +139,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const page = requirePage(c.get('apiKey'), c.req.param('ref'));
     const review = getReview(db, page.id, page.current_version);
     return c.json({
-      page: {
-        id: page.id,
-        slug: page.slug,
-        title: page.title,
-        path: folderPath(db, page.folder_id),
-        status: effectiveStatus(page),
-        version: page.current_version,
-        url: pageUrl(deps, page.id),
-        updated_at: page.updated_at,
-      },
+      page: { ...pageSummary(deps, page), updated_at: page.updated_at },
       review: review
         ? {
             version: review.version,
@@ -168,10 +168,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
       }
       wait = Math.min(Number(waitRaw), MAX_WAIT_SECONDS);
     }
-    const versionParam = parsePositiveInt(c.req.query('version'));
-    if (versionParam === null) throw versionNotFound(deps, page, null);
-    const version = versionParam ?? page.current_version;
-    if (!getPageVersion(db, page.id, version)) throw versionNotFound(deps, page, version);
+    const { version } = requireVersion(page, c.req.query('version'));
     const peek = boolParam(deps, 'peek', c.req.query('peek'), false);
     const ref = pageRef(page);
 
@@ -279,23 +276,16 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
 
   app.get('/pages/:ref/source', auth, (c) => {
     const page = requirePage(c.get('apiKey'), c.req.param('ref'));
-    const versionParam = parsePositiveInt(c.req.query('version'));
-    if (versionParam === null) throw versionNotFound(deps, page, null);
-    const version = versionParam ?? page.current_version;
-    const row = getPageVersion(db, page.id, version);
-    if (!row) throw versionNotFound(deps, page, version);
+    const row = requireVersion(page, c.req.query('version'));
     return c.body(row.source_md, 200, {
       'Content-Type': 'text/markdown; charset=utf-8',
-      'X-Page-Version': String(version),
+      'X-Page-Version': String(row.version),
     });
   });
 
   app.post('/pages/:ref/archive', auth, writeLimit, (c) => {
     const page = requirePage(c.get('apiKey'), c.req.param('ref'));
-    if (!page.archived_at) {
-      const now = deps.now().toISOString();
-      db.run('UPDATE pages SET archived_at = ?, updated_at = ? WHERE id = ? AND space_id = ?', now, now, page.id, page.space_id);
-    }
+    archivePage(deps, page);
     return c.json({ page: { id: page.id, status: 'archived' }, next: '已归档。用户可以在网站上恢复；你用 PUT 发布新版本时也会自动取消归档。' });
   });
 

@@ -3,7 +3,8 @@
  */
 import type { AppDeps } from '../context';
 import type { Db } from '../db/db';
-import type { PageRow, PageVersionRow, ReviewRow } from '../auth/rows';
+import type { AnnotationRow, PageRow, PageVersionRow, ReviewRow } from '../auth/rows';
+import { folderPath } from '../folders';
 import { parseBriefing } from '../../shared/briefing';
 import type { AnnotationAnchor, ParsedBriefing, ReviewAnswers } from '../../shared/briefing/types';
 import type { PageStatusDTO } from '../../shared/web-api';
@@ -28,6 +29,26 @@ export function pageRef(page: Pick<PageRow, 'id' | 'slug'>): string {
   return page.slug ?? page.id;
 }
 
+/** Agent API 响应里的 page 对象。 */
+export function pageSummary(deps: AppDeps, page: PageRow) {
+  return {
+    id: page.id,
+    slug: page.slug,
+    title: page.title,
+    path: folderPath(deps.db, page.folder_id),
+    status: effectiveStatus(page),
+    version: page.current_version,
+    url: pageUrl(deps, page.id),
+  };
+}
+
+/** 归档页面；已归档的不动。 */
+export function archivePage(deps: AppDeps, page: PageRow): void {
+  if (page.archived_at) return;
+  const now = deps.now().toISOString();
+  deps.db.run('UPDATE pages SET archived_at = ?, updated_at = ? WHERE id = ? AND space_id = ?', now, now, page.id, page.space_id);
+}
+
 export function getPageVersion(db: Db, pageId: string, version: number): PageVersionRow | undefined {
   return db.get<PageVersionRow>('SELECT * FROM page_versions WHERE page_id = ? AND version = ?', pageId, version);
 }
@@ -38,6 +59,11 @@ export function getReview(db: Db, pageId: string, version: number): ReviewRow | 
 
 export function getPage(db: Db, pageId: string): PageRow | undefined {
   return db.get<PageRow>('SELECT * FROM pages WHERE id = ?', pageId);
+}
+
+/** 某一版的批注，按写的先后。 */
+export function listAnnotations(db: Db, pageId: string, version: number): AnnotationRow[] {
+  return db.all<AnnotationRow>('SELECT * FROM annotations WHERE page_id = ? AND version = ? ORDER BY created_at, id', pageId, version);
 }
 
 /** 解析某个版本的原文。入库前已经校验过，这里不再报错，只取块和选择题。 */
@@ -72,6 +98,3 @@ export function parsePositiveInt(value: string | undefined): number | undefined 
   const n = Number(value);
   return n >= 1 ? n : null;
 }
-
-export const VERDICT_LABELS = { approve: '同意', revise: '要求修改', reject: '否决' } as const;
-export const KIND_LABELS = { comment: '评论', change_request: '要求修改', question: '疑问' } as const;

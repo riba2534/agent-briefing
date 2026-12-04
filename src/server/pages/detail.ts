@@ -6,7 +6,7 @@ import type { AppDeps } from '../context';
 import type { AnnotationRow, FolderRow, PageRow, PageVersionRow, ReviewRow, SpaceRow } from '../auth/rows';
 import { notFound } from '../lib/errors';
 import type { PageDetailResponse } from '../../shared/web-api';
-import { getPageVersion, getReview, parseAnswersJson } from './common';
+import { getPageVersion, getReview, listAnnotations, parseAnswersJson } from './common';
 import { loadPageListItem, toAnnotationDTO, toReviewDTO } from './dto';
 
 function breadcrumbs(deps: AppDeps, folderId: string | null): { id: string; name: string }[] {
@@ -34,11 +34,7 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
     page.id,
   );
   const review = getReview(db, page.id, versionNo);
-  const annotations = db.all<AnnotationRow>(
-    'SELECT * FROM annotations WHERE page_id = ? AND version = ? ORDER BY created_at, id',
-    page.id,
-    versionNo,
-  );
+  const annotations = listAnnotations(db, page.id, versionNo);
   const previousAnnotations = isCurrent
     ? db.all<AnnotationRow>(
         `SELECT * FROM annotations WHERE page_id = ? AND version < ? AND status = 'open' ORDER BY version, created_at, id`,

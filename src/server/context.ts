@@ -48,7 +48,3 @@ export type AppVariables = {
 };
 
 export type AppEnv = { Variables: AppVariables };
-
-export function nowIso(deps: Pick<AppDeps, 'now'>): string {
-  return deps.now().toISOString();
-}

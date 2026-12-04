@@ -4,8 +4,8 @@
  */
 import type { AppDeps, ApiKeyContext } from '../context';
 import type { Db } from '../db/db';
-import type { FolderRow, PageRow, ReviewRow } from '../auth/rows';
-import { ensureFolderPath, folderPath } from '../folders';
+import type { PageRow, ReviewRow } from '../auth/rows';
+import { ensureFolderPath, findFolderByPath, folderPath } from '../folders';
 import { ApiError, badRequest, conflict } from '../lib/errors';
 import { newId, sha256Hex } from '../lib/ids';
 import { normalizeFolderPath } from '../../shared/folder-path';
@@ -18,7 +18,7 @@ import {
   type DecisionType,
 } from '../../shared/briefing/types';
 import type { PublishInput } from './body';
-import { effectiveStatus, getPageVersion, guideUrl, pageRef, pageUrl } from './common';
+import { getPage, getPageVersion, guideUrl, pageRef, pageSummary, pageUrl } from './common';
 
 export interface DecisionSummary {
   id: string;
@@ -131,9 +131,7 @@ function previewFolders(db: Db, spaceId: string, segments: string[]): { path: st
   let missing = false;
   for (const name of segments) {
     parentPath = `${parentPath}/${name}`;
-    const existing = missing
-      ? undefined
-      : db.get<FolderRow>('SELECT * FROM folders WHERE space_id = ? AND path_lower = ?', spaceId, parentPath.toLowerCase());
+    const existing = missing ? undefined : findFolderByPath(db, spaceId, parentPath);
     if (existing) {
       displayPath = existing.path;
     } else {
@@ -147,18 +145,6 @@ function previewFolders(db: Db, spaceId: string, segments: string[]): { path: st
 
 function findBySlug(db: Db, spaceId: string, slug: string): PageRow | undefined {
   return db.get<PageRow>('SELECT * FROM pages WHERE space_id = ? AND slug = ?', spaceId, slug);
-}
-
-function pageSummary(deps: AppDeps, page: PageRow) {
-  return {
-    id: page.id,
-    slug: page.slug,
-    title: page.title,
-    path: folderPath(deps.db, page.folder_id),
-    status: effectiveStatus(page),
-    version: page.current_version,
-    url: pageUrl(deps, page.id),
-  };
 }
 
 function waitHint(page: Pick<PageRow, 'id' | 'slug'>): string {
@@ -449,7 +435,7 @@ export function publishVersion(
     );
     insertVersion(db, page.id, version, prep, key, now);
     const { applied, warnings: replyWarnings } = applyReplies(deps, page.id, prep.replies, version, now);
-    const updated = db.get<PageRow>('SELECT * FROM pages WHERE id = ?', page.id)!;
+    const updated = getPage(db, page.id)!;
 
     let next = `已发布第 ${version} 版，状态回到待批阅。把 url 发给用户请他再看一遍；之后用 GET /api/v1/pages/${newRef}/review?wait=50 取结果。`;
     if (pending) {

@@ -1,7 +1,8 @@
-import type { Context, MiddlewareHandler } from 'hono';
+import type { MiddlewareHandler } from 'hono';
 import type { AppDeps, AppEnv } from '../context';
 import { forbidden, unauthorized } from '../lib/errors';
 import { newId, randomBase32, randomBase62, safeEqual, sha256Hex } from '../lib/ids';
+import { guideUrl } from '../pages/common';
 import type { ApiKeyRow } from './rows';
 
 /** abk_<8 位公开 id>_<43 位 base62 随机串（约 256 bit）> */
@@ -44,10 +45,6 @@ export function keyPrefix(row: Pick<ApiKeyRow, 'public_id'>): string {
   return `abk_${row.public_id}`;
 }
 
-function docsUrl(deps: AppDeps, anchor = 'auth'): string {
-  return `${deps.config.publicUrl}/agent-guide.md#${anchor}`;
-}
-
 /**
  * Agent API 鉴权：只认 Authorization: Bearer abk_...，不读 cookie。
  * 成功后设置 c.var.apiKey，并（最多每分钟一次）更新 last_used_at。
@@ -62,7 +59,7 @@ export function requireApiKey(deps: AppDeps): MiddlewareHandler<AppEnv> {
     if (!m) {
       throw unauthorized('missing_key', '缺少 API key', {
         hint: '加请求头 Authorization: Bearer <你的 key>；key 在网站的「空间设置 · API key」里创建',
-        docs: docsUrl(deps),
+        docs: guideUrl(deps, 'auth'),
       });
     }
     const presented = m[1]!;
@@ -71,13 +68,13 @@ export function requireApiKey(deps: AppDeps): MiddlewareHandler<AppEnv> {
     if (!row || !safeEqual(sha256Hex(presented), row.secret_hash)) {
       throw unauthorized('invalid_key', 'API key 无效', {
         hint: '检查 key 是否完整复制（以 abk_ 开头）；找不到原 key 就在网站上新建一个',
-        docs: docsUrl(deps),
+        docs: guideUrl(deps, 'auth'),
       });
     }
     if (row.revoked_at) {
       throw unauthorized('key_revoked', '这个 API key 已被吊销', {
         hint: '请用户在网站的「空间设置 · API key」里新建一个 key 交给你',
-        docs: docsUrl(deps),
+        docs: guideUrl(deps, 'auth'),
       });
     }
     const now = deps.now();
@@ -87,8 +84,4 @@ export function requireApiKey(deps: AppDeps): MiddlewareHandler<AppEnv> {
     c.set('apiKey', { id: row.id, name: row.name, publicId: row.public_id, spaceId: row.space_id });
     return next();
   };
-}
-
-export function currentKey(c: Context<AppEnv>) {
-  return c.get('apiKey');
 }

@@ -1,7 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { AppDeps, AppEnv } from '../context';
-import { nowIso } from '../context';
 import { randomToken, safeEqual, sha256Hex } from '../lib/ids';
 import { ApiError, forbidden, unauthorized } from '../lib/errors';
 import type { SessionRow, UserRow } from './rows';
@@ -155,5 +154,3 @@ export function currentUser(c: Context<AppEnv>): UserRow {
   if (!user) throw unauthorized('not_logged_in', '请先登录');
   return user;
 }
-
-export { nowIso };

@@ -15,6 +15,7 @@ import { webSpaceRoutes } from './routes/web-spaces';
 import { webPageRoutes } from './routes/web-pages';
 import { agentApiRoutes } from './routes/agent-api';
 import { docsRoutes } from './routes/docs';
+import { guideUrl } from './pages/common';
 
 /** 网页的内容安全策略：不允许内联脚本和样式表、不加载外部资源、开启 Trusted Types。 */
 export const CONTENT_SECURITY_POLICY = [
@@ -109,8 +110,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     const item = {
       code: 'not_found',
       message: `没有这个接口：${c.req.method} ${c.req.path}`,
-      hint: `Agent 请先读 ${deps.config.publicUrl}/agent-guide.md`,
-      docs: `${deps.config.publicUrl}/agent-guide.md`,
+      hint: `Agent 请先读 ${guideUrl(deps)}`,
+      docs: guideUrl(deps),
     };
     return c.json({ error: item, errors: [item] }, 404);
   });

@@ -4,6 +4,7 @@
 import type { AppDeps } from '../context';
 import type { Db, SqlParam } from '../db/db';
 import type { FolderRow } from '../auth/rows';
+import { findFolderByPath } from '../folders';
 import type { PageListResponse } from '../../shared/web-api';
 import { PAGE_LIST_SELECT, toPageListItem, type PageListRow } from './dto';
 import { effectiveStatus, pageRef, pageUrl } from './common';
@@ -101,7 +102,7 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
       conds.push('p.folder_id IS NULL');
     } else {
       const lower = q.path.toLowerCase();
-      const folder = db.get<FolderRow>('SELECT * FROM folders WHERE space_id = ? AND path_lower = ?', spaceId, lower);
+      const folder = findFolderByPath(db, spaceId, q.path);
       if (!folder) missingFolder = true;
       else if (q.recursive) {
         conds.push(

@@ -6,7 +6,7 @@ import type { AppDeps } from '../context';
 import type { PageRow, ReviewRow } from '../auth/rows';
 import { ApiError, badRequest, conflict } from '../lib/errors';
 import { newId } from '../lib/ids';
-import { isDecisionAnswered, validateAnswers } from '../../shared/briefing';
+import { unansweredRequired, validateAnswers } from '../../shared/briefing';
 import type { Decision, ReviewAnswers, Verdict } from '../../shared/briefing/types';
 import type { ReviewDTO, ReviewMutationResponse } from '../../shared/web-api';
 import { getPage, getPageVersion, getReview, parseSource } from './common';
@@ -117,7 +117,7 @@ export function submitReview(
 
     const hasComment = input.comment.trim().length > 0;
     if (input.verdict === 'approve') {
-      const missing = decisions.filter((d) => d.required && !isDecisionAnswered(d, input.answers[d.id]));
+      const missing = unansweredRequired(decisions, input.answers);
       if (missing.length > 0) {
         const errors = missing.map((d) => ({
           code: 'required_unanswered',

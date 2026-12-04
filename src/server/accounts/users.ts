@@ -2,11 +2,12 @@
 import type { AppDeps } from '../context';
 import type { Db } from '../db/db';
 import { destroyUserSessions } from '../auth/session';
-import { checkNewPassword, checkUsername, hashPassword, verifyPassword } from '../auth/password';
-import { findUserByUsername } from '../auth/users';
+import { hashPassword, verifyPassword } from '../auth/password';
+import { findUserByUsername, insertUserRow } from '../auth/users';
 import type { InviteRow, UserRow } from '../auth/rows';
 import { badRequest, conflict, notFound } from '../lib/errors';
 import { newId, randomToken, sha256Hex } from '../lib/ids';
+import { checkNewPassword, checkUsername } from '../../shared/account';
 import type { InviteDTO, UserDTO } from '../../shared/web-api';
 import { inviteStatus, toInviteDTO, toUserDTO } from './dto';
 
@@ -86,14 +87,6 @@ function normalizeEmail(email: string | null | undefined): string | null {
     throw badRequest('invalid_request', '邮箱格式不正确', { field: 'email' });
   }
   return e;
-}
-
-function insertUserRow(db: Db, row: UserRow): void {
-  db.run(
-    `INSERT INTO users (id, username, username_lower, email, password_hash, is_admin, disabled_at, created_at, password_changed_at)
-     VALUES (:id, :username, :username_lower, :email, :password_hash, :is_admin, :disabled_at, :created_at, :password_changed_at)`,
-    { ...row },
-  );
 }
 
 function usernameTaken() {

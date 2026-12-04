@@ -1,11 +1,11 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppDeps, AppEnv } from '../context';
-import { burnPasswordCheck, PASSWORD_MAX, verifyPassword } from '../auth/password';
+import { burnPasswordCheck, verifyPassword } from '../auth/password';
 import { createSession, currentUser, destroySession, requireAdmin, requireUser } from '../auth/session';
 import { findUserByUsername } from '../auth/users';
 import { ApiError, unauthorized } from '../lib/errors';
-import { readJson } from '../lib/validate';
+import { bodyObject, readJson } from '../lib/validate';
 import type { UserRow } from '../auth/rows';
 import { inviteStatus, toUserDTO } from '../accounts/dto';
 import { LoginLimiter } from '../accounts/login-limit';
@@ -19,6 +19,7 @@ import {
   registerWithInvite,
   revokeInvite,
 } from '../accounts/users';
+import { PASSWORD_MAX } from '../../shared/account';
 import type {
   AuthResponse,
   CreateInviteResponse,
@@ -29,7 +30,6 @@ import type {
   UserDTO,
 } from '../../shared/web-api';
 
-const bodyObject = { error: '请求体必须是 JSON 对象' };
 const text = (field: string, max: number) =>
   z.string({ error: `${field} 必须是字符串` }).max(max, `${field} 最多 ${max} 个字符`);
 const required = (field: string, max: number) => text(field, max).min(1, `${field} 不能为空`);

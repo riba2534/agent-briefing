@@ -38,6 +38,11 @@ export function countRequired(decisions: Decision[], answers: ReviewAnswers): { 
   return { answered, total };
 }
 
+/** 按文档顺序列出没答的必答题。 */
+export function unansweredRequired(decisions: Decision[], answers: ReviewAnswers): Decision[] {
+  return decisions.filter((d) => d.required && !isDecisionAnswered(d, answerOf(answers, d.id)));
+}
+
 export interface ValidateAnswersOptions {
   /**
    * 草稿模式：不检查多选的 min（用户可能还在逐个勾选）。其余检查不变。
