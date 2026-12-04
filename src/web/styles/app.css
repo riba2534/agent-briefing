@@ -384,3 +384,33 @@
 }
 
 @keyframes drawer-in{from{opacity:0;transform:translateX(-14px)}}
+
+/* ===================================================================
+   9. 邀请码注册、申请邀请码（/apply）、申请查询（/apply/:token）：沿用第 3 节的色板 + 白纸卡
+   =================================================================== */
+/* 卡片底部的几个入口：每项不折断，项之间一个圆点 */
+.auth-foot-item{white-space:nowrap}
+.auth-foot-sep{margin:0 var(--s-2);color:var(--ink-3)}
+/* 提交后整页换成结果时焦点移到大标题，只为读屏，不画焦点框 */
+.auth-title[tabindex="-1"]:focus{outline:none}
+/* 预填邀请码检查通过 */
+.field .hint.is-ok{color:var(--green-ink)}
+
+/* 申请理由下面：左边提示或错误，右边字数 */
+.field>.apply-meta{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s-3);margin:0;color:inherit;font-size:inherit;font-weight:inherit}
+.apply-meta .hint,.apply-meta .error-text{flex:1;min-width:0}
+.apply-count{flex:none;margin-top:6px;color:var(--ink-3);font-size:var(--fs-xs);line-height:1.5;font-variant-numeric:tabular-nums}
+.apply-count.is-over{color:var(--red-ink);font-weight:600}
+/* 给机器人的隐藏字段：移到屏幕外（不用 display:none，机器人才会填） */
+.apply-trap{position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden}
+.apply-privacy{margin:var(--s-3) 0 0;text-align:center;color:var(--ink-3);font-size:var(--fs-xs)}
+.apply-open{margin-top:var(--s-5)}
+
+/* 查询页 */
+.kv.apply-kv{margin-top:var(--s-3)}
+.apply-state{display:flex;flex-wrap:wrap;align-items:center;gap:4px var(--s-3)}
+.apply-time{color:var(--ink-3);font-size:var(--fs-sm)}
+.apply-expiry{margin:var(--s-2) 0 0;color:var(--ink-2);font-size:var(--fs-sm)}
+.apply-dead-code{margin:var(--s-4) 0 0;color:var(--ink-3);font-size:var(--fs-sm)}
+.apply-dead-code .mono{color:var(--ink-2);text-decoration:line-through}
+.apply-reject-reason{margin:0;padding:10px 12px;border-radius:10px;background:var(--fill);color:var(--ink);font-size:var(--fs-base);line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
