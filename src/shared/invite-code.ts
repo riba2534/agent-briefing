@@ -1,5 +1,5 @@
 /**
- * 邀请码与邀请申请的共用规则：前端表单和服务端按同一套规则校验。改动由 leader 负责。
+ * 邀请码与邀请申请的共用规则：前端表单和服务端按同一套规则校验。
  *
  * 邀请码是人能念、能手输的短码：12 位，分三组显示（例如 7KQM-W4XR-9HZD）。
  * 字母表去掉了容易混淆的 0 O 1 I L，以及 U（Crockford base32 的做法），共 30 个字符，
@@ -50,6 +50,11 @@ export const INVITE_EXPIRY_CHOICES: { days: number | null; label: string }[] = [
   { days: 90, label: '90 天' },
   { days: null, label: '长期' },
 ];
+
+/** 通过申请时生成的邀请码的默认备注：「申请：<称呼>」，按字符截到 INVITE_NOTE_MAX。前端预填和服务端兜底都用它。 */
+export function defaultApproveNote(name: string): string {
+  return Array.from(`申请：${name}`).slice(0, INVITE_NOTE_MAX).join('');
+}
 
 /** 校验可用次数，返回错误信息或 null。 */
 export function checkMaxUses(n: unknown): string | null {
