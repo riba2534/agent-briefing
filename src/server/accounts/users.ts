@@ -10,6 +10,7 @@ import { newId, randomToken, sha256Hex } from '../lib/ids';
 import { checkNewPassword, checkUsername } from '../../shared/account';
 import type { InviteDTO, UserDTO } from '../../shared/web-api';
 import { inviteStatus, toInviteDTO, toUserDTO } from './dto';
+import { rateLimited, type PasswordChangeLimiter } from './login-limit';
 
 export const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
 const EMAIL_MAX = 254;
@@ -144,18 +145,28 @@ export async function registerWithInvite(
 
 /* ---------------- 改密码、用户列表 ---------------- */
 
-/** 校验旧密码后换成新密码，并删除该用户除 keepSessionId 以外的全部会话。 */
+/**
+ * 校验旧密码后换成新密码，并删除该用户除 keepSessionId 以外的全部会话。
+ * 先检查新密码规则（不计次数），再经过 limiter 校验旧密码：错 5 次后 429，改成功后清零。
+ */
 export async function changePassword(
   deps: AppDeps,
   user: UserRow,
   keepSessionId: string,
   input: { currentPassword: string; newPassword: string },
+  limiter: PasswordChangeLimiter,
 ): Promise<void> {
-  if (!(await verifyPassword(input.currentPassword, user.password_hash))) {
-    throw badRequest('wrong_password', '当前密码不正确', { field: 'currentPassword' });
-  }
   const err = checkNewPassword(input.newPassword);
   if (err) throw badRequest('invalid_request', err, { field: 'newPassword' });
+  const gate = limiter.begin(user.id);
+  if (!gate.ok) throw rateLimited('当前密码错误次数过多，请稍后再试', gate.retryAfterSec, '忘记密码请联系管理员');
+  let ok = false;
+  try {
+    ok = await verifyPassword(input.currentPassword, user.password_hash);
+  } finally {
+    gate.finish(ok);
+  }
+  if (!ok) throw badRequest('wrong_password', '当前密码不正确', { field: 'currentPassword' });
   const passwordHash = await hashPassword(input.newPassword);
   deps.db.tx(() => {
     deps.db.run(
@@ -172,7 +183,11 @@ export function listUsers(db: Db): UserDTO[] {
   return db.all<UserRow>('SELECT * FROM users ORDER BY created_at ASC, rowid ASC').map(toUserDTO);
 }
 
-/** 登录、注册时如果浏览器里已经有旧会话，先删掉它（新会话的 cookie 会覆盖旧的）。 */
-export function dropSession(db: Db, sessionId: string | undefined): void {
+/**
+ * 登录、注册成功、建新会话之前调用：删掉浏览器里的旧会话（新会话的 cookie 会覆盖旧的），
+ * 并顺带清理全部已过期的会话，避免 sessions 表只增不减（没有 expires_at 索引，数据量小，全表扫描可以接受）。
+ */
+export function dropSession(db: Db, sessionId: string | undefined, now: Date): void {
   if (sessionId) db.run('DELETE FROM sessions WHERE id = ?', sessionId);
+  db.run('DELETE FROM sessions WHERE expires_at <= ?', now.toISOString());
 }
