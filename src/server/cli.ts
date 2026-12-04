@@ -12,6 +12,9 @@ import { Db } from './db/db';
 
 /** 快照文件名：agent-briefing-<UTC 时间戳>.db。保留策略只认这个格式，其他文件一律不动。 */
 export const SNAPSHOT_RE = /^agent-briefing-\d{8}T\d{6}Z\.db$/;
+/** VACUUM INTO 的临时文件。超过一小时还在，说明那次备份被中断了（例如部署时容器被停掉）。 */
+export const PARTIAL_RE = /^agent-briefing-\d{8}T\d{6}Z\.db\.partial$/;
+const PARTIAL_MAX_AGE_MS = 60 * 60 * 1000;
 export const DEFAULT_KEEP = 7;
 const MAX_KEEP = 1000;
 
@@ -41,6 +44,8 @@ export interface BackupResult {
   bytes: number;
   kept: string[];
   removed: string[];
+  /** 本次清理掉的中断残留（.partial 文件）。 */
+  stalePartials: string[];
 }
 
 /** 只读打开快照做 quick_check，返回 null 表示通过，否则返回问题描述。 */
@@ -69,6 +74,20 @@ export function pruneSnapshots(dir: string, keep: number): { kept: string[]; rem
   return { kept, removed };
 }
 
+/** 删除超过一小时的 .partial 残留，只处理符合命名规则的普通文件。 */
+export function cleanStalePartials(dir: string, now: Date): string[] {
+  const removed: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !PARTIAL_RE.test(entry.name)) continue;
+    const file = path.join(dir, entry.name);
+    if (now.getTime() - fs.statSync(file).mtimeMs > PARTIAL_MAX_AGE_MS) {
+      fs.unlinkSync(file);
+      removed.push(entry.name);
+    }
+  }
+  return removed.sort();
+}
+
 /**
  * 生成一份快照：先 VACUUM INTO 到 .partial 临时文件，quick_check 通过后再改成正式文件名，
  * 中途失败不会留下看起来像快照的半成品，也不会挤掉旧快照。
@@ -82,10 +101,12 @@ export function runBackup(options: BackupOptions): BackupResult {
     throw new Error(`数据库文件不存在：${dbPath}`);
   }
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const target = path.join(dir, snapshotName(options.now ?? new Date()));
+  const now = options.now ?? new Date();
+  const stalePartials = cleanStalePartials(dir, now);
+  const target = path.join(dir, snapshotName(now));
   if (fs.existsSync(target)) throw new Error(`快照文件已存在：${target}`);
   const partial = `${target}.partial`;
-  fs.rmSync(partial, { force: true });
+  if (fs.existsSync(partial)) throw new Error(`另一个备份正在写同名的临时文件：${partial}`);
 
   try {
     const db = new Db(dbPath);
@@ -106,7 +127,7 @@ export function runBackup(options: BackupOptions): BackupResult {
 
   const bytes = fs.statSync(target).size;
   const { kept, removed } = pruneSnapshots(dir, keep);
-  return { file: target, bytes, kept, removed };
+  return { file: target, bytes, kept, removed, stalePartials };
 }
 
 function errorMessage(err: unknown): string {
@@ -162,6 +183,9 @@ export function main(
     const config = loadConfig(env);
     const dir = path.resolve(values.dir ?? path.join(config.dataDir, 'backups'));
     const result = runBackup({ dbPath: config.dbPath, dir, keep });
+    if (result.stalePartials.length > 0) {
+      out(`清理了上次中断留下的临时文件：${result.stalePartials.join('、')}`);
+    }
     out(`已生成快照：${result.file}（${result.bytes} 字节，quick_check 通过）`);
     const removed = result.removed.length > 0 ? `：${result.removed.join('、')}` : '';
     out(`目录里现有 ${result.kept.length} 份快照（最多保留 ${keep} 份），本次删除 ${result.removed.length} 份${removed}`);

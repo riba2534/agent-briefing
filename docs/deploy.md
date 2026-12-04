@@ -113,11 +113,11 @@ bash deploy/deploy.sh
 | 变量 | 必填 | 说明 |
 |---|---|---|
 | `DEPLOY_HOST` | 是 | `user@host`，也可以是 `~/.ssh/config` 里的主机别名（需要非 22 端口时在那里配） |
-| `DEPLOY_DIR` | 是 | 服务器上的部署目录，绝对路径 |
+| `DEPLOY_DIR` | 是 | 服务器上的部署目录：至少两级的绝对路径（不能是 `/`、`/home` 这类一级目录），每一级只含字母、数字和 `. _ -`，且不能以 `.` 开头 |
 | `APP_PORT` | 是 | 服务器上绑定 `127.0.0.1` 的端口，和反向代理配置一致 |
 | `SSH_KEY` | 否 | ssh 私钥路径，不设就用 ssh 的默认配置 |
 | `NODE_IMAGE` | 否 | 服务器上构建用的基础镜像，默认 `node:26-slim` |
-| `CONTAINER_NAME` | 否 | 容器名和镜像名，默认 `agent-briefing` |
+| `CONTAINER_NAME` | 否 | 容器名和镜像名，默认 `agent-briefing`；不能全是十六进制字符（例如 `cafe`），否则 docker 会把它当成容器 ID 前缀 |
 | `EXPECTED_COMMIT` | 否 | 要部署的提交，默认当前 HEAD |
 
 脚本最后打印容器状态和 `deployment.json`，以「部署成功」结束。
@@ -135,15 +135,19 @@ curl -s https://briefing.example.com/healthz   # {"ok":true,"version":"<刚部�
 在服务器上执行 `crontab -e`，加一行（时间是服务器本地时间）：
 
 ```
-17 3 * * * /home/ubuntu/software/agent-briefing/bin/backup.sh agent-briefing 7 >> /home/ubuntu/software/agent-briefing/backup.log 2>&1
+17 3 * * * /home/ubuntu/software/agent-briefing/bin/backup.sh /home/ubuntu/software/agent-briefing agent-briefing 7 >> /home/ubuntu/software/agent-briefing/backup.log 2>&1
 ```
 
-它每天 03:17 在运行中的容器里执行 `node dist/server/cli.js backup --keep 7`：用 SQLite 的 `VACUUM INTO` 生成 `data/backups/agent-briefing-<UTC 时间>.db`，做一次 `PRAGMA quick_check`，然后只保留最新 7 份（只删除符合这个命名规则的文件）。备份期间服务照常读写。
+参数依次是部署目录、容器名、保留份数。它每天 03:17 在运行中的容器里执行 `node dist/server/cli.js backup --keep 7`：用 SQLite 的 `VACUUM INTO` 生成 `data/backups/agent-briefing-<UTC 时间>.db`，做一次 `PRAGMA quick_check`，然后只保留最新 7 份（只删除符合这个命名规则的文件）。备份期间服务照常读写。
+
+- 备份和部署、回滚用同一把锁 `.deploy.lock`，不会被部署中途停容器打断。正在部署时最多等 10 分钟（环境变量 `BACKUP_LOCK_WAIT` 可改，单位秒），等不到就跳过这次备份、在日志里写明原因并以非 0 退出。
+- cron 的 `PATH` 很短，脚本会自己在后面补上 `/usr/local/bin`、`/usr/bin`、`/bin`、`/snap/bin`。找不到 docker 或 docker 出错时，原始报错会写进 `backup.log`。
+- 备份被意外中断时会留下 `agent-briefing-<UTC 时间>.db.partial` 临时文件；下一次备份会删掉超过一小时的这类残留。
 
 先手工跑一次确认能用：
 
 ```bash
-/home/ubuntu/software/agent-briefing/bin/backup.sh agent-briefing 7
+/home/ubuntu/software/agent-briefing/bin/backup.sh /home/ubuntu/software/agent-briefing agent-briefing 7
 ls -l /home/ubuntu/software/agent-briefing/data/backups/
 ```
 
@@ -161,7 +165,30 @@ rsync -a ubuntu@server.example.com:/home/ubuntu/software/agent-briefing/data/bac
 bash deploy/deploy.sh
 ```
 
-新容器 30 秒内没有通过健康检查（起不来、反复重启、`/healthz` 返回的版本不是这次的提交号）时，脚本会打印新容器最近 40 行日志，删掉新容器，把旧容器改回原名并启动，然后以非 0 退出。部署过程中脚本被中断（Ctrl-C、ssh 断开）时也会恢复旧容器。`deployment.json` 的 `last_action` 是 `auto_rollback`，`last_failed_commit` 记录失败的提交。
+新容器 30 秒内没有通过健康检查（起不来、反复重启、`/healthz` 返回的版本不是这次的提交号）时，脚本会打印新容器最近 40 行日志，删掉新容器，把旧容器改回原名并启动，然后以非 0 退出。`deployment.json` 的 `last_action` 是 `auto_rollback`，`last_failed_commit` 记录失败的提交。
+
+### 本机中断或断网时，以服务器上的结果为准
+
+真正替换容器的是服务器上的 `remote-deploy.sh`，本机只负责上传和显示输出。
+
+- 本机按 Ctrl-C 或网络断开，服务器上的脚本收不到这个中断，会继续执行完：新版本通过健康检查就部署成功，没通过就自动回滚。本机这时一律显示失败，但实际结果可能是部署已经成功。
+- 只有服务器上的脚本自己收到 SIGTERM 或 SIGINT（例如在服务器上 `kill` 它）时，才会在切换中途停下，并按 docker 里各容器的实际名字恢复旧容器和上一版容器。`kill -9` 无法拦截，可能需要按「排错」里的办法手工整理容器。
+
+断开后到服务器上核对：
+
+```bash
+ssh ubuntu@server.example.com
+pgrep -af remote-deploy.sh                                   # 还有输出说明部署仍在进行，等它结束
+curl -s http://127.0.0.1:3000/healthz                        # 正在运行的版本
+cat /home/ubuntu/software/agent-briefing/deployment.json     # current、previous、last_action、updated_at
+docker ps -a --filter name=agent-briefing
+```
+
+`/healthz` 返回的 `version` 和 `deployment.json` 的 `current.commit` 都是这次的提交号、`last_action` 是 `deploy`，说明部署已经成功，不用重新部署。
+
+### 数据库迁移
+
+新版本启动时会自动执行数据库迁移。迁移前，应用会在数据目录里留一份快照 `data/agent-briefing.pre-v<版本>-<时间>.db`。迁移只会往前做，回滚代码不会把数据库改回去：要回到迁移前的版本，先回滚代码，再按「从快照恢复」的步骤把这份快照恢复成 `data/agent-briefing.db`（迁移之后写入的数据会丢失）。
 
 ## 回滚
 
@@ -175,7 +202,7 @@ ssh ubuntu@server.example.com \
 - 回滚是对调：当前版本变成新的 `-prev`，再执行一次就换回来。
 - 换回来的容器 30 秒内没通过健康检查时，脚本撤销这次回滚。
 - 要回到更早的版本：在开发机上 `git checkout <提交号>`，再执行 `bash deploy/deploy.sh`（该提交里要有部署脚本）。服务器上已有这个提交的镜像时，构建几乎不花时间。
-- 回滚只换代码，不动数据库。数据库迁移只会往前加；如果新版本做过迁移，回滚前确认旧代码能读新结构，否则从快照恢复。
+- 回滚只换代码，不动数据库。如果新版本做过数据库迁移，回滚到迁移前的版本时要用迁移前的快照恢复数据库，见上面的「数据库迁移」。
 
 ## 从快照恢复
 
@@ -194,6 +221,10 @@ curl -s http://127.0.0.1:3000/healthz
 - `mv` 那一行会把主库连同 `-wal`、`-shm` 文件一起挪走（停止时如果还有没合并的 WAL，留底的这份也是完整的）；不要把旧的 `-wal` 留在新库旁边。
 - 部署账号不是 uid 1000 时，恢复后执行 `sudo chown 1000:1000 data/agent-briefing.db`，否则容器写不了库。
 - 确认恢复无误后，再自己决定什么时候删 `data/pre-restore-*`。
+
+## 已知事项
+
+- 容器的环境变量里有环境文件的全部内容，包括 `ADMIN_PASSWORD`。当前容器和已停止的 `agent-briefing-prev` 都是这样，`docker` 组的成员用 `docker inspect` 就能看到。`docker` 组本来就等同 root，也能直接读环境文件，所以这和环境文件的 600 权限是同一个级别。首次登录后从环境文件删掉 `ADMIN_PASSWORD`，再部署两次之后，当前容器和 `-prev` 里就都没有了。
 
 ## 清理旧镜像
 
@@ -225,6 +256,9 @@ docker image rm agent-briefing:<不再需要的提交号>
 | 所有人一起被登录限速 | 没设 `TRUST_PROXY=true` |
 | Agent 的 `wait` 请求返回 502 或 504 | 反向代理的超时低于 50 秒 |
 | 快照失败：`容器 agent-briefing 没有在运行` | 先看 `docker ps -a`、`docker logs agent-briefing` |
+| 快照日志：`等了 600 秒仍拿不到部署锁……跳过这次备份` | 备份时正好在部署或回滚，下一次会照常执行；需要的话部署完手工补一次 |
+| 快照日志：`docker 报错：…` | 后面是 docker 的原始报错，例如守护进程没启动、cron 用户不在 docker 组 |
+| 本机显示部署失败，但不确定服务器上怎样了 | 见「升级」里的「本机中断或断网时，以服务器上的结果为准」 |
 
 看状态的常用命令（在服务器上）：
 
@@ -249,7 +283,13 @@ cp deploy/Dockerfile.prebuilt "$DIR/build/$COMMIT/Dockerfile"
 (umask 077 && printf 'PUBLIC_URL=http://localhost:18080\nADMIN_USERNAME=demo\nADMIN_PASSWORD=local-only-password\n' > "$DIR/agent-briefing.env")
 bash deploy/remote-deploy.sh "$DIR" 18080 ab-rehearsal "$COMMIT" "$DIR/build/$COMMIT"
 bash "$DIR/bin/rollback.sh" "$DIR" 18080 ab-rehearsal   # 有上一版时才能回滚
-bash "$DIR/bin/backup.sh" ab-rehearsal 7
+bash "$DIR/bin/backup.sh" "$DIR" ab-rehearsal 7
 ```
 
 演练完删掉容器 `ab-rehearsal`、`ab-rehearsal-prev`，镜像 `ab-rehearsal:<提交号>` 和目录 `/tmp/agent-briefing-rehearsal`。
+
+部署脚本还有一套不需要 Docker 的自动化测试，用假的 docker 和 curl 覆盖自动回滚、切换中途被信号打断、容器名误匹配、备份的锁等情况，CI 里也会跑：
+
+```bash
+bash deploy/test/run-tests.sh
+```

@@ -135,6 +135,36 @@ describe('runBackup', () => {
     expect(fs.statSync(path.join(dir, 'agent-briefing-20261001T030000Z.db')).isDirectory()).toBe(true);
   });
 
+  it('清理超过一小时的 .partial 残留，只认命名规则', () => {
+    const dbPath = seedDb(path.join(tmp, 'agent-briefing.db'));
+    const dir = path.join(tmp, 'backups');
+    fs.mkdirSync(dir);
+    const now = new Date('2026-12-04T03:00:00Z');
+    const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
+    const files: Array<[string, number]> = [
+      ['agent-briefing-20261203T030000Z.db.partial', 120], // 中断残留，应删除
+      ['agent-briefing-20261204T025500Z.db.partial', 5], // 不到一小时，可能还在写，保留
+      ['other-20261203T030000Z.db.partial', 120],
+      ['agent-briefing-20261203T030000Z.db.partial.bak', 120],
+      ['agent-briefing.db.partial', 120],
+    ];
+    for (const [name, minutes] of files) {
+      const file = path.join(dir, name);
+      fs.writeFileSync(file, 'partial');
+      fs.utimesSync(file, ago(minutes), ago(minutes));
+    }
+    const oldDir = path.join(dir, 'agent-briefing-20261202T030000Z.db.partial');
+    fs.mkdirSync(oldDir);
+    fs.utimesSync(oldDir, ago(600), ago(600));
+
+    const result = runBackup({ dbPath, dir, keep: 7, now });
+    expect(result.stalePartials).toEqual(['agent-briefing-20261203T030000Z.db.partial']);
+    expect(fs.existsSync(path.join(dir, 'agent-briefing-20261203T030000Z.db.partial'))).toBe(false);
+    for (const [name] of files.slice(1)) expect(fs.existsSync(path.join(dir, name))).toBe(true);
+    expect(fs.statSync(oldDir).isDirectory()).toBe(true);
+    expect(SNAPSHOT_RE.test(path.basename(result.file))).toBe(true);
+  });
+
   it('同一秒的快照已存在、库文件不存在、保留份数不合法时报错', () => {
     const dbPath = seedDb(path.join(tmp, 'agent-briefing.db'));
     const dir = path.join(tmp, 'backups');

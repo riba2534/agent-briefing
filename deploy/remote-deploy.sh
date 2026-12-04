@@ -13,6 +13,10 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$SCRIPT_DIR/lib.sh"
 AB_LOG_TAG=remote-deploy
 
+# 本机 Ctrl-C 或 ssh 断开不应该打断服务器上的部署：忽略 SIGHUP 和 SIGPIPE，
+# 日志写不出去也继续做完（成功，或者按健康检查结果自动回滚）。
+trap '' HUP PIPE
+
 usage() {
   cat >&2 <<'EOF'
 用法：remote-deploy.sh <DEPLOY_DIR> <APP_PORT> <CONTAINER_NAME> <COMMIT> <BUILD_DIR> [NODE_IMAGE]
@@ -56,7 +60,7 @@ IMAGE="$NAME:$COMMIT"
 ENV_FILE="$DEPLOY_DIR/agent-briefing.env"
 DATA_DIR="$DEPLOY_DIR/data"
 
-acquire_lock "$DEPLOY_DIR/.deploy.lock"
+acquire_lock "$DEPLOY_DIR/.deploy.lock" 600 || die "等了 600 秒仍拿不到部署锁：$DEPLOY_DIR/.deploy.lock"
 log "开始部署 ${COMMIT}（容器 ${NAME}，端口 127.0.0.1:${APP_PORT}）"
 
 check_env_file "$ENV_FILE"
@@ -64,23 +68,15 @@ check_env_file "$ENV_FILE"
 if container_exists "$PREV_OLD"; then
   die "发现上次部署中断时留下的容器 ${PREV_OLD}。先用 docker ps -a 确认 ${NAME}、${PREV}、$PREV_OLD 各是哪个版本，处理掉多余的再部署。"
 fi
-
-# 端口要么空闲，要么正被当前容器占用
-on_port=$(containers_on_port "$APP_PORT")
-if [[ -n $on_port ]]; then
-  while IFS= read -r c; do
-    [[ $c == "$NAME" ]] || die "端口 127.0.0.1:$APP_PORT 已被容器 $c 占用"
-  done <<<"$on_port"
-elif port_in_use "$APP_PORT"; then
-  die "端口 127.0.0.1:$APP_PORT 已被其他进程占用（不是容器 ${NAME}）"
-fi
+check_port "$APP_PORT" "$NAME"
 
 log "构建镜像 ${IMAGE}（基础镜像 ${NODE_IMAGE}）"
+# 构建输出经过一个永不失败的转写：本机断开后 docker 不会因为写不出 stdout 而中止构建
 docker build \
   --build-arg "NODE_IMAGE=$NODE_IMAGE" \
   --build-arg "APP_COMMIT=$COMMIT" \
   -t "$IMAGE" \
-  "$BUILD_DIR"
+  "$BUILD_DIR" 2>&1 | relay || die "docker build 失败"
 
 # 数据目录：不存在就创建，属主改成容器里的 node 用户（uid 1000）
 if [[ ! -d $DATA_DIR ]]; then
@@ -97,34 +93,39 @@ if [[ $(file_uid "$DATA_DIR") != "$AB_APP_UID" ]]; then
   fi
 fi
 
-# ---- 切换容器。从这里开始，任何失败或中断都恢复旧容器 ----
+# ---- 切换容器 ----
+# 切换前记下当前容器和上一版容器的完整 ID。恢复时按 docker 里的实际名字把它们改回去，
+# 不依赖「改名做到哪一步」的标志，所以在任何一步被信号打断都能恢复。
 
-had_current=0
-moved_prev=0
-moved_current=0
-run_attempted=0
-switching=0
+old_id=$(container_id "$NAME") || die "查询容器 $NAME 失败"
+prev_id=$(container_id "$PREV") || die "查询容器 $PREV 失败"
 old_commit=""
 old_image=""
+if [[ -n $old_id ]]; then
+  old_commit=$(commit_of "$old_id")
+  old_image=$(image_of "$old_id")
+fi
+switching=0
 
 restore_previous() {
   switching=0
-  if ((run_attempted)) && container_exists "$NAME"; then
-    if docker rm -f "$NAME" >/dev/null; then log "已删除新容器 $NAME"; else warn "删除新容器 $NAME 失败"; fi
+  local cur
+  # 现在叫 <容器名> 的如果不是旧容器，就是这次新建的
+  cur=$(container_id "$NAME") || cur=""
+  if [[ -n $cur && $cur != "$old_id" ]]; then
+    if docker rm -f "$cur" >/dev/null; then log "已删除新容器 $NAME"; else warn "删除新容器 $NAME 失败"; fi
   fi
-  if ((moved_current)); then
-    docker rename "$PREV" "$NAME" || warn "把 $PREV 改回 $NAME 失败"
-  fi
-  if ((moved_prev)); then
-    docker rename "$PREV_OLD" "$PREV" || warn "把 $PREV_OLD 改回 $PREV 失败"
-  fi
-  if ((had_current)); then
-    if docker start "$NAME" >/dev/null; then
+  # 先把旧容器改回 <容器名>（腾出 -prev），再把更早的那个改回 -prev
+  if [[ -n $old_id ]]; then
+    if ensure_name "$old_id" "$NAME" && docker start "$old_id" >/dev/null; then
       log "已恢复旧容器 ${NAME}（${old_image}）"
       wait_healthy "$NAME" "$APP_PORT" "$old_commit" 30 || warn "旧容器恢复后健康检查没有通过，请人工检查"
     else
-      warn "启动旧容器 $NAME 失败，请人工检查"
+      warn "恢复旧容器 $NAME 失败，请用 docker ps -a 人工检查"
     fi
+  fi
+  if [[ -n $prev_id ]]; then
+    ensure_name "$prev_id" "$PREV" || warn "把上一版容器改回 $PREV 失败，请用 docker ps -a 人工检查"
   fi
 }
 
@@ -133,36 +134,25 @@ on_exit() {
   local code=$?
   if ((switching)); then
     set +e
-    trap '' PIPE
     warn "部署在切换容器时中断（退出码 ${code}），恢复旧容器"
     restore_previous
   fi
 }
 trap on_exit EXIT
-trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-if container_exists "$NAME"; then
-  had_current=1
-  old_commit=$(container_commit "$NAME")
-  old_image=$(container_image "$NAME")
-fi
-
 switching=1
-if ((had_current)); then
-  if container_exists "$PREV"; then
-    docker rename "$PREV" "$PREV_OLD"
-    moved_prev=1
+if [[ -n $old_id ]]; then
+  if [[ -n $prev_id ]]; then
+    docker rename "$prev_id" "$PREV_OLD"
   fi
   log "停止当前容器 ${NAME}（${old_image}），改名为 $PREV"
-  docker stop -t 20 "$NAME" >/dev/null
-  docker rename "$NAME" "$PREV"
-  moved_current=1
+  docker stop -t 20 "$old_id" >/dev/null
+  docker rename "$old_id" "$PREV"
 fi
 
 log "启动新容器 ${NAME}（${IMAGE}）"
-run_attempted=1
 started=0
 # 环境文件之后的 -e 覆盖同名变量，保证监听地址、数据目录和版本号不被环境文件改掉
 if docker run -d \
@@ -183,17 +173,12 @@ fi
 
 if ((started)) && wait_healthy "$NAME" "$APP_PORT" "$COMMIT" 30; then
   switching=0
-  if ((moved_prev)); then
-    docker rm -f "$PREV_OLD" >/dev/null
+  if [[ -n $old_id && -n $prev_id ]]; then
+    docker rm -f "$prev_id" >/dev/null
     log "已删除更早的 $PREV_OLD"
   fi
-  prev_commit=""
-  prev_image=""
-  if container_exists "$PREV"; then
-    prev_commit=$(container_commit "$PREV")
-    prev_image=$(container_image "$PREV")
-  fi
-  write_state "$DEPLOY_DIR" "$NAME" "$APP_PORT" "$COMMIT" "$IMAGE" "$prev_commit" "$prev_image" deploy
+  prev_info "$NAME"
+  write_state "$DEPLOY_DIR" "$NAME" "$APP_PORT" "$COMMIT" "$IMAGE" "$PREV_COMMIT" "$PREV_IMAGE" deploy
 
   # 把运维脚本放到固定位置，cron 和手工回滚都用 $DEPLOY_DIR/bin 下的
   bin_dir="$DEPLOY_DIR/bin"
@@ -228,14 +213,9 @@ fi
 show_logs "$NAME"
 log "新版本没有通过检查，开始自动回滚"
 restore_previous
-if ((had_current)); then
-  prev_commit=""
-  prev_image=""
-  if container_exists "$PREV"; then
-    prev_commit=$(container_commit "$PREV")
-    prev_image=$(container_image "$PREV")
-  fi
-  write_state "$DEPLOY_DIR" "$NAME" "$APP_PORT" "$old_commit" "$old_image" "$prev_commit" "$prev_image" auto_rollback "$COMMIT"
+if [[ -n $old_id ]]; then
+  prev_info "$NAME"
+  write_state "$DEPLOY_DIR" "$NAME" "$APP_PORT" "$old_commit" "$old_image" "$PREV_COMMIT" "$PREV_IMAGE" auto_rollback "$COMMIT"
   print_status "$DEPLOY_DIR" "$NAME"
   die "部署 $COMMIT 失败，已回滚到 ${old_commit:-$old_image}"
 fi
