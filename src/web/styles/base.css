@@ -251,6 +251,8 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .paper{background:var(--paper);border-radius:var(--r-lg);box-shadow:var(--shadow-paper)}
 .plate,.plate-soft{position:relative;isolation:isolate;border-radius:var(--r-2xl);background:var(--plate);box-shadow:inset 0 0 0 .5px var(--edge)}
 .plate-soft{background:var(--plate-soft)}
+/* 色板比背板深：最浅一档墨色在色板里加深，保证辅助文字仍过 AA（4.5:1）；色板上的强调色文字用 --accent-ink */
+.plate,.plate-soft{--ink-3:oklch(.44 calc(var(--chroma) * .9) var(--hue))}
 .plate::before,.plate-soft::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;background:url(../assets/grain.png) 0 0 / 64px 64px;opacity:.7}
 /* 色板上的半透明白层（列表行、分组） */
 .glass-row{background:rgb(255 255 255 / .42);border-radius:var(--r-md)}
