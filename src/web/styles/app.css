@@ -1,14 +1,6 @@
 /* F1：顶栏菜单、登录注册、空间列表、空间目录与页面列表、空间设置、用户设置。类名尽量沿用界面样张。 */
 
 /* ---------- 表单 ---------- */
-.field{display:block;margin:14px 0}
-.field>span{display:block;font-size:13px;color:var(--text-2);margin-bottom:6px}
-.field .hint,.field .error-text{display:block;font-size:12px;margin-top:5px;line-height:1.5}
-.field .hint{color:var(--text-3)}
-.input{width:100%;padding:9px 11px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:#fff;outline:none;transition:border-color .15s,box-shadow .15s}
-.input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(51,102,230,.14)}
-.input.invalid{border-color:#F4B8B3}
-.input.invalid:focus{box-shadow:0 0 0 3px rgba(180,35,24,.12)}
 textarea.input{resize:vertical;min-height:64px;line-height:1.6}
 .form-error{background:var(--reject-bg);color:var(--reject);border-radius:8px;padding:8px 12px;font-size:13px;margin:12px 0 0;line-height:1.55}
 .btn.block{width:100%;justify-content:center}

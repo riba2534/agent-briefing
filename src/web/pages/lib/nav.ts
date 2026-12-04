@@ -22,11 +22,12 @@ function toSeconds(v: unknown): number | null {
 }
 
 /**
- * 429 时还要等多少秒。api() 拿不到 Retry-After 响应头，依次看响应体顶层的 retryAfter / retry_after，
- * 再从 hint 和 message 里找「n 秒」「n 分钟」。都没有返回 null。
+ * 429 时还要等多少秒：优先用响应头 Retry-After，再看响应体顶层的 retryAfter / retry_after，
+ * 最后从 hint 和 message 里找「n 秒」「n 分钟」。都没有返回 null。
  */
 export function retryAfterSeconds(err: unknown): number | null {
   if (!(err instanceof ApiRequestError) || err.status !== 429) return null;
+  if (err.retryAfterSec) return Math.ceil(err.retryAfterSec);
   const body = err.body;
   if (body) {
     for (const key of ['retryAfter', 'retry_after', 'retryAfterSec']) {

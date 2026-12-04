@@ -15,11 +15,14 @@ export class ApiRequestError extends Error {
   readonly status: number;
   readonly code: string;
   readonly body: ApiErrorBody | null;
-  constructor(status: number, body: ApiErrorBody | null, fallback: string) {
+  /** 429 时响应头 Retry-After 的秒数；没有为 null。 */
+  readonly retryAfterSec: number | null;
+  constructor(status: number, body: ApiErrorBody | null, fallback: string, retryAfterSec: number | null = null) {
     super(body?.error?.message ?? fallback);
     this.status = status;
     this.code = body?.error?.code ?? 'http_error';
     this.body = body;
+    this.retryAfterSec = retryAfterSec;
   }
 }
 
@@ -49,7 +52,13 @@ export async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
     json = null;
   }
   if (!res.ok) {
-    const err = new ApiRequestError(res.status, json as ApiErrorBody | null, `请求失败（HTTP ${res.status}）`);
+    const retry = Number(res.headers.get('retry-after'));
+    const err = new ApiRequestError(
+      res.status,
+      json as ApiErrorBody | null,
+      `请求失败（HTTP ${res.status}）`,
+      Number.isFinite(retry) && retry > 0 ? retry : null,
+    );
     if (res.status === 401 && err.code === 'not_logged_in' && onUnauthorized) onUnauthorized();
     throw err;
   }
