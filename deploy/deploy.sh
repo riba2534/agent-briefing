@@ -17,14 +17,12 @@
 #   EXPECTED_COMMIT  可选，要部署的完整提交号，默认当前 HEAD；HEAD 不是它就不部署
 set -euo pipefail
 
-log() { printf '[deploy %s] %s\n' "$(date +%H:%M:%S)" "$*"; }
-die() {
-  printf '[deploy] 错误：%s\n' "$*" >&2
-  exit 1
-}
-
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
+# 日志函数和参数校验和服务器上的脚本共用一份
+# shellcheck source=deploy/lib.sh
+source "$SCRIPT_DIR/lib.sh"
+AB_LOG_TAG=deploy
 
 DEPLOY_HOST=${DEPLOY_HOST:-}
 DEPLOY_DIR=${DEPLOY_DIR:-}
@@ -43,16 +41,11 @@ EXPECTED_COMMIT=${EXPECTED_COMMIT:-}
 if [[ ! $DEPLOY_HOST =~ ^([A-Za-z0-9._][A-Za-z0-9._-]*@)?[A-Za-z0-9._][A-Za-z0-9._-]*$ ]]; then
   die "DEPLOY_HOST 应为 user@host 或 ssh 配置里的主机别名：$DEPLOY_HOST"
 fi
-if [[ ! $DEPLOY_DIR =~ ^/[A-Za-z0-9._/-]+$ || $DEPLOY_DIR == *..* || $DEPLOY_DIR == *//* ]]; then
-  die "DEPLOY_DIR 必须是只含字母、数字和 . _ - / 的绝对路径，且不能是 /：$DEPLOY_DIR"
-fi
+validate_deploy_dir "$DEPLOY_DIR"
 DEPLOY_DIR=${DEPLOY_DIR%/}
-if [[ ! $APP_PORT =~ ^[0-9]{1,5}$ ]] || ((10#$APP_PORT < 1 || 10#$APP_PORT > 65535)); then
-  die "APP_PORT 必须是 1–65535 的整数：$APP_PORT"
-fi
-[[ $CONTAINER_NAME =~ ^[a-z0-9][a-z0-9_.-]{0,62}$ ]] ||
-  die "CONTAINER_NAME 只能用小写字母、数字和 . _ -，并以字母或数字开头：$CONTAINER_NAME"
-[[ $NODE_IMAGE =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] || die "NODE_IMAGE 不合法：$NODE_IMAGE"
+validate_port "$APP_PORT"
+validate_container_name "$CONTAINER_NAME"
+validate_image_ref "$NODE_IMAGE"
 if [[ -n $SSH_KEY && ! -f $SSH_KEY ]]; then
   die "SSH_KEY 指向的文件不存在：$SSH_KEY"
 fi
@@ -71,7 +64,7 @@ if [[ -n $(git status --porcelain) ]]; then
 fi
 COMMIT=$(git rev-parse HEAD)
 if [[ -n $EXPECTED_COMMIT ]]; then
-  [[ $EXPECTED_COMMIT =~ ^[0-9a-f]{40}$ ]] || die "EXPECTED_COMMIT 必须是完整的 40 位提交号：$EXPECTED_COMMIT"
+  [[ $EXPECTED_COMMIT =~ ^[0-9a-f]{40}$ ]] || die "EXPECTED_COMMIT 必须是完整的 40 位小写提交号：$EXPECTED_COMMIT"
   [[ $EXPECTED_COMMIT == "$COMMIT" ]] || die "当前 HEAD 是 ${COMMIT}，不是 EXPECTED_COMMIT=$EXPECTED_COMMIT"
 fi
 log "部署提交 ${COMMIT}（$(git log -1 --format=%s)）到 $DEPLOY_HOST:$DEPLOY_DIR"
@@ -131,6 +124,6 @@ if ! ssh "${ssh_opts[@]}" "$DEPLOY_HOST" \
   bash "$(q "$REMOTE_BUILD/remote-deploy.sh")" \
   "$(q "$DEPLOY_DIR")" "$(q "$APP_PORT")" "$(q "$CONTAINER_NAME")" "$(q "$COMMIT")" \
   "$(q "$REMOTE_BUILD")" "$(q "$NODE_IMAGE")"; then
-  die "服务器上的部署失败，详情见上面的输出。如果有旧版本，脚本已经自动回滚到旧版本。"
+  die "远端没有报告成功：可能是部署失败（有旧版本时已自动回滚），也可能是连接中断而服务器上的脚本仍在继续。以服务器上的 /healthz 和 $DEPLOY_DIR/deployment.json 为准，见 docs/deploy.md「升级」。"
 fi
 log "完成：$COMMIT 已上线"

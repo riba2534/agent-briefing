@@ -27,6 +27,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - name: 部署脚本检查（shellcheck + 假 docker 测试）
+        run: |
+          shellcheck -x deploy/*.sh deploy/test/run-tests.sh deploy/test/fake-bin/*
+          bash deploy/test/run-tests.sh
 
   docker:
     name: Docker 镜像

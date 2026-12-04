@@ -11,6 +11,9 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$SCRIPT_DIR/lib.sh"
 AB_LOG_TAG=rollback
 
+# ssh 断开不打断回滚，理由同 remote-deploy.sh
+trap '' HUP PIPE
+
 usage() {
   cat >&2 <<'EOF'
 用法：rollback.sh <DEPLOY_DIR> <APP_PORT> [CONTAINER_NAME]
@@ -36,54 +39,45 @@ docker info >/dev/null 2>&1 || die "连不上 Docker 守护进程（当前用户
 PREV="$NAME-prev"
 SWAP="$NAME-rollback"
 
-acquire_lock "$DEPLOY_DIR/.deploy.lock"
+acquire_lock "$DEPLOY_DIR/.deploy.lock" 600 || die "等了 600 秒仍拿不到部署锁：$DEPLOY_DIR/.deploy.lock"
 
-container_exists "$PREV" || die "没有可以回滚的容器 $PREV"
+prev_id=$(container_id "$PREV") || die "查询容器 $PREV 失败"
+[[ -n $prev_id ]] || die "没有可以回滚的容器 $PREV"
 if container_exists "$SWAP"; then
   die "发现上次回滚中断时留下的容器 ${SWAP}。先用 docker ps -a 确认各容器的版本，处理掉多余的再回滚。"
 fi
+cur_id=$(container_id "$NAME") || die "查询容器 $NAME 失败"
+check_port "$APP_PORT" "$NAME"
 
-target_commit=$(container_commit "$PREV")
-target_image=$(container_image "$PREV")
-had_current=0
+target_commit=$(commit_of "$prev_id")
+target_image=$(image_of "$prev_id")
 cur_commit=""
 cur_image=""
-if container_exists "$NAME"; then
-  had_current=1
-  cur_commit=$(container_commit "$NAME")
-  cur_image=$(container_image "$NAME")
-fi
-
-on_port=$(containers_on_port "$APP_PORT")
-if [[ -n $on_port ]]; then
-  while IFS= read -r c; do
-    [[ $c == "$NAME" ]] || die "端口 127.0.0.1:$APP_PORT 已被容器 $c 占用"
-  done <<<"$on_port"
-elif port_in_use "$APP_PORT"; then
-  die "端口 127.0.0.1:$APP_PORT 已被其他进程占用（不是容器 ${NAME}）"
+if [[ -n $cur_id ]]; then
+  cur_commit=$(commit_of "$cur_id")
+  cur_image=$(image_of "$cur_id")
 fi
 
 log "回滚：$NAME ${cur_image:-（不存在）} → $target_image"
 
-moved_current=0
-moved_prev=0
 switching=0
 
+# 撤销：回滚目标停下并改回 -prev，原来的容器改回 <容器名> 并启动。
+# 按 docker 里的实际名字处理，不管切换做到了哪一步。
 undo() {
   switching=0
-  if ((moved_prev)); then
-    docker stop -t 20 "$NAME" >/dev/null 2>&1 || true
-    docker rename "$NAME" "$PREV" || warn "把 $NAME 改回 $PREV 失败"
+  docker stop -t 20 "$prev_id" >/dev/null 2>&1 || true
+  # 两个名字已经对调完的情况：先把原来的容器挪开，腾出 -prev
+  if [[ -n $cur_id && $(name_of "$cur_id") == "$PREV" ]]; then
+    docker rename "$cur_id" "$SWAP" || warn "把 $PREV 临时改名失败"
   fi
-  if ((moved_current)); then
-    docker rename "$SWAP" "$NAME" || warn "把 $SWAP 改回 $NAME 失败"
-  fi
-  if ((had_current)); then
-    if docker start "$NAME" >/dev/null; then
+  ensure_name "$prev_id" "$PREV" || warn "把回滚目标改回 $PREV 失败，请用 docker ps -a 人工检查"
+  if [[ -n $cur_id ]]; then
+    if ensure_name "$cur_id" "$NAME" && docker start "$cur_id" >/dev/null; then
       log "已恢复回滚前的容器 ${NAME}（${cur_image}）"
       wait_healthy "$NAME" "$APP_PORT" "$cur_commit" 30 || warn "恢复后健康检查没有通过，请人工检查"
     else
-      warn "启动 $NAME 失败，请人工检查"
+      warn "恢复 $NAME 失败，请用 docker ps -a 人工检查"
     fi
   fi
 }
@@ -93,35 +87,27 @@ on_exit() {
   local code=$?
   if ((switching)); then
     set +e
-    trap '' PIPE
     warn "回滚在切换容器时中断（退出码 ${code}），恢复回滚前的状态"
     undo
   fi
 }
 trap on_exit EXIT
-trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
 switching=1
-if ((had_current)); then
-  docker stop -t 20 "$NAME" >/dev/null
-  docker rename "$NAME" "$SWAP"
-  moved_current=1
+if [[ -n $cur_id ]]; then
+  docker stop -t 20 "$cur_id" >/dev/null
+  docker rename "$cur_id" "$SWAP"
 fi
-docker rename "$PREV" "$NAME"
-moved_prev=1
+docker rename "$prev_id" "$NAME"
 
-if docker start "$NAME" >/dev/null && wait_healthy "$NAME" "$APP_PORT" "$target_commit" 30; then
-  switching=0
-  prev_commit=""
-  prev_image=""
-  if ((moved_current)); then
-    docker rename "$SWAP" "$PREV"
-    prev_commit=$cur_commit
-    prev_image=$cur_image
+if docker start "$prev_id" >/dev/null && wait_healthy "$NAME" "$APP_PORT" "$target_commit" 30; then
+  if [[ -n $cur_id ]]; then
+    docker rename "$cur_id" "$PREV"
   fi
-  write_state "$DEPLOY_DIR" "$NAME" "$APP_PORT" "$target_commit" "$target_image" "$prev_commit" "$prev_image" rollback
+  switching=0
+  write_state "$DEPLOY_DIR" "$NAME" "$APP_PORT" "$target_commit" "$target_image" "$cur_commit" "$cur_image" rollback
   print_status "$DEPLOY_DIR" "$NAME"
   log "回滚完成：当前是 ${target_commit:-$target_image}"
   exit 0
