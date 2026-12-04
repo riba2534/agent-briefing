@@ -1,0 +1,22 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head><body>
+<div class="frame"><div class="cap"><div class="no">1</div><div class="t">Agent 把方案写成一份 Markdown，要你拍板的事写成选择题</div><div class="who agent">Agent</div></div>
+<div class="body"><div class="term"><span class="p">$</span> <span class="c">cat plan.md</span>
+---
+<span class="k">title:</span> 升级 Node 到 26
+<span class="k">summary:</span> 把服务的运行时从 Node 24 升到 26，需要你定什么时候升级。
+<span class="k">slug:</span> node-26-upgrade
+<span class="k">path:</span> /运维
+---
+
+## 背景
+Node 24 明年进入维护期，测试已经在 Node 26 上跑通。
+
+## 需要你决定
+<span class="hl">```decision</span>
+<span class="k">id:</span> when
+<span class="k">question:</span> 什么时候升级？
+<span class="k">type:</span> single
+<span class="k">options:</span> [今晚, 周末]
+<span class="k">recommended:</span> 周末
+<span class="k">reason:</span> 周末流量低，出问题有时间回滚。
+<span class="hl">```</span></div></div></div></body></html>
