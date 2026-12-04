@@ -76,7 +76,7 @@ export default function RegisterPage() {
     setBusy(true);
     try {
       const body: RegisterRequest = {
-        token,
+        code: token,
         username: form.username.trim(),
         password: form.password,
         email: form.email.trim() || null,

@@ -17,7 +17,7 @@ function randomString(alphabet: string, length: number): string {
   return out.join('');
 }
 
-export type IdPrefix = 'us' | 'sp' | 'fd' | 'pg' | 'rv' | 'an' | 'ak' | 'iv';
+export type IdPrefix = 'us' | 'sp' | 'fd' | 'pg' | 'rv' | 'an' | 'ak' | 'iv' | 'rq';
 
 /** 带前缀的随机 id，例如 pg_7k3m9x2q4w8e1r5t（16 位 base32，80 bit）。 */
 export function newId(prefix: IdPrefix): string {

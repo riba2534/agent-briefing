@@ -48,7 +48,13 @@ describe('会话与登录', () => {
     const t = makeTestContext();
     const res = await webRequest(t, null, 'GET', '/api/web/session');
     expect(res.status).toBe(200);
-    expect(await body(res)).toEqual({ user: null, csrfToken: null, publicUrl: 'https://briefing.example.com', version: 'test' });
+    expect(await body(res)).toEqual({
+      user: null,
+      csrfToken: null,
+      publicUrl: 'https://briefing.example.com',
+      version: 'test',
+      inviteRequestsOpen: true,
+    });
   });
 
   it('登录成功设置 cookie 并返回 csrfToken，用户名不区分大小写', async () => {
@@ -246,7 +252,7 @@ describe('过期会话清理', () => {
     const day31 = t.clock.now.getTime();
     const adminAuth = sessionFor(t, admin);
     const inv = await body<CreateInviteResponse>(await webRequest(t, adminAuth, 'POST', '/api/web/admin/invites', {}));
-    const token = inv.url.slice('https://briefing.example.com/invite/'.length);
+    const token = inv.invite.code!;
     t.clock.now = new Date(day31 - 29 * DAY);
     const stale = sessionFor(t, u);
     t.clock.now = new Date(day31 + 6 * DAY);

@@ -7,6 +7,8 @@ export interface SessionState {
   user: UserDTO | null;
   publicUrl: string;
   version: string;
+  /** 申请邀请码的入口是否打开（登录页、注册页据此显示入口）。 */
+  inviteRequestsOpen: boolean;
   /** 重新拉取 /api/web/session。 */
   refresh: () => Promise<void>;
   /** 登录、注册成功后调用。 */
@@ -21,6 +23,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserDTO | null>(null);
   const [publicUrl, setPublicUrl] = useState(window.location.origin);
   const [version, setVersion] = useState('');
+  const [inviteRequestsOpen, setInviteRequestsOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -29,6 +32,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setUser(s.user);
       setPublicUrl(s.publicUrl);
       setVersion(s.version);
+      setInviteRequestsOpen(s.inviteRequestsOpen);
       setStatus('ready');
     } catch {
       setStatus('error');
@@ -60,8 +64,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ status, user, publicUrl, version, refresh, setAuth, logout }),
-    [status, user, publicUrl, version, refresh, setAuth, logout],
+    () => ({ status, user, publicUrl, version, inviteRequestsOpen, refresh, setAuth, logout }),
+    [status, user, publicUrl, version, inviteRequestsOpen, refresh, setAuth, logout],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

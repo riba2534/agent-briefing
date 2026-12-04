@@ -2,6 +2,8 @@
 import { keyPrefix } from '../auth/api-keys';
 import type { ApiKeyRow, InviteRow, UserRow } from '../auth/rows';
 import type { ApiKeyDTO, InviteDTO, UserDTO } from '../../shared/web-api';
+import { formatInviteCode } from '../../shared/invite-code';
+import { expiresAtDTO, inviteStatus } from './invite-codes';
 
 export function toUserDTO(row: UserRow): UserDTO {
   return {
@@ -13,24 +15,28 @@ export function toUserDTO(row: UserRow): UserDTO {
   };
 }
 
-/** 邀请状态：已用优先，其次已撤销、已过期，其余为有效。 */
-export function inviteStatus(row: Pick<InviteRow, 'used_at' | 'revoked_at' | 'expires_at'>, now: Date): InviteDTO['status'] {
-  if (row.used_at) return 'used';
-  if (row.revoked_at) return 'revoked';
-  if (new Date(row.expires_at).getTime() <= now.getTime()) return 'expired';
-  return 'active';
-}
-
-export function toInviteDTO(row: InviteRow & { used_by_username: string | null }, now: Date): InviteDTO {
+/** 邀请码 → DTO。users、request 由调用方查好传入（子项 S1 补全列表查询）。 */
+export function toInviteDTO(
+  row: InviteRow & { created_by_username: string | null },
+  now: Date,
+  publicUrl: string,
+  extra: Pick<InviteDTO, 'users' | 'request'> = { users: [], request: null },
+): InviteDTO {
+  const code = row.code ? formatInviteCode(row.code) : null;
   return {
     id: row.id,
+    kind: row.code ? 'code' : 'link',
+    code,
+    registerUrl: code ? `${publicUrl}/register?code=${code}` : null,
     note: row.note,
     createdAt: row.created_at,
-    expiresAt: row.expires_at,
-    usedAt: row.used_at,
-    usedByUsername: row.used_by_username,
+    createdByUsername: row.created_by_username,
+    expiresAt: expiresAtDTO(row.expires_at),
+    maxUses: row.max_uses,
+    useCount: row.use_count,
     revokedAt: row.revoked_at,
     status: inviteStatus(row, now),
+    ...extra,
   };
 }
 

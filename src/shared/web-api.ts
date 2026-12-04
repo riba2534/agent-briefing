@@ -23,6 +23,8 @@ export interface SessionResponse {
   publicUrl: string;
   /** 当前运行的版本（提交号）。 */
   version: string;
+  /** 申请邀请码的入口是否打开（管理员可以在后台关闭）；关闭时登录页和注册页不显示入口。 */
+  inviteRequestsOpen: boolean;
 }
 
 /** POST /api/web/login */
@@ -36,15 +38,23 @@ export interface AuthResponse {
   csrfToken: string;
 }
 
-/** GET /api/web/invites/:token（公开） */
+/**
+ * GET /api/web/invites/:code（公开，按 IP 限速）：注册页预先检查邀请码。
+ * :code 可以是邀请码（不区分大小写，可带连字符），也可以是旧邀请链接 /invite/<token> 里的令牌。
+ */
 export interface InviteCheckResponse {
   valid: boolean;
+  /** 有效时的过期时间；长期有效为 null。无效时也是 null。 */
   expiresAt: string | null;
 }
 
-/** POST /api/web/register */
+/**
+ * POST /api/web/register（公开，按 IP 限速）：用邀请码注册，成功后直接登录（返回 AuthResponse）。
+ * 邀请码无效、已用完、已过期或已吊销都返回 400 invalid_invite。
+ */
 export interface RegisterRequest {
-  token: string;
+  /** 邀请码，或旧邀请链接里的令牌。为兼容旧页面，服务端也接受字段名 token。 */
+  code: string;
   username: string;
   password: string;
   email?: string | null;
@@ -56,21 +66,175 @@ export interface ChangePasswordRequest {
   newPassword: string;
 }
 
+/* ---------------- 管理员：邀请码 ---------------- */
+
+/** 有效、已用完、已过期、已吊销。同时满足多个时按 已吊销 > 已用完 > 已过期 的顺序取。 */
+export type InviteStatusDTO = 'active' | 'exhausted' | 'expired' | 'revoked';
+
 export interface InviteDTO {
   id: string;
+  /** code：邀请码；link：上一版生成的一次性邀请链接（库里只有令牌哈希，看不到原文，不能复制）。 */
+  kind: 'code' | 'link';
+  /** 显示形式的邀请码 XXXX-XXXX-XXXX；kind=link 时为 null。 */
+  code: string | null;
+  /** 带邀请码预填的注册链接 <PUBLIC_URL>/register?code=XXXX-XXXX-XXXX；kind=link 时为 null。 */
+  registerUrl: string | null;
   note: string;
   createdAt: string;
-  expiresAt: string;
-  usedAt: string | null;
-  usedByUsername: string | null;
+  createdByUsername: string | null;
+  /** 长期有效为 null。 */
+  expiresAt: string | null;
+  maxUses: number;
+  useCount: number;
   revokedAt: string | null;
-  status: 'active' | 'used' | 'expired' | 'revoked';
+  status: InviteStatusDTO;
+  /** 用它注册的用户，按注册时间升序（被删除的用户不在里面）。 */
+  users: { id: string; username: string; createdAt: string }[];
+  /** 通过申请生成的邀请码：那条申请（申请被删除后为 null）。 */
+  request: { id: string; name: string } | null;
 }
 
-/** POST /api/web/admin/invites 的响应：url 里带一次性令牌，只在这里出现一次。 */
+/** GET /api/web/admin/invites → { items: InviteDTO[] }，按创建时间倒序。 */
+export interface InviteListResponse {
+  items: InviteDTO[];
+}
+
+/** POST /api/web/admin/invites */
+export interface CreateInviteRequest {
+  /** 备注：给谁用。最多 100 字，单行。 */
+  note?: string;
+  /** 可用次数 1–1000，默认 1。 */
+  maxUses?: number;
+  /** 有效期天数 1–365，null 表示长期；不传默认 7 天。 */
+  expiresInDays?: number | null;
+}
+
+/** POST /api/web/admin/invites 的响应（201）。 */
 export interface CreateInviteResponse {
   invite: InviteDTO;
-  url: string;
+}
+
+/** POST /api/web/admin/invites/:inviteId/revoke → InviteResponse（已吊销、已用完、已过期的原样返回当前状态）。 */
+export interface InviteResponse {
+  invite: InviteDTO;
+}
+
+/* DELETE /api/web/admin/invites/:inviteId → OkResponse。还有效的邀请码要先吊销，否则 409 invite_active。 */
+
+/* ---------------- 邀请申请 ---------------- */
+
+export type InviteRequestStatusDTO = 'pending' | 'approved' | 'rejected';
+
+/**
+ * POST /api/web/invite-requests（公开）：提交申请。
+ * 入口关闭时 403 requests_closed；按 IP 限速 429 rate_limited；待处理总数到上限时 429 too_many_pending。
+ * website 是给机器人的隐藏字段，真人不会填；填了的请求返回看起来正常的 201，但不保存。
+ */
+export interface CreateInviteRequestRequest {
+  name: string;
+  contact: string;
+  reason: string;
+  website?: string;
+}
+
+/** 提交成功（201）：statusUrl 是申请人的专属查询链接 <PUBLIC_URL>/apply/<token>，只在这里出现一次。 */
+export interface CreateInviteRequestResponse {
+  statusUrl: string;
+  token: string;
+}
+
+/**
+ * GET /api/web/invite-requests/status/:token（公开，入口关闭时也能查）：申请人查看进度。
+ * 不返回联系方式和申请理由。令牌不对时 404 request_not_found。
+ */
+export interface InviteRequestStatusResponse {
+  status: InviteRequestStatusDTO;
+  name: string;
+  createdAt: string;
+  decidedAt: string | null;
+  /** 未通过时管理员填的原因（可能为 null）。 */
+  rejectReason: string | null;
+  /** 已通过时生成的邀请码；邀请码被删除后为 null（status 仍是 approved）。 */
+  invite: { code: string; status: InviteStatusDTO; expiresAt: string | null; registerUrl: string } | null;
+}
+
+/** 管理员看到的申请。 */
+export interface InviteRequestDTO {
+  id: string;
+  name: string;
+  contact: string;
+  reason: string;
+  status: InviteRequestStatusDTO;
+  createdAt: string;
+  decidedAt: string | null;
+  decidedByUsername: string | null;
+  rejectReason: string | null;
+  /** 通过时生成的邀请码（被删除后为 null）。 */
+  invite: { id: string; code: string; status: InviteStatusDTO; useCount: number; maxUses: number } | null;
+}
+
+/** GET /api/web/admin/invite-requests：待处理的排前面（按提交时间升序），其余按处理时间倒序。 */
+export interface InviteRequestListResponse {
+  items: InviteRequestDTO[];
+  /** 待处理的条数。 */
+  pending: number;
+  /** 申请入口是否打开。 */
+  open: boolean;
+}
+
+/** GET /api/web/admin/invite-requests/summary：头像菜单上的待处理数。 */
+export interface InviteRequestSummaryResponse {
+  pending: number;
+  open: boolean;
+}
+
+/** POST /api/web/admin/invite-requests/:requestId/approve：生成一个绑定这条申请的邀请码。只能处理待处理的申请，否则 409 request_decided。 */
+export interface ApproveInviteRequestRequest {
+  /** 默认 1。 */
+  maxUses?: number;
+  /** 默认 30 天；null 表示长期。 */
+  expiresInDays?: number | null;
+  /** 邀请码备注，默认「申请：<称呼>」。 */
+  note?: string;
+}
+
+/** POST /api/web/admin/invite-requests/:requestId/reject：只能处理待处理的申请，否则 409 request_decided。 */
+export interface RejectInviteRequestRequest {
+  /** 给申请人看的一句原因，可为空，最多 200 字。 */
+  reason?: string;
+}
+
+/** approve / reject 的响应。 */
+export interface InviteRequestResponse {
+  request: InviteRequestDTO;
+}
+
+/* DELETE /api/web/admin/invite-requests/:requestId → OkResponse。已生成的邀请码保留。 */
+
+/** PUT /api/web/admin/invite-requests/settings：打开或关闭申请入口，返回当前状态。 */
+export interface InviteRequestSettings {
+  open: boolean;
+}
+
+/* ---------------- 管理员：用户 ---------------- */
+
+/** 管理员看到的用户。 */
+export interface AdminUserDTO extends UserDTO {
+  /** 注册时用的邀请；管理员初始化的用户、邀请已被删除时为 null。code 为 null 表示旧的邀请链接。 */
+  invite: { id: string; code: string | null; note: string } | null;
+}
+
+/** GET /api/web/admin/users，按注册时间升序。 */
+export interface AdminUserListResponse {
+  items: AdminUserDTO[];
+}
+
+/**
+ * DELETE /api/web/admin/users/:userId：删除用户和他的全部空间、页面、key、会话。
+ * 不能删自己（400 cannot_delete_self）和管理员（400 cannot_delete_admin）；confirmUsername 要和用户名一致（400 confirm_mismatch）。
+ */
+export interface DeleteUserRequest {
+  confirmUsername: string;
 }
 
 /* ---------------- 空间、目录、key ---------------- */

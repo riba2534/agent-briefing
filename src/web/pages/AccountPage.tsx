@@ -13,7 +13,8 @@ import { IconLogout, IconPlus } from '../components/icons';
 import { Groove, OnceBanner } from '../components/KeyCreated';
 import { Loading, LoadError } from '../components/StateViews';
 import { PASSWORD_MIN } from '../../shared/account';
-import { inviteStatus, validatePasswordChange, type FieldErrors, type PasswordForm } from './lib/account';
+import { validatePasswordChange, type FieldErrors, type PasswordForm } from './lib/account';
+import { inviteStatus } from './lib/admin';
 
 /** 用户设置（/account）：账号信息、修改密码；管理员另有邀请和用户列表。 */
 export default function AccountPage() {
@@ -253,7 +254,7 @@ function NewInviteDialog({ onCreated, onClose }: { onCreated: () => void; onClos
           <div className="sub">7 天内有效，只能注册一个账号。</div>
         </OnceBanner>
         <div className="groove-label">邀请链接</div>
-        <Groove text={created.url} copyLabel="复制邀请链接" toastText="已复制链接" />
+        <Groove text={created.invite.registerUrl ?? ''} copyLabel="复制邀请链接" toastText="已复制链接" />
       </Modal>
     );
   }

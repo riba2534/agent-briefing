@@ -1,5 +1,4 @@
 import { checkNewPassword, checkUsername } from '../../../shared/account';
-import type { InviteDTO } from '../../../shared/web-api';
 
 export interface RegisterForm {
   username: string;
@@ -36,24 +35,4 @@ export function validatePasswordChange(f: PasswordForm): FieldErrors<keyof Passw
   if (p) errors.next = p;
   else if (f.confirm !== f.next) errors.confirm = '两次输入的新密码不一致';
   return errors;
-}
-
-/** 邀请的状态文字和颜色（chip 的类名）。 */
-export function inviteStatus(invite: InviteDTO, now: Date = new Date()): { label: string; tone: 'pending' | 'reviewed' | 'archived' } {
-  switch (invite.status) {
-    case 'used':
-      return { label: invite.usedByUsername ? `已使用 · ${invite.usedByUsername}` : '已使用', tone: 'reviewed' };
-    case 'revoked':
-      return { label: '已撤销', tone: 'archived' };
-    case 'expired':
-      return { label: '已过期', tone: 'archived' };
-    default: {
-      const ms = new Date(invite.expiresAt).getTime() - now.getTime();
-      if (!Number.isFinite(ms)) return { label: '未使用', tone: 'pending' };
-      if (ms <= 0) return { label: '已过期', tone: 'archived' };
-      const hours = Math.ceil(ms / 3600_000);
-      const left = hours < 24 ? `${hours} 小时后过期` : `${Math.ceil(hours / 24)} 天后过期`;
-      return { label: `未使用 · ${left}`, tone: 'pending' };
-    }
-  }
 }

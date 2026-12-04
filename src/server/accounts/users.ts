@@ -1,4 +1,4 @@
-/** 账号相关的服务函数：邀请、注册、改密码、用户列表。路由在 routes/web-auth.ts。 */
+/** 账号相关的服务函数：邀请、注册、改密码。路由在 routes/web-invites.ts、routes/web-auth.ts。 */
 import type { AppDeps } from '../context';
 import type { Db } from '../db/db';
 import { destroyUserSessions } from '../auth/session';
@@ -6,65 +6,45 @@ import { hashPassword, verifyPassword } from '../auth/password';
 import { findUserByUsername, insertUserRow } from '../auth/users';
 import type { InviteRow, UserRow } from '../auth/rows';
 import { badRequest, conflict, notFound } from '../lib/errors';
-import { newId, randomToken, sha256Hex } from '../lib/ids';
+import { newId, sha256Hex } from '../lib/ids';
 import { checkNewPassword, checkUsername } from '../../shared/account';
-import type { InviteDTO, UserDTO } from '../../shared/web-api';
-import { inviteStatus, toInviteDTO, toUserDTO } from './dto';
+import type { InviteDTO } from '../../shared/web-api';
+import { toInviteDTO } from './dto';
+import { inviteStatus } from './invite-codes';
+import { normalizeInviteCode } from '../../shared/invite-code';
 import { rateLimited, type PasswordChangeLimiter } from './login-limit';
 
-export const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
 const EMAIL_MAX = 254;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+$/;
 
-type InviteWithUser = InviteRow & { used_by_username: string | null };
+type InviteWithCreator = InviteRow & { created_by_username: string | null };
 
-const INVITE_SELECT = `SELECT i.*, u.username AS used_by_username FROM invites i LEFT JOIN users u ON u.id = i.used_by`;
+const INVITE_SELECT = `SELECT i.*, u.username AS created_by_username FROM invites i LEFT JOIN users u ON u.id = i.created_by`;
 
 /* ---------------- 邀请 ---------------- */
 
-/** 按令牌原文查邀请（库里只存 SHA-256）。 */
+/** 按邀请码或旧邀请链接的令牌查邀请（旧令牌库里只存 SHA-256）。 */
 export function findInviteByToken(db: Db, token: string): InviteRow | undefined {
   if (!token || token.length > 200) return undefined;
-  return db.get<InviteRow>('SELECT * FROM invites WHERE token_hash = ?', sha256Hex(token));
-}
-
-/** 新建邀请。返回 DTO 和令牌原文（令牌只在这里出现一次）。 */
-export function createInvite(deps: AppDeps, createdBy: UserRow, note: string): { invite: InviteDTO; token: string } {
-  const token = randomToken();
-  const now = deps.now();
-  const row: InviteRow = {
-    id: newId('iv'),
-    token_hash: sha256Hex(token),
-    created_by: createdBy.id,
-    note,
-    created_at: now.toISOString(),
-    expires_at: new Date(now.getTime() + INVITE_TTL_MS).toISOString(),
-    used_at: null,
-    used_by: null,
-    revoked_at: null,
-  };
-  deps.db.run(
-    `INSERT INTO invites (id, token_hash, created_by, note, created_at, expires_at, used_at, used_by, revoked_at)
-     VALUES (:id, :token_hash, :created_by, :note, :created_at, :expires_at, :used_at, :used_by, :revoked_at)`,
-    { ...row },
-  );
-  return { invite: toInviteDTO({ ...row, used_by_username: null }, now), token };
+  const code = normalizeInviteCode(token);
+  if (code) return db.get<InviteRow>('SELECT * FROM invites WHERE code = ?', code);
+  return db.get<InviteRow>('SELECT * FROM invites WHERE token_hash = ? AND code IS NULL', sha256Hex(token));
 }
 
 export function listInvites(deps: AppDeps): InviteDTO[] {
   const now = deps.now();
   return deps.db
-    .all<InviteWithUser>(`${INVITE_SELECT} ORDER BY i.created_at DESC, i.rowid DESC`)
-    .map((row) => toInviteDTO(row, now));
+    .all<InviteWithCreator>(`${INVITE_SELECT} ORDER BY i.created_at DESC, i.rowid DESC`)
+    .map((row) => toInviteDTO(row, now, deps.config.publicUrl));
 }
 
-function getInviteDTO(deps: AppDeps, inviteId: string): InviteDTO {
-  const row = deps.db.get<InviteWithUser>(`${INVITE_SELECT} WHERE i.id = ?`, inviteId);
+export function getInviteDTO(deps: AppDeps, inviteId: string): InviteDTO {
+  const row = deps.db.get<InviteWithCreator>(`${INVITE_SELECT} WHERE i.id = ?`, inviteId);
   if (!row) throw notFound('invite_not_found', '邀请不存在');
-  return toInviteDTO(row, deps.now());
+  return toInviteDTO(row, deps.now(), deps.config.publicUrl);
 }
 
-/** 撤销邀请。已用或已撤销的直接返回当前状态。 */
+/** 吊销邀请。已用完或已吊销的直接返回当前状态。 */
 export function revokeInvite(deps: AppDeps, inviteId: string): InviteDTO {
   getInviteDTO(deps, inviteId);
   deps.db.run(
@@ -104,6 +84,7 @@ export async function registerWithInvite(
 ): Promise<UserRow> {
   const invite = findInviteByToken(deps.db, input.token);
   if (!invite || inviteStatus(invite, deps.now()) !== 'active') throw invalidInvite();
+  // TODO(S1)：按 IP 限速、次数原子扣减、多次使用的邀请码
 
   const username = input.username.trim();
   const usernameErr = checkUsername(username);
@@ -128,10 +109,11 @@ export async function registerWithInvite(
       disabled_at: null,
       created_at: now,
       password_changed_at: now,
+      invite_id: invite.id,
     };
     insertUserRow(deps.db, row);
     const used = deps.db.run(
-      `UPDATE invites SET used_at = ?, used_by = ?
+      `UPDATE invites SET used_at = ?, used_by = ?, use_count = use_count + 1
        WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
       now,
       row.id,
@@ -143,7 +125,7 @@ export async function registerWithInvite(
   });
 }
 
-/* ---------------- 改密码、用户列表 ---------------- */
+/* ---------------- 改密码、会话 ---------------- */
 
 /**
  * 校验旧密码后换成新密码，并删除该用户除 keepSessionId 以外的全部会话。
@@ -177,10 +159,6 @@ export async function changePassword(
     );
     destroyUserSessions(deps, user.id, keepSessionId);
   });
-}
-
-export function listUsers(db: Db): UserDTO[] {
-  return db.all<UserRow>('SELECT * FROM users ORDER BY created_at ASC, rowid ASC').map(toUserDTO);
 }
 
 /**

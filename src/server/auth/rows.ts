@@ -9,6 +9,8 @@ export interface UserRow {
   disabled_at: string | null;
   created_at: string;
   password_changed_at: string;
+  /** 注册时用的邀请（迁移 2 新增）；管理员初始化的为 null。 */
+  invite_id: string | null;
 }
 
 export interface SessionRow {
@@ -29,9 +31,37 @@ export interface InviteRow {
   note: string;
   created_at: string;
   expires_at: string;
+  /** 次数用完的时间（旧邀请链接：注册的时间）。 */
   used_at: string | null;
+  /** 用掉最后一次的用户。完整的注册用户列表看 users.invite_id。 */
   used_by: string | null;
   revoked_at: string | null;
+  /** 规范化后的邀请码（大写、无连字符）；旧的一次性邀请链接为 null。 */
+  code: string | null;
+  max_uses: number;
+  use_count: number;
+}
+
+export type InviteRequestRowStatus = 'pending' | 'approved' | 'rejected';
+
+export interface InviteRequestRow {
+  id: string;
+  status_token_hash: string;
+  name: string;
+  contact: string;
+  reason: string;
+  status: InviteRequestRowStatus;
+  reject_reason: string | null;
+  invite_id: string | null;
+  decided_by: string | null;
+  created_at: string;
+  decided_at: string | null;
+}
+
+export interface SettingRow {
+  key: string;
+  value: string;
+  updated_at: string;
 }
 
 export interface SpaceRow {

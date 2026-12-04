@@ -11,8 +11,8 @@ export function findUserByUsername(deps: AppDeps, username: string): UserRow | u
 
 export function insertUserRow(db: Db, row: UserRow): void {
   db.run(
-    `INSERT INTO users (id, username, username_lower, email, password_hash, is_admin, disabled_at, created_at, password_changed_at)
-     VALUES (:id, :username, :username_lower, :email, :password_hash, :is_admin, :disabled_at, :created_at, :password_changed_at)`,
+    `INSERT INTO users (id, username, username_lower, email, password_hash, is_admin, disabled_at, created_at, password_changed_at, invite_id)
+     VALUES (:id, :username, :username_lower, :email, :password_hash, :is_admin, :disabled_at, :created_at, :password_changed_at, :invite_id)`,
     { ...row },
   );
 }
@@ -33,6 +33,7 @@ export async function insertUser(
     disabled_at: null,
     created_at: now,
     password_changed_at: now,
+    invite_id: null,
   };
   insertUserRow(deps.db, row);
   return row;

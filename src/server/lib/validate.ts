@@ -1,9 +1,16 @@
 import type { Context } from 'hono';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { ApiError, badRequest } from './errors';
 
 /** z.object 的第二个参数：请求体不是 JSON 对象时的错误信息。 */
 export const bodyObject = { error: '请求体必须是 JSON 对象' };
+
+/** 字符串字段，限制最大长度（错误信息带字段名）。 */
+export const textField = (field: string, max: number) =>
+  z.string({ error: `${field} 必须是字符串` }).max(max, `${field} 最多 ${max} 个字符`);
+
+/** 非空字符串字段。 */
+export const requiredField = (field: string, max: number) => textField(field, max).min(1, `${field} 不能为空`);
 
 /**
  * 读取并校验 JSON 请求体。解析失败返回 400 invalid_json；校验失败返回 400 invalid_request，
