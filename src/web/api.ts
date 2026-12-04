@@ -1,0 +1,65 @@
+/**
+ * 网页接口的请求封装：自动带 CSRF 头、JSON 序列化、统一的错误对象。
+ * 页面组件只通过 api() 调用 /api/web/*，不直接 fetch。
+ */
+import type { ApiErrorBody } from '../shared/api-error';
+
+let csrfToken: string | null = null;
+
+/** SessionProvider 在拿到会话后调用。 */
+export function setCsrfToken(token: string | null): void {
+  csrfToken = token;
+}
+
+export class ApiRequestError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly body: ApiErrorBody | null;
+  constructor(status: number, body: ApiErrorBody | null, fallback: string) {
+    super(body?.error?.message ?? fallback);
+    this.status = status;
+    this.code = body?.error?.code ?? 'http_error';
+    this.body = body;
+  }
+}
+
+/** 未登录（401）时的回调，由 SessionProvider 注册，用来清会话并跳到登录页。 */
+let onUnauthorized: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  onUnauthorized = fn;
+}
+
+export async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { accept: 'application/json' };
+  if (method !== 'GET') {
+    headers['content-type'] = 'application/json';
+    if (csrfToken) headers['x-csrf-token'] = csrfToken;
+  }
+  const res = await fetch(path, {
+    method,
+    headers,
+    credentials: 'same-origin',
+    body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+  });
+  const text = await res.text();
+  let json: unknown = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = null;
+  }
+  if (!res.ok) {
+    const err = new ApiRequestError(res.status, json as ApiErrorBody | null, `请求失败（HTTP ${res.status}）`);
+    if (res.status === 401 && err.code === 'not_logged_in' && onUnauthorized) onUnauthorized();
+    throw err;
+  }
+  return json as T;
+}
+
+/** 把任意错误转成给人看的一句话。 */
+export function errorMessage(err: unknown): string {
+  if (err instanceof ApiRequestError) return err.message;
+  if (err instanceof TypeError) return '网络连接失败，请检查网络后重试';
+  if (err instanceof Error) return err.message;
+  return '出错了，请重试';
+}
