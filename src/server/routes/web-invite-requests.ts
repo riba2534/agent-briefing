@@ -48,11 +48,12 @@ const createSchema = z.object(
   },
   bodyObject,
 );
+// 次数和有效期的类型、范围交给 parseInviteTerms（shared 的 check 函数），错误信息和前端一致
 const approveSchema = z.object(
   {
-    maxUses: z.number({ error: 'maxUses 必须是数字' }).optional(),
-    expiresInDays: z.number({ error: 'expiresInDays 必须是数字或 null' }).nullable().optional(),
     note: textField('note', INVITE_NOTE_MAX * 4).optional(),
+    maxUses: z.unknown().optional(),
+    expiresInDays: z.unknown().optional(),
   },
   bodyObject,
 );
@@ -101,13 +102,14 @@ export function webInviteRequestRoutes(deps: AppDeps): Hono<AppEnv> {
     c.json(getInviteRequestStatus(deps, c.req.param('token')) satisfies InviteRequestStatusResponse),
   );
 
-  app.get('/admin/invite-requests', requireAdmin, (c) =>
-    c.json({
-      items: listInviteRequests(deps),
-      pending: countPendingRequests(deps.db),
+  app.get('/admin/invite-requests', requireAdmin, (c) => {
+    const items = listInviteRequests(deps);
+    return c.json({
+      items,
+      pending: items.filter((r) => r.status === 'pending').length,
       open: inviteRequestsOpen(deps.db),
-    } satisfies InviteRequestListResponse),
-  );
+    } satisfies InviteRequestListResponse);
+  });
 
   app.get('/admin/invite-requests/summary', requireAdmin, (c) =>
     c.json({ pending: countPendingRequests(deps.db), open: inviteRequestsOpen(deps.db) } satisfies InviteRequestSummaryResponse),
@@ -116,7 +118,7 @@ export function webInviteRequestRoutes(deps: AppDeps): Hono<AppEnv> {
   app.put('/admin/invite-requests/settings', requireAdmin, async (c) => {
     const body = await readJson(c, settingsSchema);
     setInviteRequestsOpen(deps, body.open);
-    return c.json({ open: inviteRequestsOpen(deps.db) } satisfies InviteRequestSettings);
+    return c.json({ open: body.open } satisfies InviteRequestSettings);
   });
 
   app.post('/admin/invite-requests/:requestId/approve', requireAdmin, async (c) => {

@@ -1,13 +1,22 @@
 /**
- * 邀请码：生成和新建、状态、按码查找（带猜码限速）、注册时扣次数，以及管理员接口用的列表、吊销、删除和 DTO。
+ * 邀请码：生成和新建（含参数校验）、状态、按码查找（带猜码限速）、注册时扣次数，以及管理员接口用的列表、吊销、删除和 DTO。
  * 路由在 routes/web-invites.ts；用邀请码注册在 accounts/users.ts，通过申请时生成邀请码在 accounts/invite-requests.ts。
  */
 import type { AppDeps } from '../context';
 import type { Db } from '../db/db';
 import type { InviteRow } from '../auth/rows';
-import { conflict, notFound } from '../lib/errors';
+import { badRequest, conflict, notFound } from '../lib/errors';
 import { newId, randomString, randomToken, sha256Hex } from '../lib/ids';
-import { formatInviteCode, INVITE_CODE_ALPHABET, INVITE_CODE_LENGTH, normalizeInviteCode } from '../../shared/invite-code';
+import {
+  checkExpiresInDays,
+  checkInviteNote,
+  checkMaxUses,
+  formatInviteCode,
+  INVITE_CODE_ALPHABET,
+  INVITE_CODE_LENGTH,
+  INVITE_DEFAULT_MAX_USES,
+  normalizeInviteCode,
+} from '../../shared/invite-code';
 import type { InviteDTO, InviteStatusDTO } from '../../shared/web-api';
 
 /** 「长期有效」在 expires_at 里的写法（这一列是 NOT NULL）。DTO 里转成 null。 */
@@ -48,7 +57,14 @@ export function inviteStatus(
 
 /* ---------------- 新建 ---------------- */
 
-export interface CreateInviteCodeInput {
+/** 新建邀请码的三项参数（请求体里的原样，次数和有效期的类型交给 parseInviteTerms 检查）。 */
+export interface InviteTermsInput {
+  note?: string;
+  maxUses?: unknown;
+  expiresInDays?: unknown;
+}
+
+interface InviteTerms {
   note: string;
   maxUses: number;
   /** null 表示长期。 */
@@ -56,12 +72,30 @@ export interface CreateInviteCodeInput {
 }
 
 /**
- * 新建邀请码。调用方负责先校验 note / maxUses / expiresInDays（shared/invite-code.ts 的 check*）。
+ * 校验新建邀请码的参数：备注 trim，次数不传用 INVITE_DEFAULT_MAX_USES，有效期不传用 defaults.expiresInDays；
+ * 按 备注 → 次数 → 有效期 的顺序用 shared 的 check 函数校验（和前端同一套规则、同样的文案），
+ * 第一个不合格的抛 400 invalid_request（带 field）。
+ */
+export function parseInviteTerms(input: InviteTermsInput, defaults: { expiresInDays: number | null }): InviteTerms {
+  const note = (input.note ?? '').trim();
+  const maxUses = input.maxUses === undefined ? INVITE_DEFAULT_MAX_USES : input.maxUses;
+  const expiresInDays = input.expiresInDays === undefined ? defaults.expiresInDays : input.expiresInDays;
+  const errors: [keyof InviteTerms, string | null][] = [
+    ['note', checkInviteNote(note)],
+    ['maxUses', checkMaxUses(maxUses)],
+    ['expiresInDays', checkExpiresInDays(expiresInDays)],
+  ];
+  for (const [field, err] of errors) if (err) throw badRequest('invalid_request', err, { field });
+  return { note, maxUses: maxUses as number, expiresInDays: expiresInDays as number | null };
+}
+
+/**
+ * 新建邀请码。input 先经过 parseInviteTerms 校验。
  * token_hash 这一列是 NOT NULL UNIQUE：填一个随机令牌的哈希，邀请码本身只按 code 查，
  * 上一版程序（只认 /invite/<token>）回滚后也用不了新邀请码。
  * 邀请码撞上已有的（概率可以忽略）时重新生成。可以在外层事务里调用。
  */
-export function createInviteCode(deps: AppDeps, createdById: string, input: CreateInviteCodeInput): InviteRow {
+export function createInviteCode(deps: AppDeps, createdById: string, input: InviteTerms): InviteRow {
   const now = deps.now();
   for (let attempt = 0; ; attempt++) {
     const code = generateInviteCode();

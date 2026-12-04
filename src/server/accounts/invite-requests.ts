@@ -5,19 +5,22 @@ import type { InviteRequestRow, UserRow } from '../auth/rows';
 import { ApiError, badRequest, conflict, notFound } from '../lib/errors';
 import { newId, randomToken, sha256Hex } from '../lib/ids';
 import {
-  checkExpiresInDays,
-  checkInviteNote,
   checkInviteRequest,
-  checkMaxUses,
   checkRejectReason,
+  defaultApproveNote,
   formatInviteCode,
-  INVITE_DEFAULT_MAX_USES,
-  INVITE_NOTE_MAX,
   REQUEST_INVITE_DEFAULT_EXPIRES_IN_DAYS,
   type InviteRequestForm,
 } from '../../shared/invite-code';
 import type { InviteRequestDTO, InviteRequestStatusResponse, InviteStatusDTO } from '../../shared/web-api';
-import { createInviteCode, expiresAtDTO, inviteStatus, registerUrlFor } from './invite-codes';
+import {
+  createInviteCode,
+  expiresAtDTO,
+  inviteStatus,
+  parseInviteTerms,
+  registerUrlFor,
+  type InviteTermsInput,
+} from './invite-codes';
 
 /** 提交申请按 IP 限速的窗口。 */
 export const INVITE_REQUEST_WINDOW_MS = 60 * 60 * 1000;
@@ -217,40 +220,15 @@ function claimPending(
   return row;
 }
 
-function invalidField(field: string, message: string): ApiError {
-  return badRequest('invalid_request', message, { field });
-}
-
-/** 把字符串截到最多 max 个字符（按码点，不切断代理对）。 */
-function truncateChars(s: string, max: number): string {
-  const chars = Array.from(s);
-  return chars.length > max ? chars.slice(0, max).join('') : s;
-}
-
-export interface ApproveInput {
-  maxUses?: number;
-  /** null 表示长期；不传用 REQUEST_INVITE_DEFAULT_EXPIRES_IN_DAYS。 */
-  expiresInDays?: number | null;
-  /** 不传或为空白时用「申请：<称呼>」。 */
-  note?: string;
-}
-
-/** 通过申请：生成一个绑定这条申请的邀请码。只能处理待处理的申请。 */
-export function approveInviteRequest(deps: AppDeps, admin: UserRow, requestId: string, input: ApproveInput): InviteRequestDTO {
-  const maxUses = input.maxUses ?? INVITE_DEFAULT_MAX_USES;
-  const maxUsesErr = checkMaxUses(maxUses);
-  if (maxUsesErr) throw invalidField('maxUses', maxUsesErr);
-  const expiresInDays = input.expiresInDays === undefined ? REQUEST_INVITE_DEFAULT_EXPIRES_IN_DAYS : input.expiresInDays;
-  const expiresErr = checkExpiresInDays(expiresInDays);
-  if (expiresErr) throw invalidField('expiresInDays', expiresErr);
-  const customNote = (input.note ?? '').trim();
-  const noteErr = checkInviteNote(customNote);
-  if (noteErr) throw invalidField('note', noteErr);
-
+/**
+ * 通过申请：生成一个绑定这条申请的邀请码。只能处理待处理的申请。
+ * 有效期不传用 REQUEST_INVITE_DEFAULT_EXPIRES_IN_DAYS；备注不传或为空白时用 defaultApproveNote(称呼)。
+ */
+export function approveInviteRequest(deps: AppDeps, admin: UserRow, requestId: string, input: InviteTermsInput): InviteRequestDTO {
+  const terms = parseInviteTerms(input, { expiresInDays: REQUEST_INVITE_DEFAULT_EXPIRES_IN_DAYS });
   deps.db.tx(() => {
     const row = claimPending(deps, requestId, admin, 'approved', null);
-    const note = customNote || truncateChars(`申请：${row.name}`, INVITE_NOTE_MAX);
-    const invite = createInviteCode(deps, admin.id, { note, maxUses, expiresInDays });
+    const invite = createInviteCode(deps, admin.id, { ...terms, note: terms.note || defaultApproveNote(row.name) });
     deps.db.run('UPDATE invite_requests SET invite_id = ? WHERE id = ?', invite.id, requestId);
   });
   return getInviteRequestDTO(deps, requestId);
@@ -260,7 +238,7 @@ export function approveInviteRequest(deps: AppDeps, admin: UserRow, requestId: s
 export function rejectInviteRequest(deps: AppDeps, admin: UserRow, requestId: string, reason: string | undefined): InviteRequestDTO {
   const trimmed = (reason ?? '').trim();
   const err = checkRejectReason(trimmed);
-  if (err) throw invalidField('reason', err);
+  if (err) throw badRequest('invalid_request', err, { field: 'reason' });
   deps.db.tx(() => claimPending(deps, requestId, admin, 'rejected', trimmed || null));
   return getInviteRequestDTO(deps, requestId);
 }
