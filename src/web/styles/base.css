@@ -124,6 +124,7 @@ kbd{display:inline-block;min-width:1.6em;padding:0 .4em;border-radius:5px;backgr
 .error-text{color:var(--red-ink);font-size:var(--fs-sm)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .display{font-size:var(--fs-display);line-height:1.1;letter-spacing:-.02em;font-weight:600;text-wrap:balance}
+.grow{flex:1;min-width:0}
 .center-pad{min-height:calc(100vh - var(--topbar-h));display:grid;place-items:center;padding:var(--s-6);color:var(--ink-3)}
 
 /* ---------- 顶栏与品牌 ---------- */
@@ -133,7 +134,6 @@ kbd{display:inline-block;min-width:1.6em;padding:0 .4em;border-radius:5px;backgr
   -webkit-backdrop-filter:saturate(1.3) blur(16px);backdrop-filter:saturate(1.3) blur(16px);
   box-shadow:0 .5px 0 var(--hair);
 }
-.topbar .grow{flex:1}
 .logo{display:inline-flex;align-items:center;gap:9px;color:var(--ink);font-weight:650;font-size:16px;letter-spacing:-.02em;white-space:nowrap;border-radius:var(--r-sm)}
 .logo-mark{width:26px;height:26px;flex:none;display:block;filter:drop-shadow(0 3px 6px oklch(.3 var(--chroma) var(--hue) / .18))}
 
@@ -211,7 +211,8 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .seg.block>button,.seg.block>a{flex:1}
 
 /* ---------- 标签 ---------- */
-.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:var(--r-pill);background:var(--fill);color:var(--ink-2);font-size:var(--fs-xs);font-weight:560;line-height:1;white-space:nowrap;vertical-align:middle}
+/* 底色可由外层用 --chip-bg 换（例如放在浅色块上时加深一档），.rec、.outline 自带的底色不受影响 */
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:var(--r-pill);background:var(--chip-bg, var(--fill));color:var(--ink-2);font-size:var(--fs-xs);font-weight:560;line-height:1;white-space:nowrap;vertical-align:middle}
 .chip .svg-ico{width:12px;height:12px}
 /* Agent 的推荐：强调色 + ✦ */
 .chip.rec{background:var(--accent-weak);color:var(--accent-ink)}
@@ -238,6 +239,7 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .status{display:inline-flex;align-items:center;gap:7px;font-size:var(--fs-sm);font-weight:560;color:var(--ink-2);white-space:nowrap;line-height:1.3}
 .status.is-pending{color:var(--ink)}
 .status.is-archived{color:var(--ink-3)}
+.status.is-conflict{color:var(--orange-ink)}
 .verdict{display:inline-flex;align-items:center;gap:6px;font-weight:600;white-space:nowrap}
 .verdict.v-approve{color:var(--green-ink)}
 .verdict.v-revise{color:var(--orange-ink)}
@@ -278,7 +280,7 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 
 /* ---------- 提示条：白纸 + 左侧彩色记号块 ---------- */
 .banner{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-radius:var(--r-md);background:var(--paper);box-shadow:var(--shadow-paper);font-size:14px;line-height:1.6;color:var(--ink)}
-.banner .grow{flex:1;min-width:0;padding-top:2px}
+.banner .grow{padding-top:2px}
 .banner .sub{color:var(--ink-2);margin-top:2px;font-size:var(--fs-sm)}
 .banner .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;align-self:center}
 .banner b{font-weight:600}
