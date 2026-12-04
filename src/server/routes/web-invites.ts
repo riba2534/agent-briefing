@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppDeps, AppEnv } from '../context';
 import { createSession, currentUser, requireAdmin } from '../auth/session';
+import { forbidden } from '../lib/errors';
 import { bodyObject, readJson, textField } from '../lib/validate';
 import { toUserDTO } from '../accounts/dto';
 import {
@@ -62,6 +63,8 @@ export function webInviteRoutes(deps: AppDeps): Hono<AppEnv> {
   const limiter = new RegisterLimiter(() => deps.now().getTime());
 
   app.get('/invites/:code', (c) => {
+    // 别的网站可以用 <img> 之类让访客的浏览器跨站请求这里，替访客把猜码次数用光；跨站请求在计数之前就拒绝
+    if (c.req.header('sec-fetch-site') === 'cross-site') throw forbidden('csrf_failed', '请求来源不被允许');
     const invite = findActiveInvite(deps, c.req.param('code'), limiter.guard(c.get('clientIp')));
     return c.json({ valid: !!invite, expiresAt: invite ? expiresAtDTO(invite.expires_at) : null } satisfies InviteCheckResponse);
   });

@@ -26,6 +26,8 @@ import {
 export const INVITE_REQUEST_WINDOW_MS = 60 * 60 * 1000;
 /** 同一 IP 窗口内最多提交几次（校验通过的提交和机器人提交都算）。 */
 export const INVITE_REQUEST_MAX_PER_IP = 3;
+/** 同一个 IPv6 /48 窗口内最多提交几次：防止一个人用自己宽带里的很多个 /64 把待处理上限占满（IPv4 不受影响）。 */
+export const INVITE_REQUEST_MAX_PER_BLOCK = 6;
 /** 待处理的申请总数上限，到了就暂停接收新申请。 */
 export const INVITE_REQUEST_MAX_PENDING = 50;
 /** 查询令牌的长度上限（randomToken 是 43 个字符），超过的直接当作查不到。 */

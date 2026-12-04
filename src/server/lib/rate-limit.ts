@@ -81,6 +81,16 @@ export function normalizeIp(ip: string): string {
     .join(':')}::/64`;
 }
 
+/**
+ * 比 normalizeIp 更粗的分组：IPv6 按 /48（一个家庭宽带常分到 /56 或 /48，能随意换出很多个 /64），
+ * IPv4 和其他情况同 normalizeIp。用来给公开写入口再加一层汇总限速。
+ */
+export function ipBlock(ip: string): string {
+  const key = normalizeIp(ip);
+  if (!key.endsWith('::/64')) return key;
+  return `${key.split(':').slice(0, 3).join(':')}::/48`;
+}
+
 /** 429 rate_limited，带 Retry-After 头。 */
 export function rateLimited(message: string, retryAfterSec: number, hintTail: string): ApiError {
   const minutes = Math.max(1, Math.ceil(retryAfterSec / 60));

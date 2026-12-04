@@ -4,7 +4,7 @@ import type { AppDeps, AppEnv } from '../context';
 import { currentUser, requireAdmin } from '../auth/session';
 import { randomToken } from '../lib/ids';
 import { bodyObject, readJson, textField } from '../lib/validate';
-import { normalizeIp, rateLimited, RateLimiter } from '../lib/rate-limit';
+import { ipBlock, normalizeIp, rateLimited, RateLimiter } from '../lib/rate-limit';
 import { inviteRequestsOpen, setInviteRequestsOpen } from '../accounts/settings';
 import {
   approveInviteRequest,
@@ -13,6 +13,7 @@ import {
   deleteInviteRequest,
   getInviteRequestStatus,
   insertInviteRequest,
+  INVITE_REQUEST_MAX_PER_BLOCK,
   INVITE_REQUEST_MAX_PER_IP,
   INVITE_REQUEST_WINDOW_MS,
   listInviteRequests,
@@ -74,26 +75,35 @@ const settingsSchema = z.object({ open: z.boolean({ error: 'open 必须是 true 
  */
 export function webInviteRequestRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
-  // 按 IP（先经过 normalizeIp）限速：已超限的先用 check() 挡掉（不计数），校验通过后再 hit() 记一次
-  const limiter = new RateLimiter(INVITE_REQUEST_MAX_PER_IP, INVITE_REQUEST_WINDOW_MS, () => deps.now().getTime());
+  // 按 IP（先经过 normalizeIp）限速，IPv6 再按 /48 汇总一层：已超限的先用 check() 挡掉（不计数），校验通过后再 hit() 记一次
+  const now = () => deps.now().getTime();
+  const byIp = new RateLimiter(INVITE_REQUEST_MAX_PER_IP, INVITE_REQUEST_WINDOW_MS, now);
+  const byBlock = new RateLimiter(INVITE_REQUEST_MAX_PER_BLOCK, INVITE_REQUEST_WINDOW_MS, now);
   const limitedError = (retryAfterSec: number) =>
     rateLimited('提交申请过于频繁，请稍后再试', retryAfterSec, `同一网络每小时最多提交 ${INVITE_REQUEST_MAX_PER_IP} 次申请`);
 
   /*
-   * 顺序：入口开关 → 已超限的 IP 直接 429 → 字段校验 → 待处理上限 → 计入限速 → 保存。
+   * 顺序：入口开关 → 已超限的 IP 直接 429 → 读请求体 → 再看一次入口开关 → 字段校验 → 待处理上限 → 计入限速 → 保存。
    * 机器人（隐藏字段 website 非空）走同样的流程，只是最后不保存、返回随机令牌。
    * readJson 之后全是同步代码，并发请求不会越过限速和待处理上限。
    */
   app.post('/invite-requests', async (c) => {
     if (!inviteRequestsOpen(deps.db)) throw requestsClosed();
     const ip = normalizeIp(c.get('clientIp'));
-    const pre = limiter.check(ip);
-    if (!pre.ok) throw limitedError(pre.retryAfterSec);
+    const block = ipBlock(c.get('clientIp'));
+    for (const [limiter, key] of [[byIp, ip], [byBlock, block]] as const) {
+      const pre = limiter.check(key);
+      if (!pre.ok) throw limitedError(pre.retryAfterSec);
+    }
     const body = await readJson(c, createSchema);
+    // 读请求体期间入口可能刚被关掉：读完再看一次
+    if (!inviteRequestsOpen(deps.db)) throw requestsClosed();
     const form = validateInviteRequestForm({ name: body.name ?? '', contact: body.contact ?? '', reason: body.reason ?? '' });
     assertPendingRoom(deps.db);
-    const hit = limiter.hit(ip);
-    if (!hit.ok) throw limitedError(hit.retryAfterSec);
+    for (const [limiter, key] of [[byIp, ip], [byBlock, block]] as const) {
+      const hit = limiter.hit(key);
+      if (!hit.ok) throw limitedError(hit.retryAfterSec);
+    }
     const token = (body.website ?? '').trim() ? randomToken() : insertInviteRequest(deps, form);
     return c.json({ statusUrl: statusUrlFor(deps, token), token } satisfies CreateInviteRequestResponse, 201);
   });

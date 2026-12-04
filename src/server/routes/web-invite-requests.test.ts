@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { createUser, makeTestContext, sessionFor, webRequest, type TestContext, type WebAuth } from '../test/helpers';
 import { sha256Hex } from '../lib/ids';
 import { NEVER_EXPIRES } from '../accounts/invite-codes';
+import { setInviteRequestsOpen } from '../accounts/settings';
 import {
   insertInviteRequest,
   INVITE_REQUEST_MAX_PENDING,
+  INVITE_REQUEST_MAX_PER_BLOCK,
   INVITE_REQUEST_MAX_PER_IP,
 } from '../accounts/invite-requests';
 import {
@@ -208,6 +210,51 @@ describe('提交申请', () => {
     t.clock.now = new Date(t.clock.now.getTime() + 1 * MIN + 1000);
     await submitOk(t, FORM, ip(10));
     expect(requestCount(t)).toBe(5);
+  });
+
+  it(`IPv6 同一个 /48 里换 /64 也绕不过：最多 ${INVITE_REQUEST_MAX_PER_BLOCK} 次；别的 /48 和 IPv4 不受影响`, async () => {
+    const { t } = await setup();
+    // 同一个 /48（2001:db8:7::/48）下的不同 /64，每个 /64 先提交到上限
+    let ok = 0;
+    for (let sub = 1; ok < INVITE_REQUEST_MAX_PER_BLOCK; sub++) {
+      for (let i = 1; i <= INVITE_REQUEST_MAX_PER_IP && ok < INVITE_REQUEST_MAX_PER_BLOCK; i++, ok++) {
+        await submitOk(t, FORM, { 'x-forwarded-for': `2001:db8:7:${sub}::${i}` });
+      }
+    }
+    const blocked = await submit(t, FORM, { 'x-forwarded-for': '2001:db8:7:ff::1' });
+    expect(blocked.status).toBe(429);
+    expect((await errorOf(blocked)).code).toBe('rate_limited');
+    await submitOk(t, FORM, { 'x-forwarded-for': '2001:db8:8:1::1' });
+    await submitOk(t, FORM, ip(77));
+    expect(requestCount(t)).toBe(INVITE_REQUEST_MAX_PER_BLOCK + 2);
+  });
+
+  it('读请求体期间入口被关掉：拒绝，不入库', async () => {
+    const { t } = await setup();
+    const payload = new TextEncoder().encode(JSON.stringify(FORM));
+    let closed = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        // 请求体读到一半时管理员关掉入口
+        if (!closed) {
+          closed = true;
+          setInviteRequestsOpen(t.deps, false);
+        }
+        controller.enqueue(payload);
+        controller.close();
+      },
+    }, { highWaterMark: 0 }); // 只在真正读请求体时才 pull，保证关入口发生在路由开头的检查之后
+    const res = await t.app.request('/api/web/invite-requests', {
+      method: 'POST',
+      // 带上 content-length：bodyLimit 中间件只看这个头、不预先读流，请求体要到路由里的 readJson 才读
+      headers: { 'content-type': 'application/json', 'content-length': String(payload.byteLength), ...ip(88) },
+      body: stream,
+      duplex: 'half',
+    } as RequestInit);
+    expect(closed).toBe(true);
+    expect(res.status).toBe(403);
+    expect((await errorOf(res)).code).toBe('requests_closed');
+    expect(requestCount(t)).toBe(0);
   });
 
   it('IPv6 同一个 /64 算一个 IP；并发提交也只放行 3 次', async () => {

@@ -543,6 +543,25 @@ describe('猜码限速', () => {
     expect(await body<InviteCheckResponse>(await checkCode(t, inv.code!, '2001:db8:0:1::1'))).toMatchObject({ valid: true });
   });
 
+  it('跨站的检查请求（别的网站让访客浏览器发出的）直接 403，不计猜码次数', async () => {
+    const { t, adminAuth } = await setup({ trustProxy: true });
+    const inv = await createInvite(t, adminAuth);
+    const ip = '198.51.100.40';
+    for (let i = 0; i < INVITE_GUESS_MAX_FAILS + 5; i++) {
+      const res = await webRequest(t, null, 'GET', '/api/web/invites/ZZZZ-ZZZZ-ZZZZ', undefined, {
+        ...ipHeader(ip),
+        'sec-fetch-site': 'cross-site',
+      });
+      expect(res.status).toBe(403);
+      expect((await errorOf(res)).code).toBe('csrf_failed');
+    }
+    // 同源的检查和注册照常可用
+    const ok = await checkCode(t, inv.code!, ip);
+    expect(ok.status).toBe(200);
+    expect((await body<InviteCheckResponse>(ok)).valid).toBe(true);
+    expect((await register(t, { code: inv.code, username: 'visitor' }, ip)).status).toBe(200);
+  });
+
   it('用户名被占用、密码不合格不算猜码失败', async () => {
     const { t, adminAuth } = await setup({ trustProxy: true });
     await createUser(t, { username: 'taken' });
