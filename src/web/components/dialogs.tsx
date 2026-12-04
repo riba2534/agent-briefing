@@ -3,6 +3,7 @@ import { errorMessage } from '../api';
 import { Modal } from '../ui/Modal';
 import { moveTargets } from '../pages/lib/folders';
 import type { FolderNodeDTO } from '../../shared/web-api';
+import { IconCheck, IconFolder, IconTray } from './icons';
 
 /**
  * 给 Modal 用的关闭回调：引用保持不变（Modal 的 effect 依赖 onClose，引用一变就会把焦点抢回弹窗本身），
@@ -25,7 +26,17 @@ export function useInitialFocus(ref: RefObject<HTMLInputElement | HTMLTextAreaEl
   }, [ref]);
 }
 
-/** 表单弹窗底部的「取消 + 提交」；提交按钮用 form 属性关联弹窗里的表单。 */
+/** 弹窗的取消按钮（fill 药丸）：这些弹窗按 Esc 也能关，所以带一个 Esc 键帽。 */
+export function CancelButton({ onClick, disabled = false, label = '取消' }: { onClick: () => void; disabled?: boolean; label?: string }) {
+  return (
+    <button type="button" className="btn fill" onClick={onClick} disabled={disabled}>
+      {label}
+      <kbd aria-hidden="true">Esc</kbd>
+    </button>
+  );
+}
+
+/** 表单弹窗底部的「取消 + 提交」（次要在左、主按钮在右）；提交按钮用 form 属性关联弹窗里的表单。 */
 export function FormFooter({
   formId,
   busy,
@@ -45,9 +56,7 @@ export function FormFooter({
 }) {
   return (
     <>
-      <button type="button" className="btn ghost" onClick={onCancel} disabled={busy}>
-        取消
-      </button>
+      <CancelButton onClick={onCancel} disabled={busy} />
       <button type="submit" form={formId} className={`btn ${danger ? 'danger' : 'primary'}`} disabled={busy || disabled}>
         {busy ? busyLabel : label}
       </button>
@@ -89,9 +98,7 @@ export function ConfirmDialog({ title, children, confirmText, danger, onConfirm,
       width={440}
       footer={
         <>
-          <button type="button" className="btn ghost" onClick={close} disabled={busy}>
-            取消
-          </button>
+          <CancelButton onClick={close} disabled={busy} />
           <button type="button" className={`btn ${danger ? 'danger' : 'primary'}`} onClick={() => void run()} disabled={busy}>
             {busy ? '处理中…' : confirmText}
           </button>
@@ -228,23 +235,24 @@ export function MoveDialog({ title, tree, currentId, excludeId, onSubmit, onClos
         <div className="pick-list" role="radiogroup" aria-label="目标目录">
           {targets.map((t) => {
             const isCurrent = t.id === currentId;
+            const isSel = selected === t.id;
             const key = t.id ?? 'root';
             return (
               <label
                 key={key}
-                className={`pick-opt lvl${Math.min(t.depth, 8)}${selected === t.id ? ' sel' : ''}${isCurrent ? ' current' : ''}`}
+                className={`pick-opt lvl${Math.min(t.depth, 8)}${isSel ? ' sel' : ''}${isCurrent ? ' current' : ''}`}
                 title={t.path}
               >
                 <input
                   type="radio"
                   name={`${formId}-target`}
-                  checked={selected === t.id}
+                  checked={isSel}
                   disabled={isCurrent || busy}
                   onChange={() => setSelected(t.id)}
                 />
-                {t.id === null ? <span className="root-ico" aria-hidden="true" /> : <i className="folder-ico" aria-hidden="true" />}
+                {t.id === null ? <IconTray className="pick-ico" /> : <IconFolder className="pick-ico" />}
                 <span className="pick-name">{t.name}</span>
-                {isCurrent ? <span className="faint pick-note">当前位置</span> : null}
+                {isCurrent ? <span className="pick-note">当前位置</span> : isSel ? <IconCheck className="pick-check" /> : null}
               </label>
             );
           })}

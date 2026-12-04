@@ -5,7 +5,7 @@ import { useSession } from '../session';
 import { useToast } from '../ui/toast';
 import type { SpaceDTO } from '../../shared/web-api';
 import { Dropdown } from './Dropdown';
-import { IconCaretDown } from './icons';
+import { IconCaretDown, IconCheck, IconLogout, IconUser } from './icons';
 import { LogoMark } from './Logo';
 import '../styles/app.css';
 
@@ -17,7 +17,7 @@ export interface AppShellProps {
   children: ReactNode;
 }
 
-/** 顶栏的空间切换：打开时拉一次自己的空间列表。 */
+/** 顶栏的空间切换（fill 药丸）：打开时拉一次自己的空间列表。 */
 function SpaceSwitch({ space }: { space: { id: string; name: string } }) {
   const navigate = useNavigate();
   const [items, setItems] = useState<SpaceDTO[] | null>(null);
@@ -31,14 +31,16 @@ function SpaceSwitch({ space }: { space: { id: string; name: string } }) {
   };
   return (
     <Dropdown
-      className="hide-m"
-      buttonClassName="space-switch"
+      className="space-switch-wrap"
+      buttonClassName="btn fill sm space-switch"
+      menuClassName="space-menu"
       label={`当前空间：${space.name}，切换空间`}
       onOpen={load}
+      ready={items !== null || error !== null}
       button={
         <>
           <span className="name">{space.name}</span>
-          <IconCaretDown className="faint" />
+          <IconCaretDown className="caret" />
         </>
       }
     >
@@ -48,21 +50,30 @@ function SpaceSwitch({ space }: { space: { id: string; name: string } }) {
           {error ? <div className="menu-note error-text">{error}</div> : null}
           {!items && !error ? <div className="menu-note faint">加载中…</div> : null}
           <div className="menu-scroll">
-            {items?.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                role="menuitem"
-                className={`menu-item${s.id === space.id ? ' on' : ''}`}
-                onClick={() => {
-                  close();
-                  navigate(`/s/${encodeURIComponent(s.id)}`);
-                }}
-              >
-                <span className="menu-label">{s.name}</span>
-                {s.counts.pending > 0 ? <span className="menu-count hot">{s.counts.pending}</span> : null}
-              </button>
-            ))}
+            {items?.map((s) => {
+              const on = s.id === space.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="menuitem"
+                  aria-current={on ? 'true' : undefined}
+                  className={`menu-item${on ? ' on' : ''}`}
+                  onClick={() => {
+                    close();
+                    navigate(`/s/${encodeURIComponent(s.id)}`);
+                  }}
+                >
+                  <span className="menu-check">{on ? <IconCheck /> : null}</span>
+                  <span className="menu-label">{s.name}</span>
+                  {s.counts.pending > 0 ? (
+                    <span className="menu-count hot" title={`待批阅 ${s.counts.pending} 个`}>
+                      {s.counts.pending}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
           <div className="menu-sep" />
           <button
@@ -74,6 +85,7 @@ function SpaceSwitch({ space }: { space: { id: string; name: string } }) {
               navigate('/');
             }}
           >
+            <span className="menu-check" />
             全部空间
           </button>
         </>
@@ -102,29 +114,36 @@ export function useLogout(): { busy: boolean; logout: () => Promise<void> } {
   return { busy, logout: run };
 }
 
-/** 头像菜单：用户设置、退出登录。 */
+/** 头像菜单（圆形 fill 按钮）：用户设置、退出登录。 */
 function UserMenu() {
   const { user } = useSession();
   const { busy, logout } = useLogout();
   if (!user) return null;
+  const initial = user.username.slice(0, 1).toUpperCase();
   return (
     <Dropdown
       align="right"
       buttonClassName="avatar"
       label={`用户菜单（${user.username}）`}
       title={user.username}
-      button={user.username.slice(0, 1).toUpperCase()}
+      button={initial}
     >
       {(close) => (
         <>
-          <div className="menu-head">
-            已登录：<span className="menu-user">{user.username}</span>
-            {user.isAdmin ? <span className="chip plain menu-chip">管理员</span> : null}
+          <div className="menu-user">
+            <span className="menu-user-avatar" aria-hidden="true">
+              {initial}
+            </span>
+            <span className="menu-user-text">
+              <span className="menu-user-name">{user.username}</span>
+              <span className="menu-user-role">{user.isAdmin ? '管理员' : '已登录'}</span>
+            </span>
           </div>
+          <div className="menu-sep" />
           <Link to="/account" role="menuitem" className="menu-item" onClick={close}>
+            <IconUser />
             用户设置
           </Link>
-          <div className="menu-sep" />
           <button
             type="button"
             role="menuitem"
@@ -135,6 +154,7 @@ function UserMenu() {
               void logout();
             }}
           >
+            <IconLogout />
             退出登录
           </button>
         </>
@@ -144,17 +164,18 @@ function UserMenu() {
 }
 
 /**
- * 登录后页面的外壳：顶栏（logo、空间、用户菜单）+ 内容。
+ * 登录后页面的外壳：粘顶的半透明顶栏（logo、空间切换药丸、头像菜单）+ 内容。
+ * 手机上有空间时收起字标，只留 logo 记号和空间药丸。
  * 接口（props）由 leader 定，内部实现和样式归 F1；F2 的批阅页也用它。
  */
 export function AppShell({ space, leading, children }: AppShellProps) {
   return (
     <>
-      <header className="topbar">
+      <header className={`topbar${space ? ' has-space' : ''}`}>
         {leading}
         <Link to="/" className="logo" aria-label="Agent Briefing，回到空间列表">
           <LogoMark />
-          <span>Agent Briefing</span>
+          <span className="wordmark">Agent Briefing</span>
         </Link>
         {space ? <SpaceSwitch space={space} /> : null}
         <span className="grow" />
