@@ -4,11 +4,11 @@ import type { AppDeps, AppEnv } from '../context';
 import { burnPasswordCheck, verifyPassword } from '../auth/password';
 import { createSession, currentUser, destroySession, requireAdmin, requireUser } from '../auth/session';
 import { findUserByUsername } from '../auth/users';
-import { ApiError, unauthorized } from '../lib/errors';
+import { unauthorized } from '../lib/errors';
 import { bodyObject, readJson } from '../lib/validate';
 import type { UserRow } from '../auth/rows';
 import { inviteStatus, toUserDTO } from '../accounts/dto';
-import { LoginLimiter } from '../accounts/login-limit';
+import { LoginLimiter, PasswordChangeLimiter, rateLimited } from '../accounts/login-limit';
 import {
   changePassword,
   createInvite,
@@ -57,6 +57,7 @@ const createInviteSchema = z.object({ note: text('note', 200).trim().optional() 
 export function webAuthRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const limiter = new LoginLimiter(() => deps.now().getTime());
+  const passwordLimiter = new PasswordChangeLimiter(() => deps.now().getTime());
 
   app.get('/session', (c) => {
     const user = c.get('user');
@@ -73,13 +74,7 @@ export function webAuthRoutes(deps: AppDeps): Hono<AppEnv> {
     const body = await readJson(c, loginSchema);
     // 限速在校验密码之前：被限速时即使密码正确也返回 429
     const gate = limiter.begin(body.username.trim().toLowerCase(), c.get('clientIp') || 'unknown');
-    if (!gate.ok) {
-      const minutes = Math.max(1, Math.ceil(gate.retryAfterSec / 60));
-      throw new ApiError(429, 'rate_limited', '登录尝试过于频繁，请稍后再试', {
-        headers: { 'Retry-After': String(gate.retryAfterSec) },
-        hint: `请 ${minutes} 分钟后再试；忘记密码请联系管理员`,
-      });
-    }
+    if (!gate.ok) throw rateLimited('登录尝试过于频繁，请稍后再试', gate.retryAfterSec, '忘记密码请联系管理员');
     let user: UserRow | undefined;
     let ok = false;
     try {
@@ -91,7 +86,7 @@ export function webAuthRoutes(deps: AppDeps): Hono<AppEnv> {
       gate.finish(ok);
     }
     if (!ok || !user) throw unauthorized('invalid_credentials', '用户名或密码错误');
-    dropSession(deps.db, c.get('session')?.id);
+    dropSession(deps.db, c.get('session')?.id, deps.now());
     const session = createSession(deps, c, user);
     return c.json({ user: toUserDTO(user), csrfToken: session.csrf_token } satisfies AuthResponse);
   });
@@ -110,7 +105,7 @@ export function webAuthRoutes(deps: AppDeps): Hono<AppEnv> {
   app.post('/register', async (c) => {
     const body = await readJson(c, registerSchema);
     const user = await registerWithInvite(deps, body);
-    dropSession(deps.db, c.get('session')?.id);
+    dropSession(deps.db, c.get('session')?.id, deps.now());
     const session = createSession(deps, c, user);
     return c.json({ user: toUserDTO(user), csrfToken: session.csrf_token } satisfies AuthResponse);
   });
@@ -119,7 +114,7 @@ export function webAuthRoutes(deps: AppDeps): Hono<AppEnv> {
     const body = await readJson(c, changePasswordSchema);
     const session = c.get('session');
     if (!session) throw unauthorized('not_logged_in', '请先登录');
-    await changePassword(deps, currentUser(c), session.id, body);
+    await changePassword(deps, currentUser(c), session.id, body, passwordLimiter);
     return c.json({ ok: true } satisfies OkResponse);
   });
 

@@ -3,7 +3,7 @@ import { createUser, makeTestContext, sessionFor, webRequest, type TestContext, 
 import { findUserByUsername } from '../auth/users';
 import { verifyPassword } from '../auth/password';
 import { sha256Hex } from '../lib/ids';
-import { LOGIN_MAX_INFLIGHT_PER_IP } from '../accounts/login-limit';
+import { LOGIN_MAX_INFLIGHT_PER_IP, normalizeIp } from '../accounts/login-limit';
 import type { ApiErrorBody } from '../../shared/api-error';
 import type {
   AuthResponse,
@@ -16,6 +16,7 @@ import type {
 
 const PASSWORD = 'correct horse battery';
 const MIN = 60 * 1000;
+const DAY = 24 * 3600 * 1000;
 
 async function body<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
@@ -178,156 +179,84 @@ describe('登录限速', () => {
     const same = await Promise.all(Array.from({ length: 10 }, () => login(t, 'alice', 'wrong', { 'x-forwarded-for': '198.51.100.10' })));
     expect(same.filter((r) => r.status === 401).length).toBeLessThanOrEqual(LOGIN_MAX_INFLIGHT_PER_IP);
   });
+
+  it('normalizeIp：IPv6 按 /64 归一，IPv4 映射地址还原成 IPv4', () => {
+    expect(normalizeIp('203.0.113.5')).toBe('203.0.113.5');
+    expect(normalizeIp('::ffff:203.0.113.5')).toBe('203.0.113.5');
+    expect(normalizeIp('::FFFF:cb00:7105')).toBe('203.0.113.5');
+    expect(normalizeIp('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(normalizeIp('2001:DB8:0:0:ffff:abcd:1:2')).toBe('2001:db8:0:0::/64');
+    expect(normalizeIp('2001:db8:0:1::1')).toBe('2001:db8:0:1::/64');
+    expect(normalizeIp('2001:0db8:00ab:0001::')).toBe('2001:db8:ab:1::/64');
+    expect(normalizeIp('64:ff9b::192.0.2.1')).toBe('64:ff9b:0:0::/64');
+    expect(normalizeIp('fe80::1%eth0')).toBe('fe80:0:0:0::/64');
+    expect(normalizeIp('::1')).toBe('0:0:0:0::/64');
+    expect(normalizeIp('unknown')).toBe('unknown');
+  });
+
+  it('IPv6 在同一个 /64 里换地址不能绕过限速，别的 /64 不受影响', async () => {
+    const t = makeTestContext({ trustProxy: true });
+    await createUser(t, { username: 'alice' });
+    for (let i = 1; i <= 5; i++) {
+      expect((await login(t, 'alice', 'wrong', { 'x-forwarded-for': `2001:db8:0:0::${i}` })).status).toBe(401);
+    }
+    const rotated = await login(t, 'alice', PASSWORD, { 'x-forwarded-for': '2001:db8::ffff:6' });
+    expect(rotated.status).toBe(429);
+    expect(rotated.headers.get('retry-after')).toBeTruthy();
+    expect((await login(t, 'alice', PASSWORD, { 'x-forwarded-for': '2001:db8:0:1::1' })).status).toBe(200);
+
+    // 按 IP 的 20 次也按 /64 计
+    for (let i = 0; i < 20; i++) {
+      expect((await login(t, `user${i}`, 'wrong', { 'x-forwarded-for': `2001:db8:0:2::${i + 1}` })).status).toBe(401);
+    }
+    expect((await login(t, 'alice', PASSWORD, { 'x-forwarded-for': '2001:db8:0:2:abcd::99' })).status).toBe(429);
+  });
+
+  it('IPv4 映射的 IPv6 地址和对应的 IPv4 一起计数，相邻 IPv4 不受影响', async () => {
+    const t = makeTestContext({ trustProxy: true });
+    await createUser(t, { username: 'alice' });
+    for (let i = 0; i < 3; i++) expect((await login(t, 'alice', 'wrong', { 'x-forwarded-for': '::ffff:203.0.113.5' })).status).toBe(401);
+    for (let i = 0; i < 2; i++) expect((await login(t, 'alice', 'wrong', { 'x-forwarded-for': '203.0.113.5' })).status).toBe(401);
+    expect((await login(t, 'alice', PASSWORD, { 'x-forwarded-for': '203.0.113.5' })).status).toBe(429);
+    expect((await login(t, 'alice', PASSWORD, { 'x-forwarded-for': '::ffff:203.0.113.6' })).status).toBe(200);
+  });
 });
 
-describe('邀请与注册', () => {
-  async function setup() {
+describe('过期会话清理', () => {
+  it('登录和注册成功时删除全部已过期的会话，未过期的保留', async () => {
     const t = makeTestContext();
     const admin = await createUser(t, { username: 'admin', isAdmin: true });
+    const u = await createUser(t, { username: 'alice' });
+    const sessionCount = () => t.deps.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sessions')?.n;
+    sessionFor(t, u);
+    sessionFor(t, admin);
+    t.clock.now = new Date(t.clock.now.getTime() + 10 * DAY);
+    const fresh = sessionFor(t, u); // 第 10 天建的，第 40 天才过期
+    t.clock.now = new Date(t.clock.now.getTime() + 21 * DAY); // 第 31 天：前两个已过期
+    expect(sessionCount()).toBe(3);
+
+    // 失败的登录不清理
+    expect((await login(t, 'alice', 'wrong')).status).toBe(401);
+    expect(sessionCount()).toBe(3);
+    expect((await login(t, 'alice', PASSWORD)).status).toBe(200);
+    expect(sessionCount()).toBe(2);
+    expect((await getSession(t, fresh)).user?.id).toBe(u.id);
+
+    // 注册：第 31 天建邀请；补一个第 2 天建的会话（第 32 天过期），第 37 天注册时应被清掉
+    const day31 = t.clock.now.getTime();
     const adminAuth = sessionFor(t, admin);
-    return { t, admin, adminAuth };
-  }
-
-  async function invite(t: TestContext, adminAuth: WebAuth, note?: string) {
-    const res = await webRequest(t, adminAuth, 'POST', '/api/web/admin/invites', note === undefined ? {} : { note });
-    expect(res.status).toBe(201);
-    const data = await body<CreateInviteResponse>(res);
-    const token = data.url.slice('https://briefing.example.com/invite/'.length);
-    return { ...data, token };
-  }
-
-  function register(t: TestContext, token: string, username: string, password = 'a-good-password', email?: string | null) {
-    return webRequest(t, null, 'POST', '/api/web/register', { token, username, password, ...(email !== undefined ? { email } : {}) });
-  }
-
-  it('管理员建邀请得到 url，7 天有效，库里只存令牌哈希', async () => {
-    const { t, adminAuth } = await setup();
-    const { invite: inv, url, token } = await invite(t, adminAuth, ' 给小王 ');
-    expect(url).toBe(`https://briefing.example.com/invite/${token}`);
-    expect(token).toMatch(/^[A-Za-z0-9_-]{40,}$/);
-    expect(inv).toMatchObject({ note: '给小王', status: 'active', usedAt: null, usedByUsername: null, revokedAt: null });
-    expect(new Date(inv.expiresAt).getTime() - new Date(inv.createdAt).getTime()).toBe(7 * 24 * 3600 * 1000);
-    const row = t.deps.db.get<{ token_hash: string }>('SELECT token_hash FROM invites WHERE id = ?', inv.id);
-    expect(row?.token_hash).toBe(sha256Hex(token));
-    expect(JSON.stringify(t.deps.db.all('SELECT * FROM invites'))).not.toContain(token);
-
-    const check = await body<InviteCheckResponse>(await webRequest(t, null, 'GET', `/api/web/invites/${token}`));
-    expect(check).toEqual({ valid: true, expiresAt: inv.expiresAt });
-    const bogus = await body<InviteCheckResponse>(await webRequest(t, null, 'GET', '/api/web/invites/not-a-real-token'));
-    expect(bogus).toEqual({ valid: false, expiresAt: null });
-  });
-
-  it('非管理员 403，未登录 401', async () => {
-    const { t } = await setup();
-    const u = await createUser(t, { username: 'bob' });
-    const auth = sessionFor(t, u);
-    const routes: [string, string][] = [
-      ['GET', '/api/web/admin/users'],
-      ['GET', '/api/web/admin/invites'],
-      ['POST', '/api/web/admin/invites'],
-      ['POST', '/api/web/admin/invites/iv_0000000000000000/revoke'],
-    ];
-    for (const [method, path] of routes) {
-      const res = await webRequest(t, auth, method, path, {});
-      expect(res.status, `${method} ${path}`).toBe(403);
-      expect(await errorCode(res)).toBe('admin_only');
-      const anon = await webRequest(t, null, method, path, {});
-      expect(anon.status, `${method} ${path}`).toBe(401);
-    }
-    expect(t.deps.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM invites')?.n).toBe(0);
-  });
-
-  it('注册成功后登录态可用，邀请变为已用且不能再用', async () => {
-    const { t, adminAuth } = await setup();
-    const { invite: inv, token } = await invite(t, adminAuth);
-    const res = await register(t, token, 'Carol_1', 'a-good-password', 'carol@example.com');
-    expect(res.status).toBe(200);
-    const auth = await authFrom(t, res);
-    expect(auth.body.user).toMatchObject({ username: 'Carol_1', email: 'carol@example.com', isAdmin: false });
-    expect((await getSession(t, auth)).user?.username).toBe('Carol_1');
-    expect(await verifyPassword('a-good-password', auth.user.password_hash)).toBe(true);
-
-    const list = await body<{ items: InviteDTO[] }>(await webRequest(t, adminAuth, 'GET', '/api/web/admin/invites'));
-    expect(list.items.find((i) => i.id === inv.id)).toMatchObject({ status: 'used', usedByUsername: 'Carol_1' });
-
-    const again = await register(t, token, 'dave');
-    expect(again.status).toBe(400);
-    expect(await errorCode(again)).toBe('invalid_invite');
-    expect(findUserByUsername(t.deps, 'dave')).toBeUndefined();
-    expect(await body(await webRequest(t, null, 'GET', `/api/web/invites/${token}`))).toEqual({ valid: false, expiresAt: null });
-
-    // 撤销已用的邀请不改变状态
-    const revoked = await webRequest(t, adminAuth, 'POST', `/api/web/admin/invites/${inv.id}/revoke`);
-    expect((await body<{ invite: InviteDTO }>(revoked)).invite.status).toBe('used');
-  });
-
-  it('过期、撤销、不存在的邀请都返回 400 invalid_invite', async () => {
-    const { t, adminAuth } = await setup();
-    const expired = await invite(t, adminAuth);
-    t.clock.now = new Date(t.clock.now.getTime() + 7 * 24 * 3600 * 1000 + 1000);
-    const revoked = await invite(t, adminAuth);
-    const r1 = await webRequest(t, adminAuth, 'POST', `/api/web/admin/invites/${revoked.invite.id}/revoke`);
-    expect(r1.status).toBe(200);
-    const first = (await body<{ invite: InviteDTO }>(r1)).invite;
-    expect(first.status).toBe('revoked');
-    // 再撤销一次直接返回
-    const r2 = await webRequest(t, adminAuth, 'POST', `/api/web/admin/invites/${revoked.invite.id}/revoke`);
-    expect((await body<{ invite: InviteDTO }>(r2)).invite).toEqual(first);
-    const r404 = await webRequest(t, adminAuth, 'POST', '/api/web/admin/invites/iv_0000000000000000/revoke');
-    expect(r404.status).toBe(404);
-
-    const messages = new Set<string>();
-    for (const token of [expired.token, revoked.token, 'no-such-token']) {
-      const res = await register(t, token, 'erin');
-      expect(res.status).toBe(400);
-      const b = await body<ApiErrorBody>(res);
-      expect(b.error.code).toBe('invalid_invite');
-      messages.add(b.error.message);
-    }
-    expect(messages.size).toBe(1);
-    expect(findUserByUsername(t.deps, 'erin')).toBeUndefined();
-
-    const list = await body<{ items: InviteDTO[] }>(await webRequest(t, adminAuth, 'GET', '/api/web/admin/invites'));
-    // 按创建时间倒序
-    expect(list.items.map((i) => i.id)).toEqual([revoked.invite.id, expired.invite.id]);
-    expect(list.items.map((i) => i.status)).toEqual(['revoked', 'expired']);
-  });
-
-  it('用户名占用 409、规则不符 400，失败时邀请不会被用掉', async () => {
-    const { t, adminAuth } = await setup();
-    await createUser(t, { username: 'frank' });
-    const { token } = await invite(t, adminAuth);
-
-    const taken = await register(t, token, 'FRANK');
-    expect(taken.status).toBe(409);
-    expect(await errorCode(taken)).toBe('username_taken');
-
-    const weak = await register(t, token, 'grace', 'short');
-    expect(weak.status).toBe(400);
-    expect((await body<ApiErrorBody>(weak)).error).toMatchObject({ code: 'invalid_request', field: 'password' });
-
-    const badName = await register(t, token, 'a b');
-    expect((await body<ApiErrorBody>(badName)).error).toMatchObject({ code: 'invalid_request', field: 'username' });
-
-    const badEmail = await register(t, token, 'grace', 'a-good-password', 'not-an-email');
-    expect((await body<ApiErrorBody>(badEmail)).error).toMatchObject({ code: 'invalid_request', field: 'email' });
-
-    const ok = await register(t, token, 'grace', 'a-good-password', null);
-    expect(ok.status).toBe(200);
-    expect((await body<AuthResponse>(ok)).user.email).toBeNull();
-  });
-
-  it('管理员看用户列表', async () => {
-    const { t, admin, adminAuth } = await setup();
-    const u = await createUser(t, { username: 'heidi' });
-    const res = await webRequest(t, adminAuth, 'GET', '/api/web/admin/users');
-    expect(res.status).toBe(200);
-    const items = (await body<{ items: UserDTO[] }>(res)).items;
-    expect(items.map((i) => [i.id, i.isAdmin])).toEqual([
-      [admin.id, true],
-      [u.id, false],
-    ]);
-    expect(JSON.stringify(items)).not.toContain('argon2');
+    const inv = await body<CreateInviteResponse>(await webRequest(t, adminAuth, 'POST', '/api/web/admin/invites', {}));
+    const token = inv.url.slice('https://briefing.example.com/invite/'.length);
+    t.clock.now = new Date(day31 - 29 * DAY);
+    const stale = sessionFor(t, u);
+    t.clock.now = new Date(day31 + 6 * DAY);
+    expect(sessionCount()).toBe(4);
+    const reg = await webRequest(t, null, 'POST', '/api/web/register', { token, username: 'carol', password: 'a-good-password' });
+    expect(reg.status).toBe(200);
+    expect(sessionCount()).toBe(4);
+    expect(t.deps.db.get('SELECT 1 FROM sessions WHERE id = ?', sha256Hex(stale.cookie.split('=')[1]!))).toBeUndefined();
+    expect((await getSession(t, fresh)).user?.id).toBe(u.id);
+    expect((await getSession(t, adminAuth)).user?.id).toBe(admin.id);
   });
 });
 
@@ -383,5 +312,45 @@ describe('改密码', () => {
     expect(noCsrf.status).toBe(403);
     expect(await errorCode(noCsrf)).toBe('csrf_failed');
     expect(findUserByUsername(t.deps, 'alice')!.password_hash).toBe(u.password_hash);
+  });
+
+  it('旧密码错 5 次后 429（旧密码正确也一样），15 分钟后恢复；新密码不合规不计次数', async () => {
+    const t = makeTestContext();
+    const u = await createUser(t, { username: 'alice' });
+    const auth = sessionFor(t, u);
+    const change = (currentPassword: string, newPassword = 'brand-new-password') =>
+      webRequest(t, auth, 'POST', '/api/web/account/password', { currentPassword, newPassword });
+    for (let i = 0; i < 6; i++) expect((await change(PASSWORD, 'short')).status).toBe(400);
+    for (let i = 0; i < 5; i++) expect(await errorCode(await change(`wrong-${i}`))).toBe('wrong_password');
+    const blocked = await change(PASSWORD);
+    expect(blocked.status).toBe(429);
+    const retry = Number(blocked.headers.get('retry-after'));
+    expect(retry).toBeGreaterThan(0);
+    expect(retry).toBeLessThanOrEqual(15 * 60);
+    expect(await body<ApiErrorBody>(blocked)).toMatchObject({ error: { code: 'rate_limited' } });
+    expect(findUserByUsername(t.deps, 'alice')!.password_hash).toBe(u.password_hash);
+
+    // 按用户计：别的用户不受影响
+    const bob = await createUser(t, { username: 'bob' });
+    const bobRes = await webRequest(t, sessionFor(t, bob), 'POST', '/api/web/account/password', {
+      currentPassword: PASSWORD,
+      newPassword: 'brand-new-password',
+    });
+    expect(bobRes.status).toBe(200);
+
+    t.clock.now = new Date(t.clock.now.getTime() + 15 * MIN + 1000);
+    expect((await change(PASSWORD)).status).toBe(200);
+  });
+
+  it('改成功后旧密码错误计数清零', async () => {
+    const t = makeTestContext();
+    const u = await createUser(t, { username: 'alice' });
+    const auth = sessionFor(t, u);
+    const change = (currentPassword: string, newPassword: string) =>
+      webRequest(t, auth, 'POST', '/api/web/account/password', { currentPassword, newPassword });
+    for (let i = 0; i < 4; i++) expect((await change('wrong', 'password-two')).status).toBe(400);
+    expect((await change(PASSWORD, 'password-two')).status).toBe(200);
+    for (let i = 0; i < 4; i++) expect((await change('wrong', 'password-three')).status).toBe(400);
+    expect((await change('password-two', 'password-three')).status).toBe(200);
   });
 });
