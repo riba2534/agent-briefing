@@ -1,0 +1,147 @@
+/*
+  管理后台（/admin：申请、邀请码、用户）、账号页的「管理后台」卡片、头像上的待处理记号。
+  只用 base.css 的设计变量；按钮、分段控件、弹窗、状态记号、凹槽等沿用 base.css 和 app.css。
+*/
+
+/* ===================================================================
+   1. 页面与通用
+   =================================================================== */
+.settings.admin-page{max-width:1120px}
+
+/* 分组标题：「待处理 3」 */
+.adm-section{display:flex;align-items:baseline;gap:8px;margin:var(--s-8) 0 var(--s-3);font-size:var(--fs-md);letter-spacing:var(--tracking-tight)}
+.adm-section-n{color:var(--ink-3);font-size:var(--fs-sm);font-weight:500;font-variant-numeric:tabular-nums}
+.adm-none{margin:0;padding:var(--s-4) var(--s-5);border-radius:var(--r-lg);background:var(--fill);color:var(--ink-2);font-size:var(--fs-sm)}
+
+/* 列表上方的一句说明 + 主按钮 */
+.adm-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--s-3) var(--s-5);margin-bottom:var(--s-4)}
+.adm-bar-text{margin:0;max-width:64ch;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.65}
+
+/* 等宽的邀请码 + 小复制按钮 */
+.code-copy{display:inline-flex;align-items:center;gap:2px;min-width:0;max-width:100%}
+.code-text{font-family:var(--mono);font-size:13px;font-weight:560;letter-spacing:.02em;color:var(--ink);white-space:nowrap}
+.icon-btn.copy-btn{flex:none;width:28px;height:28px;color:var(--ink-3)}
+.icon-btn.copy-btn:hover{color:var(--ink)}
+.icon-btn.copy-btn .svg-ico{width:14px;height:14px}
+
+/* 弹窗里并排的「可用次数 / 有效期」 */
+.terms-row{display:grid;grid-template-columns:repeat(2, minmax(0,1fr));gap:0 var(--s-3)}
+
+/* ===================================================================
+   2. 申请：入口开关 + 一条一张白纸卡
+   =================================================================== */
+.set-card.intake{display:flex;align-items:center;gap:var(--s-4) var(--s-6)}
+.intake .seg{flex:none}
+
+.req-list{display:flex;flex-direction:column;gap:var(--s-3)}
+.req{min-width:0;padding:var(--s-5) var(--s-6);border-radius:var(--r-xl)}
+.req-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px var(--s-3)}
+.req-name{margin:0;min-width:0;font-size:var(--fs-md);line-height:1.4;letter-spacing:var(--tracking-tight);overflow-wrap:anywhere}
+.req-time{margin-left:auto;color:var(--ink-3);font-size:var(--fs-xs);white-space:nowrap}
+/* 申请人填的内容：纯文本，理由保留换行 */
+.req-fields{display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px 12px;margin:var(--s-3) 0 0;font-size:var(--fs-base);line-height:1.65}
+.req-fields dt{color:var(--ink-3);font-size:var(--fs-sm);line-height:1.8}
+.req-fields dd{margin:0;min-width:0}
+.req-contact{display:flex;align-items:center;gap:4px}
+.req-contact-text{min-width:0;overflow-wrap:anywhere}
+.req-contact .copy-btn{margin:-4px 0}
+.req-reason{white-space:pre-wrap;overflow-wrap:anywhere}
+/* 处理结果：安静的 fill 块 */
+.req-result{display:flex;flex-direction:column;gap:6px;margin-top:var(--s-4);padding:10px 14px;border-radius:var(--r-md);background:var(--fill);color:var(--ink-2);font-size:var(--fs-sm);line-height:1.6}
+.req-result-line{color:var(--ink-3);font-size:var(--fs-xs)}
+.req-invite{display:flex;align-items:center;flex-wrap:wrap;gap:4px var(--s-4)}
+.req-uses{color:var(--ink-2);font-variant-numeric:tabular-nums}
+.req-reject{color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.req-acts{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2);margin-top:var(--s-4)}
+.req-acts .req-del{margin-left:auto}
+.req.is-decided .req-acts{margin-top:var(--s-3)}
+
+/* ===================================================================
+   3. 纸面表格：邀请码、用户（宽屏是表格，窄屏每条折成卡片）
+   =================================================================== */
+.adm-table{background:var(--paper);border-radius:var(--r-lg);box-shadow:var(--shadow-paper)}
+.ivrow,.usrow{display:grid;align-items:center;gap:var(--s-3);padding:12px 16px 12px 18px;box-shadow:inset 0 -.5px 0 var(--hair);font-size:var(--fs-sm);color:var(--ink-2)}
+.ivrow:last-child,.usrow:last-child{box-shadow:none}
+.ivrow.head,.usrow.head{padding-top:10px;padding-bottom:10px;color:var(--ink-3);font-size:var(--fs-xs);font-weight:560}
+.ivrow .m-label,.usrow .m-label{display:none}
+
+/* 邀请码 */
+.ivrow{grid-template-columns:156px minmax(0,1fr) 56px 100px 84px minmax(0,1fr) 96px 150px}
+.iv-code{min-width:0}
+.iv-legacy{color:var(--ink-3);font-size:var(--fs-sm);font-weight:560}
+.iv-note{min-width:0}
+.iv-note-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:var(--fs-base);font-weight:560}
+.iv-sub{margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-3);font-size:var(--fs-xs)}
+.iv-uses{font-variant-numeric:tabular-nums;white-space:nowrap}
+.iv-exp{white-space:nowrap;font-variant-numeric:tabular-nums}
+.iv-left{display:block;color:var(--ink-3);font-size:var(--fs-xs)}
+.iv-users,.iv-req{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.iv-acts{display:flex;justify-content:flex-end;gap:6px}
+.ivrow.is-dim .code-text,.ivrow.is-dim .iv-note-text{color:var(--ink-2)}
+
+/* 用户 */
+.usrow{grid-template-columns:minmax(0,1.2fr) 76px 112px minmax(0,1.3fr) 64px}
+.us-user{display:flex;align-items:center;gap:var(--s-3);min-width:0}
+.us-main{min-width:0}
+.us-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:var(--fs-base);font-weight:560}
+.us-email{margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-3);font-size:var(--fs-xs)}
+.us-time{white-space:nowrap}
+.us-invite{min-width:0}
+.us-invite>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.us-invite-note{margin-top:1px;color:var(--ink-3);font-size:var(--fs-xs)}
+.us-acts{display:flex;justify-content:flex-end}
+
+/* ===================================================================
+   4. 账号页的「管理后台」卡片、头像上的待处理记号
+   =================================================================== */
+.set-card.admin-entry{display:flex;align-items:center;gap:var(--s-4) var(--s-6)}
+.admin-entry-stat{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin:var(--s-3) 0 0;font-size:var(--fs-sm)}
+
+.avatar.has-badge{position:relative}
+.avatar-badge{position:absolute;top:0;right:0;width:10px;height:10px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 2px var(--backboard)}
+
+/* ===================================================================
+   5. 断点：≤1100 邀请码表格折成卡片；≤760 手机版
+   =================================================================== */
+@media (max-width:1100px){
+  .ivrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:14px 14px 14px 16px}
+  .ivrow.head{display:none}
+  .ivrow .m-label{display:inline;color:var(--ink-3)}
+  .iv-code{order:1;flex:1 1 auto}
+  .iv-status{order:2;margin-left:auto}
+  .iv-note{order:3;flex:1 1 100%}
+  .iv-note-text{white-space:normal;overflow-wrap:anywhere}
+  .iv-uses{order:4}
+  .iv-exp{order:5}
+  .iv-left{display:inline;margin-left:6px}
+  .iv-users{order:6;flex:0 1 auto}
+  .iv-req{order:7;flex:0 1 auto}
+  .iv-users.is-empty,.iv-req.is-empty{display:none}
+  .iv-acts{order:8;flex:1 1 100%;justify-content:flex-start;margin-top:4px}
+}
+
+@media (max-width:760px){
+  .adm-section{margin-top:var(--s-6)}
+  .adm-bar{flex-direction:column;align-items:stretch}
+  .adm-bar .btn{width:100%}
+  .set-card.intake,.set-card.admin-entry{flex-direction:column;align-items:stretch}
+  .intake .seg{align-self:flex-start}
+  .admin-entry .btn{width:100%}
+
+  .req{padding:var(--s-4)}
+  .req-fields{grid-template-columns:minmax(0,1fr);gap:2px}
+  .req-fields dd+dt{margin-top:var(--s-2)}
+  .req-time{margin-left:0;flex-basis:100%}
+
+  .usrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:14px 14px 14px 16px}
+  .usrow.head{display:none}
+  .us-user{order:1;flex:1 1 calc(100% - 90px)}
+  .us-role{order:2;margin-left:auto}
+  .us-invite{order:3;flex:1 1 100%;padding-left:44px}
+  .us-time{order:4;padding-left:44px;color:var(--ink-3);font-size:var(--fs-xs)}
+  .us-acts{order:5;margin-left:auto}
+}
+
+@media (max-width:420px){
+  .terms-row{grid-template-columns:minmax(0,1fr)}
+}

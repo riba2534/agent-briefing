@@ -5,9 +5,12 @@ import { useSession } from '../session';
 import { useToast } from '../ui/toast';
 import type { SpaceDTO } from '../../shared/web-api';
 import { Dropdown } from './Dropdown';
-import { IconCaretDown, IconCheck, IconLogout, IconUser } from './icons';
+import { adminHref, pendingLabel } from '../pages/lib/admin';
+import { useAdminSummary } from './admin/summary';
+import { IconCaretDown, IconCheck, IconLogout, IconSettings, IconUser } from './icons';
 import { LogoMark } from './Logo';
 import '../styles/app.css';
+import '../styles/admin.css';
 
 export interface AppShellProps {
   /** 当前所在空间；顶栏显示空间切换。 */
@@ -114,19 +117,30 @@ export function useLogout(): { busy: boolean; logout: () => Promise<void> } {
   return { busy, logout: run };
 }
 
-/** 头像菜单（圆形 fill 按钮）：用户设置、退出登录。 */
+/** 头像菜单（圆形 fill 按钮）：用户设置、管理后台（管理员）、退出登录。有待处理申请时头像上有琥珀点。 */
 function UserMenu() {
   const { user } = useSession();
   const { busy, logout } = useLogout();
+  const summary = useAdminSummary();
   if (!user) return null;
   const initial = user.username.slice(0, 1).toUpperCase();
+  const pending = user.isAdmin ? (summary?.pending ?? 0) : 0;
   return (
     <Dropdown
       align="right"
-      buttonClassName="avatar"
-      label={`用户菜单（${user.username}）`}
-      title={user.username}
-      button={initial}
+      buttonClassName={pending > 0 ? 'avatar has-badge' : 'avatar'}
+      label={pending > 0 ? `用户菜单（${user.username}），${pendingLabel(pending)}` : `用户菜单（${user.username}）`}
+      title={pending > 0 ? `${user.username} · ${pendingLabel(pending)}` : user.username}
+      button={
+        pending > 0 ? (
+          <>
+            {initial}
+            <span className="avatar-badge" aria-hidden="true" />
+          </>
+        ) : (
+          initial
+        )
+      }
     >
       {(close) => (
         <>
@@ -144,6 +158,18 @@ function UserMenu() {
             <IconUser />
             用户设置
           </Link>
+          {user.isAdmin ? (
+            <Link to={adminHref('requests')} role="menuitem" className="menu-item" onClick={close}>
+              <IconSettings />
+              <span className="menu-label">管理后台</span>
+              {pending > 0 ? (
+                <span className="menu-count hot">
+                  {pending}
+                  <span className="sr-only"> 条待处理申请</span>
+                </span>
+              ) : null}
+            </Link>
+          ) : null}
           <button
             type="button"
             role="menuitem"
@@ -166,7 +192,7 @@ function UserMenu() {
 /**
  * 登录后页面的外壳：粘顶的半透明顶栏（logo、空间切换药丸、头像菜单）+ 内容。
  * 手机上有空间时收起字标，只留 logo 记号和空间药丸。
- * 接口（props）由 leader 定，内部实现和样式归 F1；F2 的批阅页也用它。
+ * 接口（props）由 leader 定；所有登录后的页面（含批阅页）都用它。
  */
 export function AppShell({ space, leading, children }: AppShellProps) {
   return (
