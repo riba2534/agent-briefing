@@ -82,7 +82,10 @@ check_env_file() {
 acquire_lock() {
   local lock_file=$1 wait=${2:-600}
   require_cmd flock "请安装 util-linux。"
-  exec 9>"$lock_file"
+  # 打不开锁文件（例如被 root 建成了只读）时直接报错，不要误报成「等不到锁」
+  if ! { exec 9>"$lock_file"; } 2>/dev/null; then
+    die "无法打开锁文件 ${lock_file}，检查它和所在目录的属主与权限"
+  fi
   if ! flock -n 9; then
     log "另一次部署、回滚或备份正在进行，等待锁 ${lock_file}（最多 ${wait} 秒）"
     flock -w "$wait" 9 || return 1

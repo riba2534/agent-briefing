@@ -28,7 +28,7 @@ dist/ + Dockerfile + 运维脚本 ──tar | ssh──▶  $DEPLOY_DIR/build/<�
 
 - 服务端打包成不依赖原生模块的单个 JS 文件，前端是静态文件，所以开发机是 arm64、服务器是 x86_64 也没关系。
 - 镜像按提交号打 tag，旧镜像都保留；当前容器和上一版容器（已停止）各留一个。
-- 同一个部署目录的部署和回滚用 `flock $DEPLOY_DIR/.deploy.lock` 串行执行。
+- 同一个部署目录的部署、回滚和每日备份共用 `$DEPLOY_DIR/.deploy.lock` 这把锁（flock）串行执行。
 
 服务器上的目录：
 
