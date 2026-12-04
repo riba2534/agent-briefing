@@ -1,6 +1,6 @@
 /**
- * 邀请码的核心函数（leader 写的契约，签名不要改）：生成、新建、状态。
- * 列表、吊销、删除、注册时扣次数等在这个文件里继续追加（子项 S1）。
+ * 邀请码的核心函数（leader 写的契约，签名不要改）：生成、新建、状态；以及注册时扣次数。
+ * 列表、吊销、删除要拼 DTO，放在 accounts/users.ts（避免和 dto.ts 互相引用）。
  */
 import type { AppDeps } from '../context';
 import type { InviteRow } from '../auth/rows';
@@ -88,4 +88,27 @@ export function createInviteCode(deps: AppDeps, createdById: string, input: Crea
     );
     return row;
   }
+}
+
+/* ---------------- 子项 S1：注册时扣次数 ---------------- */
+
+/**
+ * 注册时扣一次邀请次数，必须在建用户的同一个事务里调用。带条件的 UPDATE 保证并发注册不会超用；
+ * 最后一次用掉时同时写 used_at / used_by（上一版程序只认 used_at）。返回是否扣成功，失败时调用方整体回滚。
+ * SET 里的 use_count 取的是更新前的值。
+ */
+export function consumeInvite(deps: AppDeps, inviteId: string, userId: string): boolean {
+  const now = deps.now().toISOString();
+  const r = deps.db.run(
+    `UPDATE invites SET
+       use_count = use_count + 1,
+       used_at = CASE WHEN use_count + 1 >= max_uses THEN ? ELSE NULL END,
+       used_by = CASE WHEN use_count + 1 >= max_uses THEN ? ELSE NULL END
+     WHERE id = ? AND revoked_at IS NULL AND used_at IS NULL AND use_count < max_uses AND expires_at > ?`,
+    now,
+    userId,
+    inviteId,
+    now,
+  );
+  return r.changes === 1;
 }

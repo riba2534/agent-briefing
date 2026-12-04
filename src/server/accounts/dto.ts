@@ -15,7 +15,7 @@ export function toUserDTO(row: UserRow): UserDTO {
   };
 }
 
-/** 邀请码 → DTO。users、request 由调用方查好传入（子项 S1 补全列表查询）。 */
+/** 邀请码 → DTO。users、request 由调用方查好传入（见 accounts/users.ts 的 queryInvites）。 */
 export function toInviteDTO(
   row: InviteRow & { created_by_username: string | null },
   now: Date,
