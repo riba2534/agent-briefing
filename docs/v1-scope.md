@@ -8,7 +8,7 @@
 - 项目空间：增删改。目录树：新建、重命名、移动、删除空目录。
 - 页面：Agent 通过 API 创建和发布新版本；界面上按目录和状态查看、移动、归档与恢复、切换版本。
 - 批阅视图：7 种内容块；选择题（单选、多选、自由填写、推荐项和理由）；批注（选中文字、整段）、题目备注、整页总评；同意 / 要求修改 / 否决；提交前确认；提交后的状态；Agent 取走前可以修改批阅；草稿自动保存，刷新不丢；手机适配。
-- API：design.md §3.2 的 10 个接口，含 dry_run、幂等、带上限的 wait、统一的错误格式、每个响应带 next；站点自带 `/agent-guide.md`、`/llms.txt`、`/openapi.json`。读取批阅结果时自动标记「已被取走」，`peek=true` 不标记。
+- API：design.md §3.2 的 10 个接口，含 dry_run、幂等、带上限的 wait、统一的错误格式、每个成功响应带 next；站点自带 `/agent-guide.md`、`/llms.txt`、`/openapi.json`。读取批阅结果时自动标记「已被取走」，`peek=true` 不标记。
 - API key：属于空间；创建时只显示一次，库里只存哈希；显示名称、前缀、创建时间、最后使用时间；可吊销；创建后给出「交给 Agent 的说明」。
 - 安全：Agent 提交的内容不经过 innerHTML 渲染，原始 HTML 丢弃；严格 CSP 和 Trusted Types；API 只认 Bearer key，网页接口只认会话 cookie 加 CSRF 防护；密码用 argon2id；自动化测试覆盖越权访问。
 - 工程：自动化测试、GitHub Actions、Docker 镜像、部署和回滚脚本、SQLite 每日快照、健康检查接口返回当前提交号。
