@@ -176,9 +176,9 @@ describe('归属与管理员初始化', () => {
 });
 
 describe('审查修复的回归测试', () => {
-  it('网页接口拒绝超过 1 MiB 的请求体（未登录也一样）', async () => {
+  it('网页接口拒绝超过 4 MiB 的请求体（未登录也一样）', async () => {
     const t = makeTestContext();
-    const big = JSON.stringify({ username: 'a'.repeat(2 * 1024 * 1024), password: 'x' });
+    const big = JSON.stringify({ username: 'a'.repeat(5 * 1024 * 1024), password: 'x' });
     const res = await t.app.request('/api/web/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: big });
     expect(res.status).toBe(413);
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe('too_large');

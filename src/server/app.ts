@@ -33,8 +33,8 @@ export const CONTENT_SECURITY_POLICY = [
   "trusted-types 'none'",
 ].join('; ');
 
-/** 网页接口单个请求体的上限。 */
-export const WEB_BODY_MAX_BYTES = 1024 * 1024;
+/** 网页接口单个请求体的上限：要容得下最大的批阅草稿（每题填空和备注各 4000 字），同时挡住无界的请求体。 */
+export const WEB_BODY_MAX_BYTES = 4 * 1024 * 1024;
 
 export function createDeps(input: { db: Db; config: Config; now?: () => Date }): AppDeps {
   return { db: input.db, config: input.config, now: input.now ?? (() => new Date()), events: new AppEvents() };
