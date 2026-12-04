@@ -32,3 +32,9 @@ export function retryAfterSeconds(err: unknown): number | null {
   }
   return null;
 }
+
+/** 限速时还要等多久：不到一分钟按秒，否则按分钟（向上取整）。 */
+export function waitText(sec: number): string {
+  const s = Math.max(1, Math.ceil(sec));
+  return s < 60 ? `${s} 秒` : `${Math.ceil(s / 60)} 分钟`;
+}

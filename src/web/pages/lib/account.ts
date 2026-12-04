@@ -2,7 +2,7 @@ import { checkNewPassword, checkUsername } from '../../../shared/account';
 import { formatInviteCode, normalizeInviteCode } from '../../../shared/invite-code';
 import type { InviteCheckResponse } from '../../../shared/web-api';
 import { ApiRequestError, errorMessage } from '../../api';
-import { formatDateTime } from '../../ui/format';
+import { validUntilText } from '../../ui/format';
 import { retryAfterSeconds } from './nav';
 
 export interface RegisterForm {
@@ -53,12 +53,11 @@ export function validateRegister(f: RegisterForm, opts: { code?: boolean } = {})
 /** 注册页预填邀请码时，邀请码下面的检查结果。 */
 export function inviteCheckText(check: InviteCheckResponse): { ok: boolean; text: string } {
   if (!check.valid) return { ok: false, text: '这个邀请码不能用：可能已用完、已过期或已吊销' };
-  if (!check.expiresAt) return { ok: true, text: '长期有效' };
-  return { ok: true, text: `有效，${formatDateTime(check.expiresAt)} 前可用` };
+  return { ok: true, text: validUntilText(check.expiresAt) };
 }
 
 /** 提交注册失败后界面怎么处理。 */
-export type RegisterFailure =
+type RegisterFailure =
   | { kind: 'invite-gone' }
   | { kind: 'field'; field: keyof RegisterForm; message: string }
   | { kind: 'wait'; sec: number }

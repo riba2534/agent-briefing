@@ -1,41 +1,26 @@
-import { charCount } from '../../../shared/briefing/issues';
-import { checkInviteRequest, type InviteRequestForm } from '../../../shared/invite-code';
-import type { CreateInviteRequestRequest, InviteRequestStatusResponse } from '../../../shared/web-api';
+import type { InviteRequestForm } from '../../../shared/invite-code';
+import type { CreateInviteRequestRequest, InviteRequestStatusDTO, InviteRequestStatusResponse } from '../../../shared/web-api';
 import { ApiRequestError, errorMessage } from '../../api';
 import { formatDateTime } from '../../ui/format';
-import { waitText } from '../../components/AuthLayout';
 import { retryAfterSeconds } from './nav';
 
-export type ApplyErrors = Partial<Record<keyof InviteRequestForm, string>>;
-
-/** 申请表单的前端校验（和服务端同一套规则，先 trim 再校验）。 */
-export function validateApply(f: InviteRequestForm): ApplyErrors {
-  return checkInviteRequest(f);
-}
+/** 申请的状态文案（管理后台和查询页共用）。 */
+export const REQUEST_STATUS_LABEL: Record<InviteRequestStatusDTO, string> = {
+  pending: '待处理',
+  approved: '已通过',
+  rejected: '未通过',
+};
 
 /** 提交的请求体：各字段去掉首尾空白；website 是给机器人的隐藏字段，原样带上。 */
 export function applyRequestBody(f: InviteRequestForm, website: string): CreateInviteRequestRequest {
   return { name: f.name.trim(), contact: f.contact.trim(), reason: f.reason.trim(), website };
 }
 
-/** 字数提示「n / 上限」：按 trim 后的字符数算（和校验一致），超出时 over 为 true。 */
-export function lengthCounter(value: string, max: number): { text: string; over: boolean } {
-  const n = charCount(value.trim());
-  return { text: `${n} / ${max}`, over: n > max };
-}
-
-/** 限速提示：服务端的文案 + 还要等多久（先去掉文案末尾自带的「请稍后再试」「请 n 分钟后再试」和句号，免得重复）。 */
-export function waitMessage(message: string, sec: number): string {
-  const trimEnd = (s: string) => s.replace(/[。.！!\s]+$/, '');
-  const base = trimEnd(trimEnd(message).replace(/[，,；;]?\s*请?\s*(?:稍后|\d+\s*(?:秒|分钟|小时)后)再试$/, ''));
-  return `${base || '提交次数过多'}，请 ${waitText(sec)}后再试`;
-}
-
 /** 提交申请失败后界面怎么处理。 */
-export type ApplyFailure =
+type ApplyFailure =
   | { kind: 'closed' }
   | { kind: 'field'; field: keyof InviteRequestForm; message: string }
-  | { kind: 'wait'; message: string; sec: number }
+  | { kind: 'wait'; sec: number }
   | { kind: 'message'; message: string };
 
 /** 把 POST /api/web/invite-requests 的错误归类。 */
@@ -46,16 +31,11 @@ export function applyFailure(err: unknown): ApplyFailure {
   if (err.status === 429) {
     // rate_limited 带等待时间；too_many_pending 等其他 429 直接显示服务端的文案
     const sec = err.code === 'rate_limited' ? retryAfterSeconds(err) : null;
-    return sec ? { kind: 'wait', message, sec } : { kind: 'message', message };
+    return sec ? { kind: 'wait', sec } : { kind: 'message', message };
   }
   const field = err.body?.error?.field;
   if (field === 'name' || field === 'contact' || field === 'reason') return { kind: 'field', field, message };
   return { kind: 'message', message };
-}
-
-/** 邀请码的有效期文案：「长期有效」或「<时间> 前有效」。 */
-export function inviteExpiryText(expiresAt: string | null): string {
-  return expiresAt ? `${formatDateTime(expiresAt)} 前有效` : '长期有效';
 }
 
 /** 带邀请码预填的站内注册地址。 */
@@ -66,9 +46,9 @@ export function registerPath(code: string): string {
 /**
  * 查询页的几种情况：待处理；已通过且邀请码能用；已通过但邀请码已用完、已过期、已吊销、已删除；未通过。
  */
-export type RequestStatusKind = 'pending' | 'usable' | 'exhausted' | 'expired' | 'revoked' | 'deleted' | 'rejected';
+type RequestStatusKind = 'pending' | 'usable' | 'exhausted' | 'expired' | 'revoked' | 'deleted' | 'rejected';
 
-export interface RequestStatusView {
+interface RequestStatusView {
   kind: RequestStatusKind;
   /** 大标题，一项一行 */
   title: string[];
@@ -77,8 +57,8 @@ export interface RequestStatusView {
   /** 状态记号：琥珀点（待处理）、绿色对勾（已通过）、红叉（未通过） */
   mark: 'needs' | 'ok' | 'reject';
   label: string;
-  /** 状态后面的时间：提交于 / 处理于 */
-  time: string;
+  /** 状态后面的处理时间；待处理为 null */
+  time: string | null;
   /** 状态下面的说明；没有为 null */
   note: string | null;
 }
@@ -87,15 +67,15 @@ const KEEP_LINK = '这个页面就是你的专属查询链接，请收藏好；�
 
 /** 查询页的文案（纯函数，便于测试）。申请人填的称呼、管理员填的原因不在这里拼，由页面按纯文本单独显示。 */
 export function requestStatusView(res: InviteRequestStatusResponse): RequestStatusView {
-  const decided = `处理于 ${formatDateTime(res.decidedAt ?? res.createdAt)}`;
+  const decided = res.decidedAt ? `处理于 ${formatDateTime(res.decidedAt)}` : null;
   if (res.status === 'pending') {
     return {
       kind: 'pending',
       title: ['申请已收到，', '等管理员处理。'],
       lead: KEEP_LINK,
       mark: 'needs',
-      label: '待处理',
-      time: `提交于 ${formatDateTime(res.createdAt)}`,
+      label: REQUEST_STATUS_LABEL.pending,
+      time: null,
       note: '管理员处理后，这个页面会显示结果。过些时候再打开这个链接看看。',
     };
   }
@@ -105,12 +85,12 @@ export function requestStatusView(res: InviteRequestStatusResponse): RequestStat
       title: ['申请没有通过。'],
       lead: '有疑问的话，可以在站外联系管理员。',
       mark: 'reject',
-      label: '未通过',
+      label: REQUEST_STATUS_LABEL.rejected,
       time: decided,
       note: res.rejectReason ? null : '管理员没有填写原因。',
     };
   }
-  const approved = { mark: 'ok' as const, label: '已通过', time: decided };
+  const approved = { mark: 'ok' as const, label: REQUEST_STATUS_LABEL.approved, time: decided };
   const invite = res.invite;
   if (!invite) {
     return {

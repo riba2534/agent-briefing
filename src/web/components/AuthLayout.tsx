@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { LogoMark } from './Logo';
 import '../styles/app.css';
 
@@ -39,25 +39,15 @@ export function AuthLayout({ title, lead, children, focusTitle = false }: AuthLa
   );
 }
 
-/** 限速时还要等多久：不到一分钟按秒，否则按分钟（向上取整）。 */
-export function waitText(sec: number): string {
-  const s = Math.max(1, Math.ceil(sec));
-  return s < 60 ? `${s} 秒` : `${Math.ceil(s / 60)} 分钟`;
-}
-
-/** 被限速后的倒计时：lock(秒数) 之后 waitSec 每秒减一，减到 0 解除。 */
-export function useRetryLock(): { waitSec: number; lock: (sec: number) => void } {
-  const [lockedUntil, setLockedUntil] = useState(0);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (lockedUntil <= now) return;
-    const t = window.setTimeout(() => setNow(Date.now()), 1000);
-    return () => window.clearTimeout(t);
-  }, [lockedUntil, now]);
-  const lock = useCallback((sec: number) => {
-    const t = Date.now();
-    setNow(t);
-    setLockedUntil(t + sec * 1000);
-  }, []);
-  return { waitSec: Math.max(0, Math.ceil((lockedUntil - now) / 1000)), lock };
+/** 公开页的出错页：标题 + 一句话 + 重试按钮。 */
+export function AuthRetry({ title, lead, onRetry }: { title: ReactNode; lead: ReactNode; onRetry: () => void }) {
+  return (
+    <AuthLayout title={title} lead={lead}>
+      <div className="auth-acts">
+        <button type="button" className="btn primary lg" onClick={onRetry}>
+          重试
+        </button>
+      </div>
+    </AuthLayout>
+  );
 }

@@ -1,13 +1,13 @@
 import { Link, useParams } from 'react-router';
 import { errorMessage, errorStatus } from '../api';
 import type { InviteRequestStatusResponse } from '../../shared/web-api';
-import { AuthLayout } from '../components/AuthLayout';
+import { AuthLayout, AuthRetry } from '../components/AuthLayout';
 import { useApiGet, usePageTitle } from '../components/hooks';
 import { Loading } from '../components/EmptyState';
 import { Groove } from '../components/KeyCreated';
 import { MarkLabel } from '../ui/StatusChip';
-import { formatDateTime } from '../ui/format';
-import { inviteExpiryText, registerPath, requestStatusView } from './lib/apply';
+import { formatDateTime, validUntilText } from '../ui/format';
+import { registerPath, requestStatusView } from './lib/apply';
 import '../styles/app.css';
 
 /** 申请人的专属查询链接（/apply/:token）：待处理 / 已通过（邀请码 + 去注册）/ 未通过。 */
@@ -40,15 +40,7 @@ export default function ApplyStatusPage() {
     );
   }
   if (res.error || !res.data) {
-    return (
-      <AuthLayout title="暂时没法查询。" lead={res.error ? errorMessage(res.error) : '请重试。'}>
-        <div className="auth-acts">
-          <button type="button" className="btn primary lg" onClick={res.reload}>
-            重试
-          </button>
-        </div>
-      </AuthLayout>
-    );
+    return <AuthRetry title="暂时没法查询。" lead={res.error ? errorMessage(res.error) : '请重试。'} onRetry={res.reload} />;
   }
   return <ApplyStatusView data={res.data} />;
 }
@@ -82,7 +74,7 @@ export function ApplyStatusView({ data }: { data: InviteRequestStatusResponse })
             <MarkLabel kind={view.mark} tone={view.kind === 'pending' ? 'pending' : undefined}>
               {view.label}
             </MarkLabel>
-            {data.decidedAt ? <span className="apply-time">{view.time}</span> : null}
+            {view.time ? <span className="apply-time">{view.time}</span> : null}
           </dd>
         </dl>
 
@@ -90,14 +82,14 @@ export function ApplyStatusView({ data }: { data: InviteRequestStatusResponse })
           <>
             <div className="groove-label">你的邀请码</div>
             <Groove text={invite.code} copyLabel="复制邀请码" toastText="已复制邀请码" testId="invite-code" />
-            <p className="apply-expiry">{inviteExpiryText(invite.expiresAt)}</p>
+            <p className="apply-expiry">{validUntilText(invite.expiresAt)}</p>
             <Link to={registerPath(invite.code)} className="btn primary block lg apply-open">
               去注册
             </Link>
           </>
         ) : null}
 
-        {invite && view.kind !== 'usable' && view.kind !== 'deleted' ? (
+        {invite && view.kind !== 'usable' ? (
           <p className="apply-dead-code">
             邀请码 <span className="mono">{invite.code}</span>
           </p>
