@@ -1,84 +1,27 @@
-/** 账号相关的服务函数：邀请、注册、改密码、用户列表。路由在 routes/web-auth.ts。 */
+/** 账号的服务函数：用邀请码注册、改密码、建新会话前清理旧会话。路由在 routes/web-invites.ts（注册）、routes/web-auth.ts。 */
 import type { AppDeps } from '../context';
 import type { Db } from '../db/db';
 import { destroyUserSessions } from '../auth/session';
 import { hashPassword, verifyPassword } from '../auth/password';
 import { findUserByUsername, insertUserRow } from '../auth/users';
-import type { InviteRow, UserRow } from '../auth/rows';
-import { badRequest, conflict, notFound } from '../lib/errors';
-import { newId, randomToken, sha256Hex } from '../lib/ids';
+import type { UserRow } from '../auth/rows';
+import { badRequest, conflict } from '../lib/errors';
+import { newId } from '../lib/ids';
+import { rateLimited } from '../lib/rate-limit';
 import { checkNewPassword, checkUsername } from '../../shared/account';
-import type { InviteDTO, UserDTO } from '../../shared/web-api';
-import { inviteStatus, toInviteDTO, toUserDTO } from './dto';
-import { rateLimited, type PasswordChangeLimiter } from './login-limit';
+import { consumeInvite, findActiveInvite, type InviteGuessGuard } from './invite-codes';
+import type { PasswordChangeLimiter } from './login-limit';
 
-export const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
 const EMAIL_MAX = 254;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+$/;
-
-type InviteWithUser = InviteRow & { used_by_username: string | null };
-
-const INVITE_SELECT = `SELECT i.*, u.username AS used_by_username FROM invites i LEFT JOIN users u ON u.id = i.used_by`;
-
-/* ---------------- 邀请 ---------------- */
-
-/** 按令牌原文查邀请（库里只存 SHA-256）。 */
-export function findInviteByToken(db: Db, token: string): InviteRow | undefined {
-  if (!token || token.length > 200) return undefined;
-  return db.get<InviteRow>('SELECT * FROM invites WHERE token_hash = ?', sha256Hex(token));
-}
-
-/** 新建邀请。返回 DTO 和令牌原文（令牌只在这里出现一次）。 */
-export function createInvite(deps: AppDeps, createdBy: UserRow, note: string): { invite: InviteDTO; token: string } {
-  const token = randomToken();
-  const now = deps.now();
-  const row: InviteRow = {
-    id: newId('iv'),
-    token_hash: sha256Hex(token),
-    created_by: createdBy.id,
-    note,
-    created_at: now.toISOString(),
-    expires_at: new Date(now.getTime() + INVITE_TTL_MS).toISOString(),
-    used_at: null,
-    used_by: null,
-    revoked_at: null,
-  };
-  deps.db.run(
-    `INSERT INTO invites (id, token_hash, created_by, note, created_at, expires_at, used_at, used_by, revoked_at)
-     VALUES (:id, :token_hash, :created_by, :note, :created_at, :expires_at, :used_at, :used_by, :revoked_at)`,
-    { ...row },
-  );
-  return { invite: toInviteDTO({ ...row, used_by_username: null }, now), token };
-}
-
-export function listInvites(deps: AppDeps): InviteDTO[] {
-  const now = deps.now();
-  return deps.db
-    .all<InviteWithUser>(`${INVITE_SELECT} ORDER BY i.created_at DESC, i.rowid DESC`)
-    .map((row) => toInviteDTO(row, now));
-}
-
-function getInviteDTO(deps: AppDeps, inviteId: string): InviteDTO {
-  const row = deps.db.get<InviteWithUser>(`${INVITE_SELECT} WHERE i.id = ?`, inviteId);
-  if (!row) throw notFound('invite_not_found', '邀请不存在');
-  return toInviteDTO(row, deps.now());
-}
-
-/** 撤销邀请。已用或已撤销的直接返回当前状态。 */
-export function revokeInvite(deps: AppDeps, inviteId: string): InviteDTO {
-  getInviteDTO(deps, inviteId);
-  deps.db.run(
-    'UPDATE invites SET revoked_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL',
-    deps.now().toISOString(),
-    inviteId,
-  );
-  return getInviteDTO(deps, inviteId);
-}
 
 /* ---------------- 注册 ---------------- */
 
 function invalidInvite() {
-  return badRequest('invalid_invite', '邀请链接无效、已使用或已过期', { hint: '请联系管理员重新生成邀请链接' });
+  return badRequest('invalid_invite', '邀请码无效、已用完、已过期或已吊销', {
+    field: 'code',
+    hint: '请向管理员索取新的邀请码，或者申请一个',
+  });
 }
 
 function normalizeEmail(email: string | null | undefined): string | null {
@@ -95,15 +38,17 @@ function usernameTaken() {
 }
 
 /**
- * 用邀请注册：先校验邀请，再校验用户名、密码、邮箱和用户名占用；
- * 建用户和标记邀请已用在同一个事务里完成，邀请被并发用掉时整体回滚。
+ * 用邀请码（或旧邀请链接的令牌）注册：先过猜码限速并校验邀请（findActiveInvite），再校验用户名、密码、邮箱和用户名占用；
+ * 建用户和扣邀请次数在同一个事务里完成，次数被并发用掉时整体回滚，并记一次猜码失败。
  */
 export async function registerWithInvite(
   deps: AppDeps,
-  input: { token: string; username: string; password: string; email?: string | null },
+  input: { code: string; username: string; password: string; email?: string | null },
+  guard: InviteGuessGuard,
 ): Promise<UserRow> {
-  const invite = findInviteByToken(deps.db, input.token);
-  if (!invite || inviteStatus(invite, deps.now()) !== 'active') throw invalidInvite();
+  if (!input.code.trim()) throw badRequest('invalid_request', '请填写邀请码', { field: 'code' });
+  const invite = findActiveInvite(deps, input.code, guard);
+  if (!invite) throw invalidInvite();
 
   const username = input.username.trim();
   const usernameErr = checkUsername(username);
@@ -117,6 +62,11 @@ export async function registerWithInvite(
 
   return deps.db.tx(() => {
     if (findUserByUsername(deps, username)) throw usernameTaken();
+    // 哈希密码期间邀请码可能被删掉：先确认它还在，否则插入用户时 invite_id 的外键会报错（变成 500）
+    if (!deps.db.get('SELECT 1 FROM invites WHERE id = ?', invite.id)) {
+      guard.fail();
+      throw invalidInvite();
+    }
     const now = deps.now().toISOString();
     const row: UserRow = {
       id: newId('us'),
@@ -128,22 +78,18 @@ export async function registerWithInvite(
       disabled_at: null,
       created_at: now,
       password_changed_at: now,
+      invite_id: invite.id,
     };
     insertUserRow(deps.db, row);
-    const used = deps.db.run(
-      `UPDATE invites SET used_at = ?, used_by = ?
-       WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
-      now,
-      row.id,
-      invite.id,
-      now,
-    );
-    if (used.changes !== 1) throw invalidInvite();
+    if (!consumeInvite(deps, invite.id, row.id)) {
+      guard.fail();
+      throw invalidInvite();
+    }
     return row;
   });
 }
 
-/* ---------------- 改密码、用户列表 ---------------- */
+/* ---------------- 改密码、会话 ---------------- */
 
 /**
  * 校验旧密码后换成新密码，并删除该用户除 keepSessionId 以外的全部会话。
@@ -177,10 +123,6 @@ export async function changePassword(
     );
     destroyUserSessions(deps, user.id, keepSessionId);
   });
-}
-
-export function listUsers(db: Db): UserDTO[] {
-  return db.all<UserRow>('SELECT * FROM users ORDER BY created_at ASC, rowid ASC').map(toUserDTO);
 }
 
 /**

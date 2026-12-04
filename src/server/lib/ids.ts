@@ -3,8 +3,8 @@ import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 const BASE32 = '0123456789abcdefghjkmnpqrstvwxyz'; // Crockford 小写，去掉 i l o u
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 
-function randomString(alphabet: string, length: number): string {
-  // 拒绝采样，避免取模偏差
+/** 从 alphabet 里均匀随机取 length 个字符（拒绝采样，没有取模偏差）。alphabet 最多 256 个字符。 */
+export function randomString(alphabet: string, length: number): string {
   const out: string[] = [];
   const max = 256 - (256 % alphabet.length);
   while (out.length < length) {
@@ -17,7 +17,7 @@ function randomString(alphabet: string, length: number): string {
   return out.join('');
 }
 
-export type IdPrefix = 'us' | 'sp' | 'fd' | 'pg' | 'rv' | 'an' | 'ak' | 'iv';
+export type IdPrefix = 'us' | 'sp' | 'fd' | 'pg' | 'rv' | 'an' | 'ak' | 'iv' | 'rq';
 
 /** 带前缀的随机 id，例如 pg_7k3m9x2q4w8e1r5t（16 位 base32，80 bit）。 */
 export function newId(prefix: IdPrefix): string {

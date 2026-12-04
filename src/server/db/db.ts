@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { MIGRATIONS } from './schema';
+import { MIGRATIONS, REPAIRS } from './schema';
 
 export type SqlParam = SQLInputValue;
 /** 位置参数，或者一个命名参数对象（SQL 里写 :name / $name / @name）。布尔值要先转成 0/1。 */
@@ -86,11 +86,17 @@ export class Db {
 }
 
 /**
- * 执行还没跑过的迁移，版本号记在 PRAGMA user_version。
+ * 执行还没跑过的迁移，版本号记在 PRAGMA user_version；然后执行 since 不超过这个版本的补数（repairs）。
  * 已有数据的文件库在迁移前先用 VACUUM INTO 在同目录留一份快照（<库名>.pre-v<新版本>-<时间>.db），
- * 回滚到旧版本程序时用它恢复。
+ * 回滚到旧版本程序时用它恢复。库的版本比程序新（回滚到了旧程序）时只打警告，不做任何改动。
+ * 传自己的迁移列表时（测试），补数要和它配套，不配套的传 []。
  */
-export function migrate(db: Db, migrations: string[] = MIGRATIONS, log: (msg: string) => void = console.log): number {
+export function migrate(
+  db: Db,
+  migrations: string[] = MIGRATIONS,
+  log: (msg: string) => void = console.log,
+  repairs: typeof REPAIRS = REPAIRS,
+): number {
   const row = db.get<{ user_version: number }>('PRAGMA user_version');
   const current = row?.user_version ?? 0;
   if (current > migrations.length) {
@@ -110,6 +116,9 @@ export function migrate(db: Db, migrations: string[] = MIGRATIONS, log: (msg: st
       db.exec(`PRAGMA user_version = ${i + 1}`);
     });
   }
+  const due = repairs.filter((r) => r.since <= migrations.length);
+  const changed = db.tx(() => due.reduce((n, r) => n + db.run(r.sql).changes, 0));
+  if (changed > 0 && current === migrations.length) log(`补数：更新了 ${changed} 行迁移新增的列`);
   return migrations.length;
 }
 

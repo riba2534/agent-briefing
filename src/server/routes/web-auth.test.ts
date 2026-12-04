@@ -3,16 +3,10 @@ import { createUser, makeTestContext, sessionFor, webRequest, type TestContext, 
 import { findUserByUsername } from '../auth/users';
 import { verifyPassword } from '../auth/password';
 import { sha256Hex } from '../lib/ids';
-import { LOGIN_MAX_INFLIGHT_PER_IP, normalizeIp } from '../accounts/login-limit';
+import { LOGIN_MAX_INFLIGHT_PER_IP } from '../accounts/login-limit';
+import { normalizeIp } from '../lib/rate-limit';
 import type { ApiErrorBody } from '../../shared/api-error';
-import type {
-  AuthResponse,
-  CreateInviteResponse,
-  InviteCheckResponse,
-  InviteDTO,
-  SessionResponse,
-  UserDTO,
-} from '../../shared/web-api';
+import type { AuthResponse, SessionResponse } from '../../shared/web-api';
 
 const PASSWORD = 'correct horse battery';
 const MIN = 60 * 1000;
@@ -48,7 +42,13 @@ describe('会话与登录', () => {
     const t = makeTestContext();
     const res = await webRequest(t, null, 'GET', '/api/web/session');
     expect(res.status).toBe(200);
-    expect(await body(res)).toEqual({ user: null, csrfToken: null, publicUrl: 'https://briefing.example.com', version: 'test' });
+    expect(await body(res)).toEqual({
+      user: null,
+      csrfToken: null,
+      publicUrl: 'https://briefing.example.com',
+      version: 'test',
+      inviteRequestsOpen: true,
+    });
   });
 
   it('登录成功设置 cookie 并返回 csrfToken，用户名不区分大小写', async () => {
@@ -223,7 +223,7 @@ describe('登录限速', () => {
 });
 
 describe('过期会话清理', () => {
-  it('登录和注册成功时删除全部已过期的会话，未过期的保留', async () => {
+  it('登录成功时删除全部已过期的会话，未过期的保留', async () => {
     const t = makeTestContext();
     const admin = await createUser(t, { username: 'admin', isAdmin: true });
     const u = await createUser(t, { username: 'alice' });
@@ -241,22 +241,6 @@ describe('过期会话清理', () => {
     expect((await login(t, 'alice', PASSWORD)).status).toBe(200);
     expect(sessionCount()).toBe(2);
     expect((await getSession(t, fresh)).user?.id).toBe(u.id);
-
-    // 注册：第 31 天建邀请；补一个第 2 天建的会话（第 32 天过期），第 37 天注册时应被清掉
-    const day31 = t.clock.now.getTime();
-    const adminAuth = sessionFor(t, admin);
-    const inv = await body<CreateInviteResponse>(await webRequest(t, adminAuth, 'POST', '/api/web/admin/invites', {}));
-    const token = inv.url.slice('https://briefing.example.com/invite/'.length);
-    t.clock.now = new Date(day31 - 29 * DAY);
-    const stale = sessionFor(t, u);
-    t.clock.now = new Date(day31 + 6 * DAY);
-    expect(sessionCount()).toBe(4);
-    const reg = await webRequest(t, null, 'POST', '/api/web/register', { token, username: 'carol', password: 'a-good-password' });
-    expect(reg.status).toBe(200);
-    expect(sessionCount()).toBe(4);
-    expect(t.deps.db.get('SELECT 1 FROM sessions WHERE id = ?', sha256Hex(stale.cookie.split('=')[1]!))).toBeUndefined();
-    expect((await getSession(t, fresh)).user?.id).toBe(u.id);
-    expect((await getSession(t, adminAuth)).user?.id).toBe(admin.id);
   });
 });
 

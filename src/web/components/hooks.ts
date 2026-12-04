@@ -52,3 +52,20 @@ export function usePageTitle(title: string | null | undefined): void {
     document.title = title ? `${title} · Agent Briefing` : 'Agent Briefing';
   }, [title]);
 }
+
+/** 被限速后的倒计时：lock(秒数) 之后 waitSec 每秒减一，减到 0 解除。 */
+export function useRetryLock(): { waitSec: number; lock: (sec: number) => void } {
+  const [lockedUntil, setLockedUntil] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (lockedUntil <= now) return;
+    const t = window.setTimeout(() => setNow(Date.now()), 1000);
+    return () => window.clearTimeout(t);
+  }, [lockedUntil, now]);
+  const lock = useCallback((sec: number) => {
+    const t = Date.now();
+    setNow(t);
+    setLockedUntil(t + sec * 1000);
+  }, []);
+  return { waitSec: Math.max(0, Math.ceil((lockedUntil - now) / 1000)), lock };
+}

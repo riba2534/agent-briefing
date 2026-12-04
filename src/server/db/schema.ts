@@ -149,4 +149,59 @@ CREATE TABLE idempotency_keys (
   PRIMARY KEY (key_id, idem_key)
 );
 `,
+  /*
+   * 2：邀请码与邀请申请。
+   * 只加新表和新列（新列都可为空或有默认值），不改写已有列，上一版程序可以照常读写迁移后的库：
+   * - invites 扩展成邀请码：code 是人能手输的短码（旧的一次性邀请链接为 NULL，继续按 token_hash 使用），
+   *   max_uses / use_count 记可用次数和已用次数（旧链接默认 1 次）；次数用完时照旧写 used_at / used_by。
+   *   有效期「长期」写成 9999-12-31T23:59:59.999Z（expires_at 原本是 NOT NULL）。
+   * - users.invite_id 记录注册时用的邀请。
+   * - 新列的回填（已用过的旧链接 use_count = 1、用旧链接注册的用户补上 invite_id）放在 REPAIRS，每次启动都执行。
+   */ `
+ALTER TABLE invites ADD COLUMN code TEXT;                              -- 规范化后的邀请码（大写、无连字符）；旧邀请链接为 NULL
+ALTER TABLE invites ADD COLUMN max_uses INTEGER NOT NULL DEFAULT 1;    -- 可用次数
+ALTER TABLE invites ADD COLUMN use_count INTEGER NOT NULL DEFAULT 0;   -- 已用次数，注册时在事务里原子加一
+CREATE UNIQUE INDEX invites_code ON invites(code) WHERE code IS NOT NULL;
+
+ALTER TABLE users ADD COLUMN invite_id TEXT REFERENCES invites(id) ON DELETE SET NULL;  -- 注册时用的邀请；管理员初始化的为 NULL
+CREATE INDEX users_invite ON users(invite_id);
+
+CREATE TABLE invite_requests (
+  id TEXT PRIMARY KEY,                 -- rq_
+  status_token_hash TEXT NOT NULL UNIQUE, -- 申请人查询链接里令牌的 SHA-256（hex），库里不存令牌原文
+  name TEXT NOT NULL,                  -- 称呼
+  contact TEXT NOT NULL,               -- 联系方式（自由填写，只有管理员能看）
+  reason TEXT NOT NULL,                -- 申请理由（多行纯文本）
+  status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected')),
+  reject_reason TEXT,                  -- 拒绝时给申请人看的一句原因，可为空
+  invite_id TEXT REFERENCES invites(id) ON DELETE SET NULL,  -- 通过时生成的邀请码
+  decided_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
+CREATE INDEX invite_requests_status ON invite_requests(status, created_at);
+CREATE INDEX invite_requests_invite ON invite_requests(invite_id);
+
+CREATE TABLE settings (
+  key TEXT PRIMARY KEY,                -- 例如 invite_requests_open
+  value TEXT NOT NULL,                 -- JSON
+  updated_at TEXT NOT NULL
+);
+`,
+];
+
+/**
+ * 补数：每次启动、执行完迁移后都跑一遍（见 db.ts 的 migrate）。每条都可以重复执行，只写迁移新增的列。
+ * 用途：迁移后回滚到上一版程序时，上一版不认识新列，它写入的数据缺这些列；再升级时迁移不会重跑，在这里补上。
+ * since：库的结构版本至少是多少时才执行。
+ */
+export const REPAIRS: { since: number; sql: string }[] = [
+  // 旧的一次性邀请链接（code 为空）用过以后，上一版只写 used_at，这里补上已用次数
+  { since: 2, sql: 'UPDATE invites SET use_count = 1 WHERE code IS NULL AND used_at IS NOT NULL AND use_count = 0' },
+  // 用旧邀请链接注册的用户，补上注册时用的邀请（上一版只在 invites.used_by 里记了用户）
+  {
+    since: 2,
+    sql: `UPDATE users SET invite_id = (SELECT i.id FROM invites i WHERE i.used_by = users.id ORDER BY i.used_at, i.rowid LIMIT 1)
+          WHERE invite_id IS NULL AND EXISTS (SELECT 1 FROM invites i WHERE i.used_by = users.id)`,
+  },
 ];
