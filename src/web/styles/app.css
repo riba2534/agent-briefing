@@ -38,7 +38,7 @@
 .groove .btn{flex:none;font-family:var(--font)}
 .groove.snippet{display:block;margin:0;padding:12px 14px;max-height:280px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:12.5px;line-height:1.7}
 .groove-label{margin:var(--s-5) 0 var(--s-2);font-size:var(--fs-sm);font-weight:600;color:var(--ink-2)}
-.banner.once-banner{margin-bottom:var(--s-1);background:color-mix(in oklch, var(--amber) 9%, var(--paper))}
+.banner.once-banner{margin-bottom:var(--s-1);background:color-mix(in oklch, var(--amber) 9%, var(--paper));box-shadow:none}
 
 /* ===================================================================
    2. 顶栏：logo、空间切换药丸、头像菜单（粘顶与模糊背板在 base 的 .topbar）

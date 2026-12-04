@@ -4,7 +4,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `src/web/styles/base.css` | 设计变量和基础组件（按钮、输入框、分段控件、标签、状态记号、纸面、色板、提示条、表格、弹窗、菜单、轻提示） |
+| `src/web/styles/base.css` | 设计变量和基础组件（按钮、输入框、分段控件、标签、状态记号、纸面、色板、空状态、提示条、弹窗、菜单、轻提示） |
 | `src/web/styles/app.css` | 应用页面：顶栏、登录注册、空间列表、目录树和页面列表、空间设置、用户设置、空状态 |
 | `src/web/styles/review.css` | 批阅视图：概要卡、正文、选择题、批注、提交栏，规则都挂在 `.review-page` 下 |
 
@@ -55,8 +55,8 @@
 
 | 组件 | 类名 | 说明 |
 |---|---|---|
-| 按钮 | `.btn`（白纸）、`.btn.primary`（深墨）、`.btn.fill`、`.btn.ghost`、`.btn.danger`、`.btn.warn`、`.btn.accent`；尺寸 `.sm`、`.lg`、`.block`、`.icon` | 全部药丸形 |
-| 图标按钮、文字按钮 | `.icon-btn`、`.link-btn` / `.linkish` | |
+| 按钮 | `.btn`（白纸）、`.btn.primary`（深墨）、`.btn.fill`、`.btn.ghost`、`.btn.danger`、`.btn.warn`、`.btn.accent`；尺寸 `.sm`、`.lg`、`.block` | 全部药丸形 |
+| 图标按钮、文字按钮 | `.icon-btn`、`.link-btn`（`.danger`、`.quiet`） | |
 | 输入 | `.input`（input、textarea、select）、`.field`、`.form-error` | 聚焦是强调色描边 + 光晕 |
 | 分段控件 | `.seg` + 子元素 `.on` 或 `aria-pressed/selected/checked/current` | 代替下划线 tab |
 | 键盘按键 | `<kbd>` | 只标真实可用的按键；按钮里的键帽不加底色，触屏上不显示 |

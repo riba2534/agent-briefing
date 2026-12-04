@@ -88,14 +88,6 @@ export function IconClose(p: IconProps) {
   );
 }
 
-export function IconArrowRight(p: IconProps) {
-  return (
-    <Svg {...p}>
-      <path d="M3 8h10M9 4l4 4-4 4" />
-    </Svg>
-  );
-}
-
 /* ---------- F1 追加：应用页面用到的图标 ---------- */
 
 export function IconFolder(p: IconProps) {
