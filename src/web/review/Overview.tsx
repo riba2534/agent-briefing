@@ -123,6 +123,11 @@ export function Overview({ frontMatter, decisions, answers, editable, onJump, on
             </button>
           ) : null}
           <span className="ov-hint">选中正文任意文字可以写批注；悬停段落右侧也有批注按钮。</span>
+          {decisions.length > 0 ? (
+            <span className="ov-hint kbd-hint">
+              <kbd>J</kbd> 下一题 <kbd>K</kbd> 上一题
+            </span>
+          ) : null}
         </div>
       ) : null}
     </section>

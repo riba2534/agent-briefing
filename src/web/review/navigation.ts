@@ -1,0 +1,95 @@
+/**
+ * 批阅时「做完一条去下一条」的纯函数：页面里题目之间（下一题、上一题），页面之间（待批阅队列里的上一份、下一份）。
+ */
+import { isDecisionAnswered } from '../../shared/briefing';
+import type { Decision, ReviewAnswers } from '../../shared/briefing/types';
+import type { PageListResponse, SpaceDTO } from '../../shared/web-api';
+
+/* ---------------- 题目之间 ---------------- */
+
+/**
+ * 「下一题」（题目卡片上的按钮、提交栏的按钮、快捷键 J）要去的那道题：从 fromId 往后找还没答的题，
+ * 先找必答题，必答都答了再找可不答的；往后找不到就从头绕回来，fromId 自己排在最后。
+ * fromId 为 null（还没到过任何题）时从第一题找起。全部答完返回 null，表示该去提交了。
+ */
+export function nextUnanswered(decisions: Decision[], answers: ReviewAnswers, fromId: string | null): Decision | null {
+  const n = decisions.length;
+  const from = fromId === null ? -1 : decisions.findIndex((d) => d.id === fromId);
+  // 从 from 的下一题开始绕一圈：from+1 … n-1, 0 … from
+  const order = Array.from({ length: n }, (_, i) => decisions[(from + 1 + i + n) % n]!);
+  const open = order.filter((d) => !isDecisionAnswered(d, answers[d.id]));
+  return open.find((d) => d.required) ?? open[0] ?? null;
+}
+
+/** 「上一题」（快捷键 K）：文档顺序里的前一题，不管答没答；已经是第一题时为 null。 */
+export function previousDecision(decisions: Decision[], fromId: string): Decision | null {
+  const i = decisions.findIndex((d) => d.id === fromId);
+  return i > 0 ? decisions[i - 1]! : null;
+}
+
+/** 键盘事件的目标是不是正在打字的地方（文本框、下拉框、可编辑区域）；单选框、多选框、按钮不算。 */
+export function isTypingTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const el = target as { tagName?: unknown; type?: unknown; isContentEditable?: unknown };
+  if (el.isContentEditable === true) return true;
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag !== 'INPUT') return false;
+  const type = typeof el.type === 'string' ? el.type.toLowerCase() : 'text';
+  return !['radio', 'checkbox', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(type);
+}
+
+/* ---------------- 页面之间：待批阅队列 ---------------- */
+
+export interface QueueEntry {
+  id: string;
+  title: string;
+}
+
+export interface ReviewQueue {
+  /** 这个空间里待批阅的页面数（和「待批阅」列表上的数字一致）。 */
+  total: number;
+  /** 当前页是待批阅队列里的第几份（从 1 开始）；当前页不是待批阅时为 null。 */
+  position: number | null;
+  /** 队列里排在当前页前面的一份；当前页不是待批阅时为 null。 */
+  prev: QueueEntry | null;
+  /** 当前页是待批阅：排在它后面的一份，最后一份时为 null（不绕回）。不是待批阅：见 buildQueue。 */
+  next: QueueEntry | null;
+}
+
+/** 队列里的位置锚点：页面 id 和打开页面时的更新时间（「待批阅」列表按更新时间倒序、同一时间再按 id 倒序）。 */
+export interface QueueAnchor {
+  id: string;
+  updatedAt: string;
+}
+
+/** a 在列表里是否排在锚点后面。时间都是服务端生成的同一格式的 ISO 字符串，可以直接按字符串比较。 */
+function sortsAfter(a: { id: string; updatedAt: string }, anchor: QueueAnchor): boolean {
+  return a.updatedAt < anchor.updatedAt || (a.updatedAt === anchor.updatedAt && a.id < anchor.id);
+}
+
+/**
+ * 按空间「待批阅」列表（GET /api/web/spaces/:spaceId/pages?status=pending）的顺序算当前页的前后。
+ * - 当前页在列表里：前一份、后一份就是相邻的两项，不绕回。
+ * - 当前页不在列表里（刚提交、已被取走、已归档）：按它打开时在列表里的位置（anchor），取排在它后面的第一份；
+ *   后面没有了就绕回列表第一份（列表被截断时不绕回）。提交会改页面的更新时间，所以锚点要用提交之前的值。
+ */
+export function buildQueue(list: PageListResponse, anchor: QueueAnchor): ReviewQueue {
+  const items = list.items;
+  const entry = (i: number): QueueEntry | null => {
+    const p = items[i];
+    return p ? { id: p.id, title: p.title } : null;
+  };
+  const total = list.counts.pending;
+  const i = items.findIndex((p) => p.id === anchor.id);
+  if (i >= 0) return { total, position: i + 1, prev: entry(i - 1), next: entry(i + 1) };
+  const after = items.findIndex((p) => sortsAfter(p, anchor));
+  // 列表被截断（待批阅超过接口上限）时，后面可能还有没返回的，不绕回第一份
+  const complete = items.length >= total;
+  return { total, position: null, prev: null, next: after >= 0 ? entry(after) : complete ? entry(0) : null };
+}
+
+/** 别的空间里还有待批阅的：不含当前空间，按接口返回的顺序（最近更新的空间在前）。 */
+export function otherPendingSpaces(spaces: SpaceDTO[], currentSpaceId: string): { id: string; name: string; pending: number }[] {
+  return spaces.filter((s) => s.id !== currentSpaceId && s.counts.pending > 0).map((s) => ({ id: s.id, name: s.name, pending: s.counts.pending }));
+}

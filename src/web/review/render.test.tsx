@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { parseBriefing } from '../../shared/briefing';
 import type { PageDetailResponse, ReviewDTO } from '../../shared/web-api';
+import type { QueueState } from './PageQueue';
 
 const mocks = vi.hoisted(() => ({
   session: {
@@ -17,11 +18,15 @@ const mocks = vi.hoisted(() => ({
     setAuth: () => {},
     logout: async () => {},
   },
+  /** 批阅视图里的待批阅队列（真实实现在 effect 里请求接口，服务端渲染时不会执行）。 */
+  queue: { queue: null, others: [], fresh: false, reload: () => {} } as QueueState,
 }));
 vi.mock('../session', () => ({ useSession: () => mocks.session }));
+vi.mock('./PageQueue', async (importOriginal) => ({ ...(await importOriginal<typeof import('./PageQueue')>()), useReviewQueue: () => mocks.queue }));
 
 const { BriefingDocument } = await import('./markdown');
 const { ReviewView } = await import('./ReviewView');
+const { NextUp, QueueNav } = await import('./PageQueue');
 
 const example = readFileSync(fileURLToPath(new URL('../../shared/briefing/fixtures/example.md', import.meta.url)), 'utf8');
 
@@ -100,7 +105,7 @@ describe('渲染 fixtures/example.md', () => {
   });
 
   it('页头、概要卡与阶段条', () => {
-    expect(html).toContain('<h1>数据库每日备份方案</h1>');
+    expect(html).toContain('<h1 tabindex="-1">数据库每日备份方案</h1>');
     expect(html).toContain('待批阅');
     expect(html).toContain('db-daily-backup');
     expect(html).toContain('v2（最新）');
@@ -336,5 +341,153 @@ describe('批阅状态', () => {
     expect(html).toContain('Agent 回复');
     expect(html).toContain('标为已解决');
     expect(html).toContain('<b>1 条批注</b>');
+  });
+});
+
+describe('做完一题去下一题', () => {
+  const draft = (answers: ReviewDTO['answers']): ReviewDTO => ({
+    id: 'rv_1',
+    version: 2,
+    state: 'draft',
+    verdict: null,
+    comment: '',
+    answers,
+    updatedAt: '2026-12-04T02:50:00Z',
+    submittedAt: null,
+    collectedAt: null,
+    collectedByKeyName: null,
+  });
+  const pick = (id: string) => ({ selected: [id], other: null, text: null, note: null });
+  /** 某道题卡片的 HTML（到下一张卡片或正文结束为止）。 */
+  const card = (html: string, id: string) => {
+    const start = html.indexOf(`id="dec-${id}"`);
+    const rest = html.slice(start + 1);
+    const end = rest.search(/id="dec-|<\/article>/);
+    return rest.slice(0, end);
+  };
+
+  it('还没答：卡片上没有去向；提交栏有「下一题」和键帽 J，概要卡提示快捷键', () => {
+    const html = renderView(detail());
+    expect(html).not.toContain('class="dec-next"');
+    expect(html).toMatch(/<button type="button" class="btn sm fill next-btn" aria-label="下一题：跳到下一道还没答的题" aria-keyshortcuts="J"[^>]*>下一题<kbd aria-hidden="true">J<\/kbd><\/button>/);
+    expect(html).toContain('<span class="ov-hint kbd-hint"><kbd>J</kbd> 下一题 <kbd>K</kbd> 上一题</span>');
+    expect(html).not.toContain('btn primary ready');
+  });
+
+  it('答完一题：卡片底部出现「下一题」，写明是第几题、问的什么；其他卡片不变', () => {
+    const html = renderView(detail({ review: draft({ storage: pick('s3') }) }));
+    expect(card(html, 'storage')).toMatch(/<div class="dec-next"><button type="button" class="btn sm dn-btn"><span class="dn-k">下一题<\/span><span class="dn-q">第 2 题：备份保留多久？<\/span>/);
+    expect(card(html, 'retention')).not.toContain('dec-next');
+  });
+
+  it('必答都答完：先给「去提交」，再给还没答的可不答题；「同意并提交」突出显示', () => {
+    const html = renderView(detail({ review: draft({ storage: pick('s3'), retention: pick('o2') }) }));
+    const c = card(html, 'retention');
+    expect(c).toMatch(/<div class="dec-next"><button type="button" class="btn sm dn-btn dn-submit">必答都答完了，去提交<svg/);
+    expect(c).toMatch(/<button type="button" class="btn sm fill dn-btn"><span class="dn-k">下一题（可不答）<\/span><span class="dn-q">第 3 题：备份失败时怎么通知你？<\/span>/);
+    expect(html).toContain('class="btn primary ready"');
+    expect(html).toContain('next-btn');
+  });
+
+  it('全部答完：卡片只剩「去提交」，提交栏不再有「下一题」', () => {
+    const answers = { storage: pick('s3'), retention: pick('o2'), notify: pick('o1'), extra: { selected: [], other: null, text: '/etc/caddy', note: null } };
+    const html = renderView(detail({ review: draft(answers) }));
+    expect(card(html, 'extra')).toContain('全部答完了，去提交');
+    expect(card(html, 'extra')).not.toContain('dn-k');
+    expect(html).not.toContain('next-btn');
+    expect(html).toContain('kbd-hint');
+  });
+});
+
+describe('待批阅队列：上一份、下一份', () => {
+  const wrapped = (node: ReactNode) => renderToStaticMarkup(<MemoryRouter>{node}</MemoryRouter>);
+  const evilTitle = '<script>alert(1)</script><b>下一份方案</b>';
+
+  it('页头：第几份、共几份，上一份、下一份是链接，读屏能听到去哪；标题按纯文本显示', () => {
+    const html = wrapped(<QueueNav queue={{ total: 3, position: 2, prev: { id: 'pg_a', title: '迁移日志' }, next: { id: 'pg_b', title: evilTitle } }} />);
+    expect(html).toContain('<nav class="queue-nav" aria-label="待批阅的页面">');
+    expect(html).toContain('待批阅 <b>2</b>/3');
+    expect(html).toContain('第 2 份待批阅，共 3 份');
+    expect(html).toMatch(/<a class="btn sm q-btn prev" aria-label="上一份待批阅：迁移日志" title="迁移日志" href="\/p\/pg_a"/);
+    expect(html).toContain('href="/p/pg_b"');
+    expect(html).toContain('aria-label="下一份待批阅：&lt;script&gt;alert(1)&lt;/script&gt;&lt;b&gt;下一份方案&lt;/b&gt;"');
+    expect(html).not.toContain('<b>下一份方案');
+    expectInert(html);
+  });
+
+  it('首尾：没有的一侧是禁用的按钮；当前页不是待批阅时只显示还有几份和下一份；队列空了不显示', () => {
+    const first = wrapped(<QueueNav queue={{ total: 2, position: 1, prev: null, next: { id: 'pg_b', title: 'B' } }} />);
+    expect(first).toMatch(/<button type="button" class="btn sm q-btn prev" disabled="" aria-label="上一份：没有了">/);
+    const done = wrapped(<QueueNav queue={{ total: 2, position: null, prev: null, next: { id: 'pg_b', title: 'B' } }} />);
+    expect(done).toContain('还有 <b>2</b> 份待批阅');
+    expect(done).not.toContain('q-btn prev');
+    expect(wrapped(<QueueNav queue={{ total: 0, position: null, prev: null, next: null }} />)).toBe('');
+    expect(wrapped(<QueueNav queue={null} />)).toBe('');
+  });
+
+  it('批完之后：「下一份待批阅：标题」和打开它的按钮', () => {
+    const html = wrapped(
+      <NextUp queue={{ total: 2, position: null, prev: null, next: { id: 'pg_b', title: evilTitle } }} others={[]} space={{ id: 'sp_1', name: '个人基础设施' }} actionRef={{ current: null }} />,
+    );
+    expect(html).toContain('下一份待批阅 · 还有 2 份');
+    expect(html).toContain('<div class="nu-title">&lt;script&gt;alert(1)&lt;/script&gt;&lt;b&gt;下一份方案&lt;/b&gt;</div>');
+    expect(html).toMatch(/<a class="btn sm primary" aria-label="打开下一份：&lt;script&gt;[^"]*" href="\/p\/pg_b"[^>]*>打开下一份<svg/);
+    expectInert(html);
+  });
+
+  it('这个空间批完了：说清楚，给回到列表的入口；别的空间还有待批阅时给去那里的入口', () => {
+    const none = { total: 0, position: null, prev: null, next: null };
+    const space = { id: 'sp_1', name: '个人基础设施' };
+    const alone = wrapped(<NextUp queue={none} others={[]} space={space} actionRef={{ current: null }} />);
+    expect(alone).toContain('「个人基础设施」里的待批阅都批完了。');
+    expect(alone).toMatch(/<a class="btn sm" href="\/s\/sp_1"[^>]*>回到页面列表<\/a>/);
+    expect(alone).not.toContain('别的空间');
+    const others = [
+      { id: 'sp_2', name: '运维<b>', pending: 3 },
+      { id: 'sp_3', name: '前端', pending: 1 },
+    ];
+    const more = wrapped(<NextUp queue={none} others={others} space={space} actionRef={{ current: null }} />);
+    expect(more).toContain('别的空间还有：');
+    expect(more).toMatch(/<a href="\/s\/sp_2\?status=pending"[^>]*>运维&lt;b&gt;<\/a> 3 份/);
+    expect(more).toMatch(/<a href="\/s\/sp_3\?status=pending"[^>]*>前端<\/a> 1 份/);
+    expect(more).toMatch(/<a class="btn sm primary" aria-label="去「运维&lt;b&gt;」的待批阅" href="\/s\/sp_2\?status=pending"/);
+    expect(more).toMatch(/<a class="btn sm" href="\/s\/sp_1"[^>]*>回到页面列表<\/a>/);
+  });
+
+  it('批阅视图里：页头显示位置；提交后提示条和提交栏都有「下一份」', () => {
+    const queue = { total: 3, position: 1, prev: null, next: { id: 'pg_2', title: '第二份方案' } };
+    mocks.queue = { queue, others: [], fresh: true, reload: () => {} };
+    try {
+      const pending = renderView(detail());
+      expect(pending).toContain('待批阅 <b>1</b>/3');
+      expect(pending).not.toContain('next-up');
+      const reviewed = renderView(
+        detail({
+          review: {
+            id: 'rv_1',
+            version: 2,
+            state: 'submitted',
+            verdict: 'approve',
+            comment: '',
+            answers: {},
+            updatedAt: '2026-12-04T02:58:00Z',
+            submittedAt: '2026-12-04T02:58:00Z',
+            collectedAt: null,
+            collectedByKeyName: null,
+          },
+          page: { ...detail().page, status: 'reviewed' },
+        }),
+      );
+      expect(reviewed).toContain('<section class="banner next-up" aria-label="下一份待批阅">');
+      expect(reviewed).toContain('<div class="nu-title">第二份方案</div>');
+      expect(reviewed).toMatch(/<span class="done-acts has-next">.*<a class="btn sm primary" aria-label="下一份待批阅：第二份方案" title="第二份方案" href="\/p\/pg_2"[^>]*>下一份<svg/);
+      // 有下一份时「复制给 Agent 的提示」让出主按钮
+      expect(reviewed).toContain('<button type="button" class="btn sm"><span class="lbl-long">复制给 Agent 的提示</span><span class="lbl-short">复制提示</span></button>');
+      mocks.queue = { ...mocks.queue, fresh: false };
+      const stale = renderView(detail({ review: null, page: { ...detail().page, status: 'reviewed' } }));
+      expect(stale).not.toContain('next-up');
+    } finally {
+      mocks.queue = { queue: null, others: [], fresh: false, reload: () => {} };
+    }
   });
 });
