@@ -156,17 +156,14 @@ CREATE TABLE idempotency_keys (
    *   max_uses / use_count 记可用次数和已用次数（旧链接默认 1 次）；次数用完时照旧写 used_at / used_by。
    *   有效期「长期」写成 9999-12-31T23:59:59.999Z（expires_at 原本是 NOT NULL）。
    * - users.invite_id 记录注册时用的邀请。
-   * - 回填只写新列：已用过的旧链接 use_count = 1；用旧链接注册的用户补上 invite_id。
+   * - 新列的回填（已用过的旧链接 use_count = 1、用旧链接注册的用户补上 invite_id）放在 REPAIRS，每次启动都执行。
    */ `
 ALTER TABLE invites ADD COLUMN code TEXT;                              -- 规范化后的邀请码（大写、无连字符）；旧邀请链接为 NULL
 ALTER TABLE invites ADD COLUMN max_uses INTEGER NOT NULL DEFAULT 1;    -- 可用次数
 ALTER TABLE invites ADD COLUMN use_count INTEGER NOT NULL DEFAULT 0;   -- 已用次数，注册时在事务里原子加一
 CREATE UNIQUE INDEX invites_code ON invites(code) WHERE code IS NOT NULL;
-UPDATE invites SET use_count = 1 WHERE used_at IS NOT NULL;
 
 ALTER TABLE users ADD COLUMN invite_id TEXT REFERENCES invites(id) ON DELETE SET NULL;  -- 注册时用的邀请；管理员初始化的为 NULL
-UPDATE users SET invite_id = (SELECT i.id FROM invites i WHERE i.used_by = users.id ORDER BY i.used_at, i.rowid LIMIT 1)
-  WHERE invite_id IS NULL AND EXISTS (SELECT 1 FROM invites i WHERE i.used_by = users.id);
 CREATE INDEX users_invite ON users(invite_id);
 
 CREATE TABLE invite_requests (
@@ -191,4 +188,20 @@ CREATE TABLE settings (
   updated_at TEXT NOT NULL
 );
 `,
+];
+
+/**
+ * 补数：每次启动、执行完迁移后都跑一遍（见 db.ts 的 migrate）。每条都可以重复执行，只写迁移新增的列。
+ * 用途：迁移后回滚到上一版程序时，上一版不认识新列，它写入的数据缺这些列；再升级时迁移不会重跑，在这里补上。
+ * since：库的结构版本至少是多少时才执行。
+ */
+export const REPAIRS: { since: number; sql: string }[] = [
+  // 旧的一次性邀请链接（code 为空）用过以后，上一版只写 used_at，这里补上已用次数
+  { since: 2, sql: 'UPDATE invites SET use_count = 1 WHERE code IS NULL AND used_at IS NOT NULL AND use_count = 0' },
+  // 用旧邀请链接注册的用户，补上注册时用的邀请（上一版只在 invites.used_by 里记了用户）
+  {
+    since: 2,
+    sql: `UPDATE users SET invite_id = (SELECT i.id FROM invites i WHERE i.used_by = users.id ORDER BY i.used_at, i.rowid LIMIT 1)
+          WHERE invite_id IS NULL AND EXISTS (SELECT 1 FROM invites i WHERE i.used_by = users.id)`,
+  },
 ];

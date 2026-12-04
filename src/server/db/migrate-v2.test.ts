@@ -806,17 +806,17 @@ describe('迁移 2：从上一版的库升级', () => {
     oldRegister(db, 'iv_rb_used', oldUser('us_frank', 'frank', passwordHash, '2026-12-03T01:00:00.000Z'));
     db.close();
 
-    // 再升级：版本已经是 2，不再迁移，也不留新快照
+    // 再升级：版本已经是 2，不再迁移，也不留新快照；启动时的补数补上上一版没写的新列
     db = new Db(file);
     const logs: string[] = [];
     expect(migrate(db, V2, (m) => logs.push(m))).toBe(2);
-    expect(logs).toEqual([]);
+    expect(logs).toEqual(['补数：更新了 2 行迁移新增的列']);
     expect(snapshots()).toHaveLength(1);
     const t = newProgram(db, dir);
 
-    // 上一版标记用过的邀请：只写了 used_at，use_count 仍为 0 → 已用完，不能再注册
+    // 上一版标记用过的邀请：只写了 used_at → 补数后 use_count 为 1，已用完，不能再注册
     const used = db.get<InviteRow>('SELECT * FROM invites WHERE id = ?', 'iv_rb_used')!;
-    expect(used).toMatchObject({ code: null, max_uses: 1, use_count: 0, used_by: 'us_frank' });
+    expect(used).toMatchObject({ code: null, max_uses: 1, use_count: 1, used_by: 'us_frank' });
     expect(used.used_at).not.toBeNull();
     expect(inviteStatus(used, NOW)).toBe('exhausted');
     expect((await json(webRequest(t, null, 'GET', `/api/web/invites/${usedToken}`))).body.valid).toBe(false);
@@ -833,8 +833,13 @@ describe('迁移 2：从上一版的库升级', () => {
     expect(db.get('SELECT use_count, used_by FROM invites WHERE id = ?', 'iv_rb_unused')).toEqual({ use_count: 1, used_by: grace });
     expect(db.get('SELECT invite_id FROM users WHERE id = ?', grace)).toEqual({ invite_id: 'iv_rb_unused' });
 
-    // 已知限制：上一版不写 users.invite_id，迁移 2 也不会重跑回填，回滚期间注册的用户在用户列表里没有邀请
-    expect(listUsers(t.deps).find((u) => u.id === 'us_frank')!.invite).toBeNull();
+    // 回滚期间用旧链接注册的用户：补数补上了 invite_id，用户列表里能看到他用的邀请
+    expect(db.get('SELECT invite_id FROM users WHERE id = ?', 'us_frank')).toEqual({ invite_id: 'iv_rb_used' });
+    expect(listUsers(t.deps).find((u) => u.id === 'us_frank')!.invite).toMatchObject({ id: 'iv_rb_used', code: null });
+    // 补数可以重复执行：再启动一次不再改任何行
+    const again: string[] = [];
+    migrate(db, V2, (m) => again.push(m));
+    expect(again).toEqual([]);
     expectHealthy(db.raw);
     db.close();
   });
