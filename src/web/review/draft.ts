@@ -187,6 +187,26 @@ export interface InitialDraftInput {
   local: LocalDraft | null;
   /** 当前版本、批阅未提交时才能编辑；只读时只看服务端的数据。 */
   editable: boolean;
+  /** 浏览器当前时间（毫秒），测试时传入；默认 Date.now()。只和本机草稿的 savedAt（同样是浏览器时钟）比较。 */
+  now?: number;
+}
+
+/** 本机草稿在这段时间内修改过，就优先于服务端草稿（见 initialDraft 的取舍说明）。 */
+export const LOCAL_DRAFT_FRESH_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * 本机未同步的草稿要不要优先于服务端草稿：
+ * - 服务端 updatedAt 不晚于 baseUpdatedAt（服务端在这期间没被别处改过），或
+ * - 本机草稿的 savedAt 距现在不到 12 小时（两个都是浏览器自己的时钟）。
+ * 取舍：在途保存的响应还没处理页面就崩了时，baseUpdatedAt 会停在旧值，服务端 updatedAt 看起来更新，
+ * 只看第一条会把本机之后的修改丢掉。第一版按单用户、通常一台设备在批的场景，宁可在 12 小时内让本机覆盖服务端：
+ * 代价是同一份批阅在两台设备上交替修改时，12 小时内另一台设备的修改可能被这台的本机草稿盖掉。
+ */
+export function preferLocalDraft(local: LocalDraft, review: ReviewDTO, now: number): boolean {
+  if (local.synced) return false;
+  if (!serverChangedSince(review, local.baseUpdatedAt)) return true;
+  const savedAt = Date.parse(local.savedAt);
+  return !Number.isNaN(savedAt) && now - savedAt < LOCAL_DRAFT_FRESH_MS;
 }
 
 function time(iso: string | null | undefined): number {
@@ -197,13 +217,13 @@ function time(iso: string | null | undefined): number {
 /**
  * 载入页面时决定用哪份草稿：
  * 1. 只读（旧版本或已提交）：用服务端的批阅。
- * 2. 本机有还没同步的修改，且服务端还没有批阅、或服务端 updatedAt 没有晚于本机草稿的 baseUpdatedAt
- *    （服务端在这期间没被别处改过）：用本机的，并同步到服务端。不比较浏览器和服务端两台机器的时钟。
+ * 2. 本机有还没同步的修改，且服务端还没有批阅、或 preferLocalDraft() 成立（服务端没被别处改过，
+ *    或本机 12 小时内改过）：用本机的，并同步到服务端。不拿浏览器时钟和服务端时钟比较。
  * 3. 服务端有草稿：用服务端的。
  * 4. 都没有：用 previousReview 按题目 id 预填，标「沿用上一版」。
  */
 export function initialDraft(input: InitialDraftInput): InitialDraft {
-  const { decisions, review, previousReview, local, editable } = input;
+  const { decisions, review, previousReview, local, editable, now = Date.now() } = input;
   if (!editable) {
     return {
       answers: sanitizeAnswers(decisions, review?.answers ?? {}),
@@ -214,7 +234,7 @@ export function initialDraft(input: InitialDraftInput): InitialDraft {
       needsSync: false,
     };
   }
-  if (local && (!review || (!local.synced && !serverChangedSince(review, local.baseUpdatedAt)))) {
+  if (local && (!review || preferLocalDraft(local, review, now))) {
     const answers = sanitizeAnswers(decisions, local.answers);
     return {
       answers,
