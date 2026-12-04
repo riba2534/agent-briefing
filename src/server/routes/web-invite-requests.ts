@@ -1,8 +1,66 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
 import type { AppDeps, AppEnv } from '../context';
+import { currentUser, requireAdmin } from '../auth/session';
+import { randomToken } from '../lib/ids';
+import { bodyObject, readJson, textField } from '../lib/validate';
+import { rateLimited } from '../accounts/login-limit';
+import { inviteRequestsOpen, setInviteRequestsOpen } from '../accounts/settings';
+import {
+  approveInviteRequest,
+  assertPendingRoom,
+  countPendingRequests,
+  deleteInviteRequest,
+  getInviteRequestStatus,
+  insertInviteRequest,
+  INVITE_REQUEST_MAX_PER_IP,
+  InviteRequestLimiter,
+  listInviteRequests,
+  rejectInviteRequest,
+  requestsClosed,
+  statusUrlFor,
+  validateInviteRequestForm,
+} from '../accounts/invite-requests';
+import {
+  INVITE_NOTE_MAX,
+  REQUEST_CONTACT_MAX,
+  REQUEST_NAME_MAX,
+  REQUEST_REASON_MAX,
+  REQUEST_REJECT_REASON_MAX,
+} from '../../shared/invite-code';
+import type {
+  CreateInviteRequestResponse,
+  InviteRequestListResponse,
+  InviteRequestResponse,
+  InviteRequestSettings,
+  InviteRequestStatusResponse,
+  InviteRequestSummaryResponse,
+  OkResponse,
+} from '../../shared/web-api';
+
+// 原始长度的上限（留出首尾空白和代理对的余量），挡住超大字段；精确的字符数在 trim 后由 checkInviteRequest 校验
+const createSchema = z.object(
+  {
+    name: textField('name', REQUEST_NAME_MAX * 4).optional(),
+    contact: textField('contact', REQUEST_CONTACT_MAX * 4).optional(),
+    reason: textField('reason', REQUEST_REASON_MAX * 4).optional(),
+    website: textField('website', 1000).optional(),
+  },
+  bodyObject,
+);
+const approveSchema = z.object(
+  {
+    maxUses: z.number({ error: 'maxUses 必须是数字' }).optional(),
+    expiresInDays: z.number({ error: 'expiresInDays 必须是数字或 null' }).nullable().optional(),
+    note: textField('note', INVITE_NOTE_MAX * 4).optional(),
+  },
+  bodyObject,
+);
+const rejectSchema = z.object({ reason: textField('reason', REQUEST_REJECT_REASON_MAX * 4).optional() }, bodyObject);
+const settingsSchema = z.object({ open: z.boolean({ error: 'open 必须是 true 或 false' }) }, bodyObject);
 
 /**
- * 邀请申请的网页接口（子项 S2 实现）：
+ * 邀请申请的网页接口：
  * POST   /invite-requests                         公开，提交申请
  * GET    /invite-requests/status/:token           公开，申请人查看进度
  * GET    /admin/invite-requests                   管理员：申请列表
@@ -13,7 +71,69 @@ import type { AppDeps, AppEnv } from '../context';
  * DELETE /admin/invite-requests/:requestId
  * 请求和响应类型见 src/shared/web-api.ts。
  */
-export function webInviteRequestRoutes(_deps: AppDeps): Hono<AppEnv> {
+export function webInviteRequestRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
+  const limiter = new InviteRequestLimiter(() => deps.now().getTime());
+  const limitedError = (retryAfterSec: number) =>
+    rateLimited('提交申请过于频繁，请稍后再试', retryAfterSec, `同一网络每小时最多提交 ${INVITE_REQUEST_MAX_PER_IP} 次申请`);
+
+  /*
+   * 顺序：入口开关 → 已超限的 IP 直接 429 → 字段校验 → 待处理上限 → 计入限速 → 保存。
+   * 机器人（隐藏字段 website 非空）走同样的流程，只是最后不保存、返回随机令牌。
+   * readJson 之后全是同步代码，并发请求不会越过限速和待处理上限。
+   */
+  app.post('/invite-requests', async (c) => {
+    if (!inviteRequestsOpen(deps.db)) throw requestsClosed();
+    const ip = c.get('clientIp') || 'unknown';
+    const pre = limiter.check(ip);
+    if (!pre.ok) throw limitedError(pre.retryAfterSec);
+    const body = await readJson(c, createSchema);
+    const form = validateInviteRequestForm({ name: body.name ?? '', contact: body.contact ?? '', reason: body.reason ?? '' });
+    assertPendingRoom(deps.db);
+    const hit = limiter.hit(ip);
+    if (!hit.ok) throw limitedError(hit.retryAfterSec);
+    const token = (body.website ?? '').trim() ? randomToken() : insertInviteRequest(deps, form);
+    return c.json({ statusUrl: statusUrlFor(deps, token), token } satisfies CreateInviteRequestResponse, 201);
+  });
+
+  app.get('/invite-requests/status/:token', (c) =>
+    c.json(getInviteRequestStatus(deps, c.req.param('token')) satisfies InviteRequestStatusResponse),
+  );
+
+  app.get('/admin/invite-requests', requireAdmin, (c) =>
+    c.json({
+      items: listInviteRequests(deps),
+      pending: countPendingRequests(deps.db),
+      open: inviteRequestsOpen(deps.db),
+    } satisfies InviteRequestListResponse),
+  );
+
+  app.get('/admin/invite-requests/summary', requireAdmin, (c) =>
+    c.json({ pending: countPendingRequests(deps.db), open: inviteRequestsOpen(deps.db) } satisfies InviteRequestSummaryResponse),
+  );
+
+  app.put('/admin/invite-requests/settings', requireAdmin, async (c) => {
+    const body = await readJson(c, settingsSchema);
+    setInviteRequestsOpen(deps, body.open);
+    return c.json({ open: inviteRequestsOpen(deps.db) } satisfies InviteRequestSettings);
+  });
+
+  app.post('/admin/invite-requests/:requestId/approve', requireAdmin, async (c) => {
+    const body = await readJson(c, approveSchema);
+    const request = approveInviteRequest(deps, currentUser(c), c.req.param('requestId'), body);
+    return c.json({ request } satisfies InviteRequestResponse);
+  });
+
+  app.post('/admin/invite-requests/:requestId/reject', requireAdmin, async (c) => {
+    const body = await readJson(c, rejectSchema);
+    const request = rejectInviteRequest(deps, currentUser(c), c.req.param('requestId'), body.reason);
+    return c.json({ request } satisfies InviteRequestResponse);
+  });
+
+  app.delete('/admin/invite-requests/:requestId', requireAdmin, (c) => {
+    deleteInviteRequest(deps, c.req.param('requestId'));
+    return c.json({ ok: true } satisfies OkResponse);
+  });
+
   return app;
 }
