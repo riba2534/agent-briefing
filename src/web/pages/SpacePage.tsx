@@ -94,17 +94,28 @@ function SpaceView({ spaceId }: { spaceId: string }) {
     });
   }, [folders, activeFolderId]);
 
+  // 收起抽屉：焦点还在（随后被隐藏的）侧栏里或已经丢了时，还给「打开目录」按钮。宽屏上这个按钮不显示，focus 不起作用
+  const drawerBtnRef = useRef<HTMLButtonElement>(null);
+  const closeDrawer = useCallback(() => {
+    setDrawerOpen(false);
+    // 等 React 提交完（抽屉已隐藏）再处理；用 setTimeout 而不是 requestAnimationFrame，后台标签页里也会执行
+    window.setTimeout(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body || sideRef.current?.contains(active)) drawerBtnRef.current?.focus({ preventScroll: true });
+    }, 0);
+  }, []);
+
   // 手机抽屉：打开时焦点进抽屉，Esc 关闭
   useEffect(() => {
     if (!drawerOpen) return;
     const side = sideRef.current;
     (side?.querySelector<HTMLElement>('a[aria-current="page"]') ?? side?.querySelector<HTMLElement>('a'))?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDrawerOpen(false);
+      if (e.key === 'Escape') closeDrawer();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [drawerOpen]);
+  }, [drawerOpen, closeDrawer]);
 
   const toggle = useCallback((id: string) => {
     setExpanded((prev) => {
@@ -114,7 +125,6 @@ function SpaceView({ spaceId }: { spaceId: string }) {
       return next;
     });
   }, []);
-  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
   const spaceData = space.data?.space ?? null;
   usePageTitle(spaceData?.name);
@@ -235,11 +245,12 @@ function SpaceView({ spaceId }: { spaceId: string }) {
 
   const drawerButton = (
     <button
+      ref={drawerBtnRef}
       type="button"
       className="icon-btn drawer-btn"
       aria-label={drawerOpen ? '关闭目录' : '打开目录'}
       aria-expanded={drawerOpen}
-      onClick={() => setDrawerOpen((o) => !o)}
+      onClick={() => (drawerOpen ? closeDrawer() : setDrawerOpen(true))}
     >
       <IconMenu />
     </button>

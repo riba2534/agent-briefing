@@ -10,7 +10,8 @@ export interface OverviewProps {
   decisions: Decision[];
   answers: ReviewAnswers;
   editable: boolean;
-  onJump: (decisionId: string) => void;
+  /** viaKeyboard：用键盘（Enter/空格）触发的，跳过去后把焦点放进题目 */
+  onJump: (decisionId: string, viaKeyboard: boolean) => void;
   onAllRecommended: () => void;
 }
 
@@ -94,7 +95,7 @@ export function Overview({ frontMatter, decisions, answers, editable, onJump, on
                 );
               else right = <span className="ans">待填写</span>;
               return (
-                <button type="button" key={d.id} className={`todo glass-row${mine ? ' answered' : ''}`} onClick={() => onJump(d.id)}>
+                <button type="button" key={d.id} className={`todo glass-row${mine ? ' answered' : ''}`} onClick={(e) => onJump(d.id, e.detail === 0)}>
                   <StatusMark kind={mark} />
                   <span className="num" aria-hidden="true">
                     {i + 1}

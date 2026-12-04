@@ -76,7 +76,7 @@ export function atTime(iso: string | null | undefined): string {
   return digit ? `在 ${rel} ` : `在${rel} `;
 }
 
-/** 滚到题目并闪一下。focus 为 true 时（概要卡跳转）把焦点放进题目，键盘用户可以直接作答。 */
+/** 滚到题目并闪一下。focus 为 true 时（用键盘在概要卡上跳转）把焦点放进题目，可以直接作答；鼠标和触屏不移焦点，免得手机弹出键盘。 */
 function scrollToDecision(id: string, focus = false) {
   const el = document.getElementById(`dec-${id}`);
   if (!el) return;
@@ -484,7 +484,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   /** 收起底部面板（收起按钮、遮罩、Esc），焦点回到右下角的批注按钮。 */
   const closeSheet = useCallback(() => {
     setSheetOpen(false);
-    window.requestAnimationFrame(() => fabRef.current?.focus({ preventScroll: true }));
+    window.setTimeout(() => fabRef.current?.focus({ preventScroll: true }), 0);
   }, []);
   useEffect(() => {
     if (!sheetOpen) return;
@@ -497,7 +497,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   }, [sheetOpen, closeSheet]);
 
   const jumpToAnnotation = (a: AnnotationDTO) => {
-    setSheetOpen(false);
+    // 从底部面板跳转时，面板收起后焦点回到批注按钮，不留在被隐藏的面板里
+    if (sheetOpen) closeSheet();
     window.clearTimeout(flashTimer.current);
     const range = rangesRef.current.get(a.id);
     if (range) {
@@ -904,7 +905,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             decisions={decisions}
             answers={answers}
             editable={editable}
-            onJump={(id) => scrollToDecision(id, true)}
+            onJump={(id, viaKeyboard) => scrollToDecision(id, viaKeyboard)}
             onAllRecommended={onAllRecommended}
           />
 
@@ -952,7 +953,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
                     onClick={(e) => {
                       e.preventDefault();
                       setSheetOpen(false);
-                      document.getElementById(headingAnchorId(t.blockId))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      const h = document.getElementById(headingAnchorId(t.blockId));
+                      if (!h) return;
+                      h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      // 焦点跟到标题上：键盘用户接着往下读，面板收起后焦点也不会丢
+                      if (!h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1');
+                      h.focus({ preventScroll: true });
                     }}
                   >
                     {t.text}

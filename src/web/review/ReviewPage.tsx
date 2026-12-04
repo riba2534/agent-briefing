@@ -87,7 +87,9 @@ export default function ReviewPage() {
   if (state.status === 'error') {
     const err = state.error;
     let title = errorMessage(err);
-    let sub: string | undefined = '可能是网络不稳，稍后重试一次。';
+    // 只有连不上或服务端出错时才提示重试；403 之类重试也没用，只显示错误本身
+    const status = errorStatus(err);
+    let sub: string | undefined = status === null || status >= 500 ? '可能是网络不稳或服务暂时出错，稍后重试一次。' : undefined;
     let missing = false;
     let action = (
       <button type="button" className="btn" onClick={reload}>

@@ -9,6 +9,8 @@ import { writeFileSync } from 'node:fs';
 
 const SIZE = 64;
 let seed = Number(process.argv[2] ?? 20261204) >>> 0;
+// xorshift32 的种子不能是 0（会一直输出 0，生成一张全透明的图）
+if (seed === 0) throw new Error(`种子要是非 0 的整数，收到：${process.argv[2]}`);
 const OPACITY = Number(process.argv[3] ?? 0.6);
 if (!(OPACITY > 0 && OPACITY <= 1)) throw new Error(`透明度系数要在 (0, 1] 之间，收到：${process.argv[3]}`);
 const rand = () => {
