@@ -410,21 +410,47 @@ function ImageIcon() {
   );
 }
 
+/** 五种提示框各用一个记号：说明=圆圈 i，提示=灯泡，重要=对话框里的叹号，注意=三角，警告=八边形。 */
 function AlertIcon({ kind }: { kind: AlertKind }) {
-  if (kind === 'warning' || kind === 'caution') {
-    return (
-      <Svg size={13}>
-        <path d="M8 2l6.5 11.5h-13z" />
-        <path d="M8 6.5v3" />
-        <path d="M8 11.6v.1" />
-      </Svg>
-    );
+  switch (kind) {
+    case 'tip':
+      return (
+        <Svg size={14}>
+          <path d="M8 1.9a4.1 4.1 0 0 0-2.5 7.4c.5.4.8.9.8 1.5v.5h3.4v-.5c0-.6.3-1.1.8-1.5A4.1 4.1 0 0 0 8 1.9z" />
+          <path d="M6.6 13.9h2.8" />
+        </Svg>
+      );
+    case 'important':
+      return (
+        <Svg size={14}>
+          <path d="M2.6 3h10.8v7.6H8.2L5 13.3v-2.7H2.6z" />
+          <path d="M8 5.2v2.4" />
+          <path d="M8 9.1v.1" />
+        </Svg>
+      );
+    case 'warning':
+      return (
+        <Svg size={14}>
+          <path d="M8 2l6.5 11.5h-13z" />
+          <path d="M8 6.5v3" />
+          <path d="M8 11.6v.1" />
+        </Svg>
+      );
+    case 'caution':
+      return (
+        <Svg size={14}>
+          <path d="M5.6 1.9h4.8l3.7 3.7v4.8l-3.7 3.7H5.6l-3.7-3.7V5.6z" />
+          <path d="M8 5v3.4" />
+          <path d="M8 10.9v.1" />
+        </Svg>
+      );
+    default:
+      return (
+        <Svg size={14}>
+          <circle cx="8" cy="8" r="6.2" />
+          <path d="M8 7.2v4" />
+          <path d="M8 4.8v.1" />
+        </Svg>
+      );
   }
-  return (
-    <Svg size={13}>
-      <circle cx="8" cy="8" r="6.2" />
-      <path d="M8 7.2v4" />
-      <path d="M8 4.8v.1" />
-    </Svg>
-  );
 }

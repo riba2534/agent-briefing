@@ -23,9 +23,10 @@ import { api, errorCode, errorField, errorMessage } from '../api';
 import { spaceHref } from '../pages/lib/space-view';
 import { useSession } from '../session';
 import { copyText } from '../ui/clipboard';
+import { IconCheck, IconClose, IconSparkle } from '../components/icons';
 import { formatDateTime, formatRelative } from '../ui/format';
 import { Modal } from '../ui/Modal';
-import { StatusChip, VerdictChip } from '../ui/StatusChip';
+import { StatusChip, StatusMark, VerdictChip } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
 import { AnnotationItem, AnnotationPopover, PreviousAnnotationItem, type PopoverState } from './annotations';
 import { DecisionCard } from './DecisionCard';
@@ -74,8 +75,33 @@ export function atTime(iso: string | null | undefined): string {
   return digit ? `在 ${rel} ` : `在${rel} `;
 }
 
-function scrollToDecision(id: string) {
-  document.getElementById(`dec-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+/** 滚到题目并闪一下。focus 为 true 时（概要卡跳转）把焦点放进题目，键盘用户可以直接作答。 */
+function scrollToDecision(id: string, focus = false) {
+  const el = document.getElementById(`dec-${id}`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.remove('dec-flash');
+  void el.offsetWidth; // 连续点同一题时重新播放动画
+  el.classList.add('dec-flash');
+  window.setTimeout(() => el.classList.remove('dec-flash'), 1400);
+  if (focus) {
+    const target =
+      el.querySelector<HTMLElement>('input:checked:not(:disabled)') ?? el.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled)');
+    target?.focus({ preventScroll: true });
+  }
+}
+
+/** 底部提交栏的进度小圆环；必答题全部答完时环里打勾。 */
+function ProgressRing({ pct }: { pct: number }) {
+  const r = 9;
+  const len = 2 * Math.PI * r;
+  return (
+    <svg className="ring" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <circle className="ring-track" cx="12" cy="12" r={r} />
+      {pct > 0 ? <circle className="ring-val" cx="12" cy="12" r={r} strokeDasharray={`${(len * pct) / 100} ${len}`} transform="rotate(-90 12 12)" /> : null}
+      {pct >= 100 ? <path className="ring-check" d="M8.4 12.2l2.4 2.4 4.8-5" /> : null}
+    </svg>
+  );
 }
 
 const POP_WIDTH = 320;
@@ -452,6 +478,22 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   const [flashBlock, setFlashBlock] = useState<string | null>(null);
   const flashTimer = useRef(0);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const fabRef = useRef<HTMLButtonElement>(null);
+  const sheetCloseRef = useRef<HTMLButtonElement>(null);
+  /** 收起底部面板（收起按钮、遮罩、Esc），焦点回到右下角的批注按钮。 */
+  const closeSheet = useCallback(() => {
+    setSheetOpen(false);
+    window.requestAnimationFrame(() => fabRef.current?.focus({ preventScroll: true }));
+  }, []);
+  useEffect(() => {
+    if (!sheetOpen) return;
+    sheetCloseRef.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeSheet();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [sheetOpen, closeSheet]);
 
   const jumpToAnnotation = (a: AnnotationDTO) => {
     setSheetOpen(false);
@@ -563,7 +605,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   const answeredAll = decisions.filter((d) => isDecisionAnswered(d, answers[d.id])).length;
   const openPrev = prevAnnotations.filter((a) => a.status === 'open');
   const repliedPrev = openPrev.filter((a) => a.agentReply).length;
-  const prevCardRef = useRef<HTMLDivElement>(null);
+  const prevCardRef = useRef<HTMLElement>(null);
   const showSidebarSection = (ref: RefObject<HTMLElement | null>) => {
     if (window.matchMedia('(max-width: 1080px)').matches) setSheetOpen(true);
     else ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -598,9 +640,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   if (submitted && verdict) {
     if (collected) {
       stateBanner = (
-        <div className="banner blue">
-          <span className="ico blue" aria-hidden="true">
-            <ArrowDownIcon />
+        <div className="banner collected">
+          <span className="ico" aria-hidden="true">
+            <IconCheck />
           </span>
           <div className="grow">
             <b>{review.collectedByKeyName ?? 'Agent'}</b> {atTime(review.collectedAt).trimStart()}取走了批阅结果（结论 <VerdictChip verdict={verdict} />）。
@@ -612,8 +654,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     } else {
       stateBanner = (
         <div className={`banner ${verdictClass}`}>
-          <span className={`ico ${verdictClass}`} aria-hidden="true">
-            <CheckMark />
+          <span className="ico" aria-hidden="true">
+            {verdict === 'approve' ? <IconCheck /> : verdict === 'reject' ? <IconClose /> : <PencilIcon />}
           </span>
           <div className="grow">
             你{atTime(review.submittedAt)}提交了批阅，结论 <VerdictChip verdict={verdict} />。
@@ -641,7 +683,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     bar = (
       <>
         <div className="progress">
-          <div>
+          <ProgressRing pct={pct} />
+          <div className="progress-text">
             必答 <b>{required.answered}</b>/<b>{required.total}</b> · 批注 <b>{annotations.length}</b>
             {saveStatus === 'error' ? (
               <span className="unsaved" title="草稿暂时没能存到服务器，已保存在这台设备上，会自动重试">
@@ -649,9 +692,6 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
                 · 未同步
               </span>
             ) : null}
-          </div>
-          <div className="bar">
-            <i style={{ width: `${pct}%` }} />
           </div>
         </div>
         <input
@@ -682,12 +722,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     let text: string;
     let actions: ReactNode = null;
     if (submitted && verdict) {
-      chip = <StatusChip status={collected ? 'collected' : 'reviewed'} />;
+      chip = <StatusChip status={collected ? 'collected' : 'reviewed'} spin={!collected && isCurrent && !conflict} />;
       text = collected
-        ? `已被取走 · ${review.collectedByKeyName ?? 'Agent'} ${formatRelative(review.collectedAt)} 取走 · 结论：${VERDICT_LABEL[verdict]} · ${summary}`
+        ? `${review.collectedByKeyName ?? 'Agent'} ${formatRelative(review.collectedAt)}取走 · 结论：${VERDICT_LABEL[verdict]} · ${summary}`
         : `结论：${VERDICT_LABEL[verdict]} · ${summary}`;
       if (!isCurrent || conflict) actions = null;
-      else if (collected) actions = <span className="faint">只读</span>;
+      else if (collected) actions = <span className="ro-tag">只读</span>;
       else
         actions = (
           <>
@@ -700,10 +740,20 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
           </>
         );
     } else if (conflict) {
-      chip = <span className="chip pending">有新版本</span>;
+      chip = (
+        <span className="status is-conflict">
+          <span className="mark conflict" aria-hidden="true" />
+          有新版本
+        </span>
+      );
       text = conflict.latest ? `Agent 刚发布了第 ${conflict.latest} 版，这一版不能再提交` : 'Agent 刚发布了新版本，这一版不能再提交';
     } else {
-      chip = <span className="chip plain">只读</span>;
+      chip = (
+        <span className="status is-old">
+          <StatusMark kind="idle" />
+          只读
+        </span>
+      );
       text = `第 ${version} 版是旧版本，没有提交过批阅`;
     }
     if (!isCurrent || conflict) {
@@ -716,8 +766,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     bar = (
       <div className="done-bar">
         {chip}
-        <span className="grow muted">{text}</span>
-        {actions}
+        <span className="grow">{text}</span>
+        {actions ? <span className="done-acts">{actions}</span> : null}
       </div>
     );
   }
@@ -726,7 +776,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     <div className="review-page">
       {selBtn && !pop ? (
         <button type="button" className="sel-btn" style={{ left: selBtn.x, top: selBtn.y }} onMouseDown={(e) => e.preventDefault()} onClick={openPopFromSelection}>
-          <PencilIcon /> 批注
+          <PencilIcon />
+          批注
         </button>
       ) : null}
       {pop ? <AnnotationPopover state={pop} onSave={createAnnotation} onCancel={closePop} /> : null}
@@ -737,134 +788,183 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     <div className={`review-page${editable ? '' : ' locked'}${sheetOpen ? ' sheet-on' : ''}`}>
       <div className="review-wrap">
         <div className="review-main">
-          <nav className="crumbs" aria-label="所在位置">
-            <Link to={spaceHref(space.id, { kind: 'all' })}>{space.name}</Link>
-            {breadcrumbs.map((b) => (
-              <Fragment key={b.id}>
-                <span className="sep">/</span>
-                <Link to={spaceHref(space.id, { kind: 'folder', id: b.id })}>{b.name}</Link>
-              </Fragment>
-            ))}
-          </nav>
-          <div className="r-head">
-            <h1>{title}</h1>
-            {isCurrent ? <StatusChip status={pageStatus} /> : <span className="chip plain">旧版本 · 只读</span>}
-          </div>
-          <div className="r-meta">
-            <select className="ver" aria-label="切换版本" value={version} onChange={(e) => {
-              const v = Number(e.target.value);
-              onGoVersion(v === data.page.currentVersion ? null : v);
-            }}>
-              {versions.map((v) => (
-                <option key={v.version} value={v.version}>
-                  {v.version === data.page.currentVersion ? `v${v.version}（最新）` : `v${v.version} · ${formatRelative(v.createdAt)}`}
-                </option>
+          <header className="r-header">
+            <nav className="crumbs" aria-label="所在位置">
+              <Link to={spaceHref(space.id, { kind: 'all' })}>{space.name}</Link>
+              {breadcrumbs.map((b) => (
+                <Fragment key={b.id}>
+                  <span className="sep" aria-hidden="true">
+                    /
+                  </span>
+                  <Link to={spaceHref(space.id, { kind: 'folder', id: b.id })}>{b.name}</Link>
+                </Fragment>
               ))}
-            </select>
-            <span>{data.version.keyName ?? '未知来源'} 提交</span>
-            <span aria-hidden="true">·</span>
-            <span title={formatDateTime(data.version.createdAt)}>{formatRelative(data.version.createdAt)}</span>
-            {data.page.slug ? (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="mono faint">{data.page.slug}</span>
-              </>
-            ) : null}
-          </div>
-
-          {conflict ? (
-            <div className="banner revise" role="alert">
-              <span className="ico revise" aria-hidden="true">
-                !
+            </nav>
+            <div className="r-head">
+              <h1>{title}</h1>
+              <div className="r-status">
+                {isCurrent ? (
+                  <StatusChip status={pageStatus} spin={pageStatus === 'reviewed' && !conflict} />
+                ) : (
+                  <span className="status is-old">
+                    <StatusMark kind="idle" />
+                    旧版本 · 只读
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="r-meta">
+              <select
+                className="ver"
+                aria-label="切换版本"
+                value={version}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  onGoVersion(v === data.page.currentVersion ? null : v);
+                }}
+              >
+                {versions.map((v) => (
+                  <option key={v.version} value={v.version}>
+                    {v.version === data.page.currentVersion ? `v${v.version}（最新）` : `v${v.version} · ${formatRelative(v.createdAt)}`}
+                  </option>
+                ))}
+              </select>
+              <span className="meta-item">
+                <span className="faint">来源</span> {data.version.keyName ?? '未知来源'} 提交
               </span>
-              <div className="grow">
-                <b>Agent 刚发布了{conflict.latest ? `第 ${conflict.latest} 版` : '新版本'}。</b>这一版已不能再批阅。
-                <div className="sub">
-                  {conflict.latestHasReview
-                    ? '新版本上已经有批阅草稿，去新版本继续即可。'
-                    : '你在这一版填的答案和总评会带到新版本（按题目预填）；批注留在这一版，会出现在新版本的「上一版的批注」里。'}
+              <span className="dot" aria-hidden="true" />
+              <span className="meta-item" title={formatDateTime(data.version.createdAt)}>
+                {formatRelative(data.version.createdAt)}
+              </span>
+              {data.page.slug ? (
+                <>
+                  <span className="dot" aria-hidden="true" />
+                  <span className="meta-item mono slug">{data.page.slug}</span>
+                </>
+              ) : null}
+            </div>
+          </header>
+
+          <div className="r-banners">
+            {conflict ? (
+              <div className="banner revise" role="alert">
+                <span className="ico" aria-hidden="true">
+                  !
+                </span>
+                <div className="grow">
+                  <b>Agent 刚发布了{conflict.latest ? `第 ${conflict.latest} 版` : '新版本'}。</b>这一版已不能再批阅。
+                  <div className="sub">
+                    {conflict.latestHasReview
+                      ? '新版本上已经有批阅草稿，去新版本继续即可。'
+                      : '你在这一版填的答案和总评会带到新版本（按题目预填）；批注留在这一版，会出现在新版本的「上一版的批注」里。'}
+                  </div>
+                </div>
+                <div className="acts">
+                  <button type="button" className="btn sm primary" onClick={goLatestCarrying}>
+                    {conflict.latest ? `去第 ${conflict.latest} 版` : '查看最新版'}
+                  </button>
                 </div>
               </div>
-              <button type="button" className="btn sm primary" onClick={goLatestCarrying}>
-                {conflict.latest ? `去第 ${conflict.latest} 版` : '查看最新版'}
-              </button>
-            </div>
-          ) : null}
+            ) : null}
 
-          {!isCurrent ? (
-            <div className="banner plain">
-              <span className="ico" aria-hidden="true">
-                i
-              </span>
-              <div className="grow">
-                你在看第 {version} 版，这是旧版本，只读。最新是第 {data.page.currentVersion} 版。
+            {!isCurrent ? (
+              <div className="banner neutral">
+                <span className="ico ver-ico" aria-hidden="true">
+                  v{version}
+                </span>
+                <div className="grow">
+                  你在看第 {version} 版，这是旧版本，只读。最新是第 {data.page.currentVersion} 版。
+                </div>
+                <div className="acts">
+                  <button type="button" className="btn sm" onClick={() => onGoVersion(null)}>
+                    查看最新版
+                  </button>
+                </div>
               </div>
-              <button type="button" className="linkish" onClick={() => onGoVersion(null)}>
-                查看最新版
-              </button>
-            </div>
-          ) : null}
+            ) : null}
 
-          {isCurrent && pageStatus === 'archived' ? (
-            <div className="banner plain">
-              <span className="ico" aria-hidden="true">
-                i
-              </span>
-              <div className="grow">这个页面已归档。</div>
-            </div>
-          ) : null}
-
-          {stateBanner}
-
-          {editable && openPrev.length > 0 ? (
-            <div className="banner info">
-              <span className="ico blue" aria-hidden="true">
-                i
-              </span>
-              <div className="grow">
-                这是第 {version} 版。之前的版本里还有 <b>{openPrev.length} 条批注</b>没标为已解决
-                {repliedPrev > 0 ? `，Agent 已回复其中 ${repliedPrev} 条` : ''}，见批注栏。
+            {isCurrent && pageStatus === 'archived' ? (
+              <div className="banner neutral">
+                <span className="ico" aria-hidden="true">
+                  <StatusMark kind="idle" />
+                </span>
+                <div className="grow">这个页面已归档。</div>
               </div>
-              <button type="button" className="linkish" onClick={() => showSidebarSection(prevCardRef)}>
-                查看
-              </button>
-            </div>
-          ) : null}
+            ) : null}
+
+            {stateBanner}
+
+            {editable && openPrev.length > 0 ? (
+              <div className="banner info">
+                <span className="ico" aria-hidden="true">
+                  <IconSparkle />
+                </span>
+                <div className="grow">
+                  这是第 {version} 版。之前的版本里还有 <b>{openPrev.length} 条批注</b>没标为已解决
+                  {repliedPrev > 0 ? `，Agent 已回复其中 ${repliedPrev} 条` : ''}，见批注栏。
+                </div>
+                <div className="acts">
+                  <button type="button" className="btn sm" onClick={() => showSidebarSection(prevCardRef)}>
+                    查看
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
 
           <Overview
             frontMatter={parsed.frontMatter}
             decisions={decisions}
             answers={answers}
             editable={editable}
-            onJump={scrollToDecision}
+            onJump={(id) => scrollToDecision(id, true)}
             onAllRecommended={onAllRecommended}
           />
 
           <article className="doc" ref={docRef}>
-            <BriefingDocument
-              blocks={blocks}
-              renderDecision={renderDecision}
-              onBlockAnnotate={editable ? onBlockAnnotate : undefined}
-              annotatedBlocks={annotatedBlocks}
-              flashBlock={flashBlock}
-            />
+            <div className="doc-body">
+              <BriefingDocument
+                blocks={blocks}
+                renderDecision={renderDecision}
+                onBlockAnnotate={editable ? onBlockAnnotate : undefined}
+                annotatedBlocks={annotatedBlocks}
+                flashBlock={flashBlock}
+              />
+            </div>
           </article>
+
+          <div className="dock">
+            <div className={`submit-bar${editable ? '' : ' ro'}`} role="region" aria-label={editable ? '提交批阅' : '批阅状态'}>
+              {bar}
+            </div>
+            <button type="button" ref={fabRef} className="fab" aria-expanded={sheetOpen} onClick={() => setSheetOpen(true)}>
+              <PencilIcon />
+              <span>
+                批注 <b>{annotations.length + openPrev.length}</b>
+              </span>
+            </button>
+          </div>
         </div>
 
         <aside className="r-side" aria-label="目录与批注">
-          <button type="button" className="btn sm sheet-close" onClick={() => setSheetOpen(false)}>
-            收起
-          </button>
+          <div className="sheet-head">
+            <span className="sheet-grip" aria-hidden="true" />
+            <span className="sheet-title">批注与目录</span>
+            <button type="button" ref={sheetCloseRef} className="btn sm sheet-close" onClick={closeSheet}>
+              收起
+            </button>
+          </div>
           {parsed.toc.length > 0 ? (
-            <div className="card side-card outline-card">
-              <h4>本页</h4>
-              <nav className="outline">
+            <section className="side-sec outline-sec">
+              <h4 className="side-h">本页</h4>
+              <nav className="outline" aria-label="本页目录">
                 {parsed.toc.map((t) => (
                   <a
                     key={t.blockId}
                     href={`#${headingAnchorId(t.blockId)}`}
                     onClick={(e) => {
                       e.preventDefault();
+                      setSheetOpen(false);
                       document.getElementById(headingAnchorId(t.blockId))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     }}
                   >
@@ -872,64 +972,61 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
                   </a>
                 ))}
               </nav>
-            </div>
+            </section>
           ) : null}
-          <div className="card side-card">
-            <h4>
-              批注 <span className="chip plain">{annotations.length}</span>
+          <section className="side-sec">
+            <h4 className="side-h">
+              批注 <span className="n">{annotations.length}</span>
             </h4>
             {annotations.length === 0 ? (
               <div className="empty">
                 {editable ? '选中正文里的文字，点「批注」写下意见；悬停段落时右侧也有整段批注按钮。批注会和你的选择一起提交。' : '这一版没有批注。'}
               </div>
             ) : (
-              annotations.map((a) => (
-                <AnnotationItem
-                  key={a.id}
-                  annotation={a}
-                  quote={quoteOf(a)}
-                  editable={editable}
-                  onJump={jumpToAnnotation}
-                  onUpdate={updateAnnotation}
-                  onDelete={(x) => void deleteAnnotation(x)}
-                />
-              ))
+              <div className="anno-list">
+                {annotations.map((a) => (
+                  <AnnotationItem
+                    key={a.id}
+                    annotation={a}
+                    quote={quoteOf(a)}
+                    editable={editable}
+                    onJump={jumpToAnnotation}
+                    onUpdate={updateAnnotation}
+                    onDelete={(x) => void deleteAnnotation(x)}
+                  />
+                ))}
+              </div>
             )}
-          </div>
+          </section>
           {prevAnnotations.length > 0 ? (
-            <div className="card side-card" ref={prevCardRef}>
-              <h4>
-                上一版的批注 <span className="chip plain">{openPrev.length}</span>
+            <section className="side-sec" ref={prevCardRef}>
+              <h4 className="side-h">
+                上一版的批注 <span className="n">{openPrev.length}</span>
               </h4>
-              {prevAnnotations.map((a) => (
-                <PreviousAnnotationItem key={a.id} annotation={a} canResolve={isCurrent} busy={resolving === a.id} onToggle={(x) => void toggleResolved(x)} />
-              ))}
-            </div>
+              <div className="anno-list">
+                {prevAnnotations.map((a) => (
+                  <PreviousAnnotationItem key={a.id} annotation={a} canResolve={isCurrent} busy={resolving === a.id} onToggle={(x) => void toggleResolved(x)} />
+                ))}
+              </div>
+            </section>
           ) : null}
         </aside>
       </div>
 
-      {sheetOpen ? <div className="sheet-mask" onClick={() => setSheetOpen(false)} /> : null}
-      {!sheetOpen ? (
-        <button type="button" className="fab" onClick={() => setSheetOpen(true)}>
-          批注 <b>{annotations.length + openPrev.length}</b>
-        </button>
-      ) : null}
-
-      <div className="submit-bar">
-        <div className="submit-inner">{bar}</div>
-      </div>
+      {sheetOpen ? <div className="sheet-mask" onClick={closeSheet} /> : null}
 
       {typeof document !== 'undefined' ? createPortal(floating, document.body) : null}
 
       {confirm ? (
         <Modal
           title={`确认提交：${VERDICT_LABEL[confirm]}`}
+          width={560}
           onClose={() => !busy && setConfirm(null)}
           footer={
             <>
-              <button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirm(null)}>
+              <button type="button" className="btn fill" aria-label="再看看" aria-keyshortcuts="Escape" disabled={busy} onClick={() => setConfirm(null)}>
                 再看看
+                <kbd aria-hidden="true">Esc</kbd>
               </button>
               <button type="button" className="btn primary" disabled={busy} onClick={() => void doSubmit()}>
                 {busy ? '提交中…' : '确认提交'}
@@ -937,38 +1034,41 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             </>
           }
         >
-          <div className="muted cf-sub">提交后 Agent 就能取走结果。Agent 取走之前，你还可以修改。</div>
-          <div className="recap">
-            <div>
-              <span>结论</span>
-              <span>
-                <b>{VERDICT_LABEL[confirm]}</b>
-              </span>
+          <p className="cf-sub">提交后 Agent 就能取走结果。Agent 取走之前，你还可以修改。</p>
+          <dl className="recap">
+            <div className="rc-row">
+              <dt>结论</dt>
+              <dd>
+                <VerdictChip verdict={confirm} />
+              </dd>
             </div>
-            {decisions.map((d) => {
+            {decisions.map((d, i) => {
               const a = answers[d.id];
               const text = answerSummary(d, a);
               return (
-                <div key={d.id}>
-                  <span>{d.question}</span>
-                  <span>
+                <div className="rc-row" key={d.id}>
+                  <dt>
+                    <span className="rc-n">{i + 1}</span>
+                    {d.question}
+                  </dt>
+                  <dd>
                     {text ?? <span className="faint">未作答</span>}
                     {a?.note ? <span className="rnote">备注：{a.note}</span> : null}
-                  </span>
+                  </dd>
                 </div>
               );
             })}
-            <div>
-              <span>批注</span>
-              <span>{annotations.length} 条</span>
+            <div className="rc-row">
+              <dt>批注</dt>
+              <dd>{annotations.length} 条</dd>
             </div>
             {comment.trim() ? (
-              <div>
-                <span>总评</span>
-                <span>{comment.trim()}</span>
+              <div className="rc-row">
+                <dt>总评</dt>
+                <dd>{comment.trim()}</dd>
               </div>
             ) : null}
-          </div>
+          </dl>
         </Modal>
       ) : null}
 
@@ -982,27 +1082,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             </button>
           }
         >
-          <div className="muted cf-sub">浏览器没有允许自动复制，请手动选中下面的文字复制。</div>
+          <p className="cf-sub">浏览器没有允许自动复制，请手动选中下面的文字复制。</p>
           <textarea className="input prompt-box" readOnly value={promptFallback} rows={5} onFocus={(e) => e.currentTarget.select()} />
         </Modal>
       ) : null}
     </div>
-  );
-}
-
-function CheckMark() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3 8.5l3 3 7-7" />
-    </svg>
-  );
-}
-
-function ArrowDownIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M8 2.5v10" />
-      <path d="M3.5 8.5L8 13l4.5-4.5" />
-    </svg>
   );
 }
