@@ -12,10 +12,15 @@ export interface LocalDraft {
   carried: string[];
   /** 沿用的是第几版的答案。 */
   carriedFrom: number | null;
-  /** 本机最后一次修改的时间（ISO 8601）。 */
+  /** 本机最后一次修改的时间（ISO 8601，浏览器时钟）。只用来和同一台机器上的保存请求对应，不和服务端时间比较。 */
   savedAt: string;
   /** 这份内容是否已经存到服务端。 */
   synced: boolean;
+  /**
+   * 这份本机草稿所基于的服务端批阅的 updatedAt（服务端时钟）：从服务端载入时、或最近一次保存成功时的值。
+   * 服务端还没有批阅记录时为 null。载入时据此判断服务端在这期间有没有被别处改过。
+   */
+  baseUpdatedAt: string | null;
 }
 
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -56,7 +61,23 @@ export function readLocalDraft(storage: StorageLike | null, pageId: string, vers
     carriedFrom: typeof v.carriedFrom === 'number' ? v.carriedFrom : null,
     savedAt: v.savedAt,
     synced: v.synced === true,
+    baseUpdatedAt: typeof v.baseUpdatedAt === 'string' ? v.baseUpdatedAt : null,
   };
+}
+
+/**
+ * 保存成功后更新本机缓存：基准改成服务端返回的 updatedAt（取较晚的一个，防止乱序到达的响应把它改回去）；
+ * 本机内容就是这次发出去的（savedAt 相同）时标为已同步，否则还有更新的修改没发出。
+ */
+export function markDraftSaved(local: LocalDraft, savedAt: string, serverUpdatedAt: string): LocalDraft {
+  const base = local.baseUpdatedAt && time(local.baseUpdatedAt) > time(serverUpdatedAt) ? local.baseUpdatedAt : serverUpdatedAt;
+  return { ...local, baseUpdatedAt: base, synced: local.synced || local.savedAt === savedAt };
+}
+
+/** 服务端的批阅在本机草稿所基于的版本之后被改过（两个时间都来自服务端时钟）。 */
+export function serverChangedSince(review: ReviewDTO, baseUpdatedAt: string | null): boolean {
+  if (baseUpdatedAt === null) return true;
+  return time(review.updatedAt) > time(baseUpdatedAt);
 }
 
 export function writeLocalDraft(storage: StorageLike | null, pageId: string, version: number, draft: LocalDraft): void {
@@ -176,7 +197,8 @@ function time(iso: string | null | undefined): number {
 /**
  * 载入页面时决定用哪份草稿：
  * 1. 只读（旧版本或已提交）：用服务端的批阅。
- * 2. 本机有还没同步的修改，且比服务端 review.updatedAt 新（或服务端还没有批阅）：用本机的，并同步到服务端。
+ * 2. 本机有还没同步的修改，且服务端还没有批阅、或服务端 updatedAt 没有晚于本机草稿的 baseUpdatedAt
+ *    （服务端在这期间没被别处改过）：用本机的，并同步到服务端。不比较浏览器和服务端两台机器的时钟。
  * 3. 服务端有草稿：用服务端的。
  * 4. 都没有：用 previousReview 按题目 id 预填，标「沿用上一版」。
  */
@@ -192,7 +214,7 @@ export function initialDraft(input: InitialDraftInput): InitialDraft {
       needsSync: false,
     };
   }
-  if (local && (!review || (!local.synced && time(local.savedAt) > time(review.updatedAt)))) {
+  if (local && (!review || (!local.synced && !serverChangedSince(review, local.baseUpdatedAt)))) {
     const answers = sanitizeAnswers(decisions, local.answers);
     return {
       answers,

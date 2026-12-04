@@ -36,6 +36,7 @@ import {
   clearLocalDraft,
   initialDraft,
   issueDecisionId,
+  markDraftSaved,
   patchAnswer,
   readLocalDraft,
   sanitizeAnswers,
@@ -45,7 +46,7 @@ import { blockSnippet, BriefingDocument, headingAnchorId, PencilIcon } from './m
 import { buildQuote, locateQuote } from './quote';
 import { Overview } from './Overview';
 import { VERDICT_LABEL } from '../../shared/review';
-import { agentPrompt, answerSummary, checkSubmit } from './submit';
+import { agentPrompt, answerSummary, checkSubmit, COMMENT_MAX_CHARS } from './submit';
 import { useDraftSync } from './useDraftSync';
 
 interface DraftState {
@@ -122,15 +123,20 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   const draftRef = useRef(draft);
   const reviewRef = useRef(review);
   reviewRef.current = review;
+  /** 本机草稿所基于的服务端 updatedAt（见 LocalDraft.baseUpdatedAt）：载入时的值，之后跟着每次保存成功更新。 */
+  const baseRef = useRef<string | null>(data.review?.updatedAt ?? null);
 
   const handleWriteErrorRef = useRef<(err: unknown) => void>(() => {});
   const { status: saveStatus, schedule, flush, cancel } = useDraftSync({
     pageId,
-    prepare: (body) => ({ ...body, answers: answersForDraftSave(decisions, body.answers) }),
+    // 总评超长时服务端会拒绝整份草稿：先截断再发，完整内容仍在本机，提交前 checkSubmit 会提示删减。
+    prepare: (body) => ({ ...body, answers: answersForDraftSave(decisions, body.answers), comment: body.comment.slice(0, COMMENT_MAX_CHARS) }),
     onSaved: (r, savedAt) => {
       setReview((prev) => (prev?.state === 'submitted' ? prev : r));
       const local = readLocalDraft(storage, pageId, version);
-      if (local && local.savedAt === savedAt) writeLocalDraft(storage, pageId, version, { ...local, synced: true });
+      const next = local ? markDraftSaved(local, savedAt, r.updatedAt) : null;
+      baseRef.current = next?.baseUpdatedAt ?? r.updatedAt;
+      if (next) writeLocalDraft(storage, pageId, version, next);
     },
     onRejected: (err) => handleWriteErrorRef.current(err),
   });
@@ -152,7 +158,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       draftRef.current = next;
       setDraft(next);
       const savedAt = new Date().toISOString();
-      writeLocalDraft(storage, pageId, version, { ...next, carriedFrom: init.carriedFrom, savedAt, synced: false });
+      writeLocalDraft(storage, pageId, version, {
+        ...next,
+        carriedFrom: init.carriedFrom,
+        savedAt,
+        synced: false,
+        baseUpdatedAt: baseRef.current,
+      });
       schedule({ version, answers: next.answers, comment: next.comment }, savedAt);
     },
     [storage, pageId, version, init.carriedFrom, schedule],
@@ -249,6 +261,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
           carriedFrom: version,
           savedAt: new Date().toISOString(),
           synced: false,
+          baseUpdatedAt: null,
         });
       }
     }
@@ -524,6 +537,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       draftRef.current = next;
       setDraft(next);
       reviewRef.current = res.review;
+      baseRef.current = res.review.updatedAt;
       setReview(res.review);
       setPageStatus(res.page.status);
       toast('已撤回提交，可以继续修改；改完需要重新提交');
@@ -646,7 +660,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
           aria-label="总评"
           placeholder="总评（可选；选「否决」时必填）"
           value={comment}
-          maxLength={4000}
+          maxLength={COMMENT_MAX_CHARS}
           onChange={(e) => commit({ comment: e.target.value })}
         />
         <div className="btns">
