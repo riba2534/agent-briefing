@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiRequestError, errorField } from '../../api';
-import { retryAfterSeconds, safeNextPath } from './nav';
+import { retryAfterSeconds, safeNextPath, waitText } from './nav';
 
 describe('safeNextPath', () => {
   it('接受站内路径，原样返回（含查询串）', () => {
@@ -68,6 +68,17 @@ describe('retryAfterSeconds', () => {
     expect(retryAfterSeconds(err429(null))).toBeNull();
     expect(retryAfterSeconds(err429({ error: { code: 'rate_limited', message: '稍后再试' }, errors: [] }))).toBeNull();
     expect(retryAfterSeconds(new Error('请 5 秒后再试'))).toBeNull();
+  });
+});
+
+describe('waitText', () => {
+  it('不到一分钟按秒，否则按分钟向上取整', () => {
+    expect(waitText(0)).toBe('1 秒');
+    expect(waitText(2.2)).toBe('3 秒');
+    expect(waitText(59)).toBe('59 秒');
+    expect(waitText(60)).toBe('1 分钟');
+    expect(waitText(61)).toBe('2 分钟');
+    expect(waitText(900)).toBe('15 分钟');
   });
 });
 

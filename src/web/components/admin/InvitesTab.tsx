@@ -1,25 +1,18 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
-import { api, errorField, errorMessage } from '../../api';
+import { useId, useRef, useState } from 'react';
+import { api } from '../../api';
 import { Modal } from '../../ui/Modal';
 import { useToast } from '../../ui/toast';
 import { copyWithToast } from '../../ui/clipboard';
 import { formatDateTime, formatRelative } from '../../ui/format';
 import type { CreateInviteRequest, CreateInviteResponse, InviteDTO, InviteListResponse } from '../../../shared/web-api';
 import { INVITE_DEFAULT_EXPIRES_IN_DAYS, INVITE_DEFAULT_MAX_USES } from '../../../shared/invite-code';
-import {
-  checkInviteTerms,
-  effectiveInviteStatus,
-  expiryText,
-  inviteTermsText,
-  usersText,
-  usesText,
-} from '../../pages/lib/admin';
+import { effectiveInviteStatus, expiryText, inviteTermsText, usersText, usesText } from '../../pages/lib/admin';
 import { ConfirmDialog, FormFooter, useGuardedClose, useInitialFocus } from '../dialogs';
 import { useApiGet } from '../hooks';
 import { IconPlus } from '../icons';
 import { Groove } from '../KeyCreated';
 import { EmptyState, Loading, LoadError } from '../StateViews';
-import { CodeCopy, InviteStatusLabel, InviteTermsFields, isTermsField, useInviteTermsForm } from './common';
+import { CodeCopy, InviteStatusLabel, InviteTermsFields, useInviteTermsSubmit } from './common';
 
 const LIST_PATH = '/api/web/admin/invites';
 const enc = encodeURIComponent;
@@ -99,7 +92,7 @@ export function InvitesTab() {
   );
 }
 
-export interface InviteTableProps {
+interface InviteTableProps {
   items: InviteDTO[];
   now: Date;
   onRevoke: (inv: InviteDTO) => void;
@@ -130,7 +123,7 @@ export function InviteTable({ items, now, onRevoke, onDelete }: InviteTableProps
         return (
           <div key={inv.id} className={`ivrow${status === 'active' ? '' : ' is-dim'}`} role="row">
             <div className="iv-code" role="cell">
-              {inv.kind === 'code' && inv.code ? <CodeCopy code={inv.code} /> : <span className="iv-legacy">旧邀请链接</span>}
+              {inv.code ? <CodeCopy code={inv.code} /> : <span className="iv-legacy">旧邀请链接</span>}
             </div>
             <div className="iv-note" role="cell">
               <div className="iv-note-text" title={inv.note || undefined}>
@@ -192,43 +185,18 @@ export function InviteTable({ items, now, onRevoke, onDelete }: InviteTableProps
 /** 新建邀请码：备注、可用次数、有效期 → 显示邀请码和带码的注册链接（之后在列表里也能复制）。 */
 function NewInviteDialog({ onCreated, onClose }: { onCreated: () => void; onClose: () => void }) {
   const formId = useId();
-  const { form, errors, setErrors, change } = useInviteTermsForm({
-    note: '',
-    maxUses: String(INVITE_DEFAULT_MAX_USES),
-    expiresInDays: INVITE_DEFAULT_EXPIRES_IN_DAYS,
-  });
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [created, setCreated] = useState<{ invite: InviteDTO; terms: string } | null>(null);
+  const { form, errors, change, error, busy, result: created, submit } = useInviteTermsSubmit(
+    { note: '', maxUses: String(INVITE_DEFAULT_MAX_USES), expiresInDays: INVITE_DEFAULT_EXPIRES_IN_DAYS },
+    async ({ note, maxUses, expiresInDays }) => {
+      const body: CreateInviteRequest = { note: note || undefined, maxUses, expiresInDays };
+      const res = await api<CreateInviteResponse>('POST', LIST_PATH, body);
+      onCreated();
+      return { invite: res.invite, terms: inviteTermsText(maxUses, expiresInDays) };
+    },
+  );
   const close = useGuardedClose(onClose, busy);
   const noteRef = useRef<HTMLInputElement>(null);
   useInitialFocus(noteRef);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (busy) return;
-    const checked = checkInviteTerms(form);
-    setError(null);
-    if (!checked.ok) {
-      setErrors(checked.errors);
-      return;
-    }
-    setErrors({});
-    setBusy(true);
-    const { note, maxUses, expiresInDays } = checked.value;
-    try {
-      const body: CreateInviteRequest = { note: note || undefined, maxUses, expiresInDays };
-      const res = await api<CreateInviteResponse>('POST', LIST_PATH, body);
-      setCreated({ invite: res.invite, terms: inviteTermsText(maxUses, expiresInDays) });
-      onCreated();
-    } catch (err) {
-      const field = errorField(err);
-      if (isTermsField(field)) setErrors({ [field]: errorMessage(err) });
-      else setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   if (created) {
     const { invite } = created;

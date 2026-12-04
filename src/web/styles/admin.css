@@ -1,5 +1,5 @@
 /*
-  管理后台（/admin：申请、邀请码、用户）、账号页的「管理后台」卡片、头像上的待处理记号。
+  管理后台（/admin：申请、邀请码、用户）、账号页的「管理后台」卡片。
   只用 base.css 的设计变量；按钮、分段控件、弹窗、状态记号、凹槽等沿用 base.css 和 app.css。
 */
 
@@ -92,13 +92,10 @@
 .us-acts{display:flex;justify-content:flex-end}
 
 /* ===================================================================
-   4. 账号页的「管理后台」卡片、头像上的待处理记号
+   4. 账号页的「管理后台」卡片
    =================================================================== */
 .set-card.admin-entry{display:flex;align-items:center;gap:var(--s-4) var(--s-6)}
 .admin-entry-stat{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin:var(--s-3) 0 0;font-size:var(--fs-sm)}
-
-.avatar.has-badge{position:relative}
-.avatar-badge{position:absolute;top:0;right:0;width:10px;height:10px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 2px var(--backboard)}
 
 /* ===================================================================
    5. 断点：≤1100 邀请码表格折成卡片；≤760 手机版

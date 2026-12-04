@@ -88,7 +88,7 @@ export function IconClose(p: IconProps) {
   );
 }
 
-/* ---------- F1 追加：应用页面用到的图标 ---------- */
+/* ---------- 应用页面用到的图标 ---------- */
 
 export function IconFolder(p: IconProps) {
   return (

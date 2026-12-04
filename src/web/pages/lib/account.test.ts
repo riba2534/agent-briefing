@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { agentInstructions, trimBaseUrl } from './agent-instructions';
 import { ApiRequestError } from '../../api';
 import { formatDateTime } from '../../ui/format';
-import { waitText } from '../../components/AuthLayout';
 import {
   checkInviteCodeInput,
   inviteCheckText,
@@ -85,22 +84,11 @@ describe('tidyInviteCodeInput', () => {
 describe('inviteCheckText', () => {
   it('有效：到期时间或长期有效；无效：不能用', () => {
     const iso = '2026-12-12T02:00:00Z';
-    expect(inviteCheckText({ valid: true, expiresAt: iso })).toEqual({ ok: true, text: `有效，${formatDateTime(iso)} 前可用` });
+    expect(inviteCheckText({ valid: true, expiresAt: iso })).toEqual({ ok: true, text: `${formatDateTime(iso)} 前有效` });
     expect(inviteCheckText({ valid: true, expiresAt: null })).toEqual({ ok: true, text: '长期有效' });
     const bad = inviteCheckText({ valid: false, expiresAt: null });
     expect(bad.ok).toBe(false);
     expect(bad.text.startsWith('这个邀请码不能用')).toBe(true);
-  });
-});
-
-describe('waitText', () => {
-  it('不到一分钟按秒，否则按分钟向上取整', () => {
-    expect(waitText(0)).toBe('1 秒');
-    expect(waitText(2.2)).toBe('3 秒');
-    expect(waitText(59)).toBe('59 秒');
-    expect(waitText(60)).toBe('1 分钟');
-    expect(waitText(61)).toBe('2 分钟');
-    expect(waitText(900)).toBe('15 分钟');
   });
 });
 

@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
     publicUrl: 'https://briefing.example.com',
     version: 'abc1234',
     inviteRequestsOpen: true,
+    setInviteRequestsOpen: () => {},
+    adminPending: 0,
+    setAdminPending: () => {},
     refresh: async () => {},
     setAuth: () => {},
     logout: async () => {},
@@ -21,10 +24,15 @@ vi.mock('../../session', () => ({ useSession: () => mocks.session }));
 const { RequestCard } = await import('./RequestsTab');
 const { InviteTable } = await import('./InvitesTab');
 const { UserTable } = await import('./UsersTab');
-const { setAdminSummary } = await import('./summary');
 const { AppShell } = await import('../AppShell');
 const AdminPage = (await import('../../pages/AdminPage')).default;
 const AccountPage = (await import('../../pages/AccountPage')).default;
+
+/** 会话里的待处理数和入口开关（SessionProvider 拉到或后台写回的值）。 */
+function setSummary(pending: number, open: boolean): void {
+  mocks.session.adminPending = pending;
+  mocks.session.inviteRequestsOpen = open;
+}
 
 function render(node: ReactNode, url = '/'): string {
   return renderToStaticMarkup(<MemoryRouter initialEntries={[url]}>{node}</MemoryRouter>);
@@ -179,7 +187,7 @@ describe('UserTable', () => {
 describe('头像上的待处理记号', () => {
   it('管理员有待处理时头像带琥珀点，读屏念出数量', () => {
     mocks.session.user = admin;
-    setAdminSummary(admin.id, { pending: 3, open: true });
+    setSummary(3, true);
     const html = render(
       <AppShell>
         <p>内容</p>
@@ -193,10 +201,9 @@ describe('头像上的待处理记号', () => {
 
   it('没有待处理、或不是管理员时没有记号', () => {
     mocks.session.user = admin;
-    setAdminSummary(admin.id, { pending: 0, open: true });
+    setSummary(0, true);
     expect(render(<AppShell>x</AppShell>)).toContain('>A</button>');
-    // 记下的是别的账号的数，普通用户也不显示
-    setAdminSummary(admin.id, { pending: 5, open: true });
+    // 普通用户的待处理数恒为 0（SessionProvider 只给管理员拉，换账号时清零）
     mocks.session.user = alice;
     const html = render(<AppShell>x</AppShell>);
     expect(html).not.toContain('avatar-badge');
@@ -216,7 +223,7 @@ describe('AdminPage', () => {
 
   it('管理员：三个分段，「申请」上显示待处理数，按 ?tab= 选中', () => {
     mocks.session.user = admin;
-    setAdminSummary(admin.id, { pending: 2, open: true });
+    setSummary(2, true);
     const html = render(<AdminPage />, '/admin?tab=users');
     expect(html).toContain('管理后台');
     expect(html).toMatch(/href="\/admin"[^>]*>申请<span class="n hot">2<span class="sr-only"> 条待处理<\/span><\/span><\/a>/);
@@ -229,7 +236,7 @@ describe('AdminPage', () => {
 describe('AccountPage', () => {
   it('管理员看到「管理后台」卡片和待处理数，不再有邀请、用户卡片', () => {
     mocks.session.user = admin;
-    setAdminSummary(admin.id, { pending: 4, open: false });
+    setSummary(4, false);
     const html = render(<AccountPage />, '/account');
     expect(html).toContain('进入管理后台');
     expect(html).toContain('href="/admin"');

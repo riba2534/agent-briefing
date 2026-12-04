@@ -2,7 +2,7 @@ import { lazy, Suspense, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { useSession } from './session';
 
-// 页面组件按路由懒加载。文件归属：pages/* 归 F1，review/* 归 F2。
+// 页面组件按路由懒加载。
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage'));
 const ApplyPage = lazy(() => import('./pages/ApplyPage'));
@@ -33,7 +33,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
 }
 
 /**
- * 路由表（leader 负责）：
+ * 路由表：
  * /login                    登录
  * /register                 用邀请码注册（?code= 预填邀请码）
  * /invite/:token            上一版的一次性邀请链接，继续能用（同一个注册页，不显示邀请码输入框）

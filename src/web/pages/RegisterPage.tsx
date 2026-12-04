@@ -3,10 +3,10 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, errorMessage, errorStatus } from '../api';
 import { useSession } from '../session';
 import { useToast } from '../ui/toast';
-import { formatDateTime } from '../ui/format';
+import { validUntilText } from '../ui/format';
 import type { AuthResponse, InviteCheckResponse, RegisterRequest } from '../../shared/web-api';
-import { AuthLayout, useRetryLock, waitText } from '../components/AuthLayout';
-import { useApiGet, usePageTitle } from '../components/hooks';
+import { AuthLayout, AuthRetry } from '../components/AuthLayout';
+import { useApiGet, usePageTitle, useRetryLock } from '../components/hooks';
 import { Loading } from '../components/EmptyState';
 import { PASSWORD_MIN } from '../../shared/account';
 import {
@@ -18,7 +18,7 @@ import {
   type FieldErrors,
   type RegisterForm,
 } from './lib/account';
-import { retryAfterSeconds } from './lib/nav';
+import { retryAfterSeconds, waitText } from './lib/nav';
 import '../styles/app.css';
 
 const FIELD_ORDER: (keyof RegisterForm)[] = ['code', 'username', 'password', 'confirm', 'email'];
@@ -78,13 +78,11 @@ function LinkRegister({ token }: { token: string }) {
   if (invite.error && errorStatus(invite.error) !== 404) {
     const sec = retryAfterSeconds(invite.error);
     return (
-      <AuthLayout title="暂时没法检查邀请链接。" lead={sec ? `尝试次数过多，请 ${waitText(sec)}后再试。` : errorMessage(invite.error)}>
-        <div className="auth-acts">
-          <button type="button" className="btn primary lg" onClick={invite.reload}>
-            重试
-          </button>
-        </div>
-      </AuthLayout>
+      <AuthRetry
+        title="暂时没法检查邀请链接。"
+        lead={sec ? `尝试次数过多，请 ${waitText(sec)}后再试。` : errorMessage(invite.error)}
+        onRetry={invite.reload}
+      />
     );
   }
   if (gone || !invite.data?.valid) return <InvalidInvite afterSubmit={gone} />;
@@ -108,7 +106,7 @@ function RegisterCard({ linkToken, linkExpiresAt = null, onInviteGone, initialCo
   const navigate = useNavigate();
   const toast = useToast();
   const uid = useId();
-  const prefill = linkMode ? '' : initialCode.trim();
+  const prefill = initialCode.trim();
   const prefillError = prefill ? checkInviteCodeInput(prefill) : null;
   // 预填的邀请码先检查一次；格式就不对的不发请求（发了也算一次猜码失败）
   const check = useApiGet<InviteCheckResponse>(prefill && !prefillError ? `/api/web/invites/${encodeURIComponent(prefill)}` : null);
@@ -182,33 +180,30 @@ function RegisterCard({ linkToken, linkExpiresAt = null, onInviteGone, initialCo
     }
   };
 
-  const input = (
-    k: keyof RegisterForm,
-    label: string,
-    props: InputHTMLAttributes<HTMLInputElement>,
-    hint?: ReactNode,
-    err = fieldErrors[k],
-    hintOk = false,
-  ) => (
-    <label className="field">
-      <span>{label}</span>
-      <input
-        id={fieldId(k)}
-        className={`input${err ? ' invalid' : ''}`}
-        value={form[k]}
-        onChange={set(k)}
-        aria-invalid={err ? true : undefined}
-        {...props}
-      />
-      {err ? (
-        <small className="error-text" role="alert">
-          {err}
-        </small>
-      ) : hint ? (
-        <small className={hintOk ? 'hint is-ok' : 'hint'}>{hint}</small>
-      ) : null}
-    </label>
-  );
+  const input = (k: keyof RegisterForm, label: string, props: InputHTMLAttributes<HTMLInputElement>, hint?: ReactNode) => {
+    const err = k === 'code' ? codeError : fieldErrors[k];
+    const hintOk = k === 'code' && !!checked?.ok;
+    return (
+      <label className="field">
+        <span>{label}</span>
+        <input
+          id={fieldId(k)}
+          className={`input${err ? ' invalid' : ''}`}
+          value={form[k]}
+          onChange={set(k)}
+          aria-invalid={err ? true : undefined}
+          {...props}
+        />
+        {err ? (
+          <small className="error-text" role="alert">
+            {err}
+          </small>
+        ) : hint ? (
+          <small className={hintOk ? 'hint is-ok' : 'hint'}>{hint}</small>
+        ) : null}
+      </label>
+    );
+  };
 
   const title = linkMode ? (
     <>
@@ -226,7 +221,7 @@ function RegisterCard({ linkToken, linkExpiresAt = null, onInviteGone, initialCo
       邀请链接只能用一次
       {linkExpiresAt ? (
         <>
-          ，<span className="nowrap">{formatDateTime(linkExpiresAt)}</span> 前有效
+          ，<span className="nowrap">{validUntilText(linkExpiresAt)}</span>
         </>
       ) : null}
       。注册后直接登录。
@@ -255,8 +250,6 @@ function RegisterCard({ linkToken, linkExpiresAt = null, onInviteGone, initialCo
                 onBlur: () => setForm((f) => ({ ...f, code: tidyInviteCodeInput(f.code) })),
               },
               codeHint,
-              codeError,
-              !!checked?.ok,
             )}
         {input(
           'username',

@@ -9,10 +9,9 @@ import type { ChangePasswordRequest } from '../../shared/web-api';
 import { AppShell, useLogout } from '../components/AppShell';
 import { usePageTitle } from '../components/hooks';
 import { IconLogout } from '../components/icons';
-import { useAdminSummary } from '../components/admin/summary';
+import { adminHref, pendingLabel } from '../components/admin/nav';
 import { PASSWORD_MIN } from '../../shared/account';
 import { validatePasswordChange, type FieldErrors, type PasswordForm } from './lib/account';
-import { adminHref, pendingLabel } from './lib/admin';
 import '../styles/admin.css';
 
 /** 用户设置（/account）：账号信息、修改密码；管理员另有进入管理后台的卡片。 */
@@ -127,25 +126,22 @@ function PasswordCard({ username }: { username: string }) {
 
 /** 管理员：进入管理后台（邀请码、申请、用户），带待处理申请数。 */
 function AdminEntryCard() {
-  const summary = useAdminSummary();
-  const pending = summary?.pending ?? 0;
+  const { adminPending: pending, inviteRequestsOpen } = useSession();
   return (
     <div className="card set-card admin-entry">
       <div className="grow">
         <h3>管理后台</h3>
         <p className="card-lead">邀请码、邀请申请和用户都在这里管理。网站不会发通知，有新申请时记得来处理。</p>
-        {summary ? (
-          <p className="admin-entry-stat">
-            {pending > 0 ? (
-              <MarkLabel kind="needs" tone="pending">
-                {pendingLabel(pending)}
-              </MarkLabel>
-            ) : (
-              <span className="faint">没有待处理的申请</span>
-            )}
-            <span className="faint">· 申请入口{summary.open ? '打开着' : '关着'}</span>
-          </p>
-        ) : null}
+        <p className="admin-entry-stat">
+          {pending > 0 ? (
+            <MarkLabel kind="needs" tone="pending">
+              {pendingLabel(pending)}
+            </MarkLabel>
+          ) : (
+            <span className="faint">没有待处理的申请</span>
+          )}
+          <span className="faint">· 申请入口{inviteRequestsOpen ? '打开着' : '关着'}</span>
+        </p>
       </div>
       <Link to={adminHref('requests')} className="btn primary">
         进入管理后台

@@ -2,13 +2,16 @@ import { useId, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api } from '../api';
 import { useSession } from '../session';
-import { REQUEST_CONTACT_MAX, REQUEST_NAME_MAX, REQUEST_REASON_MAX, type InviteRequestForm } from '../../shared/invite-code';
+import { checkInviteRequest, REQUEST_CONTACT_MAX, REQUEST_NAME_MAX, REQUEST_REASON_MAX, type InviteRequestForm } from '../../shared/invite-code';
 import type { CreateInviteRequestResponse } from '../../shared/web-api';
-import { AuthLayout, useRetryLock } from '../components/AuthLayout';
-import { usePageTitle } from '../components/hooks';
+import { lengthCounter } from '../ui/format';
+import { AuthLayout, AuthRetry } from '../components/AuthLayout';
+import { usePageTitle, useRetryLock } from '../components/hooks';
 import { Loading } from '../components/EmptyState';
 import { Groove, OnceBanner } from '../components/KeyCreated';
-import { applyFailure, applyRequestBody, lengthCounter, validateApply, waitMessage, type ApplyErrors } from './lib/apply';
+import type { FieldErrors } from './lib/account';
+import { applyFailure, applyRequestBody } from './lib/apply';
+import { waitText } from './lib/nav';
 import '../styles/app.css';
 
 const FIELD_ORDER: (keyof InviteRequestForm)[] = ['name', 'contact', 'reason'];
@@ -24,17 +27,7 @@ export default function ApplyPage() {
   if (created) return <ApplySubmitted created={created} />;
   if (closed) return <ApplyClosed afterSubmit />;
   if (status === 'loading') return <Loading block />;
-  if (status === 'error') {
-    return (
-      <AuthLayout title="暂时连不上服务器。" lead="请检查网络后重试。">
-        <div className="auth-acts">
-          <button type="button" className="btn primary lg" onClick={() => void refresh()}>
-            重试
-          </button>
-        </div>
-      </AuthLayout>
-    );
-  }
+  if (status === 'error') return <AuthRetry title="暂时连不上服务器。" lead="请检查网络后重试。" onRetry={() => void refresh()} />;
   if (!inviteRequestsOpen) return <ApplyClosed />;
   return (
     <ApplyForm
@@ -77,10 +70,8 @@ function ApplyForm({ onCreated, onClosed }: { onCreated: (res: CreateInviteReque
   const [form, setForm] = useState<InviteRequestForm>({ name: '', contact: '', reason: '' });
   /** 给机器人的隐藏字段：真人看不到也聚焦不到，应当一直是空的 */
   const [website, setWebsite] = useState('');
-  const [fieldErrors, setFieldErrors] = useState<ApplyErrors>({});
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors<keyof InviteRequestForm>>({});
   const [error, setError] = useState<string | null>(null);
-  /** 被限速时服务端的文案（倒计时拼在后面） */
-  const [waitBase, setWaitBase] = useState('');
   const [busy, setBusy] = useState(false);
   const { waitSec, lock } = useRetryLock();
   const reasonCount = lengthCounter(form.reason, REQUEST_REASON_MAX);
@@ -96,7 +87,7 @@ function ApplyForm({ onCreated, onClosed }: { onCreated: (res: CreateInviteReque
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy || waitSec > 0) return;
-    const errs = validateApply(form);
+    const errs = checkInviteRequest(form);
     setFieldErrors(errs);
     setError(null);
     const first = FIELD_ORDER.find((k) => errs[k]);
@@ -113,10 +104,8 @@ function ApplyForm({ onCreated, onClosed }: { onCreated: (res: CreateInviteReque
       else if (f.kind === 'field') {
         setFieldErrors({ [f.field]: f.message });
         focusField(f.field);
-      } else if (f.kind === 'wait') {
-        setWaitBase(f.message);
-        lock(f.sec);
-      } else setError(f.message);
+      } else if (f.kind === 'wait') lock(f.sec);
+      else setError(f.message);
       setBusy(false);
     }
   };
@@ -183,7 +172,7 @@ function ApplyForm({ onCreated, onClosed }: { onCreated: (res: CreateInviteReque
           />
           <span className="apply-meta">
             {errorText('reason') ?? <small className="hint">你是谁、打算用它做什么</small>}
-            <small className={reasonCount.over ? 'apply-count is-over' : 'apply-count'}>{reasonCount.text}</small>
+            <small className={reasonCount.over ? 'char-count is-over' : 'char-count'}>{reasonCount.text}</small>
           </span>
         </label>
         {/* 给机器人的隐藏字段：放在屏幕外（不是 display:none），读屏和 Tab 都跳过它 */}
@@ -195,7 +184,7 @@ function ApplyForm({ onCreated, onClosed }: { onCreated: (res: CreateInviteReque
         </div>
         {waitSec > 0 ? (
           <p className="form-error" role="alert">
-            {waitMessage(waitBase, waitSec)}
+            提交申请过于频繁，请 {waitText(waitSec)}后再试
           </p>
         ) : error ? (
           <p className="form-error" role="alert">

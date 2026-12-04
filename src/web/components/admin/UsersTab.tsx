@@ -39,7 +39,7 @@ export function UsersTab({ currentUserId }: { currentUserId: string }) {
   );
 }
 
-export interface UserTableProps {
+interface UserTableProps {
   items: AdminUserDTO[];
   currentUserId: string;
   now: Date;

@@ -1,5 +1,5 @@
 /*
-  应用页面（F1）的版式：顶栏、登录注册、空间列表、空间内的目录与页面列表、空间设置、用户设置、弹窗里的目录选择、空状态。
+  应用页面的版式：顶栏、登录注册、空间列表、空间内的目录与页面列表、空间设置、用户设置、弹窗里的目录选择、空状态。
   只用 base.css 的设计变量。按钮、输入框、分段控件、菜单、弹窗、状态记号、色板与纸面这些基础组件都在 base.css，
   这里只写页面版式和页面里的局部组件。批阅视图也会用到本文件的「顶栏」和「面包屑」两块。
 */
@@ -64,6 +64,9 @@
 .avatar{display:inline-grid;place-items:center;flex:none;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:var(--fill);color:var(--ink);font-size:13px;font-weight:650;cursor:pointer;transition:background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease)}
 .avatar:hover,.avatar[aria-expanded="true"]{background:var(--fill-2)}
 .avatar:active{transform:scale(.94)}
+/* 管理员有待处理申请时头像右上角的琥珀点 */
+.avatar.has-badge{position:relative}
+.avatar-badge{position:absolute;top:0;right:0;width:10px;height:10px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 2px var(--backboard)}
 .menu-user{display:flex;align-items:center;gap:10px;padding:8px 10px 6px}
 .menu-user-avatar{flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--plate);box-shadow:inset 0 0 0 .5px var(--edge);color:var(--ink);font-weight:650}
 .menu-user-text{display:flex;flex-direction:column;min-width:0}
@@ -399,8 +402,9 @@
 /* 申请理由下面：左边提示或错误，右边字数 */
 .field>.apply-meta{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s-3);margin:0;color:inherit;font-size:inherit;font-weight:inherit}
 .apply-meta .hint,.apply-meta .error-text{flex:1;min-width:0}
-.apply-count{flex:none;margin-top:6px;color:var(--ink-3);font-size:var(--fs-xs);line-height:1.5;font-variant-numeric:tabular-nums}
-.apply-count.is-over{color:var(--red-ink);font-weight:600}
+/* 字数「n / 上限」（申请理由、管理后台的拒绝原因），超出上限标红 */
+.char-count{flex:none;margin-top:6px;color:var(--ink-3);font-size:var(--fs-xs);line-height:1.5;font-variant-numeric:tabular-nums}
+.char-count.is-over{color:var(--red-ink);font-weight:600}
 /* 给机器人的隐藏字段：移到屏幕外（不用 display:none，机器人才会填） */
 .apply-trap{position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden}
 .apply-privacy{margin:var(--s-3) 0 0;text-align:center;color:var(--ink-3);font-size:var(--fs-xs)}
