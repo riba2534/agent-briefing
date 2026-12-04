@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { errorMessage } from '../api';
 import { Modal } from '../ui/Modal';
 import { moveTargets } from '../pages/lib/folders';
@@ -26,10 +26,15 @@ export function useInitialFocus(ref: RefObject<HTMLInputElement | HTMLTextAreaEl
   }, [ref]);
 }
 
-/** 弹窗的取消按钮（fill 药丸）：这些弹窗按 Esc 也能关，所以带一个 Esc 键帽。 */
-export function CancelButton({ onClick, disabled = false, label = '取消' }: { onClick: () => void; disabled?: boolean; label?: string }) {
+export type CancelButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'className' | 'children'> & {
+  /** 可见文字，默认「取消」 */
+  label?: string;
+};
+
+/** 弹窗的取消按钮（fill 药丸）：这些弹窗按 Esc 也能关，所以带一个 Esc 键帽。其余属性（aria-*、disabled、onClick）透传给 button。 */
+export function CancelButton({ label = '取消', ...rest }: CancelButtonProps) {
   return (
-    <button type="button" className="btn fill" onClick={onClick} disabled={disabled}>
+    <button type="button" className="btn fill" {...rest}>
       {label}
       <kbd aria-hidden="true">Esc</kbd>
     </button>

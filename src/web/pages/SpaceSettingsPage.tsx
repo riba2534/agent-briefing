@@ -13,7 +13,7 @@ import { useApiGet, usePageTitle } from '../components/hooks';
 import { IconCopy, IconKey, IconPlus } from '../components/icons';
 import { KeyCreated } from '../components/KeyCreated';
 import { EmptyState, Loading, LoadError, SpaceNotReady } from '../components/StateViews';
-import { StatusMark } from '../ui/StatusChip';
+import { MarkLabel } from '../ui/StatusChip';
 import { agentInstructions } from './lib/agent-instructions';
 import { SPACE_DESC_MAX, SPACE_NAME_MAX, spaceHref, spaceSettingsHref } from './lib/space-view';
 
@@ -265,15 +265,11 @@ function KeysTab({ space, onChanged }: { space: SpaceDTO; onChanged: () => void 
                 </div>
                 <div className="k-state" role="cell" title={revoked ? `吊销于 ${formatDateTime(k.revokedAt)}` : undefined}>
                   {revoked ? (
-                    <span className="status is-archived">
-                      <StatusMark kind="idle" />
+                    <MarkLabel kind="idle" tone="archived">
                       已吊销
-                    </span>
+                    </MarkLabel>
                   ) : (
-                    <span className="status">
-                      <StatusMark kind="done" />
-                      有效
-                    </span>
+                    <MarkLabel kind="done">有效</MarkLabel>
                   )}
                 </div>
                 <div className="k-act" role="cell">

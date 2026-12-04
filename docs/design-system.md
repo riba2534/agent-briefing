@@ -4,7 +4,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `src/web/styles/base.css` | 设计变量和基础组件（按钮、输入框、分段控件、标签、状态记号、纸面、色板、提示条、表格、弹窗、菜单、轻提示） |
+| `src/web/styles/base.css` | 设计变量和基础组件（按钮、输入框、分段控件、标签、状态记号、纸面、色板、空状态、提示条、弹窗、菜单、轻提示） |
 | `src/web/styles/app.css` | 应用页面：顶栏、登录注册、空间列表、目录树和页面列表、空间设置、用户设置、空状态 |
 | `src/web/styles/review.css` | 批阅视图：概要卡、正文、选择题、批注、提交栏，规则都挂在 `.review-page` 下 |
 
@@ -27,7 +27,7 @@
 | 纸面 | `--paper`（白）、`--paper-fade`（底部带一点色相） + `--shadow-paper` | 卡片、表格、正文、弹窗 |
 | 墨 | `--ink` › `--ink-2` › `--ink-3` | 标题和正文 › 次要说明 › 辅助信息 |
 
-透明层以墨色为底：`--fill`（槽、次要按钮底）、`--fill-2`（悬停）、`--hair`（分隔线）、`--edge`（纸面描边）、`--edge-2`、`--edge-control`（输入框边，和白底 ≥ 3:1）。
+透明层以墨色为底（`color-mix(in oklch, var(--ink) x%, transparent)`）：`--fill`（槽、次要按钮底）、`--fill-2`（悬停）、`--hair`（分隔线）、`--edge`（纸面描边）、`--edge-2`、`--scrim`（弹窗、底部面板、抽屉的遮罩，不做背景模糊）；`--edge-control`（输入框边，和白底 ≥ 3:1）是实色。`--accent-weak`、`--accent-ring` 同样以 `--accent` 为底。
 
 语义色只用于记号和文字，不做大面积底色：
 
@@ -55,18 +55,18 @@
 
 | 组件 | 类名 | 说明 |
 |---|---|---|
-| 按钮 | `.btn`（白纸）、`.btn.primary`（深墨）、`.btn.fill`、`.btn.ghost`、`.btn.danger`、`.btn.warn`、`.btn.accent`；尺寸 `.sm`、`.lg`、`.block`、`.icon` | 全部药丸形 |
-| 图标按钮、文字按钮 | `.icon-btn`、`.link-btn` / `.linkish` | |
+| 按钮 | `.btn`（白纸）、`.btn.primary`（深墨）、`.btn.fill`、`.btn.ghost`、`.btn.danger`、`.btn.warn`、`.btn.accent`；尺寸 `.sm`、`.lg`、`.block` | 全部药丸形 |
+| 图标按钮、文字按钮 | `.icon-btn`、`.link-btn`（`.danger`、`.quiet`） | |
 | 输入 | `.input`（input、textarea、select）、`.field`、`.form-error` | 聚焦是强调色描边 + 光晕 |
 | 分段控件 | `.seg` + 子元素 `.on` 或 `aria-pressed/selected/checked/current` | 代替下划线 tab |
 | 键盘按键 | `<kbd>` | 只标真实可用的按键；按钮里的键帽不加底色，触屏上不显示 |
-| 标签 | `.chip`、`.chip.rec`（Agent 推荐）、`.chip.needs`、`.chip.ok`、`.chip.revise`、`.chip.reject`、`.chip.outline` | |
-| 状态记号 | `StatusMark`、`StatusChip`、`VerdictChip`（`src/web/ui/StatusChip.tsx`） | 待批阅=琥珀点，已批阅（等 Agent 取走）=光环，已被取走=对勾，已归档=空心圈，有新版本=橙点 |
+| 标签 | `.chip`、`.chip.rec`（Agent 推荐）、`.chip.revise`、`.chip.outline` | 外层可用 `--chip-bg` 换默认底色 |
+| 状态记号 | `StatusMark`、`MarkLabel`（记号 + 文字）、`StatusChip`、`VerdictChip`（`src/web/ui/StatusChip.tsx`） | 待批阅=琥珀点，已批阅（等 Agent 取走）=光环，已被取走=对勾，已归档=空心圈，有新版本=橙点；记号里的图形用 `icons.tsx`。光环 `spin` 转 4 圈后停住，只有加载中一直转 |
 | 纸面、色板 | `.card`、`.paper`、`.plate`、`.plate-soft`、`.glass-row` | |
 | 空状态 | `.empty`（`.is-page` 整页、`.compact` 白纸版）、`.empty-tile`、`.empty-title`、`.empty-text`、`.empty-acts` | 小色板记号 + 标题 + 一句话 + 按钮 |
 | 提示条 | `.banner` + `.info` / `.ok` / `.warn` / `.revise` / `.reject`，左侧 `.ico` | 白纸 + 彩色记号块 |
-| 表格 | `.table`、`.tr`、`.th` | 纸面上的行列表 |
-| 弹窗、菜单、轻提示 | `.modal`、`.menu`、`.menu-item`、`.toast` | |
+| 弹窗、菜单、轻提示 | `.modal`、`.menu`、`.menu-item`、`.toast` | 弹窗的取消按钮用 `CancelButton`（`src/web/components/dialogs.tsx`）；手机上弹窗底部按钮撑满一行 |
+| 伸展位 | `.grow` | flex 行里占满剩余宽度（`flex:1; min-width:0`） |
 | 品牌 | `LogoMark`（`src/web/components/Logo.tsx`）、`public/favicon.svg` | 色板底上一张白纸，右下角一枚墨色对勾 |
 
-颗粒纹理 `src/web/assets/grain.png` 由 `node scripts/make-grain.mjs` 生成（64×64，约 2.5 KB），随构建打包，由本站提供。
+颗粒纹理 `src/web/assets/grain.png` 由 `node scripts/make-grain.mjs [种子] [透明度系数]` 生成（64×64，约 2.5 KB），随构建打包，由本站提供。透明度系数（默认 0.6）烘进图片，`body`、`.plate`、`.plate-soft` 把它作为最上层背景直接叠在渐变上，不另设 opacity。

@@ -1,6 +1,8 @@
+import type { ReactNode } from 'react';
 import type { PageStatusDTO } from '../../shared/web-api';
 import type { Verdict } from '../../shared/briefing/types';
 import { VERDICT_LABEL } from '../../shared/review';
+import { IconCheck, IconClose, IconPencil } from '../components/icons';
 
 export const STATUS_LABEL: Record<PageStatusDTO, string> = {
   pending: '待批阅',
@@ -16,21 +18,29 @@ export const STATUS_LABEL: Record<PageStatusDTO, string> = {
  */
 export type MarkKind = 'needs' | 'halo' | 'done' | 'idle' | 'ok' | 'revise' | 'reject' | 'conflict';
 
-export function StatusMark({ kind, spin = false, className }: { kind: MarkKind; spin?: boolean; className?: string }) {
+export function StatusMark({ kind, spin = false }: { kind: MarkKind; spin?: boolean }) {
   const cls = ['mark', kind === 'ok' ? 'done ok' : kind];
   if (spin && kind === 'halo') cls.push('spin');
-  if (className) cls.push(className);
   let glyph = null;
-  if (kind === 'done' || kind === 'ok') glyph = <path d="M3.2 8.4l2.9 2.9 6.7-6.7" />;
-  else if (kind === 'revise') glyph = <path d="M4 12.2l1-3.2 6-6 2.2 2.2-6 6-3.2 1z" />;
-  else if (kind === 'reject') glyph = <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />;
+  if (kind === 'done' || kind === 'ok') glyph = <IconCheck />;
+  else if (kind === 'revise') glyph = <IconPencil />;
+  else if (kind === 'reject') glyph = <IconClose />;
   return (
     <span className={cls.join(' ')} aria-hidden="true">
-      {glyph ? (
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" focusable="false">
-          {glyph}
-        </svg>
-      ) : null}
+      {glyph}
+    </span>
+  );
+}
+
+/** 文字颜色档：页面状态，或 conflict（有新版本，橙字）。不传就是默认的次要墨色。 */
+export type MarkTone = PageStatusDTO | 'conflict';
+
+/** 状态 = 记号 + 文字（.status）。 */
+export function MarkLabel({ kind, tone, spin = false, children }: { kind: MarkKind; tone?: MarkTone; spin?: boolean; children: ReactNode }) {
+  return (
+    <span className={tone ? `status is-${tone}` : 'status'}>
+      <StatusMark kind={kind} spin={spin} />
+      {children}
     </span>
   );
 }
@@ -45,10 +55,9 @@ const STATUS_MARK: Record<PageStatusDTO, MarkKind> = {
 /** 页面状态：记号 + 文字。待批阅=需要你，已批阅=等 Agent 取走，已被取走=完成，已归档=空心圈。 */
 export function StatusChip({ status, spin = false }: { status: PageStatusDTO; spin?: boolean }) {
   return (
-    <span className={`status is-${status}`}>
-      <StatusMark kind={STATUS_MARK[status]} spin={spin} />
+    <MarkLabel kind={STATUS_MARK[status]} tone={status} spin={spin}>
       {STATUS_LABEL[status]}
-    </span>
+    </MarkLabel>
   );
 }
 

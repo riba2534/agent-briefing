@@ -1,10 +1,16 @@
 // 生成背板和色板上用的颗粒纹理（src/web/assets/grain.png）：64×64 灰度 + 透明度，黑白细点随机分布、透明度只取几档，压缩后约 2 KB。
-// 用法：node scripts/make-grain.mjs [种子]
+// 用法：node scripts/make-grain.mjs [种子] [透明度系数]
+//
+// 透明度系数（默认 0.6）直接乘进每个点的透明度，也就是把颗粒的整体浓淡烘进图片：
+// base.css 把这张图作为最上层背景直接叠在 body 和 .plate / .plate-soft 的渐变上，不再另开一层伪元素再设 opacity。
+// 想让颗粒整体更淡或更浓，改这个系数重新生成即可，不用改 CSS。
 import { deflateSync } from 'node:zlib';
 import { writeFileSync } from 'node:fs';
 
 const SIZE = 64;
 let seed = Number(process.argv[2] ?? 20261204) >>> 0;
+const OPACITY = Number(process.argv[3] ?? 0.6);
+if (!(OPACITY > 0 && OPACITY <= 1)) throw new Error(`透明度系数要在 (0, 1] 之间，收到：${process.argv[3]}`);
 const rand = () => {
   // xorshift32：固定种子，每次生成的文件相同
   seed ^= seed << 13; seed >>>= 0;
@@ -13,6 +19,7 @@ const rand = () => {
   return seed / 4294967296;
 };
 
+// 每个点的透明度（0–255）从这几档里随机取，再乘透明度系数
 const ALPHAS = [0, 0, 14, 22, 30, 40];
 const raw = Buffer.alloc(SIZE * (1 + SIZE * 2));
 for (let y = 0; y < SIZE; y++) {
@@ -21,7 +28,7 @@ for (let y = 0; y < SIZE; y++) {
   for (let x = 0; x < SIZE; x++) {
     const i = row + 1 + x * 2;
     raw[i] = rand() < 0.62 ? 0 : 255;
-    raw[i + 1] = ALPHAS[Math.floor(rand() * ALPHAS.length)];
+    raw[i + 1] = Math.round(ALPHAS[Math.floor(rand() * ALPHAS.length)] * OPACITY);
   }
 }
 

@@ -17,9 +17,10 @@
 .page-title{margin:0;font-size:34px;line-height:var(--lh-tight);letter-spacing:-.02em}
 .page-lead{margin:var(--s-2) 0 0;max-width:60ch;color:var(--ink-2);font-size:var(--fs-md);line-height:1.6}
 
-/* 加载中：转动的光环 + 一句话 */
-.loading-line{padding:var(--s-8) var(--s-1);color:var(--ink-3);font-size:var(--fs-sm)}
+/* 加载中：一直转动的光环 + 一句话 */
+.loading-line{padding:var(--s-8) var(--s-1)}
 .loading-inner{display:inline-flex;align-items:center;gap:var(--s-2);font-size:var(--fs-sm);color:var(--ink-3)}
+.loading-inner .mark.halo.spin::before{animation-iteration-count:infinite}
 
 /* 弹窗正文里的说明、提示行 */
 .dialog-text{margin:0 0 var(--s-1);color:var(--ink-2);font-size:var(--fs-base);line-height:1.7}
@@ -38,7 +39,7 @@
 .groove .btn{flex:none;font-family:var(--font)}
 .groove.snippet{display:block;margin:0;padding:12px 14px;max-height:280px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:12.5px;line-height:1.7}
 .groove-label{margin:var(--s-5) 0 var(--s-2);font-size:var(--fs-sm);font-weight:600;color:var(--ink-2)}
-.banner.once-banner{margin-bottom:var(--s-1);background:color-mix(in oklch, var(--amber) 9%, var(--paper))}
+.banner.once-banner{margin-bottom:var(--s-1);background:color-mix(in oklch, var(--amber) 9%, var(--paper));box-shadow:none}
 
 /* ===================================================================
    2. 顶栏：logo、空间切换药丸、头像菜单（粘顶与模糊背板在 base 的 .topbar）
@@ -69,9 +70,8 @@
 .menu-user-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:600}
 .menu-user-role{font-size:var(--fs-xs);color:var(--ink-3)}
 
-/* 手机上打开目录抽屉的按钮（只在窄屏显示） */
-.drawer-btn{display:none}
-.drawer-mask{display:none}
+/* 手机上打开目录抽屉的按钮和遮罩（只在窄屏显示） */
+.drawer-btn,.drawer-mask{display:none}
 
 /* ===================================================================
    3. 登录、邀请注册：离边缘留一点的大色板 + 居中 logo、大标题 + 白纸表单卡
@@ -113,7 +113,7 @@
 .sc-stats{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:12px;color:var(--ink-3);font-size:var(--fs-xs)}
 .sc-stats b{color:var(--ink-2);font-weight:600}
 /* 「新建空间」占位卡：安静的 fill 卡 */
-.space-card.new{flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:200px;border:0;background:var(--fill);box-shadow:none;color:var(--ink-2);font:inherit;font-weight:560;cursor:pointer}
+.space-card.new{align-items:center;justify-content:center;gap:10px;min-height:200px;border:0;background:var(--fill);box-shadow:none;color:var(--ink-2);font-weight:560}
 .space-card.new:hover{background:var(--fill-2);box-shadow:none;color:var(--ink);transform:none}
 .new-ico{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:var(--paper);box-shadow:var(--shadow-thumb);color:var(--ink)}
 
@@ -180,15 +180,16 @@
 .pane-bar{margin-bottom:var(--s-4)}
 .pane-foot{margin:var(--s-4) 0 0;color:var(--ink-3);font-size:var(--fs-sm);line-height:1.7}
 .pane-foot a{margin-left:6px}
-/* 分段控件里待批阅的数字：琥珀点 + 数字 */
 
-/* 页面表格：一张白纸，行之间极细分隔线，悬停变亮。行内有下拉菜单，所以不裁切，首尾两行自己带圆角 */
-.list{background:var(--paper);border-radius:var(--r-lg);box-shadow:var(--shadow-paper)}
+/* 纸面表格（页面列表、API key 列表）：一张白纸，行之间极细分隔线，表头小号浅墨 */
+.list,.key-table{background:var(--paper);border-radius:var(--r-lg);box-shadow:var(--shadow-paper)}
+.row.head,.keyrow.head{padding-top:10px;padding-bottom:10px;cursor:default;color:var(--ink-3);font-size:var(--fs-xs);font-weight:560}
+
+/* 页面表格：悬停变亮。行内有下拉菜单，所以不裁切，首尾两行自己带圆角 */
 .row{display:grid;grid-template-columns:112px minmax(0,1fr) 92px 44px 128px 84px 32px;align-items:center;gap:var(--s-4);padding:12px 12px 12px 18px;box-shadow:inset 0 -.5px 0 var(--hair);cursor:pointer;transition:background var(--t-fast) var(--ease)}
 .list .row:first-child{border-radius:var(--r-lg) var(--r-lg) 0 0}
 .list .row:last-child{box-shadow:none;border-radius:0 0 var(--r-lg) var(--r-lg)}
 .row:hover{background:var(--sheen)}
-.row.head{padding-top:10px;padding-bottom:10px;cursor:default;color:var(--ink-3);font-size:var(--fs-xs);font-weight:560}
 .row.head:hover{background:none}
 .row .title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-md);font-weight:600;line-height:1.45}
 .row .title a{color:var(--ink);border-radius:var(--r-xs)}
@@ -253,7 +254,6 @@
 
 /* 危险操作区：安静的 fill 底，按钮是红字白纸 */
 .danger-zone{display:flex;align-items:center;gap:var(--s-5);padding:var(--s-5) var(--s-6);border-radius:var(--r-xl);background:var(--fill)}
-.danger-zone .grow{flex:1;min-width:0}
 .danger-zone h3{margin:0;font-size:var(--fs-md)}
 .danger-zone p{margin:4px 0 0;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.6}
 .confirm-name{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
@@ -267,15 +267,12 @@
 
 /* API key：色板上的说明条 + 纸面表格 */
 .key-intro.plate-soft{display:flex;align-items:center;gap:var(--s-4);margin-bottom:var(--s-4);padding:var(--s-5) var(--s-6);border-radius:var(--r-xl)}
-.key-intro .grow{flex:1;min-width:0}
 .key-intro-ico{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:var(--paper);box-shadow:var(--shadow-thumb);color:var(--ink)}
 .key-intro-ico .svg-ico{width:20px;height:20px}
 .key-intro-title{overflow-wrap:anywhere;font-size:var(--fs-md);font-weight:600}
 .key-intro-text{margin-top:4px;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.65}
-.key-table{background:var(--paper);border-radius:var(--r-lg);box-shadow:var(--shadow-paper)}
 .keyrow{display:grid;grid-template-columns:minmax(0,1.2fr) 150px 100px 100px 96px 72px;align-items:center;gap:var(--s-3);padding:12px 16px 12px 18px;box-shadow:inset 0 -.5px 0 var(--hair);font-size:var(--fs-base)}
 .keyrow:last-child{box-shadow:none}
-.keyrow.head{padding-top:10px;padding-bottom:10px;color:var(--ink-3);font-size:var(--fs-xs);font-weight:560}
 .keyrow .m-label{display:none}
 .kname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .k-prefix{color:var(--ink-2)}
@@ -359,14 +356,13 @@
   .space-layout{grid-template-columns:minmax(0,1fr)}
   .sidebar{display:none}
   .drawer-on .sidebar{display:block;position:fixed;z-index:56;top:calc(var(--topbar-h) + 6px);bottom:6px;left:6px;width:min(86vw, 320px);height:auto;padding:var(--s-4) var(--s-3) var(--s-6);border-radius:var(--r-xl);background:var(--paper);box-shadow:var(--shadow-raise);animation:drawer-in var(--t-mid) var(--ease) both}
-  .drawer-on .drawer-mask{display:block;position:fixed;z-index:55;inset:var(--topbar-h) 0 0 0;background:color-mix(in oklch, var(--ink) 24%, transparent);animation:ab-fade var(--t-mid) var(--ease) both}
+  .drawer-on .drawer-mask{display:block;position:fixed;z-index:55;inset:var(--topbar-h) 0 0 0;background:var(--scrim);animation:ab-fade var(--t-mid) var(--ease) both}
   /* 抽屉本身是白纸，当前项改用 fill 滑块 */
   .drawer-on .side-link.on,.drawer-on .tree .node.on{background:var(--fill-2);box-shadow:none}
   .main-pane{padding:var(--s-4) var(--s-4) var(--s-12)}
   .pane-head{margin:var(--s-2) 0 var(--s-4)}
   .pane-title h1{font-size:26px}
   .pane-bar{margin-right:calc(var(--s-4) * -1)}
-
 
   /* 设置页 */
   .settings{padding:var(--s-5) var(--s-4) var(--s-12)}
@@ -386,6 +382,5 @@
   .sess-time{min-width:0}
   .sess-act-ph{display:none}
 }
-
 
 @keyframes drawer-in{from{opacity:0;transform:translateX(-14px)}}

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer } from '../../shared/briefing/types';
 import { ANSWER_TEXT_MAX_CHARS } from '../../shared/briefing/answers';
-import { IconSparkle } from '../components/icons';
+import { IconCheck, IconSparkle } from '../components/icons';
 import { StatusMark } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
 import { patchAnswer } from './draft';
@@ -30,15 +30,6 @@ export interface DecisionCardProps {
   /** 提交「同意」时还没答：琥珀色环 + 一句提示。 */
   need: boolean;
   onChange: (decisionId: string, answer: DecisionAnswer | null) => void;
-}
-
-/** 多选框里的对勾（选中时由 CSS 显示）。 */
-function BoxCheck() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      <path d="M3.6 8.3l2.8 2.8 6-6.2" />
-    </svg>
-  );
 }
 
 /** 选择题卡片：单选 / 多选 / 自由填写，推荐项、推荐理由、「其他」、备注。 */
@@ -137,7 +128,8 @@ export function DecisionCard({ decision: d, index, answer, editable, carriedFrom
                   onChange={(e) => toggle(o.id, e.target.checked)}
                 />
                 <span className={`opt-box ${inputType}`} aria-hidden="true">
-                  {inputType === 'checkbox' ? <BoxCheck /> : null}
+                  {/* 多选框里的对勾：选中时由 CSS 显示，尺寸和线宽见 .opt-box svg */}
+                  {inputType === 'checkbox' ? <IconCheck /> : null}
                 </span>
                 <span className="opt-main">
                   <span className="ol">{o.label}</span>

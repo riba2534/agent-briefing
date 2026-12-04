@@ -12,7 +12,7 @@ export interface KeyCreatedProps {
 /** 只显示一次的提示条（琥珀色记号块）：key、邀请链接共用。 */
 export function OnceBanner({ children }: { children: ReactNode }) {
   return (
-    <div className="banner warn flat once-banner">
+    <div className="banner warn once-banner">
       <span className="ico" aria-hidden="true">
         !
       </span>

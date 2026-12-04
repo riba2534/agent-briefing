@@ -14,14 +14,13 @@ export interface EmptyStateProps {
   actions?: ReactNode;
   /** 列表里的小号空状态（不放色板，留白更少） */
   compact?: boolean;
-  /** 出错时色板里的图标用红墨色 */
-  tone?: 'error';
+  /** 额外类名：is-page 整页、is-error 出错（色板里的图标用红墨色） */
   className?: string;
 }
 
 /** 安静的空状态：居中，一小块色板承载记号，下面标题、一句话和按钮。 */
-export function EmptyState({ icon, title, children, actions, compact = false, tone, className }: EmptyStateProps) {
-  const cls = ['empty', compact ? 'compact' : null, tone ? `is-${tone}` : null, className ?? null].filter(Boolean).join(' ');
+export function EmptyState({ icon, title, children, actions, compact = false, className }: EmptyStateProps) {
+  const cls = ['empty', compact ? 'compact' : null, className ?? null].filter(Boolean).join(' ');
   return (
     <div className={cls}>
       {icon ? (
@@ -53,7 +52,7 @@ export function LoadError({ error, onRetry, compact = false }: { error: unknown;
   return (
     <EmptyState
       icon={<IconAlert />}
-      tone="error"
+      className="is-error"
       compact={compact}
       title="没能加载出来"
       actions={

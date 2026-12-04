@@ -10,9 +10,9 @@
 
 /* ---------- 页头：面包屑、标题与状态、元信息 ---------- */
 .review-page .r-header{margin:2px 0 22px}
-.review-page .crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;margin-bottom:12px;font-size:13px;color:var(--ink-3)}
-.review-page .crumbs a{color:var(--ink-3);border-radius:var(--r-xs);transition:color var(--t-fast) var(--ease)}
-.review-page .crumbs a:hover{color:var(--ink)}
+/* 面包屑沿用 app.css 的 .crumbs，这里只改间距和链接颜色 */
+.review-page .crumbs{gap:4px 7px;margin-bottom:12px}
+.review-page .crumbs a:not(:hover){color:var(--ink-3)}
 .review-page .crumbs .sep{opacity:.55}
 .review-page .r-head{display:flex;align-items:flex-start;gap:12px 20px;flex-wrap:wrap}
 .review-page .r-head h1{flex:1 1 420px;min-width:0;margin:0;font-size:32px;line-height:1.24;font-weight:600;letter-spacing:var(--tracking-tight);text-wrap:balance;overflow-wrap:anywhere}
@@ -35,10 +35,9 @@
 /* ---------- 提示条（base 的 .banner：白纸 + 左侧彩色记号块） ---------- */
 .review-page .r-banners{display:flex;flex-direction:column;gap:10px;margin:0 0 22px}
 .review-page .r-banners:empty{display:none}
-.review-page .banner .ico svg{width:13px;height:13px}
 .review-page .banner .ico .mark{width:12px;height:12px}
 .review-page .banner.collected .ico{background:var(--ink);color:var(--paper)}
-.review-page .banner .ver-ico{font-size:11.5px;font-weight:650;letter-spacing:-.01em;color:var(--ink-2)}
+.review-page .banner .ver-ico{font-size:11.5px;font-weight:650;letter-spacing:-.01em}
 .review-page .banner .verdict{vertical-align:-1px}
 .review-page .banner .said{margin-top:8px;padding-left:10px;box-shadow:inset 2px 0 0 var(--edge-2);color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
 
@@ -77,7 +76,6 @@
 .review-page .todo .opt-tag{font-weight:400;color:var(--ink-3)}
 .review-page .todo .ans{display:inline-flex;align-items:center;gap:5px;max-width:min(42vw, 320px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--ink-3)}
 .review-page .todo .ans.rec{color:var(--accent-ink);font-weight:560}
-.review-page .todo .ans.rec .svg-ico{width:11px;height:11px;color:var(--accent-ink)}
 .review-page .todo .ans.mine{color:var(--ink);font-weight:600}
 
 .review-page .ov-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-top:-4px}
@@ -111,6 +109,8 @@
 .review-page .doc .li-body{flex:1;min-width:0}
 .review-page .doc .tick{flex:none;display:grid;place-items:center;width:18px;height:18px;margin-top:calc((1.85em - 18px) / 2);border-radius:6px;box-shadow:inset 0 0 0 1.5px var(--edge-control);color:var(--paper)}
 .review-page .doc .tick.on{background:var(--ink);box-shadow:none}
+/* 小号图标：推荐的 ✦、任务列表的对勾等 */
+.review-page :is(.todo .ans.rec, .dec-tags .chip.rec, .opt-rec, .reason, .dec-foot, .anno-item .reply b, .doc .tick) .svg-ico{width:11px;height:11px}
 
 /* 行内代码、链接、图片链接、脚注 */
 .review-page .doc code{padding:.12em .42em;border-radius:6px;background:var(--fill);color:var(--ink);font-family:var(--mono);font-size:.84em}
@@ -173,7 +173,8 @@
 }
 .review-page .blk:hover>.blk-add,.review-page .blk-add:focus-visible{opacity:1;transform:none}
 .review-page .blk-add:hover{color:var(--ink);box-shadow:0 0 0 .5px var(--edge-2), 0 4px 12px var(--hair)}
-.review-page.locked .blk-add{display:none}
+/* 整段批注、选中文字的「批注」浮钮、右下角「批注 N」里的铅笔 */
+.review-page :is(.blk-add, .sel-btn, .fab) .svg-ico{width:14px;height:14px}
 /* 有整段批注的块：左侧荧光笔细条 */
 .review-page .blk.anno-block::before{content:"";position:absolute;top:5px;bottom:5px;left:-18px;width:3px;border-radius:2px;background:var(--highlight-line)}
 /* 从批注栏跳回原文时闪一下 */
@@ -188,6 +189,7 @@
 
 /* ---------- 选择题卡片：「需要你决定」的交互区 ---------- */
 .review-page .dec{
+  --dec-indent:38px;
   position:relative;margin:30px -24px;padding:24px 24px 22px;border-radius:var(--r-xl);background:var(--wash);box-shadow:inset 0 0 0 1px var(--hair);
   font-size:14.5px;line-height:var(--lh-ui);scroll-margin-top:calc(var(--topbar-h) + 24px);transition:box-shadow var(--t-mid) var(--ease)
 }
@@ -201,16 +203,11 @@
 .review-page .dec-top{display:flex;align-items:flex-start;gap:12px}
 .review-page .dec-top .num{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--paper);box-shadow:var(--shadow-thumb);color:var(--ink);font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}
 .review-page .dec-q{flex:1;min-width:0;padding-top:1px;font-size:17px;font-weight:600;line-height:1.5;letter-spacing:var(--tracking-tight);color:var(--ink);overflow-wrap:anywhere}
-.review-page .dec-tags{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0 38px}
-.review-page .dec-tags .chip{background:var(--fill-2);color:var(--ink-2)}
-.review-page .dec-tags .chip.rec{background:var(--accent-weak);color:var(--accent-ink)}
-.review-page .dec-tags .chip.rec .svg-ico{width:11px;height:11px}
-.review-page .dec-tags .chip.outline{background:transparent;box-shadow:inset 0 0 0 1px var(--edge-2)}
-.review-page .need-tip{display:flex;align-items:center;gap:8px;margin:12px 0 0 38px;font-size:13.5px;font-weight:600;color:var(--amber-ink)}
+.review-page .dec-tags{--chip-bg:var(--fill-2);display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0 var(--dec-indent)}
+.review-page .need-tip{display:flex;align-items:center;gap:8px;margin:12px 0 0 var(--dec-indent);font-size:13.5px;font-weight:600;color:var(--amber-ink)}
 
 /* 选项：白纸行，悬停描边加深，选中=墨色 1.5px 环 */
-.review-page .opts{display:flex;flex-direction:column;gap:8px;margin:16px 0 0 38px}
-.review-page .opts .input{width:100%}
+.review-page .opts{display:flex;flex-direction:column;gap:8px;margin:16px 0 0 var(--dec-indent)}
 .review-page .opts textarea.input{min-height:88px;font-size:15px}
 .review-page .opt{
   position:relative;display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:start;gap:12px;padding:13px 16px;border-radius:var(--r-md);
@@ -228,7 +225,7 @@
 .review-page .opt-input{position:absolute;top:15px;left:16px;width:18px;height:18px;margin:0;opacity:0;pointer-events:none}
 .review-page .opt-box{display:grid;place-items:center;width:18px;height:18px;margin-top:2.5px;border-radius:50%;background:var(--paper);box-shadow:inset 0 0 0 1.5px var(--edge-control);color:var(--paper);transition:box-shadow var(--t-fast) var(--ease), background var(--t-fast) var(--ease)}
 .review-page .opt-box.checkbox{border-radius:6px}
-.review-page .opt-box svg{width:12px;height:12px;opacity:0;transform:scale(.5);transition:opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease)}
+.review-page .opt-box svg{width:12px;height:12px;stroke-width:2.4;opacity:0;transform:scale(.5);transition:opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease)}
 .review-page .opt-input:checked+.opt-box.radio{box-shadow:inset 0 0 0 5.5px var(--ink)}
 .review-page .opt-input:checked+.opt-box.checkbox{background:var(--ink);box-shadow:none}
 .review-page .opt-input:checked+.opt-box svg{opacity:1;transform:none}
@@ -238,21 +235,17 @@
 .review-page .opt .od{display:block;margin-top:2px;font-size:13.5px;line-height:1.6;color:var(--ink-2);overflow-wrap:anywhere}
 .review-page .opt .other-input{margin-top:10px}
 .review-page .opt-rec{display:inline-flex;align-items:center;gap:4px;margin-top:3px;font-size:12.5px;font-weight:600;color:var(--accent-ink);white-space:nowrap}
-.review-page .opt-rec .svg-ico{width:11px;height:11px}
 
 /* 推荐理由、沿用提示、按推荐选 / 备注 */
-.review-page .reason{display:flex;align-items:flex-start;gap:8px;margin:14px 0 0 38px;font-size:13.5px;line-height:1.65;color:var(--accent-ink);overflow-wrap:anywhere}
-.review-page .reason .svg-ico{width:11px;height:11px;margin-top:5px}
-.review-page .prev-ans{margin:8px 0 0 38px;font-size:12.5px;color:var(--ink-3)}
-.review-page .dec-foot{display:flex;flex-wrap:wrap;gap:8px 20px;margin:14px 0 0 38px;font-size:13.5px}
-.review-page .dec-foot .svg-ico{width:11px;height:11px}
-.review-page .dec .note{width:calc(100% - 38px);margin:10px 0 0 38px;min-height:72px;font-size:14.5px}
-.review-page .dec .note-ro{margin:12px 0 0 38px;font-size:13.5px;color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
+.review-page .reason{display:flex;align-items:flex-start;gap:8px;margin:14px 0 0 var(--dec-indent);font-size:13.5px;line-height:1.65;color:var(--accent-ink);overflow-wrap:anywhere}
+.review-page .reason .svg-ico{margin-top:5px}
+.review-page .prev-ans{margin:8px 0 0 var(--dec-indent);font-size:12.5px;color:var(--ink-3)}
+.review-page .dec-foot{display:flex;flex-wrap:wrap;gap:8px 20px;margin:14px 0 0 var(--dec-indent);font-size:13.5px}
+.review-page .dec .note{width:calc(100% - var(--dec-indent));margin:10px 0 0 var(--dec-indent);min-height:72px;font-size:14.5px}
+.review-page .dec .note-ro{margin:12px 0 0 var(--dec-indent);font-size:13.5px;color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* 只读：未选的选项变淡，选中的保留墨色环 */
 .review-page.locked .opt{cursor:default}
-.review-page.locked .opt:hover{box-shadow:inset 0 0 0 1px var(--edge)}
-.review-page.locked .opt.sel,.review-page.locked .opt.sel:hover{box-shadow:inset 0 0 0 1.5px var(--ink)}
 .review-page.locked .opt:active{transform:none}
 .review-page.locked .opt:not(.sel){background:transparent;box-shadow:inset 0 0 0 1px var(--edge)}
 .review-page.locked .opt:not(.sel) .ol{color:var(--ink-2);font-weight:500}
@@ -266,12 +259,12 @@
 }
 .review-page .side-h{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:0 2px;font-size:12.5px;font-weight:600;color:var(--ink-3);letter-spacing:.02em}
 .review-page .side-h .n{min-width:20px;padding:0 6px;border-radius:var(--r-pill);background:var(--fill);color:var(--ink-2);font-size:12px;line-height:20px;text-align:center;font-variant-numeric:tabular-nums}
-.review-page .outline{display:flex;flex-direction:column;gap:1px;box-shadow:inset 1px 0 0 var(--edge)}
-.review-page .outline a{
+.review-page .toc{display:flex;flex-direction:column;gap:1px;box-shadow:inset 1px 0 0 var(--edge)}
+.review-page .toc a{
   display:block;padding:5px 12px;border-radius:0 var(--r-sm) var(--r-sm) 0;color:var(--ink-2);font-size:13.5px;line-height:1.5;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease)
 }
-.review-page .outline a:hover{background:var(--fill);color:var(--ink);box-shadow:inset 2px 0 0 var(--ink)}
+.review-page .toc a:hover{background:var(--fill);color:var(--ink);box-shadow:inset 2px 0 0 var(--ink)}
 .review-page .side-empty{padding:2px 2px 0;font-size:13px;line-height:1.65;color:var(--ink-3)}
 .review-page .sheet-head,.review-page .sheet-mask,.review-page .fab{display:none}
 
@@ -290,13 +283,11 @@
 .review-page .anno-item .row2-meta{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .review-page .anno-item .row2-meta .mark{width:12px;height:12px}
 .review-page .anno-item .row2-meta .mark svg{width:8px;height:8px}
-.review-page .kind{display:inline-flex;align-items:center;height:19px;margin-right:4px;padding:0 7px;border-radius:var(--r-pill);background:var(--fill);color:var(--ink-2);font-size:11.5px;font-weight:600;white-space:nowrap;vertical-align:1px}
-.review-page .kind.change{background:var(--orange-weak);color:var(--orange-ink)}
-.review-page .kind.ask{background:transparent;box-shadow:inset 0 0 0 1px var(--edge-2)}
+/* 批注类型：base 的 .chip（评论）、.chip.revise（要修改）、.chip.outline（提问），这里只改小一号 */
+.review-page .kind{height:19px;margin-right:4px;padding:0 7px;font-size:11.5px;font-weight:600;vertical-align:1px}
 /* Agent 的回复：强调色淡底 + ✦ */
 .review-page .anno-item .reply{margin-top:10px;padding:9px 11px 10px;border-radius:var(--r-md);background:var(--accent-weak);color:var(--ink)}
 .review-page .anno-item .reply b{display:flex;align-items:center;gap:5px;margin-bottom:2px;font-size:12px;font-weight:650;color:var(--accent-ink)}
-.review-page .anno-item .reply b .svg-ico{width:11px;height:11px}
 .review-page .anno-item .reply-text{white-space:pre-wrap}
 /* 上一版的批注：更安静；已解决的再淡一层 */
 .review-page .anno-item.old{background:color-mix(in oklch, var(--paper) 55%, transparent);box-shadow:inset 0 0 0 .5px var(--edge);cursor:default}
@@ -347,34 +338,20 @@
 .review-page .btns .btn{height:40px;padding:0 18px}
 /* 只读：状态记号 + 一句话 + 操作 */
 .review-page .done-bar{display:flex;align-items:center;gap:12px;width:100%;min-height:40px;font-size:13.5px;color:var(--ink-2)}
-.review-page .done-bar .grow{flex:1;min-width:0}
 .review-page .done-bar .status{padding-left:2px;font-size:13.5px}
 .review-page .done-acts{display:flex;flex:none;gap:8px}
 .review-page .ro-tag{padding-right:8px;font-size:13px;color:var(--ink-3)}
-.review-page .status.is-conflict{color:var(--orange-ink)}
-.review-page .status.is-old{color:var(--ink-2)}
 /* 轻提示避开 dock */
 body:has(.review-page .dock) .toast{bottom:104px}
 
-/* ---------- 确认提交弹窗 ---------- */
-.review-page .cf-sub{margin:0 0 16px;font-size:14px;line-height:1.6;color:var(--ink-2)}
-.review-page .recap{margin:0;border-top:1px solid var(--hair)}
+/* ---------- 确认提交弹窗（说明文字用 app.css 的 .dialog-text） ---------- */
+.review-page .recap{margin:var(--s-4) 0 0;border-top:1px solid var(--hair)}
 .review-page .rc-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:18px;padding:11px 0;border-bottom:1px solid var(--hair);font-size:14px;line-height:1.55}
 .review-page .recap dt{display:flex;gap:8px;color:var(--ink-2);overflow-wrap:anywhere}
 .review-page .recap dd{margin:0;color:var(--ink);font-weight:560;white-space:pre-wrap;overflow-wrap:anywhere}
 .review-page .rc-n{flex:none;min-width:12px;color:var(--ink-3);font-size:12.5px;font-variant-numeric:tabular-nums;line-height:1.75}
 .review-page .recap .rnote{display:block;margin-top:3px;color:var(--ink-3);font-size:12.5px;font-weight:400}
-.review-page .modal-foot .btn{height:40px;padding:0 18px}
-.review-page .prompt-box{margin-top:4px;background:var(--sheen);font-family:var(--mono);font-size:12.5px;line-height:1.6;resize:vertical}
-
-/* ---------- 状态页：加载中、页面不存在、无权访问 ---------- */
-.review-page .state-pad{display:grid;place-items:center;min-height:calc(100vh - var(--topbar-h));min-height:calc(100dvh - var(--topbar-h));padding:24px 24px 10vh}
-.review-page .state-card{display:flex;flex-direction:column;align-items:center;max-width:380px;text-align:center}
-.review-page .state-art{width:84px;height:84px;margin-bottom:20px;padding:12px;border-radius:24px;background:var(--paper);box-shadow:var(--shadow-paper);color:var(--ink-3)}
-.review-page .state-spin{width:22px;height:22px;margin-bottom:14px}
-.review-page .state-title{font-size:17px;font-weight:600;line-height:1.45;color:var(--ink);letter-spacing:var(--tracking-tight);text-wrap:balance}
-.review-page .state-sub{margin-top:6px;font-size:14px;line-height:1.6;color:var(--ink-2);text-wrap:pretty}
-.review-page .state-card .acts{display:flex;justify-content:center;gap:8px;margin-top:22px}
+.review-page .prompt-box{margin-top:var(--s-4);background:var(--sheen);font-family:var(--mono);font-size:12.5px;line-height:1.6}
 
 /* ---------- ≤1080px：右侧栏收进右下角浮动按钮 + 底部面板 ---------- */
 @media (max-width:1080px){
@@ -388,7 +365,7 @@ body:has(.review-page .dock) .toast{bottom:104px}
   .review-page .fab:active{transform:scale(.97)}
   .review-page .fab b{font-weight:650;font-variant-numeric:tabular-nums}
   .review-page.sheet-on .fab{visibility:hidden}
-  .review-page.sheet-on .sheet-mask{display:block;position:fixed;inset:0;z-index:79;background:color-mix(in oklch, var(--ink) 24%, transparent);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);animation:ab-fade var(--t-mid) var(--ease) both}
+  .review-page.sheet-on .sheet-mask{display:block;position:fixed;inset:0;z-index:79;background:var(--scrim);animation:ab-fade var(--t-mid) var(--ease) both}
   .review-page.sheet-on .r-side{
     position:fixed;top:auto;bottom:0;left:max(0px, calc(50% - 360px));right:max(0px, calc(50% - 360px));z-index:80;display:flex;gap:24px;
     max-height:min(78vh, 760px);max-height:min(78dvh, 760px);margin:0;padding:0 18px calc(24px + env(safe-area-inset-bottom));
@@ -429,16 +406,14 @@ body:has(.review-page .dock) .toast{bottom:104px}
   .review-page .todo .num{line-height:1.5}
   .review-page .todo .q{white-space:normal;line-height:1.5}
   .review-page .todo .ans{grid-column:3;max-width:100%}
-  .review-page .doc{padding:28px 20px 32px;border-radius:var(--r-xl)}
+  .review-page .doc{padding:28px 20px 32px}
   .review-page .doc-body{font-size:16px}
   .review-page .doc h2{font-size:20px;margin-top:40px}
   .review-page .doc h3{font-size:17px}
   .review-page .blk-add{top:-6px;right:-14px}
   .review-page .blk.anno-block::before{left:-12px}
-  .review-page .dec{margin:26px -8px;padding:18px 14px 16px}
+  .review-page .dec{--dec-indent:0px;margin:26px -8px;padding:18px 14px 16px}
   .review-page .dec-q{font-size:16.5px}
-  .review-page .dec-tags,.review-page .need-tip,.review-page .opts,.review-page .reason,.review-page .prev-ans,.review-page .dec-foot,.review-page .dec .note,.review-page .dec .note-ro{margin-left:0}
-  .review-page .dec .note{width:100%}
   .review-page .opt{padding:12px 13px;gap:10px}
   .review-page .opt-input{left:13px;top:14px}
   .review-page .opt .ol{font-size:15px}
@@ -456,7 +431,6 @@ body:has(.review-page .dock) .toast{bottom:104px}
   .review-page .ro-tag{display:none}
   .review-page .fab{right:16px}
   .review-page .rc-row{grid-template-columns:minmax(0,1fr);gap:3px}
-  .review-page .modal-foot .btn{flex:1}
   body:has(.review-page .dock) .toast{bottom:calc(200px + env(safe-area-inset-bottom))}
   body:has(.review-page .submit-bar.ro) .toast{bottom:calc(172px + env(safe-area-inset-bottom))}
 }

@@ -8,6 +8,7 @@ import { createElement, Fragment, memo, useMemo, useState, type ReactNode } from
 import type { Code, ListItem, Nodes, PhrasingContent, Table } from 'mdast';
 import { toString } from 'mdast-util-to-string';
 import type { AlertKind, BriefingBlock } from '../../shared/briefing/types';
+import { IconCheck, IconPencil } from '../components/icons';
 import { needsDestinationLabel, safeImage, safeLink } from './links';
 import { NO_QUOTE_ATTR } from './dom-text';
 
@@ -134,7 +135,7 @@ function renderListItem(item: ListItem, ctx: Ctx, tight: boolean, key: number): 
     return (
       <li key={key} className="task">
         <span className={`tick${item.checked ? ' on' : ''}`} role="img" aria-label={item.checked ? '已完成' : '未完成'} {...nq}>
-          {item.checked ? <CheckIcon /> : null}
+          {item.checked ? <IconCheck /> : null}
         </span>
         <div className="li-body">{body}</div>
       </li>
@@ -321,7 +322,7 @@ const MarkdownBlock = memo(function MarkdownBlock({ block, annotatable, annotate
           onClick={(e) => onAnnotate(block, e.currentTarget.parentElement as HTMLElement)}
           {...nq}
         >
-          <PencilIcon />
+          <IconPencil />
         </button>
       ) : null}
     </div>
@@ -381,23 +382,6 @@ function Svg({ children, size = 14 }: { children: ReactNode; size?: number }) {
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
       {children}
     </svg>
-  );
-}
-
-export function PencilIcon() {
-  return (
-    <Svg>
-      <path d="M10.5 2.5l3 3L6 13H3v-3z" />
-      <path d="M9 4l3 3" />
-    </Svg>
-  );
-}
-
-export function CheckIcon() {
-  return (
-    <Svg size={11}>
-      <path d="M3 8.5l3 3 7-7" />
-    </Svg>
   );
 }
 
