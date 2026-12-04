@@ -2,13 +2,18 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { AnnotationKind } from '../../shared/briefing/types';
 import { ANNOTATION_BODY_MAX, ANNOTATION_KIND_LABEL } from '../../shared/review';
 import type { AnnotationDTO } from '../../shared/web-api';
+import { IconSparkle } from '../components/icons';
+import { StatusMark } from '../ui/StatusChip';
 
-const KIND_CLASS: Record<AnnotationKind, string> = { comment: 'kind', change_request: 'kind change', question: 'kind ask' };
+/** 批注类型标签（base 的 .chip 变体）：评论=中性，要修改=橙（和「要求修改」同色），提问=描边。 */
+const KIND_CLASS: Record<AnnotationKind, string> = { comment: 'chip kind', change_request: 'chip revise kind', question: 'chip outline kind' };
 const KINDS: AnnotationKind[] = ['comment', 'change_request', 'question'];
+/** 保存快捷键的修饰键：苹果设备显示 ⌘，其他显示 Ctrl。 */
+const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl';
 
 function KindSeg({ value, onChange }: { value: AnnotationKind; onChange: (k: AnnotationKind) => void }) {
   return (
-    <div className="seg" role="radiogroup" aria-label="批注类型">
+    <div className="seg block kind-seg" role="radiogroup" aria-label="批注类型">
       {KINDS.map((k) => (
         <button key={k} type="button" role="radio" aria-checked={value === k} className={value === k ? 'on' : undefined} onClick={() => onChange(k)}>
           {ANNOTATION_KIND_LABEL[k]}
@@ -60,7 +65,7 @@ function AnnotationEditor({
     }
   };
   return (
-    <div onKeyDown={onKey}>
+    <div className="anno-editor" onKeyDown={onKey}>
       <KindSeg value={kind} onChange={setKind} />
       <textarea
         ref={ref}
@@ -71,7 +76,11 @@ function AnnotationEditor({
         maxLength={ANNOTATION_BODY_MAX}
         onChange={(e) => setBody(e.target.value)}
       />
-      <div className="acts edit-acts">
+      <div className="edit-acts">
+        <span className="edit-hint" aria-hidden="true">
+          <kbd>{MOD_KEY}</kbd>
+          <kbd>↵</kbd> 保存
+        </span>
         <button type="button" className="btn sm ghost" onClick={onCancel}>
           取消
         </button>
@@ -101,7 +110,7 @@ export function AnnotationPopover({
   onCancel: () => void;
 }) {
   return (
-    <div className="card pop" style={{ left: state.x, top: state.y }} role="dialog" aria-label="写批注">
+    <div className="pop" style={{ left: state.x, top: state.y }} role="dialog" aria-label="写批注">
       <div className="qt">{state.preview}</div>
       <AnnotationEditor initialKind="comment" initialBody="" saveLabel="保存批注" onSave={onSave} onCancel={onCancel} />
     </div>
@@ -150,7 +159,10 @@ export function AnnotationItem({
       tabIndex={0}
       onClick={() => onJump(a)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && e.target === e.currentTarget) onJump(a);
+        if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+          e.preventDefault();
+          onJump(a);
+        }
       }}
     >
       <div className="qt">{quote}</div>
@@ -165,7 +177,7 @@ export function AnnotationItem({
           <span className="acts">
             <button
               type="button"
-              className="linkish"
+              className="link-btn quiet"
               onClick={(e) => {
                 e.stopPropagation();
                 setEditing(true);
@@ -175,7 +187,7 @@ export function AnnotationItem({
             </button>
             <button
               type="button"
-              className="linkish danger"
+              className="link-btn danger"
               onClick={(e) => {
                 e.stopPropagation();
                 onDelete(a);
@@ -213,18 +225,22 @@ export function PreviousAnnotationItem({
       </div>
       {a.agentReply ? (
         <div className="reply">
-          <b>Agent 回复{a.agentReplyVersion ? `（v${a.agentReplyVersion}）` : ''}：</b>
-          {a.agentReply}
+          <b>
+            <IconSparkle />
+            Agent 回复{a.agentReplyVersion ? `（v${a.agentReplyVersion}）` : ''}
+          </b>
+          <div className="reply-text">{a.agentReply}</div>
         </div>
       ) : null}
       <div className="row2">
-        <span>
+        <span className="row2-meta">
+          {resolved ? <StatusMark kind="done" /> : null}
           v{a.version}
           {anchor.section ? ` · ${anchor.section}` : ''}
           {resolved ? ' · 已解决' : ''}
         </span>
         {canResolve ? (
-          <button type="button" className="linkish" disabled={busy} onClick={() => onToggle(a)}>
+          <button type="button" className="link-btn quiet" disabled={busy} onClick={() => onToggle(a)}>
             {resolved ? '取消已解决' : '标为已解决'}
           </button>
         ) : null}

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer } from '../../shared/briefing/types';
 import { ANSWER_TEXT_MAX_CHARS } from '../../shared/briefing/answers';
+import { IconCheck, IconSparkle } from '../components/icons';
+import { StatusMark } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
 import { patchAnswer } from './draft';
 import { optionLabels } from './submit';
@@ -25,7 +27,7 @@ export interface DecisionCardProps {
   editable: boolean;
   /** 答案沿用自第几版；null 表示不是沿用的。 */
   carriedFrom: number | null;
-  /** 提交「同意」时还没答：加醒目边框。 */
+  /** 提交「同意」时还没答：琥珀色环 + 一句提示。 */
   need: boolean;
   onChange: (decisionId: string, answer: DecisionAnswer | null) => void;
 }
@@ -62,18 +64,35 @@ export function DecisionCard({ decision: d, index, answer, editable, carriedFrom
   if (d.type !== 'text' && d.allowOther) options.push({ id: OTHER_OPTION_ID, label: '其他', detail: null });
 
   return (
-    <div className={`card dec${need ? ' need' : ''}`} id={`dec-${d.id}`}>
+    <div className={`dec${need ? ' need' : ''}`} id={`dec-${d.id}`}>
       <div className="dec-top">
-        <span className="num">{index}</span>
-        <div className="dec-q">{d.question}</div>
+        <span className="num" aria-hidden="true">
+          {index}
+        </span>
+        <div className="dec-q">
+          <span className="sr-only">第 {index} 题：</span>
+          {d.question}
+        </div>
       </div>
       <div className="dec-tags">
-        <span className="chip plain">{TYPE_LABEL[d.type]}</span>
-        <span className="chip plain">{d.required ? '必答' : '可不答'}</span>
-        {limit ? <span className="chip plain">{limit}</span> : null}
-        {hasRec ? <span className="chip rec">★ 推荐：{optionLabels(d, d.recommended)}</span> : null}
-        {carriedFrom !== null ? <span className="chip carried">沿用上一版</span> : null}
+        <span className="chip">{TYPE_LABEL[d.type]}</span>
+        <span className="chip">{d.required ? '必答' : '可不答'}</span>
+        {limit ? <span className="chip">{limit}</span> : null}
+        {hasRec ? (
+          <span className="chip rec">
+            <IconSparkle />
+            推荐：{optionLabels(d, d.recommended)}
+          </span>
+        ) : null}
+        {carriedFrom !== null ? <span className="chip outline carried">沿用上一版</span> : null}
       </div>
+
+      {need ? (
+        <div className="need-tip">
+          <StatusMark kind="needs" />
+          这题还没答，答完才能「同意」
+        </div>
+      ) : null}
 
       {d.type === 'text' ? (
         <div className="opts">
@@ -100,6 +119,7 @@ export function DecisionCard({ decision: d, index, answer, editable, carriedFrom
             return (
               <label key={o.id} className={cls.join(' ')}>
                 <input
+                  className="opt-input"
                   type={inputType}
                   name={`d-${d.id}`}
                   value={o.id}
@@ -107,9 +127,13 @@ export function DecisionCard({ decision: d, index, answer, editable, carriedFrom
                   disabled={!editable}
                   onChange={(e) => toggle(o.id, e.target.checked)}
                 />
-                <div>
-                  <div className="ol">{o.label}</div>
-                  {o.detail ? <div className="od">{o.detail}</div> : null}
+                <span className={`opt-box ${inputType}`} aria-hidden="true">
+                  {/* 多选框里的对勾：选中时由 CSS 显示，尺寸和线宽见 .opt-box svg */}
+                  {inputType === 'checkbox' ? <IconCheck /> : null}
+                </span>
+                <span className="opt-main">
+                  <span className="ol">{o.label}</span>
+                  {o.detail ? <span className="od">{o.detail}</span> : null}
                   {o.id === OTHER_OPTION_ID && on ? (
                     <input
                       className="input other-input"
@@ -121,8 +145,13 @@ export function DecisionCard({ decision: d, index, answer, editable, carriedFrom
                       onChange={(e) => set({ other: e.target.value })}
                     />
                   ) : null}
-                </div>
-                {isRec ? <span className="chip rec">★ 推荐</span> : <span />}
+                </span>
+                {isRec ? (
+                  <span className="opt-rec">
+                    <IconSparkle />
+                    推荐
+                  </span>
+                ) : null}
               </label>
             );
           })}
@@ -131,7 +160,7 @@ export function DecisionCard({ decision: d, index, answer, editable, carriedFrom
 
       {d.reason ? (
         <div className="reason">
-          <span aria-hidden="true">★</span>
+          <IconSparkle />
           <span>推荐理由：{d.reason}</span>
         </div>
       ) : null}
@@ -141,12 +170,13 @@ export function DecisionCard({ decision: d, index, answer, editable, carriedFrom
         <>
           <div className="dec-foot">
             {hasRec ? (
-              <button type="button" className="linkish" onClick={() => set({ selected: [...d.recommended] })}>
+              <button type="button" className="link-btn" onClick={() => set({ selected: [...d.recommended] })}>
+                <IconSparkle />
                 按推荐选
               </button>
             ) : null}
             {!answer?.note ? (
-              <button type="button" className="linkish" onClick={() => setNoteOpen((v) => !v)}>
+              <button type="button" className="link-btn quiet" aria-expanded={noteOpen} onClick={() => setNoteOpen((v) => !v)}>
                 {noteOpen ? '收起备注' : '+ 备注'}
               </button>
             ) : null}

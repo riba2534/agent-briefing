@@ -3,7 +3,9 @@ import { Navigate, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage, errorStatus } from '../api';
 import { useSession } from '../session';
 import type { AuthResponse, LoginRequest } from '../../shared/web-api';
+import { AuthLayout } from '../components/AuthLayout';
 import { usePageTitle } from '../components/hooks';
+import { Loading } from '../components/EmptyState';
 import { retryAfterSeconds, safeNextPath } from './lib/nav';
 import '../styles/app.css';
 
@@ -28,7 +30,7 @@ export default function LoginPage() {
     return () => window.clearTimeout(t);
   }, [lockedUntil, now]);
 
-  if (status === 'loading') return <div className="center-pad">加载中…</div>;
+  if (status === 'loading') return <Loading block />;
   if (user) return <Navigate to={next} replace />;
 
   const waitSec = Math.max(0, Math.ceil((lockedUntil - now) / 1000));
@@ -63,14 +65,17 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="login-wrap">
-      <form className="card login" onSubmit={(e) => void submit(e)} noValidate>
-        <div className="logo">
-          <i />
-          <span>Agent Briefing</span>
-        </div>
-        <h1>登录</h1>
-        <p className="muted login-lead">让 Agent 把方案做成网页，你在页面上批阅。</p>
+    <AuthLayout
+      title={
+        <>
+          <span>Agent 写方案，</span>
+          <span>你来拍板。</span>
+        </>
+      }
+      lead="Agent 把需要你决定的事做成网页：看清它推荐什么，逐项选择、写下批注，一次提交。"
+    >
+      <form className="auth-card paper" onSubmit={(e) => void submit(e)} noValidate>
+        <h2 className="auth-card-title">登录</h2>
         <label className="field">
           <span>用户名</span>
           <input
@@ -104,11 +109,11 @@ export default function LoginPage() {
             {error}
           </p>
         ) : null}
-        <button type="submit" className="btn primary block" disabled={busy || waitSec > 0}>
+        <button type="submit" className="btn primary block lg auth-submit" disabled={busy || waitSec > 0}>
           {busy ? '登录中…' : '登录'}
         </button>
-        <p className="faint login-foot">没有账号？请向管理员索取邀请链接。</p>
+        <p className="auth-foot">没有账号？请向管理员索取邀请链接。</p>
       </form>
-    </div>
+    </AuthLayout>
   );
 }

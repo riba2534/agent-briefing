@@ -1,7 +1,8 @@
 import { Fragment } from 'react';
 import { countRequired, isDecisionAnswered } from '../../shared/briefing';
 import type { Decision, FrontMatter, ReviewAnswers } from '../../shared/briefing/types';
-import { CheckIcon } from './markdown';
+import { IconSparkle } from '../components/icons';
+import { StatusMark, type MarkKind } from '../ui/StatusChip';
 import { answerSummary, optionLabels } from './submit';
 
 export interface OverviewProps {
@@ -9,21 +10,27 @@ export interface OverviewProps {
   decisions: Decision[];
   answers: ReviewAnswers;
   editable: boolean;
-  onJump: (decisionId: string) => void;
+  /** viaKeyboard：用键盘（Enter/空格）触发的，跳过去后把焦点放进题目 */
+  onJump: (decisionId: string, viaKeyboard: boolean) => void;
   onAllRecommended: () => void;
 }
 
+const STEP_STATE_TEXT = { done: '已完成', cur: '当前', next: '未开始' } as const;
+const STEP_MARK: Record<keyof typeof STEP_STATE_TEXT, MarkKind> = { done: 'done', cur: 'halo', next: 'idle' };
+
+/** 阶段条：完成=墨色对勾，当前=光环 + 加粗，未到=空心圈；之间细线相连。 */
 function Stepper({ steps, current }: { steps: string[]; current: string | null }) {
   const cur = current === null ? -1 : steps.indexOf(current);
   return (
-    <div className="stepper">
+    <div className="stepper" role="list">
       {steps.map((s, i) => {
-        const state = cur >= 0 && i < cur ? 'done' : i === cur ? 'cur' : '';
+        const state = cur >= 0 && i < cur ? 'done' : i === cur ? 'cur' : 'next';
         return (
           <Fragment key={i}>
-            {i > 0 ? <div className={`step-line${cur >= 0 && i <= cur ? ' done' : ''}`} /> : null}
-            <div className={`step ${state}`} aria-current={i === cur ? 'step' : undefined}>
-              <span className="dot">{state === 'done' ? <CheckIcon /> : null}</span>
+            {i > 0 ? <span className={`step-line${cur >= 0 && i <= cur ? ' done' : ''}`} aria-hidden="true" /> : null}
+            <div className={`step ${state}`} role="listitem" aria-current={i === cur ? 'step' : undefined}>
+              <StatusMark kind={STEP_MARK[state]} />
+              <span className="sr-only">{STEP_STATE_TEXT[state]}：</span>
               {s}
             </div>
           </Fragment>
@@ -33,72 +40,91 @@ function Stepper({ steps, current }: { steps: string[]; current: string | null }
   );
 }
 
-/** 概要卡：这是什么事、阶段条、Agent 推荐、需要你决定（逐题）、全部按推荐。 */
+/** 概要卡（整页的主角，色板承载）：这是什么事、阶段条、Agent 推荐、需要你决定（逐题）、全部按推荐。 */
 export function Overview({ frontMatter, decisions, answers, editable, onJump, onAllRecommended }: OverviewProps) {
   const { answered, total } = countRequired(decisions, answers);
+  const hasRec = decisions.some((d) => d.recommended.length > 0);
   const canUseRec = decisions.some((d) => d.recommended.length > 0 && !isDecisionAnswered(d, answers[d.id]));
+  const stage = frontMatter?.stage && frontMatter.stage.steps.length > 0 ? frontMatter.stage : null;
   return (
-    <div className="card overview">
+    <section className="overview plate-soft" aria-label="概要">
       {frontMatter?.summary ? (
-        <>
+        <div className="ov-sec">
           <div className="ov-label">这是什么事</div>
           <p className="ov-summary">{frontMatter.summary}</p>
-        </>
+        </div>
       ) : null}
-      {frontMatter?.stage && frontMatter.stage.steps.length > 0 ? (
-        <>
+      {stage ? (
+        <div className="ov-sec">
           <div className="ov-label">进行到哪一步</div>
-          <Stepper steps={frontMatter.stage.steps} current={frontMatter.stage.current} />
-        </>
+          <Stepper steps={stage.steps} current={stage.current} />
+        </div>
       ) : null}
       {frontMatter?.recommendation ? (
-        <>
-          <div className="ov-label">Agent 推荐</div>
-          <div className="rec-line">
-            <span className="star" aria-hidden="true">
-              ★
-            </span>
-            <div>{frontMatter.recommendation}</div>
+        <div className="rec-line">
+          <IconSparkle className="rec-ico" />
+          <div className="rec-body">
+            <div className="rec-label">Agent 推荐</div>
+            <div className="rec-text">{frontMatter.recommendation}</div>
           </div>
-        </>
+        </div>
       ) : null}
       {decisions.length > 0 ? (
-        <>
+        <div className="ov-sec">
           <div className="ov-label">
             需要你决定 · 必答 {answered}/{total}
           </div>
           <div className="todo-list">
             {decisions.map((d, i) => {
               const mine = answerSummary(d, answers[d.id], 18);
+              let mark: MarkKind = 'idle';
+              let state = d.required ? '必答，未答' : '可不答，未答';
+              if (mine) {
+                mark = 'done';
+                state = '已答';
+              } else if (d.required && editable) mark = 'needs';
               let right;
               if (mine) right = <span className="ans mine">你选：{mine}</span>;
               else if (!editable) right = <span className="ans">未作答</span>;
-              else if (d.recommended.length > 0) right = <span className="ans rec">★ 推荐 {optionLabels(d, d.recommended)}</span>;
+              else if (d.recommended.length > 0)
+                right = (
+                  <span className="ans rec">
+                    <IconSparkle />
+                    推荐 {optionLabels(d, d.recommended)}
+                  </span>
+                );
               else right = <span className="ans">待填写</span>;
               return (
-                <button type="button" key={d.id} className={`todo${mine ? ' answered' : ''}`} onClick={() => onJump(d.id)}>
-                  <span className="num">{mine ? <CheckIcon /> : i + 1}</span>
+                <button type="button" key={d.id} className={`todo glass-row${mine ? ' answered' : ''}`} onClick={(e) => onJump(d.id, e.detail === 0)}>
+                  <StatusMark kind={mark} />
+                  <span className="num" aria-hidden="true">
+                    {i + 1}
+                  </span>
                   <span className="q">
+                    <span className="sr-only">
+                      第 {i + 1} 题，{state}：
+                    </span>
                     {d.question}
-                    {d.required ? null : <span className="faint">（可不答）</span>}
+                    {d.required ? null : <span className="opt-tag">（可不答）</span>}
                   </span>
                   {right}
                 </button>
               );
             })}
           </div>
-        </>
+        </div>
       ) : null}
       {editable ? (
         <div className="ov-actions">
-          <span className="faint ov-hint">选中正文任意文字可以写批注；悬停段落右侧也有批注按钮。</span>
-          {decisions.some((d) => d.recommended.length > 0) ? (
-            <button type="button" className="btn sm" disabled={!canUseRec} onClick={onAllRecommended}>
-              ★ 全部按推荐
+          {hasRec ? (
+            <button type="button" className="btn accent" disabled={!canUseRec} onClick={onAllRecommended}>
+              <IconSparkle />
+              全部按推荐
             </button>
           ) : null}
+          <span className="ov-hint">选中正文任意文字可以写批注；悬停段落右侧也有批注按钮。</span>
         </div>
       ) : null}
-    </div>
+    </section>
   );
 }

@@ -1,13 +1,15 @@
 /**
  * 批阅视图路由（/p/:pageId?v=版本号）：加载页面详情、解析 Markdown，交给 ReviewView 渲染。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { parseBriefing } from '../../shared/briefing';
 import type { ParsedBriefing } from '../../shared/briefing/types';
 import type { PageDetailResponse } from '../../shared/web-api';
 import { api, errorCode, errorMessage, errorStatus } from '../api';
 import { AppShell } from '../components/AppShell';
+import { IconAlert, IconSearch } from '../components/icons';
+import { EmptyState, Loading } from '../components/StateViews';
 import { pageHref } from '../pages/lib/space-view';
 import { ReviewView } from './ReviewView';
 import '../styles/review.css';
@@ -23,6 +25,17 @@ function safeParse(source: string): ParsedBriefing | null {
   } catch {
     return null;
   }
+}
+
+/** 页面不存在、无权访问、无法解析、出错：通用的整页空状态。missing 是「找不到」，其余按出错处理。 */
+function StatePad({ missing = false, title, sub, action }: { missing?: boolean; title: string; sub?: string; action?: ReactNode }) {
+  return (
+    <div className="page-pad">
+      <EmptyState className={missing ? 'is-page' : 'is-page is-error'} icon={missing ? <IconSearch /> : <IconAlert />} title={title} actions={action}>
+        {sub}
+      </EmptyState>
+    </div>
+  );
 }
 
 export default function ReviewPage() {
@@ -66,46 +79,45 @@ export default function ReviewPage() {
   if (state.status === 'loading') {
     return (
       <AppShell>
-        <div className="review-page">
-          <div className="state-pad">加载中…</div>
-        </div>
+        <Loading block />
       </AppShell>
     );
   }
 
   if (state.status === 'error') {
     const err = state.error;
-    let message = errorMessage(err);
+    let title = errorMessage(err);
+    // 只有连不上或服务端出错时才提示重试；403 之类重试也没用，只显示错误本身
+    const status = errorStatus(err);
+    let sub: string | undefined = status === null || status >= 500 ? '可能是网络不稳或服务暂时出错，稍后重试一次。' : undefined;
+    let missing = false;
     let action = (
       <button type="button" className="btn" onClick={reload}>
         重试
       </button>
     );
     if (errorCode(err) === 'version_not_found') {
-      message = `这个页面没有第 ${v ?? ''} 版。`;
+      title = `这个页面没有第 ${v ?? ''} 版。`;
+      sub = '可能是链接里的版本号写错了，最新版还在。';
+      missing = true;
       action = (
-        <Link className="btn" to={pageHref(pageId)}>
+        <Link className="btn primary" to={pageHref(pageId)}>
           查看最新版
         </Link>
       );
     } else if (errorStatus(err) === 404) {
-      message = '页面不存在，或者你没有权限查看。';
+      title = '页面不存在，或者你没有权限查看。';
+      sub = '检查链接是否完整，或者换成页面所属的账号登录。';
+      missing = true;
       action = (
-        <Link className="btn" to="/">
+        <Link className="btn primary" to="/">
           回到空间列表
         </Link>
       );
     }
     return (
       <AppShell>
-        <div className="review-page">
-          <div className="state-pad">
-            <div>
-              <div>{message}</div>
-              <div className="acts">{action}</div>
-            </div>
-          </div>
-        </div>
+        <StatePad missing={missing} title={title} sub={sub} action={action} />
       </AppShell>
     );
   }
@@ -122,9 +134,7 @@ export default function ReviewPage() {
           onGoVersion={goVersion}
         />
       ) : (
-        <div className="review-page">
-          <div className="state-pad">这一版的内容无法解析，请让 Agent 重新发布。</div>
-        </div>
+        <StatePad title="这一版的内容无法解析" sub="请让 Agent 重新发布这一版。" />
       )}
     </AppShell>
   );

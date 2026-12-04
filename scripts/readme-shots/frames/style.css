@@ -1,14 +1,14 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body { font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; background: #eef1f6; color: #1f2733; }
-.frame { width: 1280px; height: 880px; display: flex; flex-direction: column; background: #eef1f6; }
-.cap { height: 80px; display: flex; align-items: center; gap: 16px; padding: 0 36px; background: #fff; border-bottom: 1px solid #dde2ea; }
-.cap .no { width: 40px; height: 40px; border-radius: 50%; background: #3366e6; color: #fff; font-weight: 700; font-size: 20px; display: flex; align-items: center; justify-content: center; }
-.cap .t { font-size: 24px; font-weight: 600; }
-.cap .who { margin-left: auto; font-size: 16px; color: #5b6575; padding: 6px 14px; border-radius: 999px; background: #f1f4f9; border: 1px solid #dde2ea; }
-.cap .who.agent { color: #7a4b00; background: #fff6e0; border-color: #f2d59b; }
+body { font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; background: #e9eff9; color: #10233d; -webkit-font-smoothing: antialiased; }
+.frame { width: 1280px; height: 880px; display: flex; flex-direction: column; background: linear-gradient(180deg, #e6eefa, #eef2fa); }
+.cap { height: 80px; display: flex; align-items: center; gap: 16px; padding: 0 36px; background: #fff; box-shadow: 0 .5px 0 rgba(16, 35, 61, .15); position: relative; z-index: 1; }
+.cap .no { width: 40px; height: 40px; border-radius: 50%; background: #10233d; color: #fff; font-weight: 650; font-size: 20px; display: flex; align-items: center; justify-content: center; }
+.cap .t { font-size: 24px; font-weight: 600; letter-spacing: -.01em; }
+.cap .who { margin-left: auto; font-size: 16px; font-weight: 560; color: #364963; padding: 6px 14px; border-radius: 999px; background: rgba(16, 35, 61, .06); }
+.cap .who.agent { color: #0158b2; background: #e7f0fa; }
 .body { flex: 1; overflow: hidden; }
 .body img { width: 1280px; display: block; }
-.term { height: 100%; background: #0f1520; color: #d6deeb; font-family: "SF Mono", Menlo, monospace; font-size: 19px; line-height: 1.55; padding: 30px 40px; white-space: pre; overflow: hidden; }
+.term { height: 100%; background: #0f1a2b; color: #d6deeb; font-family: "SF Mono", Menlo, monospace; font-size: 19px; line-height: 1.55; padding: 30px 40px; white-space: pre; overflow: hidden; }
 .term .p { color: #7fdbca; }
 .term .c { color: #ffffff; }
 .term .k { color: #82aaff; }

@@ -22,6 +22,7 @@ const { PageList, decisionText } = await import('./PageList');
 const { FolderTree } = await import('./FolderTree');
 const { KeyCreated } = await import('./KeyCreated');
 const { MoveDialog } = await import('./dialogs');
+const { EmptyState } = await import('./StateViews');
 const { SpaceCard } = await import('../pages/SpacesPage');
 const LoginPage = (await import('../pages/LoginPage')).default;
 
@@ -140,6 +141,27 @@ describe('MoveDialog', () => {
     expect(html).toContain('当前位置');
     expect(html).not.toContain('<img');
   });
+
+  it('取消按钮带 Esc 键帽（读屏不念），主按钮在右', () => {
+    const html = renderToStaticMarkup(
+      <MoveDialog title="移动目录" tree={tree} currentId={null} onSubmit={async () => {}} onClose={() => {}} />,
+    );
+    expect(html).toContain('<kbd aria-hidden="true">Esc</kbd>');
+    expect(html.indexOf('取消')).toBeLessThan(html.indexOf('移动到这里'));
+  });
+});
+
+describe('EmptyState', () => {
+  it('色板记号、标题、说明和按钮按纯文本输出', () => {
+    const html = renderToStaticMarkup(
+      <EmptyState icon={<span>i</span>} title={EVIL} actions={<button type="button">重试</button>}>
+        {EVIL}
+      </EmptyState>,
+    );
+    expect(html).toContain('empty-tile');
+    expect(html).toContain('重试');
+    expect(html).not.toContain('<img');
+  });
 });
 
 describe('AppShell', () => {
@@ -180,11 +202,28 @@ describe('SpaceCard', () => {
     };
     const html = render(<SpaceCard space={space} />);
     expect(html).toContain('href="/s/sp_1"');
-    expect(html).toContain('待批阅 3');
+    expect(html).toContain('待批阅');
+    expect(html).toMatch(/class="sc-num">3</);
     expect(html).toMatch(/<b>14<\/b> 个页面/);
     expect(html).toMatch(/<b>6<\/b> 个目录/);
     expect(html).toMatch(/<b>2<\/b> 个 key/);
     expect(html).not.toContain('<img');
+  });
+
+  it('没有待批阅时显示对勾和安静的文字，不出现琥珀点', () => {
+    const space: SpaceDTO = {
+      id: 'sp_2',
+      name: '个人笔记',
+      description: '',
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+      counts: { pages: 0, pending: 0, reviewed: 0, archived: 0, folders: 0, keys: 0 },
+    };
+    const html = render(<SpaceCard space={space} />);
+    expect(html).toContain('没有待批阅');
+    expect(html).toContain('还没有页面');
+    expect(html).not.toContain('mark needs');
+    expect(html).not.toContain('sc-num');
   });
 });
 

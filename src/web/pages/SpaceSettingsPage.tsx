@@ -10,9 +10,10 @@ import type { ApiKeyDTO, CreateApiKeyResponse, SpaceDTO } from '../../shared/web
 import { AppShell } from '../components/AppShell';
 import { ConfirmDialog, FormFooter, useGuardedClose, useInitialFocus } from '../components/dialogs';
 import { useApiGet, usePageTitle } from '../components/hooks';
-import { IconPlus } from '../components/icons';
+import { IconCopy, IconKey, IconPlus } from '../components/icons';
 import { KeyCreated } from '../components/KeyCreated';
-import { LoadError, SpaceNotReady } from '../components/StateViews';
+import { EmptyState, Loading, LoadError, SpaceNotReady } from '../components/StateViews';
+import { MarkLabel } from '../ui/StatusChip';
 import { agentInstructions } from './lib/agent-instructions';
 import { SPACE_DESC_MAX, SPACE_NAME_MAX, spaceHref, spaceSettingsHref } from './lib/space-view';
 
@@ -43,7 +44,7 @@ export default function SpaceSettingsPage() {
           </span>
         </nav>
         <h1 className="settings-title">空间设置</h1>
-        <div className="set-tabs" role="tablist">
+        <div className="seg set-tabs" role="tablist" aria-label="设置分类">
           <Link to={spaceSettingsHref(spaceId, 'overview')} role="tab" aria-selected={tab === 'overview'} className={tab === 'overview' ? 'on' : undefined}>
             概览
           </Link>
@@ -117,21 +118,41 @@ function OverviewTab({ space, onSaved }: { space: SpaceDTO; onSaved: () => void 
         </label>
         {error ? <p className="form-error">{error}</p> : null}
         <div className="card-actions">
-          <button type="submit" className="btn primary sm" disabled={busy || !dirty}>
+          <button type="submit" className="btn primary" disabled={busy || !dirty}>
             {busy ? '保存中…' : '保存'}
           </button>
-          <span className="faint">
-            创建于 {formatDateTime(space.createdAt)} · {c.pages} 个页面（另有 {c.archived} 个已归档）· {c.folders} 个目录 · {c.keys} 个有效 key
-          </span>
         </div>
       </form>
 
-      <div className="card set-card danger-zone">
-        <h3>删除空间</h3>
-        <p className="muted">
-          空间里的目录、页面、全部版本、批阅记录和 API key 会一起删除，不能恢复。用这个空间 key 的 Agent 之后都会收到 401。
-        </p>
-        <button type="button" className="btn danger sm" onClick={() => setDeleting(true)}>
+      <div className="card set-card">
+        <h3>概况</h3>
+        <dl className="stat-grid">
+          <div>
+            <dt>页面</dt>
+            <dd>{c.pages}</dd>
+          </div>
+          <div>
+            <dt>已归档</dt>
+            <dd>{c.archived}</dd>
+          </div>
+          <div>
+            <dt>目录</dt>
+            <dd>{c.folders}</dd>
+          </div>
+          <div>
+            <dt>有效 key</dt>
+            <dd>{c.keys}</dd>
+          </div>
+        </dl>
+        <p className="card-foot">创建于 {formatDateTime(space.createdAt)}</p>
+      </div>
+
+      <div className="danger-zone">
+        <div className="grow">
+          <h3>删除空间</h3>
+          <p>空间里的目录、页面、全部版本、批阅记录和 API key 会一起删除，不能恢复。用这个空间 key 的 Agent 之后都会收到 401。</p>
+        </div>
+        <button type="button" className="btn danger" onClick={() => setDeleting(true)}>
           删除这个空间
         </button>
       </div>
@@ -209,11 +230,11 @@ function KeysTab({ space, onChanged }: { space: SpaceDTO; onChanged: () => void 
   if (keys.data) {
     table =
       keys.data.items.length === 0 ? (
-        <div className="card empty-state compact">
-          <p className="muted">还没有 API key。新建一个交给 Agent，它就能在这个空间里发布页面、取回批阅结果。</p>
-        </div>
+        <EmptyState compact icon={<IconKey />} title="还没有 API key">
+          新建一个交给 Agent，它就能在这个空间里发布页面、取回批阅结果。
+        </EmptyState>
       ) : (
-        <div className="card key-table" role="table" aria-label="API key 列表">
+        <div className="key-table" role="table" aria-label="API key 列表">
           <div className="keyrow head" role="row">
             <div role="columnheader">名称</div>
             <div role="columnheader">key</div>
@@ -243,7 +264,13 @@ function KeysTab({ space, onChanged }: { space: SpaceDTO; onChanged: () => void 
                   {k.lastUsedAt ? formatRelative(k.lastUsedAt, now) : '从未使用'}
                 </div>
                 <div className="k-state" role="cell" title={revoked ? `吊销于 ${formatDateTime(k.revokedAt)}` : undefined}>
-                  {revoked ? <span className="chip archived">已吊销</span> : <span className="chip reviewed">有效</span>}
+                  {revoked ? (
+                    <MarkLabel kind="idle" tone="archived">
+                      已吊销
+                    </MarkLabel>
+                  ) : (
+                    <MarkLabel kind="done">有效</MarkLabel>
+                  )}
                 </div>
                 <div className="k-act" role="cell">
                   {revoked ? null : (
@@ -258,20 +285,20 @@ function KeysTab({ space, onChanged }: { space: SpaceDTO; onChanged: () => void 
         </div>
       );
   } else if (keys.error) {
-    table = <LoadError error={keys.error} onRetry={keys.reload} />;
+    table = <LoadError compact error={keys.error} onRetry={keys.reload} />;
   } else {
-    table = <div className="loading-line">加载中…</div>;
+    table = <Loading />;
   }
 
   return (
     <>
-      <div className="card info-card">
-        <span className="info-ico" aria-hidden="true">
-          K
+      <div className="key-intro plate-soft">
+        <span className="key-intro-ico" aria-hidden="true">
+          <IconKey />
         </span>
         <div className="grow">
-          <div className="info-title">API key 只能访问「{space.name}」这个空间</div>
-          <div className="muted info-text">
+          <div className="key-intro-title">API key 只能访问「{space.name}」这个空间</div>
+          <div className="key-intro-text">
             把 key 交给 Agent，它就能在这个空间里建页面、取批阅结果。key 只在创建时显示一次，库里只存哈希。怀疑泄露就立即吊销，不影响其他空间。
           </div>
         </div>
@@ -280,7 +307,7 @@ function KeysTab({ space, onChanged }: { space: SpaceDTO; onChanged: () => void 
         </button>
       </div>
       {table}
-      <p className="faint pane-foot">
+      <p className="pane-foot">
         key 的权限是读写：建页面、发布新版本、查状态、取批阅结果、归档页面；不能登录网页、提交批阅或管理 key。每个空间最多 20 个有效 key。
       </p>
 
@@ -352,13 +379,14 @@ function NewKeyDialog({ spaceId, onCreated, onClose }: { spaceId: string; onCrea
   if (created) {
     return (
       <Modal
+        key="created"
         title="key 已创建"
         onClose={close}
         width={560}
         footer={
           <>
             <button type="button" className="btn" onClick={() => copyWithToast(agentInstructions(publicUrl, created.secret), toast, '已复制说明')}>
-              复制说明
+              <IconCopy /> 复制说明
             </button>
             <button type="button" className="btn primary" onClick={onClose}>
               我已保存
@@ -373,6 +401,7 @@ function NewKeyDialog({ spaceId, onCreated, onClose }: { spaceId: string; onCrea
 
   return (
     <Modal
+      key="form"
       title="新建 API key"
       onClose={close}
       width={460}
