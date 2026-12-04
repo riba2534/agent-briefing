@@ -4,7 +4,7 @@
  */
 import type { AppDeps } from '../context';
 import { badRequest, conflict } from '../lib/errors';
-import { guideUrl } from './common';
+import { guideUrl } from '../context';
 
 export const IDEMPOTENCY_TTL_MS = 24 * 3600 * 1000;
 

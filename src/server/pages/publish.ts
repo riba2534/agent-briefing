@@ -18,7 +18,8 @@ import {
   type DecisionType,
 } from '../../shared/briefing/types';
 import type { PublishInput } from './body';
-import { getPage, getPageVersion, guideUrl, pageRef, pageSummary, pageUrl } from './common';
+import { getPage, getPageVersion, pageRef, pageSummary, pageUrl } from './common';
+import { guideUrl } from '../context';
 
 export interface DecisionSummary {
   id: string;

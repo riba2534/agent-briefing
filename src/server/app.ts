@@ -5,7 +5,7 @@ import { HTTPException } from 'hono/http-exception';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import type { AppDeps, AppEnv } from './context';
-import { AppEvents } from './context';
+import { AppEvents, guideUrl } from './context';
 import type { Config } from './config';
 import type { Db } from './db/db';
 import { ApiError } from './lib/errors';
@@ -15,7 +15,6 @@ import { webSpaceRoutes } from './routes/web-spaces';
 import { webPageRoutes } from './routes/web-pages';
 import { agentApiRoutes } from './routes/agent-api';
 import { docsRoutes } from './routes/docs';
-import { guideUrl } from './pages/common';
 
 /** 网页的内容安全策略：不允许内联脚本和样式表、不加载外部资源、开启 Trusted Types。 */
 export const CONTENT_SECURITY_POLICY = [

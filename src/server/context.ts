@@ -48,3 +48,9 @@ export type AppVariables = {
 };
 
 export type AppEnv = { Variables: AppVariables };
+
+/** 说明文档地址，可带小节锚点，例如 guideUrl(deps, 'auth')。 */
+export function guideUrl(deps: Pick<AppDeps, 'config'>, anchor?: string): string {
+  const base = `${deps.config.publicUrl}/agent-guide.md`;
+  return anchor ? `${base}#${anchor}` : base;
+}

@@ -2,6 +2,7 @@
  * 页面相关服务共用的小工具：行查询、状态换算、链接、答案和锚点的反序列化。
  */
 import type { AppDeps } from '../context';
+import { guideUrl } from '../context';
 import type { Db } from '../db/db';
 import type { AnnotationRow, PageRow, PageVersionRow, ReviewRow } from '../auth/rows';
 import { folderPath } from '../folders';
@@ -19,11 +20,6 @@ export function pageUrl(deps: AppDeps, pageId: string): string {
 }
 
 /** 说明文档的地址；anchor 是小节锚点（不带 #）。 */
-export function guideUrl(deps: AppDeps, anchor?: string): string {
-  const base = `${deps.config.publicUrl}/agent-guide.md`;
-  return anchor ? `${base}#${anchor}` : base;
-}
-
 /** 给 Agent 看的页面引用：有 slug 用 slug，否则用 id。 */
 export function pageRef(page: Pick<PageRow, 'id' | 'slug'>): string {
   return page.slug ?? page.id;

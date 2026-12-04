@@ -8,7 +8,7 @@ import type { AppDeps, AppEnv } from '../context';
 import { ApiError, badRequest } from '../lib/errors';
 import { sha256Hex } from '../lib/ids';
 import { MAX_SOURCE_BYTES } from '../../shared/briefing/types';
-import { guideUrl } from './common';
+import { guideUrl } from '../context';
 
 /** JSON 信封里 Markdown 要转义，传输上限放宽到两倍；正文本身仍按 1 MiB 检查。 */
 const JSON_BODY_MAX = 2 * MAX_SOURCE_BYTES;

@@ -1,8 +1,8 @@
 import type { MiddlewareHandler } from 'hono';
 import type { AppDeps, AppEnv } from '../context';
+import { guideUrl } from '../context';
 import { forbidden, unauthorized } from '../lib/errors';
 import { newId, randomBase32, randomBase62, safeEqual, sha256Hex } from '../lib/ids';
-import { guideUrl } from '../pages/common';
 import type { ApiKeyRow } from './rows';
 
 /** abk_<8 位公开 id>_<43 位 base62 随机串（约 256 bit）> */
