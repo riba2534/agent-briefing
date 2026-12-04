@@ -4,7 +4,7 @@
  */
 import type { AppDeps } from '../context';
 import type { AnnotationRow, PageRow } from '../auth/rows';
-import { badRequest } from '../lib/errors';
+import { badRequest, conflict } from '../lib/errors';
 import { newId } from '../lib/ids';
 import { charCount } from '../../shared/briefing/issues';
 import type { AnnotationAnchor, AnnotationKind } from '../../shared/briefing/types';
@@ -97,9 +97,21 @@ export function deleteAnnotation(deps: AppDeps, annotation: AnnotationRow): void
   });
 }
 
+/**
+ * 「上一版的批注」标为已解决 / 取消。只允许更早版本上的批注；那一版的批阅已被取走也可以，
+ * 这是用户在整理自己的意见，不影响 Agent 已经拿到的结果。
+ */
 export function resolveAnnotation(deps: AppDeps, annotation: AnnotationRow, resolved: boolean): AnnotationDTO {
-  const status = resolved ? 'resolved' : 'open';
-  const now = deps.now().toISOString();
-  deps.db.run('UPDATE annotations SET status = ?, updated_at = ? WHERE id = ?', status, now, annotation.id);
-  return toAnnotationDTO({ ...annotation, status, updated_at: now });
+  return deps.db.tx(() => {
+    const page = getPage(deps.db, annotation.page_id)!;
+    if (annotation.version >= page.current_version) {
+      throw conflict('annotation_not_previous', '只有上一版（更早版本）的批注可以标为已解决', {
+        hint: '当前版本的批注可以直接修改或删除',
+      });
+    }
+    const status = resolved ? 'resolved' : 'open';
+    const now = deps.now().toISOString();
+    deps.db.run('UPDATE annotations SET status = ?, updated_at = ? WHERE id = ?', status, now, annotation.id);
+    return toAnnotationDTO({ ...annotation, status, updated_at: now });
+  });
 }

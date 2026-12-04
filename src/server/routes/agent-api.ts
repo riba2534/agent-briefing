@@ -7,7 +7,7 @@ import { ApiError, badRequest, notFound } from '../lib/errors';
 import { RateLimiter } from '../lib/rate-limit';
 import { normalizeFolderPath } from '../../shared/folder-path';
 import { readPublishInput } from '../pages/body';
-import { archivePage, getPageVersion, getReview, pageRef, pageSummary, parsePositiveInt } from '../pages/common';
+import { archivePage, assertKeyActive, getPageVersion, getReview, pageRef, pageSummary, parsePositiveInt } from '../pages/common';
 import { guideUrl } from '../context';
 import { findIdempotent, readIdempotencyKey, saveIdempotent } from '../pages/idempotency';
 import { decodeCursor, folderTreeForAgent, isStatusFilter, listPagesForAgent } from '../pages/listing';
@@ -108,6 +108,8 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const dryRun = boolParam(deps, 'dry_run', c.req.query('dry_run'), false);
     const idemKey = readIdempotencyKey(deps, c.req.header('idempotency-key'));
     const input = await readPublishInput(deps, c);
+    // 读请求体期间 key 可能被吊销；之后到写库都是同步的
+    assertKeyActive(deps, key);
     const prep = preparePublish(deps, input);
     const useIdem = idemKey !== null && !prep.slug && !dryRun;
     if (useIdem) {
@@ -130,6 +132,8 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const dryRun = boolParam(deps, 'dry_run', c.req.query('dry_run'), false);
     const page = requirePage(key, c.req.param('ref'));
     const input = await readPublishInput(deps, c);
+    // 读请求体期间 key 可能被吊销；之后到写库都是同步的
+    assertKeyActive(deps, key);
     const prep = preparePublish(deps, input);
     const result = publishVersion(deps, key, page.id, prep, { dryRun });
     if (result.published) deps.events.emitReviewChanged(page.id);
@@ -217,7 +221,10 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
         },
       });
       const waited = Math.min(wait, Math.round((Date.now() - started) / 1000));
-      if (result === null || result === STALE) return c.json(pending(waited));
+      if (result === null || result === STALE) {
+        assertKeyActive(deps, key);
+        return c.json(pending(waited));
+      }
       return c.json(result);
     } finally {
       waiters.release(key.id);
@@ -286,6 +293,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
 
   app.post('/pages/:ref/archive', auth, writeLimit, (c) => {
     const page = requirePage(c.get('apiKey'), c.req.param('ref'));
+    assertKeyActive(deps, c.get('apiKey'));
     archivePage(deps, page);
     return c.json({ page: { id: page.id, status: 'archived' }, next: '已归档。用户可以在网站上恢复；你用 PUT 发布新版本时也会自动取消归档。' });
   });

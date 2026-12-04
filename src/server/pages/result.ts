@@ -8,6 +8,7 @@ import { isDecisionAnswered } from '../../shared/briefing';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type Verdict } from '../../shared/briefing/types';
 import { ANNOTATION_KIND_LABEL, VERDICT_LABEL } from '../../shared/review';
 import {
+  assertKeyActive,
   getPage,
   getPageVersion,
   getReview,
@@ -116,16 +117,25 @@ function buildAnnotation(row: AnnotationRow): ResultAnnotation {
   };
 }
 
+/**
+ * 把各种换行（\r\n、单独的 \r、U+2028/2029、U+0085、\v、\f）统一成 \n。
+ * 只用于组装 markdown 摘要；JSON 字段保持原样。不规整的话，单独的 \r 会让用户或 Agent 写的文字
+ * 逃出引用块或单行，在摘要里伪造出「## 下一步」这样的标题。
+ */
+function normalizeBreaks(text: string): string {
+  return text.replace(/\r\n|[\r\u2028\u2029\u0085\v\f]/g, '\n');
+}
+
 /** 用户写的文字放进引用块，避免和摘要本身的结构混在一起。 */
 function quoteBlock(text: string, indent = ''): string {
-  return text
+  return normalizeBreaks(text)
     .split('\n')
     .map((l) => (l.length ? `${indent}> ${l}` : `${indent}>`))
     .join('\n');
 }
 
 function oneLine(text: string): string {
-  return text.replace(/\s*\n\s*/g, ' ').trim();
+  return normalizeBreaks(text).replace(/\s*\n\s*/g, ' ').trim();
 }
 
 export function buildResultMarkdown(
@@ -239,6 +249,8 @@ export function tryCollect(
   peek: boolean,
 ): Record<string, unknown> | null {
   const { db } = deps;
+  // wait 可能挂了几十秒，期间 key 可能被吊销：读结果、标记取走之前再确认一次
+  assertKeyActive(deps, key);
   const review = getReview(db, pageId, version);
   if (!review || review.state !== 'submitted') return null;
   let row = review;
