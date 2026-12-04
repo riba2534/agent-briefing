@@ -1,17 +1,12 @@
 import type { PageStatusDTO } from '../../shared/web-api';
 import type { Verdict } from '../../shared/briefing/types';
+import { VERDICT_LABEL } from '../../shared/review';
 
 export const STATUS_LABEL: Record<PageStatusDTO, string> = {
   pending: '待批阅',
   reviewed: '已批阅',
   collected: '已被取走',
   archived: '已归档',
-};
-
-export const VERDICT_LABEL: Record<Verdict, string> = {
-  approve: '同意',
-  revise: '要求修改',
-  reject: '否决',
 };
 
 export function StatusChip({ status }: { status: PageStatusDTO }) {

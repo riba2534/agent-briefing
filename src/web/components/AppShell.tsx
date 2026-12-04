@@ -81,14 +81,13 @@ function SpaceSwitch({ space }: { space: { id: string; name: string } }) {
   );
 }
 
-/** 头像菜单：用户设置、退出登录。 */
-function UserMenu() {
-  const { user, logout } = useSession();
+/** 退出登录：请求失败时提示一句，无论成败都回到登录页。 */
+export function useLogout(): { busy: boolean; logout: () => Promise<void> } {
+  const { logout } = useSession();
   const navigate = useNavigate();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  if (!user) return null;
-  const doLogout = async () => {
+  const run = async () => {
     setBusy(true);
     try {
       await logout();
@@ -99,6 +98,14 @@ function UserMenu() {
       navigate('/login', { replace: true });
     }
   };
+  return { busy, logout: run };
+}
+
+/** 头像菜单：用户设置、退出登录。 */
+function UserMenu() {
+  const { user } = useSession();
+  const { busy, logout } = useLogout();
+  if (!user) return null;
   return (
     <Dropdown
       align="right"
@@ -124,7 +131,7 @@ function UserMenu() {
             disabled={busy}
             onClick={() => {
               close();
-              void doLogout();
+              void logout();
             }}
           >
             退出登录

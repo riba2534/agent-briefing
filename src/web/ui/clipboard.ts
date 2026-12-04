@@ -22,3 +22,8 @@ export async function copyText(text: string): Promise<boolean> {
     return false;
   }
 }
+
+/** 复制，并用轻提示告诉结果。 */
+export function copyWithToast(text: string, toast: (message: string) => void, done: string): void {
+  void copyText(text).then((ok) => toast(ok ? done : '复制失败，请手动选中复制'));
+}

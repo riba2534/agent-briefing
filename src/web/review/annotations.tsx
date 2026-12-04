@@ -1,14 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { AnnotationKind } from '../../shared/briefing/types';
+import { ANNOTATION_BODY_MAX, ANNOTATION_KIND_LABEL } from '../../shared/review';
 import type { AnnotationDTO } from '../../shared/web-api';
-
-export const ANNOTATION_BODY_MAX = 4000;
-
-export const KIND_LABEL: Record<AnnotationKind, string> = {
-  comment: '评论',
-  change_request: '要求修改',
-  question: '疑问',
-};
 
 const KIND_CLASS: Record<AnnotationKind, string> = { comment: 'kind', change_request: 'kind change', question: 'kind ask' };
 const KINDS: AnnotationKind[] = ['comment', 'change_request', 'question'];
@@ -18,7 +11,7 @@ function KindSeg({ value, onChange }: { value: AnnotationKind; onChange: (k: Ann
     <div className="seg" role="radiogroup" aria-label="批注类型">
       {KINDS.map((k) => (
         <button key={k} type="button" role="radio" aria-checked={value === k} className={value === k ? 'on' : undefined} onClick={() => onChange(k)}>
-          {KIND_LABEL[k]}
+          {ANNOTATION_KIND_LABEL[k]}
         </button>
       ))}
     </div>
@@ -162,7 +155,7 @@ export function AnnotationItem({
     >
       <div className="qt">{quote}</div>
       <div className="body">
-        <span className={KIND_CLASS[a.kind]}>{KIND_LABEL[a.kind]}</span> {a.body}
+        <span className={KIND_CLASS[a.kind]}>{ANNOTATION_KIND_LABEL[a.kind]}</span> {a.body}
       </div>
       <div className="row2">
         <span>
@@ -216,7 +209,7 @@ export function PreviousAnnotationItem({
     <div className={`anno-item old${resolved ? ' resolved' : ''}`}>
       <div className="qt">{quote}</div>
       <div className="body">
-        <span className={KIND_CLASS[a.kind]}>{KIND_LABEL[a.kind]}</span> {a.body}
+        <span className={KIND_CLASS[a.kind]}>{ANNOTATION_KIND_LABEL[a.kind]}</span> {a.body}
       </div>
       {a.agentReply ? (
         <div className="reply">

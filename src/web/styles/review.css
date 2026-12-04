@@ -7,8 +7,6 @@
 .review-page .linkish.danger{color:var(--reject)}
 
 /* 页头 */
-.review-page .crumbs{font-size:13px;color:var(--text-2);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.review-page .crumbs .sep{color:var(--text-3)}
 .review-page .r-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0}
 .review-page .r-head h1{font-size:26px;line-height:1.3;margin:0;letter-spacing:-.01em;overflow-wrap:anywhere}
 .review-page .r-meta{font-size:13px;color:var(--text-2);display:flex;gap:10px;flex-wrap:wrap;align-items:center}

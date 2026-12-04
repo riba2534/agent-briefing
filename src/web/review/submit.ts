@@ -1,15 +1,10 @@
 /**
  * 提交前校验、答案的文字摘要、「复制给 Agent 的提示」。纯函数。
  */
-import { isDecisionAnswered, validateAnswers } from '../../shared/briefing';
-import { issueDecisionId } from './draft';
+import { isDecisionAnswered, unansweredRequired, validateAnswers } from '../../shared/briefing';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
-
-export const VERDICT_TEXT: Record<Verdict, string> = {
-  approve: '同意',
-  revise: '要求修改',
-  reject: '否决',
-};
+import { VERDICT_LABEL } from '../../shared/review';
+import { issueDecisionId } from './draft';
 
 export type SubmitCheck =
   | { ok: true }
@@ -30,11 +25,6 @@ export interface SubmitInput {
   comment: string;
   /** 本版批注条数。 */
   annotationCount: number;
-}
-
-/** 按文档顺序列出没答的必答题。 */
-export function unansweredRequired(decisions: Decision[], answers: ReviewAnswers): Decision[] {
-  return decisions.filter((d) => d.required && !isDecisionAnswered(d, answers[d.id]));
 }
 
 /**
@@ -93,7 +83,7 @@ export function optionLabels(decision: Decision, ids: string[]): string {
 export function agentPrompt(input: { publicUrl: string; title: string; version: number; verdict: Verdict; ref: string }): string {
   const base = input.publicUrl.replace(/\/+$/, '');
   return [
-    `我已经在 Agent Briefing 上批阅了「${input.title}」第 ${input.version} 版，结论：${VERDICT_TEXT[input.verdict]}。`,
+    `我已经在 Agent Briefing 上批阅了「${input.title}」第 ${input.version} 版，结论：${VERDICT_LABEL[input.verdict]}。`,
     `请取回批阅结果：curl -sS "${base}/api/v1/pages/${input.ref}/review" -H "Authorization: Bearer $BRIEFING_KEY"`,
   ].join('\n');
 }

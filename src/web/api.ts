@@ -72,3 +72,16 @@ export function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
   return '出错了，请重试';
 }
+
+export function errorStatus(err: unknown): number | null {
+  return err instanceof ApiRequestError ? err.status : null;
+}
+
+export function errorCode(err: unknown): string | null {
+  return err instanceof ApiRequestError ? err.code : null;
+}
+
+/** 接口错误里 field 指向的字段名（没有就是 null）。 */
+export function errorField(err: unknown): string | null {
+  return err instanceof ApiRequestError ? (err.body?.error?.field ?? null) : null;
+}

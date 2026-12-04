@@ -6,8 +6,9 @@ import { useToast } from '../ui/toast';
 import type { SpaceDTO } from '../../shared/web-api';
 import { AppShell } from '../components/AppShell';
 import { useApiGet, usePageTitle } from '../components/hooks';
-import { useGuardedClose, useInitialFocus } from '../components/dialogs';
+import { FormFooter, useGuardedClose, useInitialFocus } from '../components/dialogs';
 import { IconPlus } from '../components/icons';
+import { LoadError } from '../components/StateViews';
 import { SPACE_DESC_MAX, SPACE_NAME_MAX, spaceHref } from './lib/space-view';
 
 /** 新建空间弹窗：名称、说明。成功后进入新空间。 */
@@ -42,16 +43,7 @@ function NewSpaceDialog({ onClose, onCreated }: { onClose: () => void; onCreated
     <Modal
       title="新建空间"
       onClose={close}
-      footer={
-        <>
-          <button type="button" className="btn ghost" onClick={close} disabled={busy}>
-            取消
-          </button>
-          <button type="submit" form={formId} className="btn primary" disabled={busy}>
-            {busy ? '创建中…' : '创建'}
-          </button>
-        </>
-      }
+      footer={<FormFooter formId={formId} busy={busy} onCancel={close} label="创建" busyLabel="创建中…" />}
     >
       <form id={formId} onSubmit={(e) => void submit(e)}>
         <p className="muted dialog-text">每个空间有自己的目录、页面和 API key，空间之间互不可见。</p>
@@ -148,14 +140,7 @@ export default function SpacesPage() {
         </div>
       );
   } else if (spaces.error) {
-    body = (
-      <div className="card empty-state">
-        <p className="error-text">{errorMessage(spaces.error)}</p>
-        <button type="button" className="btn" onClick={spaces.reload}>
-          重试
-        </button>
-      </div>
-    );
+    body = <LoadError error={spaces.error} onRetry={spaces.reload} />;
   } else {
     body = <div className="loading-line">加载中…</div>;
   }

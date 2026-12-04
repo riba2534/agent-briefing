@@ -134,8 +134,7 @@ export function patchAnswer(decision: Decision, prev: DecisionAnswer | undefined
   }
   if (next.text === '') next.text = null;
   if (next.note === '') next.note = null;
-  const empty = next.selected.length === 0 && !next.other && !next.text && !next.note;
-  return empty ? null : next;
+  return isEmptyAnswer(next) ? null : next;
 }
 
 export function sameAnswer(a: DecisionAnswer | undefined, b: DecisionAnswer | undefined): boolean {
@@ -233,7 +232,7 @@ export function initialDraft(input: InitialDraftInput): InitialDraft {
 }
 
 /** 校验问题的 field（answers.<题目id>）对应的题目 id；不是某道题的问题返回 null。 */
-export function issueDecisionId(field: string | undefined): string | null {
+export function issueDecisionId(field: string | null | undefined): string | null {
   return field?.startsWith('answers.') ? field.slice('answers.'.length) : null;
 }
 

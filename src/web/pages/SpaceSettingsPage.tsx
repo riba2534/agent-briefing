@@ -4,15 +4,17 @@ import { api, errorMessage } from '../api';
 import { useSession } from '../session';
 import { Modal } from '../ui/Modal';
 import { useToast } from '../ui/toast';
+import { copyWithToast } from '../ui/clipboard';
 import { formatDateTime, formatRelative } from '../ui/format';
 import type { ApiKeyDTO, CreateApiKeyResponse, SpaceDTO } from '../../shared/web-api';
 import { AppShell } from '../components/AppShell';
-import { ConfirmDialog, useGuardedClose, useInitialFocus } from '../components/dialogs';
+import { ConfirmDialog, FormFooter, useGuardedClose, useInitialFocus } from '../components/dialogs';
 import { useApiGet, usePageTitle } from '../components/hooks';
 import { IconPlus } from '../components/icons';
-import { copyInstructions, KeyCreated } from '../components/KeyCreated';
-import { LoadError, SpaceLoadFailed } from '../components/StateViews';
-import { SPACE_DESC_MAX, SPACE_NAME_MAX, spaceHref } from './lib/space-view';
+import { KeyCreated } from '../components/KeyCreated';
+import { LoadError, SpaceNotReady } from '../components/StateViews';
+import { agentInstructions } from './lib/agent-instructions';
+import { SPACE_DESC_MAX, SPACE_NAME_MAX, spaceHref, spaceSettingsHref } from './lib/space-view';
 
 type Tab = 'overview' | 'keys';
 
@@ -26,13 +28,7 @@ export default function SpaceSettingsPage() {
   const s = space.data?.space ?? null;
   usePageTitle(s ? `${s.name} · 空间设置` : '空间设置');
 
-  if (!s) {
-    return (
-      <AppShell>
-        {space.error ? <SpaceLoadFailed error={space.error} onRetry={space.reload} /> : <div className="center-pad">加载中…</div>}
-      </AppShell>
-    );
-  }
+  if (!s) return <SpaceNotReady error={space.error} onRetry={space.reload} />;
 
   return (
     <AppShell space={{ id: s.id, name: s.name }}>
@@ -48,10 +44,10 @@ export default function SpaceSettingsPage() {
         </nav>
         <h1 className="settings-title">空间设置</h1>
         <div className="set-tabs" role="tablist">
-          <Link to={`/s/${enc}/settings?tab=overview`} role="tab" aria-selected={tab === 'overview'} className={tab === 'overview' ? 'on' : undefined}>
+          <Link to={spaceSettingsHref(spaceId, 'overview')} role="tab" aria-selected={tab === 'overview'} className={tab === 'overview' ? 'on' : undefined}>
             概览
           </Link>
-          <Link to={`/s/${enc}/settings?tab=keys`} role="tab" aria-selected={tab === 'keys'} className={tab === 'keys' ? 'on' : undefined}>
+          <Link to={spaceSettingsHref(spaceId, 'keys')} role="tab" aria-selected={tab === 'keys'} className={tab === 'keys' ? 'on' : undefined}>
             API key
           </Link>
         </div>
@@ -174,16 +170,7 @@ function DeleteSpaceDialog({ space, onClose }: { space: SpaceDTO; onClose: () =>
       title="删除空间"
       onClose={close}
       width={460}
-      footer={
-        <>
-          <button type="button" className="btn ghost" onClick={close} disabled={busy}>
-            取消
-          </button>
-          <button type="submit" form={formId} className="btn danger" disabled={busy || !matches}>
-            {busy ? '删除中…' : '永久删除'}
-          </button>
-        </>
-      }
+      footer={<FormFooter formId={formId} busy={busy} onCancel={close} label="永久删除" busyLabel="删除中…" danger disabled={!matches} />}
     >
       <form id={formId} onSubmit={(e) => void submit(e)}>
         <p className="muted dialog-text">
@@ -370,7 +357,7 @@ function NewKeyDialog({ spaceId, onCreated, onClose }: { spaceId: string; onCrea
         width={560}
         footer={
           <>
-            <button type="button" className="btn" onClick={() => copyInstructions(publicUrl, created.secret, toast)}>
+            <button type="button" className="btn" onClick={() => copyWithToast(agentInstructions(publicUrl, created.secret), toast, '已复制说明')}>
               复制说明
             </button>
             <button type="button" className="btn primary" onClick={onClose}>
@@ -389,16 +376,7 @@ function NewKeyDialog({ spaceId, onCreated, onClose }: { spaceId: string; onCrea
       title="新建 API key"
       onClose={close}
       width={460}
-      footer={
-        <>
-          <button type="button" className="btn ghost" onClick={close} disabled={busy}>
-            取消
-          </button>
-          <button type="submit" form={formId} className="btn primary" disabled={busy}>
-            {busy ? '创建中…' : '创建'}
-          </button>
-        </>
-      }
+      footer={<FormFooter formId={formId} busy={busy} onCancel={close} label="创建" busyLabel="创建中…" />}
     >
       <form id={formId} onSubmit={(e) => void submit(e)}>
         <label className="field">

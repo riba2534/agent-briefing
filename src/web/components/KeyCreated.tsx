@@ -1,4 +1,4 @@
-import { copyText } from '../ui/clipboard';
+import { copyWithToast } from '../ui/clipboard';
 import { useToast } from '../ui/toast';
 import { agentInstructions } from '../pages/lib/agent-instructions';
 
@@ -18,11 +18,7 @@ export function KeyCreated({ secret, publicUrl }: KeyCreatedProps) {
         <span className="grow" data-testid="secret">
           {secret}
         </span>
-        <button
-          type="button"
-          className="btn sm"
-          onClick={() => void copyText(secret).then((ok) => toast(ok ? '已复制 key' : '复制失败，请手动选中复制'))}
-        >
+        <button type="button" className="btn sm" onClick={() => copyWithToast(secret, toast, '已复制 key')}>
           复制
         </button>
       </div>
@@ -30,8 +26,4 @@ export function KeyCreated({ secret, publicUrl }: KeyCreatedProps) {
       <pre className="snippet">{text}</pre>
     </div>
   );
-}
-
-export function copyInstructions(publicUrl: string, secret: string, toast: (m: string) => void): void {
-  void copyText(agentInstructions(publicUrl, secret)).then((ok) => toast(ok ? '已复制说明' : '复制失败，请手动选中复制'));
 }

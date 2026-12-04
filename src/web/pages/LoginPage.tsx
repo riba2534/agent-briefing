@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router';
-import { api, errorMessage } from '../api';
+import { api, errorMessage, errorStatus } from '../api';
 import { useSession } from '../session';
 import type { AuthResponse, LoginRequest } from '../../shared/web-api';
 import { usePageTitle } from '../components/hooks';
-import { errorStatus, retryAfterSeconds, safeNextPath } from './lib/nav';
+import { retryAfterSeconds, safeNextPath } from './lib/nav';
 import '../styles/app.css';
 
 /** 登录：用户名 + 密码。成功后回到 ?next= 指定的站内地址。 */

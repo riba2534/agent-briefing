@@ -62,17 +62,3 @@ export function IconPlus(p: IconProps) {
     </Svg>
   );
 }
-
-export function IconKey(p: IconProps) {
-  return (
-    <Svg {...p}>
-      <circle cx="5.5" cy="10.5" r="2.5" />
-      <path d="m7.3 8.7 5.2-5.2M10.5 5.5l1.5 1.5M12 4l1 1" />
-    </Svg>
-  );
-}
-
-/** 目录图标沿用样张的 CSS 画法。 */
-export function FolderIcon() {
-  return <i className="folder-ico" aria-hidden="true" />;
-}

@@ -25,6 +25,36 @@ export function useInitialFocus(ref: RefObject<HTMLInputElement | HTMLTextAreaEl
   }, [ref]);
 }
 
+/** 表单弹窗底部的「取消 + 提交」；提交按钮用 form 属性关联弹窗里的表单。 */
+export function FormFooter({
+  formId,
+  busy,
+  onCancel,
+  label,
+  busyLabel,
+  danger = false,
+  disabled = false,
+}: {
+  formId: string;
+  busy: boolean;
+  onCancel: () => void;
+  label: string;
+  busyLabel: string;
+  danger?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <>
+      <button type="button" className="btn ghost" onClick={onCancel} disabled={busy}>
+        取消
+      </button>
+      <button type="submit" form={formId} className={`btn ${danger ? 'danger' : 'primary'}`} disabled={busy || disabled}>
+        {busy ? busyLabel : label}
+      </button>
+    </>
+  );
+}
+
 export interface ConfirmDialogProps {
   title: ReactNode;
   children: ReactNode;
@@ -132,16 +162,7 @@ export function TextInputDialog({
       title={title}
       onClose={close}
       width={440}
-      footer={
-        <>
-          <button type="button" className="btn ghost" onClick={close} disabled={busy}>
-            取消
-          </button>
-          <button type="submit" form={formId} className="btn primary" disabled={busy}>
-            {busy ? '处理中…' : submitText}
-          </button>
-        </>
-      }
+      footer={<FormFooter formId={formId} busy={busy} onCancel={close} label={submitText} busyLabel="处理中…" />}
     >
       <form id={formId} onSubmit={(e) => void submit(e)}>
         {children}
@@ -200,14 +221,7 @@ export function MoveDialog({ title, tree, currentId, excludeId, onSubmit, onClos
       onClose={close}
       width={460}
       footer={
-        <>
-          <button type="button" className="btn ghost" onClick={close} disabled={busy}>
-            取消
-          </button>
-          <button type="submit" form={formId} className="btn primary" disabled={busy || selected === undefined}>
-            {busy ? '移动中…' : '移动到这里'}
-          </button>
-        </>
+        <FormFooter formId={formId} busy={busy} onCancel={close} label="移动到这里" busyLabel="移动中…" disabled={selected === undefined} />
       }
     >
       <form id={formId} onSubmit={(e) => void submit(e)}>

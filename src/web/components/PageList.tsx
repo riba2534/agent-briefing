@@ -3,6 +3,7 @@ import type { FolderNodeDTO, PageListItemDTO } from '../../shared/web-api';
 import { StatusChip } from '../ui/StatusChip';
 import { formatDateTime, formatRelative } from '../ui/format';
 import { displayPath } from '../pages/lib/folders';
+import { pageHref } from '../pages/lib/space-view';
 import { Dropdown } from './Dropdown';
 import { IconMore } from './icons';
 
@@ -19,10 +20,6 @@ export interface PageListProps {
   /** 正在处理的页面 id（操作按钮禁用） */
   busyId?: string | null;
   now?: Date;
-}
-
-export function pageHref(pageId: string): string {
-  return `/p/${encodeURIComponent(pageId)}`;
 }
 
 /** 「待你决定」一列：待批阅且有必答题时显示「n 项必答」。 */

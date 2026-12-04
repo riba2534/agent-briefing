@@ -1,13 +1,13 @@
 import { useState, type ChangeEvent, type FormEvent, type InputHTMLAttributes } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { api, errorMessage } from '../api';
+import { api, errorCode, errorField, errorMessage, errorStatus } from '../api';
 import { useSession } from '../session';
 import { useToast } from '../ui/toast';
 import { formatDateTime } from '../ui/format';
 import type { AuthResponse, InviteCheckResponse, RegisterRequest } from '../../shared/web-api';
 import { useApiGet, usePageTitle } from '../components/hooks';
-import { validateRegister, PASSWORD_MIN, type FieldErrors, type RegisterForm } from './lib/account';
-import { errorCode, errorField, errorStatus } from './lib/nav';
+import { PASSWORD_MIN } from '../../shared/account';
+import { validateRegister, type FieldErrors, type RegisterForm } from './lib/account';
 import '../styles/app.css';
 
 function Brand() {

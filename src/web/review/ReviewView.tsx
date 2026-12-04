@@ -19,7 +19,8 @@ import type {
   SubmitReviewRequest,
   UpdateAnnotationRequest,
 } from '../../shared/web-api';
-import { api, ApiRequestError, errorMessage } from '../api';
+import { api, errorCode, errorField, errorMessage } from '../api';
+import { spaceHref } from '../pages/lib/space-view';
 import { useSession } from '../session';
 import { copyText } from '../ui/clipboard';
 import { formatDateTime, formatRelative } from '../ui/format';
@@ -43,7 +44,8 @@ import {
 import { blockSnippet, BriefingDocument, headingAnchorId, PencilIcon } from './markdown';
 import { buildQuote, locateQuote } from './quote';
 import { Overview } from './Overview';
-import { agentPrompt, answerSummary, checkSubmit, VERDICT_TEXT } from './submit';
+import { VERDICT_LABEL } from '../../shared/review';
+import { agentPrompt, answerSummary, checkSubmit } from './submit';
 import { useDraftSync } from './useDraftSync';
 
 interface DraftState {
@@ -212,23 +214,22 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
 
   const handleWriteError = useCallback(
     (err: unknown) => {
-      if (err instanceof ApiRequestError) {
-        if (err.code === 'version_conflict') {
-          void detectConflict();
-          return;
-        }
-        if (err.code === 'review_submitted') {
-          // 自己刚提交时在途的草稿请求会收到这个错误，忽略。
-          if (reviewRef.current?.state === 'submitted') return;
-          toast('这份批阅已经在别处提交，页面已刷新');
-          onReload();
-          return;
-        }
-        if (err.code === 'already_collected') {
-          toast('Agent 已经取走了批阅结果，不能再修改');
-          onReload();
-          return;
-        }
+      const code = errorCode(err);
+      if (code === 'version_conflict') {
+        void detectConflict();
+        return;
+      }
+      if (code === 'review_submitted') {
+        // 自己刚提交时在途的草稿请求会收到这个错误，忽略。
+        if (reviewRef.current?.state === 'submitted') return;
+        toast('这份批阅已经在别处提交，页面已刷新');
+        onReload();
+        return;
+      }
+      if (code === 'already_collected') {
+        toast('Agent 已经取走了批阅结果，不能再修改');
+        onReload();
+        return;
       }
       toast(errorMessage(err));
     },
@@ -501,8 +502,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       toast('已提交批阅');
     } catch (err) {
       setConfirm(null);
-      if (err instanceof ApiRequestError && err.code === 'required_unanswered') {
-        const id = issueDecisionId(err.body?.error.field);
+      if (errorCode(err) === 'required_unanswered') {
+        const id = issueDecisionId(errorField(err));
         if (id) {
           setNeed(new Set([id]));
           scrollToDecision(id);
@@ -669,8 +670,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     if (submitted && verdict) {
       chip = <StatusChip status={collected ? 'collected' : 'reviewed'} />;
       text = collected
-        ? `已被取走 · ${review.collectedByKeyName ?? 'Agent'} ${formatRelative(review.collectedAt)} 取走 · 结论：${VERDICT_TEXT[verdict]} · ${summary}`
-        : `结论：${VERDICT_TEXT[verdict]} · ${summary}`;
+        ? `已被取走 · ${review.collectedByKeyName ?? 'Agent'} ${formatRelative(review.collectedAt)} 取走 · 结论：${VERDICT_LABEL[verdict]} · ${summary}`
+        : `结论：${VERDICT_LABEL[verdict]} · ${summary}`;
       if (!isCurrent || conflict) actions = null;
       else if (collected) actions = <span className="faint">只读</span>;
       else
@@ -723,11 +724,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       <div className="review-wrap">
         <div className="review-main">
           <nav className="crumbs" aria-label="所在位置">
-            <Link to={`/s/${space.id}`}>{space.name}</Link>
+            <Link to={spaceHref(space.id, { kind: 'all' })}>{space.name}</Link>
             {breadcrumbs.map((b) => (
               <Fragment key={b.id}>
                 <span className="sep">/</span>
-                <Link to={`/s/${space.id}?folder=${encodeURIComponent(b.id)}`}>{b.name}</Link>
+                <Link to={spaceHref(space.id, { kind: 'folder', id: b.id })}>{b.name}</Link>
               </Fragment>
             ))}
           </nav>
@@ -909,7 +910,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
 
       {confirm ? (
         <Modal
-          title={`确认提交：${VERDICT_TEXT[confirm]}`}
+          title={`确认提交：${VERDICT_LABEL[confirm]}`}
           onClose={() => !busy && setConfirm(null)}
           footer={
             <>
@@ -927,7 +928,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             <div>
               <span>结论</span>
               <span>
-                <b>{VERDICT_TEXT[confirm]}</b>
+                <b>{VERDICT_LABEL[confirm]}</b>
               </span>
             </div>
             {decisions.map((d) => {

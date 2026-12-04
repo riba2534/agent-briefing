@@ -6,8 +6,9 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { parseBriefing } from '../../shared/briefing';
 import type { ParsedBriefing } from '../../shared/briefing/types';
 import type { PageDetailResponse } from '../../shared/web-api';
-import { api, ApiRequestError, errorMessage } from '../api';
+import { api, errorCode, errorMessage, errorStatus } from '../api';
 import { AppShell } from '../components/AppShell';
+import { pageHref } from '../pages/lib/space-view';
 import { ReviewView } from './ReviewView';
 import '../styles/review.css';
 
@@ -55,7 +56,7 @@ export default function ReviewPage() {
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
   const goVersion = useCallback(
     (version: number | null) => {
-      navigate(version === null ? `/p/${encodeURIComponent(pageId)}` : `/p/${encodeURIComponent(pageId)}?v=${version}`);
+      navigate(pageHref(pageId, version));
       // 地址没变（例如正在看的版本刚变成旧版本）时也要重新加载。
       setReloadKey((k) => k + 1);
     },
@@ -80,14 +81,14 @@ export default function ReviewPage() {
         重试
       </button>
     );
-    if (err instanceof ApiRequestError && err.code === 'version_not_found') {
+    if (errorCode(err) === 'version_not_found') {
       message = `这个页面没有第 ${v ?? ''} 版。`;
       action = (
-        <Link className="btn" to={`/p/${encodeURIComponent(pageId)}`}>
+        <Link className="btn" to={pageHref(pageId)}>
           查看最新版
         </Link>
       );
-    } else if (err instanceof ApiRequestError && err.status === 404) {
+    } else if (errorStatus(err) === 404) {
       message = '页面不存在，或者你没有权限查看。';
       action = (
         <Link className="btn" to="/">

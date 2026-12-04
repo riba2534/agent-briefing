@@ -1,39 +1,25 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
-import { api, errorMessage } from '../api';
+import { api, errorCode, errorMessage } from '../api';
 import { useSession } from '../session';
 import { Modal } from '../ui/Modal';
 import { useToast } from '../ui/toast';
-import { copyText } from '../ui/clipboard';
+import { copyWithToast } from '../ui/clipboard';
 import { formatDateTime, formatRelative } from '../ui/format';
 import type { ChangePasswordRequest, CreateInviteResponse, InviteDTO, UserDTO } from '../../shared/web-api';
-import { AppShell } from '../components/AppShell';
-import { ConfirmDialog, useGuardedClose, useInitialFocus } from '../components/dialogs';
+import { AppShell, useLogout } from '../components/AppShell';
+import { ConfirmDialog, FormFooter, useGuardedClose, useInitialFocus } from '../components/dialogs';
 import { useApiGet, usePageTitle } from '../components/hooks';
 import { IconPlus } from '../components/icons';
 import { LoadError } from '../components/StateViews';
-import { inviteStatus, PASSWORD_MIN, validatePasswordChange, type FieldErrors, type PasswordForm } from './lib/account';
-import { errorCode } from './lib/nav';
+import { PASSWORD_MIN } from '../../shared/account';
+import { inviteStatus, validatePasswordChange, type FieldErrors, type PasswordForm } from './lib/account';
 
 /** 用户设置（/account）：账号信息、修改密码；管理员另有邀请和用户列表。 */
 export default function AccountPage() {
   usePageTitle('用户设置');
-  const { user, version, logout } = useSession();
-  const navigate = useNavigate();
-  const toast = useToast();
-  const [loggingOut, setLoggingOut] = useState(false);
+  const { user, version } = useSession();
+  const { busy: loggingOut, logout } = useLogout();
   if (!user) return null;
-
-  const doLogout = async () => {
-    setLoggingOut(true);
-    try {
-      await logout();
-    } catch (err) {
-      toast(errorMessage(err));
-    } finally {
-      navigate('/login', { replace: true });
-    }
-  };
 
   return (
     <AppShell>
@@ -53,7 +39,7 @@ export default function AccountPage() {
               <dd>{formatDateTime(user.createdAt)}</dd>
             </dl>
             <div className="card-actions">
-              <button type="button" className="btn sm" onClick={() => void doLogout()} disabled={loggingOut}>
+              <button type="button" className="btn sm" onClick={() => void logout()} disabled={loggingOut}>
                 {loggingOut ? '正在退出…' : '退出登录'}
               </button>
             </div>
@@ -255,11 +241,7 @@ function NewInviteDialog({ onCreated, onClose }: { onCreated: () => void; onClos
         <div className="warnline">链接只显示这一次，7 天内有效，只能注册一个账号。</div>
         <div className="secret">
           <span className="grow">{created.url}</span>
-          <button
-            type="button"
-            className="btn sm"
-            onClick={() => void copyText(created.url).then((ok) => toast(ok ? '已复制链接' : '复制失败，请手动选中复制'))}
-          >
+          <button type="button" className="btn sm" onClick={() => copyWithToast(created.url, toast, '已复制链接')}>
             复制
           </button>
         </div>
@@ -272,16 +254,7 @@ function NewInviteDialog({ onCreated, onClose }: { onCreated: () => void; onClos
       title="生成邀请链接"
       onClose={close}
       width={460}
-      footer={
-        <>
-          <button type="button" className="btn ghost" onClick={close} disabled={busy}>
-            取消
-          </button>
-          <button type="submit" form={formId} className="btn primary" disabled={busy}>
-            {busy ? '生成中…' : '生成'}
-          </button>
-        </>
-      }
+      footer={<FormFooter formId={formId} busy={busy} onCancel={close} label="生成" busyLabel="生成中…" />}
     >
       <form id={formId} onSubmit={(e) => void submit(e)}>
         <label className="field">

@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
-import { errorMessage } from '../api';
-import { errorStatus } from '../pages/lib/nav';
+import { errorMessage, errorStatus } from '../api';
+import { AppShell } from './AppShell';
 
 /** 加载失败：一句话 + 重试按钮。 */
 export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
@@ -15,7 +15,7 @@ export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => v
 }
 
 /** 空间不存在或不属于当前用户（接口一律 404）。 */
-export function SpaceMissing() {
+function SpaceMissing() {
   return (
     <div className="page-pad">
       <div className="card empty-state">
@@ -29,12 +29,16 @@ export function SpaceMissing() {
   );
 }
 
-/** 拉空间失败时：404 显示「找不到」，其他错误给重试。 */
-export function SpaceLoadFailed({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  if (errorStatus(error) === 404) return <SpaceMissing />;
-  return (
-    <div className="page-pad">
-      <LoadError error={error} onRetry={onRetry} />
-    </div>
-  );
+/** 空间还没拿到时的整页：加载中；失败时 404 显示「找不到」，其他错误给重试。 */
+export function SpaceNotReady({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  let body = <div className="center-pad">加载中…</div>;
+  if (errorStatus(error) === 404) body = <SpaceMissing />;
+  else if (error) {
+    body = (
+      <div className="page-pad">
+        <LoadError error={error} onRetry={onRetry} />
+      </div>
+    );
+  }
+  return <AppShell>{body}</AppShell>;
 }

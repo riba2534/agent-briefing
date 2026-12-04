@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ApiRequestError } from '../../api';
-import { errorField, retryAfterSeconds, safeNextPath } from './nav';
+import { ApiRequestError, errorField } from '../../api';
+import { retryAfterSeconds, safeNextPath } from './nav';
 
 describe('safeNextPath', () => {
   it('接受站内路径，原样返回（含查询串）', () => {
@@ -51,11 +51,10 @@ function err429(body: Record<string, unknown> | null): ApiRequestError {
 }
 
 describe('retryAfterSeconds', () => {
-  it('优先读响应体里的 retryAfter / retry_after', () => {
-    const base = { error: { code: 'rate_limited', message: '尝试次数过多' }, errors: [] };
-    expect(retryAfterSeconds(err429({ ...base, retryAfter: 42 }))).toBe(42);
-    expect(retryAfterSeconds(err429({ ...base, retry_after: '17' }))).toBe(17);
-    expect(retryAfterSeconds(err429({ ...base, retryAfter: 2.2 }))).toBe(3);
+  it('优先用响应头 Retry-After', () => {
+    const hint = { error: { code: 'rate_limited', message: '尝试次数过多', hint: '请 15 分钟后再试' }, errors: [] };
+    expect(retryAfterSeconds(new ApiRequestError(429, hint as never, 'x', 42))).toBe(42);
+    expect(retryAfterSeconds(new ApiRequestError(429, null, 'x', 2.2))).toBe(3);
   });
 
   it('从 hint 里解析秒数或分钟数', () => {

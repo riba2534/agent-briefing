@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { api, errorMessage } from '../api';
+import { api, errorMessage, errorStatus } from '../api';
 import { useToast } from '../ui/toast';
 import { checkFolderName } from '../../shared/folder-path';
 import type {
@@ -17,15 +17,15 @@ import { FolderTree } from '../components/FolderTree';
 import { useApiGet, usePageTitle, type ApiResource } from '../components/hooks';
 import { IconMenu, IconPlus } from '../components/icons';
 import { PageList } from '../components/PageList';
-import { LoadError, SpaceLoadFailed } from '../components/StateViews';
+import { LoadError, SpaceNotReady } from '../components/StateViews';
 import { findFolder, folderTrail } from './lib/folders';
-import { errorStatus } from './lib/nav';
 import {
   emptyListText,
   pageListPath,
   parseScope,
   parseStatus,
   spaceHref,
+  spaceSettingsHref,
   statusTabs,
   viewTitle,
   type FolderScope,
@@ -102,13 +102,7 @@ function SpaceView({ spaceId }: { spaceId: string }) {
   const spaceData = space.data?.space ?? null;
   usePageTitle(spaceData?.name);
 
-  if (!spaceData) {
-    return (
-      <AppShell>
-        {space.error ? <SpaceLoadFailed error={space.error} onRetry={space.reload} /> : <div className="center-pad">加载中…</div>}
-      </AppShell>
-    );
-  }
+  if (!spaceData) return <SpaceNotReady error={space.error} onRetry={space.reload} />;
 
   const reloadAll = () => {
     space.reload();
@@ -188,7 +182,7 @@ function SpaceView({ spaceId }: { spaceId: string }) {
         <div className="side-note faint">加载中…</div>
       )}
       <div className="side-title">空间</div>
-      <Link to={`/s/${enc}/settings?tab=keys`} className="side-link" onClick={closeDrawer}>
+      <Link to={spaceSettingsHref(spaceId, 'keys')} className="side-link" onClick={closeDrawer}>
         API key 与设置
       </Link>
       <Link
@@ -450,7 +444,7 @@ function MainPane({
                 ? `空间里已有 ${space.counts.keys} 个 API key，把新建 key 时的「交给 Agent 的说明」发给 Agent，它发布的页面会出现在这里。`
                 : '先新建一个 API key，把「交给 Agent 的说明」发给你的 Agent，它发布的页面会出现在这里。'}
             </p>
-            <Link to={`/s/${encodeURIComponent(spaceId)}/settings?tab=keys`} className="btn primary">
+            <Link to={spaceSettingsHref(spaceId, 'keys')} className="btn primary">
               {space.counts.keys > 0 ? '管理 API key' : '去新建 API key'}
             </Link>
           </div>
@@ -519,7 +513,7 @@ function MainPane({
       {listBody}
       <p className="faint pane-foot">
         页面只能由 Agent 通过 API 创建和更新；这里可以移动、归档页面，管理目录。
-        <Link to={`/s/${encodeURIComponent(spaceId)}/settings?tab=keys`}>API key 与设置</Link>
+        <Link to={spaceSettingsHref(spaceId, 'keys')}>API key 与设置</Link>
       </p>
     </>
   );

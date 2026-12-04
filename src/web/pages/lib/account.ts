@@ -1,19 +1,5 @@
+import { checkNewPassword, checkUsername } from '../../../shared/account';
 import type { InviteDTO } from '../../../shared/web-api';
-
-// 规则与服务端 src/server/auth/password.ts 保持一致（那边依赖 node:crypto，前端不能直接引用）。
-export const USERNAME_RE = /^[A-Za-z0-9_.-]{3,32}$/;
-export const PASSWORD_MIN = 8;
-export const PASSWORD_MAX = 256;
-
-export function checkUsername(username: string): string | null {
-  return USERNAME_RE.test(username) ? null : '用户名为 3–32 位字母、数字、下划线、点或连字符';
-}
-
-export function checkNewPassword(password: string): string | null {
-  if (password.length < PASSWORD_MIN) return `密码至少 ${PASSWORD_MIN} 个字符`;
-  if (password.length > PASSWORD_MAX) return `密码最多 ${PASSWORD_MAX} 个字符`;
-  return null;
-}
 
 export interface RegisterForm {
   username: string;

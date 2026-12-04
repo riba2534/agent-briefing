@@ -112,10 +112,11 @@ button.avatar:hover,button.avatar[aria-expanded="true"]{box-shadow:0 0 0 3px rgb
 .pane-actions{display:flex;gap:6px;flex-wrap:wrap}
 .pane-foot{font-size:12.5px;margin-top:12px;line-height:1.7}
 .pane-foot a{margin-left:6px}
-.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:12px;overflow-x:auto}
-.tabs a{padding:8px 12px;font-size:13.5px;color:var(--text-2);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap;cursor:pointer}
-.tabs a:hover{color:var(--text)}
-.tabs a.on{color:var(--text);border-bottom-color:var(--primary);font-weight:550}
+.tabs,.set-tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);overflow-x:auto}
+.tabs{margin-bottom:12px}
+.tabs a,.set-tabs a{padding:8px 12px;font-size:13.5px;color:var(--text-2);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap;cursor:pointer}
+.tabs a:hover,.set-tabs a:hover{color:var(--text)}
+.tabs a.on,.set-tabs a.on{color:var(--text);border-bottom-color:var(--primary);font-weight:550}
 .tabs a .n{margin-left:4px;font-size:12px;color:var(--text-3);font-weight:400}
 
 /* 列表不裁切（行内有下拉菜单），首尾两行自己带圆角 */
@@ -156,10 +157,7 @@ button.avatar:hover,button.avatar[aria-expanded="true"]{box-shadow:0 0 0 3px rgb
 .settings{max-width:1000px;margin:0 auto;padding:24px 24px 64px}
 .settings-title{font-size:22px;margin:8px 0 0}
 .account-title{margin-bottom:18px}
-.set-tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin:16px 0 20px;overflow-x:auto}
-.set-tabs a{padding:8px 12px;font-size:13.5px;color:var(--text-2);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
-.set-tabs a:hover{color:var(--text)}
-.set-tabs a.on{color:var(--text);border-bottom-color:var(--primary);font-weight:550}
+.set-tabs{margin:16px 0 20px}
 .set-stack,.admin-stack{display:flex;flex-direction:column;gap:16px}
 .admin-stack{margin-top:16px}
 .set-card{padding:18px;min-width:0}

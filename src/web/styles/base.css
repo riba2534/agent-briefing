@@ -23,7 +23,6 @@ body{font-family:var(--font);font-size:14px;line-height:1.5;color:var(--text);ba
 a{color:var(--primary);text-decoration:none}
 button{font:inherit;cursor:pointer}
 input,textarea,select{font:inherit;color:inherit}
-.hidden{display:none!important}
 
 
 /* 顶栏 */
@@ -33,7 +32,6 @@ input,textarea,select{font:inherit;color:inherit}
 .logo i::after{content:"";position:absolute;left:6px;top:5px;width:10px;height:12px;border:2px solid #fff;border-radius:2px;border-top-width:4px}
 .space-switch{display:flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);color:var(--text);font-size:13px}
 .topbar .grow{flex:1}
-.search{width:240px;padding:6px 10px 6px 30px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2) no-repeat 10px center;font-size:13px;color:var(--text-3)}
 .avatar{width:28px;height:28px;border-radius:50%;background:#DCE5FF;color:var(--primary);display:grid;place-items:center;font-size:12px;font-weight:600}
 .icon-btn{border:1px solid var(--border);background:var(--surface);border-radius:var(--radius-sm);padding:5px 9px;color:var(--text-2)}
 

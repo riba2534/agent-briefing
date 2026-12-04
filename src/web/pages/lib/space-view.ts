@@ -32,6 +32,16 @@ export function spaceHref(spaceId: string, scope: FolderScope, status: StatusFil
   return `/s/${encodeURIComponent(spaceId)}${qs ? `?${qs}` : ''}`;
 }
 
+/** 空间设置页：/s/:spaceId/settings?tab=overview|keys */
+export function spaceSettingsHref(spaceId: string, tab: 'overview' | 'keys'): string {
+  return `/s/${encodeURIComponent(spaceId)}/settings?tab=${tab}`;
+}
+
+/** 批阅视图：/p/:pageId，看旧版本时带 ?v=版本号。 */
+export function pageHref(pageId: string, version: number | null = null): string {
+  return `/p/${encodeURIComponent(pageId)}${version === null ? '' : `?v=${version}`}`;
+}
+
 /** 页面列表接口：GET /api/web/spaces/:spaceId/pages?folderId=&status= */
 export function pageListPath(spaceId: string, scope: FolderScope, status: StatusFilter): string {
   const q = new URLSearchParams();

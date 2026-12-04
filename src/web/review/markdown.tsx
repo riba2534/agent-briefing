@@ -2,9 +2,10 @@
  * 把 parseBriefing() 给出的 mdast 顶层块映射成 React 元素（方案 §2.2、§4.4）。
  * 全程只生成 React 元素，不经过 innerHTML；原始 HTML 节点直接丢弃；
  * 链接只放行 http(s) / mailto，外链图片不加载，显示成「图片：alt（域名）」的链接。
+ * 引用式链接和图片已由解析器换成普通的 link / image，定义节点也已删除。
  */
 import { createElement, Fragment, memo, useMemo, useState, type ReactNode } from 'react';
-import type { Code, Definition, ListItem, Nodes, PhrasingContent, Table } from 'mdast';
+import type { Code, ListItem, Nodes, PhrasingContent, Table } from 'mdast';
 import { toString } from 'mdast-util-to-string';
 import type { AlertKind, BriefingBlock } from '../../shared/briefing/types';
 import { linkTextIsUrl, safeImage, safeLink } from './links';
@@ -26,30 +27,12 @@ export function headingAnchorId(blockId: string): string {
   return `h-${blockId}`;
 }
 
-type Defs = Map<string, { url: string; title: string | null }>;
-
 interface Ctx {
-  defs: Defs;
   /** 已经在链接里：里面的链接和图片不再生成 <a>。 */
   inLink: boolean;
 }
 
 const nq = { [NO_QUOTE_ATTR]: '' };
-
-/** 收集链接定义（[id]: url），供 [文字][id] 这种引用式写法查找。 */
-export function collectDefinitions(blocks: BriefingBlock[]): Defs {
-  const defs: Defs = new Map();
-  const visit = (node: Nodes) => {
-    if (node.type === 'definition') {
-      const d = node as Definition;
-      const id = d.identifier.toLowerCase();
-      if (!defs.has(id)) defs.set(id, { url: d.url, title: d.title ?? null });
-    }
-    if ('children' in node && Array.isArray(node.children)) for (const c of node.children as Nodes[]) visit(c);
-  };
-  for (const b of blocks) visit(b.node);
-  return defs;
-}
 
 /* ---------------- 行内 ---------------- */
 
@@ -119,17 +102,8 @@ function renderInline(node: Nodes, ctx: Ctx, key: number): ReactNode {
       return <br key={key} />;
     case 'link':
       return renderLink(node.url, node.title, node.children, ctx, key);
-    case 'linkReference': {
-      const def = ctx.defs.get(node.identifier.toLowerCase());
-      if (def) return renderLink(def.url, def.title, node.children, ctx, key);
-      return <Fragment key={key}>{renderInlines(node.children, ctx)}</Fragment>;
-    }
     case 'image':
       return renderImage(node.url, node.alt, ctx, key);
-    case 'imageReference': {
-      const def = ctx.defs.get(node.identifier.toLowerCase());
-      return renderImage(def?.url ?? '', node.alt, ctx, key);
-    }
     case 'footnoteReference':
       return (
         <sup key={key} className="fn-ref">
@@ -312,7 +286,6 @@ function renderBlockNode(node: Nodes, ctx: Ctx, alert?: AlertKind): ReactNode {
 
 interface BlockProps {
   block: BriefingBlock;
-  defs: Defs;
   /** 可以写整段批注（显示悬停按钮）。 */
   annotatable: boolean;
   /** 这一段有整段批注（淡黄底）。 */
@@ -321,8 +294,8 @@ interface BlockProps {
   onAnnotate?: (block: BriefingBlock, el: HTMLElement) => void;
 }
 
-const MarkdownBlock = memo(function MarkdownBlock({ block, defs, annotatable, annotated, flash, onAnnotate }: BlockProps) {
-  const ctx: Ctx = { defs, inLink: false };
+const MarkdownBlock = memo(function MarkdownBlock({ block, annotatable, annotated, flash, onAnnotate }: BlockProps) {
+  const ctx: Ctx = { inLink: false };
   const node = block.node;
   if (node.type === 'definition' || node.type === 'html' || node.type === 'yaml') return null;
   if (node.type === 'heading') {
@@ -369,7 +342,6 @@ export interface BriefingDocumentProps {
 
 /** 正文：逐个顶层块渲染，每个块的 DOM 上带 data-block。 */
 export function BriefingDocument({ blocks, renderDecision, onBlockAnnotate, annotatedBlocks, flashBlock }: BriefingDocumentProps) {
-  const defs = useMemo(() => collectDefinitions(blocks), [blocks]);
   return (
     <>
       {blocks.map((b) => {
@@ -384,7 +356,6 @@ export function BriefingDocument({ blocks, renderDecision, onBlockAnnotate, anno
           <MarkdownBlock
             key={b.id}
             block={b}
-            defs={defs}
             annotatable={!!onBlockAnnotate && b.node.type !== 'heading'}
             annotated={annotatedBlocks?.has(b.id) ?? false}
             flash={flashBlock === b.id}

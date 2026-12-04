@@ -16,49 +16,19 @@ export function safeNextPath(raw: string | null | undefined): string {
   return raw;
 }
 
-function toSeconds(v: unknown): number | null {
-  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : NaN;
-  return Number.isFinite(n) && n > 0 ? Math.ceil(n) : null;
-}
-
 /**
- * 429 时还要等多少秒：优先用响应头 Retry-After，再看响应体顶层的 retryAfter / retry_after，
- * 最后从 hint 和 message 里找「n 秒」「n 分钟」。都没有返回 null。
+ * 429 时还要等多少秒：优先用响应头 Retry-After，没有时从 hint 和 message 里找「n 秒」「n 分钟」。
+ * 都没有返回 null。
  */
 export function retryAfterSeconds(err: unknown): number | null {
   if (!(err instanceof ApiRequestError) || err.status !== 429) return null;
   if (err.retryAfterSec) return Math.ceil(err.retryAfterSec);
-  const body = err.body;
-  if (body) {
-    for (const key of ['retryAfter', 'retry_after', 'retryAfterSec']) {
-      const s = toSeconds(body[key]);
-      if (s) return s;
-    }
-  }
-  const texts = [body?.error?.hint, body?.error?.message, err.message];
-  for (const t of texts) {
+  for (const t of [err.body?.error?.hint, err.body?.error?.message, err.message]) {
     if (typeof t !== 'string') continue;
     const sec = /(\d+)\s*秒/.exec(t);
-    if (sec) return toSeconds(sec[1]);
-    const min = /(\d+)\s*分钟/.exec(t);
-    if (min) {
-      const m = toSeconds(min[1]);
-      if (m) return m * 60;
-    }
+    if (sec) return Number(sec[1]) || null;
+    const min = Number(/(\d+)\s*分钟/.exec(t)?.[1]);
+    if (min) return min * 60;
   }
   return null;
-}
-
-/** 接口错误里 field 指向的字段名（没有就是 null）。 */
-export function errorField(err: unknown): string | null {
-  if (err instanceof ApiRequestError) return err.body?.error?.field ?? null;
-  return null;
-}
-
-export function errorCode(err: unknown): string | null {
-  return err instanceof ApiRequestError ? err.code : null;
-}
-
-export function errorStatus(err: unknown): number | null {
-  return err instanceof ApiRequestError ? err.status : null;
 }
