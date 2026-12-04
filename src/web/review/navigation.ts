@@ -72,7 +72,7 @@ function sortsAfter(a: { id: string; updatedAt: string }, anchor: QueueAnchor): 
  * 按空间「待批阅」列表（GET /api/web/spaces/:spaceId/pages?status=pending）的顺序算当前页的前后。
  * - 当前页在列表里：前一份、后一份就是相邻的两项，不绕回。
  * - 当前页不在列表里（刚提交、已被取走、已归档）：按它打开时在列表里的位置（anchor），取排在它后面的第一份；
- *   后面没有了就绕回列表第一份。提交会改页面的更新时间，所以锚点要用提交之前的值。
+ *   后面没有了就绕回列表第一份（列表被截断时不绕回）。提交会改页面的更新时间，所以锚点要用提交之前的值。
  */
 export function buildQueue(list: PageListResponse, anchor: QueueAnchor): ReviewQueue {
   const items = list.items;
@@ -84,7 +84,9 @@ export function buildQueue(list: PageListResponse, anchor: QueueAnchor): ReviewQ
   const i = items.findIndex((p) => p.id === anchor.id);
   if (i >= 0) return { total, position: i + 1, prev: entry(i - 1), next: entry(i + 1) };
   const after = items.findIndex((p) => sortsAfter(p, anchor));
-  return { total, position: null, prev: null, next: entry(after >= 0 ? after : 0) };
+  // 列表被截断（待批阅超过接口上限）时，后面可能还有没返回的，不绕回第一份
+  const complete = items.length >= total;
+  return { total, position: null, prev: null, next: after >= 0 ? entry(after) : complete ? entry(0) : null };
 }
 
 /** 别的空间里还有待批阅的：不含当前空间，按接口返回的顺序（最近更新的空间在前）。 */

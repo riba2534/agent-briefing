@@ -148,8 +148,10 @@ describe('buildQueue：待批阅队列里的上一份、下一份', () => {
     expect(buildQueue(list(same), { id: 'pg_d', updatedAt: t }).next?.id).toBe('pg_c');
   });
 
-  it('总数用接口的计数（列表超过上限只返回一部分时也准确）', () => {
+  it('总数用接口的计数（列表超过上限只返回一部分时也准确）；列表被截断时不绕回第一份', () => {
     expect(buildQueue(list(items, 900), { id: 'pg_2', updatedAt: '2026-12-04T02:00:00.000Z' }).total).toBe(900);
+    // 当前页排在接口返回的 500 条之后：不知道它后面是谁，不给下一份，也不跳回最新的那份
+    expect(buildQueue(list(items, 900), { id: 'pg_0', updatedAt: '2026-12-04T00:00:00.000Z' })).toEqual({ total: 900, position: null, prev: null, next: null });
   });
 });
 

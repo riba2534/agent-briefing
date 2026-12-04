@@ -4,7 +4,7 @@
  */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useLocation } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { countRequired, isDecisionAnswered } from '../../shared/briefing';
 import type { AnnotationAnchor, AnnotationKind, BriefingBlock, DecisionAnswer, ParsedBriefing, ReviewAnswers, Verdict } from '../../shared/briefing/types';
 import type {
@@ -78,8 +78,12 @@ export function atTime(iso: string | null | undefined): string {
   return digit ? `在 ${rel} ` : `在${rel} `;
 }
 
-/** 滚到题目并闪一下。focus 为 true 时（用键盘在概要卡上跳转）把焦点放进题目的选项或输入框，可以直接作答；否则焦点落在题目卡片上，免得手机弹出键盘。 */
-function scrollToDecision(id: string, focus = false) {
+/**
+ * 滚到题目并闪一下。focus 为 true 时（用键盘在概要卡上跳转）把焦点放进题目的选项或输入框，可以直接作答；
+ * 为 'choice' 时（快捷键 J / K）只放进单选、多选框，填空题落在卡片上，免得接着按 J 把字母打进答案里；
+ * 否则焦点落在题目卡片上，免得手机弹出键盘。
+ */
+function scrollToDecision(id: string, focus: boolean | 'choice' = false) {
   const el = document.getElementById(`dec-${id}`);
   if (!el) return;
   el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -88,7 +92,8 @@ function scrollToDecision(id: string, focus = false) {
   el.classList.add('dec-flash');
   window.setTimeout(() => el.classList.remove('dec-flash'), 1400);
   const input = focus
-    ? (el.querySelector<HTMLElement>('input:checked:not(:disabled)') ?? el.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled)'))
+    ? (el.querySelector<HTMLElement>('input:checked:not(:disabled)') ??
+      el.querySelector<HTMLElement>(focus === 'choice' ? 'input.opt-input:not(:disabled)' : 'input:not(:disabled), textarea:not(:disabled)'))
     : null;
   if (input) {
     input.focus({ preventScroll: true });
@@ -157,9 +162,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   const [focusNextUp, setFocusNextUp] = useState(false);
   useFocusWhenFresh(focusNextUp, queueState.fresh, nextActionRef, h1Ref, () => setFocusNextUp(false));
   const location = useLocation();
+  const navigate = useNavigate();
   useEffect(() => {
-    // 从上一份、下一份跳过来：焦点放到标题上，键盘和读屏从这一份的开头开始
-    if (cameFromQueue(location.state)) h1Ref.current?.focus({ preventScroll: true });
+    // 从上一份、下一份跳过来：焦点放到标题上，键盘和读屏从这一份的开头开始。
+    // 用过就清掉这个标记，之后重新加载（版本冲突、刷新）时不再抢焦点。
+    if (!cameFromQueue(location.state)) return;
+    h1Ref.current?.focus({ preventScroll: true });
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
     // 只在挂载时执行一次
   }, []);
 
@@ -620,6 +629,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       baseRef.current = res.review.updatedAt;
       setReview(res.review);
       setPageStatus(res.page.status);
+      // 提交后还没等到队列就撤回了：不再把焦点挪到「下一份」上
+      setFocusNextUp(false);
       queueState.reload();
       toast('已撤回提交，可以继续修改；改完需要重新提交');
     } catch (err) {
@@ -657,9 +668,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     return cur;
   };
 
-  const jumpTo = (id: string, viaKeyboard: boolean) => {
+  const jumpTo = (id: string, focus: boolean | 'choice') => {
     lastDecRef.current = id;
-    scrollToDecision(id, viaKeyboard);
+    scrollToDecision(id, focus);
   };
 
   /** 去提交：提交栏悬浮在底部，焦点放到「同意并提交」，提交栏闪一下。 */
@@ -672,9 +683,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   };
 
   /** 下一题：下一道还没答的题（必答优先），全部答完就去提交。 */
-  const goNext = (viaKeyboard: boolean) => {
+  const goNext = (focus: boolean | 'choice') => {
     const target = nextUnanswered(decisions, draftRef.current.answers, currentDecision());
-    if (target) jumpTo(target.id, viaKeyboard);
+    if (target) jumpTo(target.id, focus);
     else goSubmit();
   };
 
@@ -688,8 +699,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       const r = document.getElementById(`dec-${cur}`)?.getBoundingClientRect();
       target = r && r.bottom <= 0 ? (decisions.find((d) => d.id === cur) ?? null) : previousDecision(decisions, cur);
       if (!target) toast('已经是第一题了');
+    } else if (!inBar) {
+      toast('前面没有题了');
     }
-    if (target) jumpTo(target.id, true);
+    if (target) jumpTo(target.id, 'choice');
   };
 
   // 快捷键 J 下一题、K 上一题：只在能作答时生效；在输入框里打字、弹窗或批注框打开时不触发
@@ -705,7 +718,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       const key = e.key.toLowerCase();
       if ((key !== 'j' && key !== 'k') || isTypingTarget(e.target) || navRef.current.blocked) return;
       e.preventDefault();
-      if (key === 'j') navRef.current.goNext(true);
+      if (key === 'j') navRef.current.goNext('choice');
       else navRef.current.goPrev();
     };
     document.addEventListener('keydown', onKey);
