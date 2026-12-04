@@ -17,7 +17,7 @@ import {
   type InviteRequestForm,
 } from '../../shared/invite-code';
 import type { InviteRequestDTO, InviteRequestStatusResponse, InviteStatusDTO } from '../../shared/web-api';
-import { createInviteCode, expiresAtDTO, inviteStatus } from './invite-codes';
+import { createInviteCode, expiresAtDTO, inviteStatus, registerUrlFor } from './invite-codes';
 
 /** 提交申请按 IP 限速的窗口。 */
 export const INVITE_REQUEST_WINDOW_MS = 60 * 60 * 1000;
@@ -143,7 +143,7 @@ export function getInviteRequestStatus(deps: AppDeps, token: string): InviteRequ
       code: invite.code,
       status: invite.status,
       expiresAt: invite.expiresAt,
-      registerUrl: `${deps.config.publicUrl}/register?code=${invite.code}`,
+      registerUrl: registerUrlFor(deps.config.publicUrl, invite.code),
     },
   };
 }

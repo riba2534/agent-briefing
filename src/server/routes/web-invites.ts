@@ -5,16 +5,16 @@ import { createSession, currentUser, requireAdmin } from '../auth/session';
 import { badRequest } from '../lib/errors';
 import { bodyObject, readJson, textField } from '../lib/validate';
 import { toUserDTO } from '../accounts/dto';
-import { createInviteCode, expiresAtDTO, inviteStatus } from '../accounts/invite-codes';
 import {
+  createInviteCode,
   deleteInvite,
-  dropSession,
-  findInviteByToken,
+  expiresAtDTO,
+  findActiveInvite,
   getInviteDTO,
   listInvites,
-  registerWithInvite,
   revokeInvite,
-} from '../accounts/users';
+} from '../accounts/invite-codes';
+import { dropSession, registerWithInvite } from '../accounts/users';
 import { RegisterLimiter } from '../accounts/register-limit';
 import { PASSWORD_MAX } from '../../shared/account';
 import {
@@ -64,12 +64,8 @@ export function webInviteRoutes(deps: AppDeps): Hono<AppEnv> {
   const limiter = new RegisterLimiter(() => deps.now().getTime());
 
   app.get('/invites/:code', (c) => {
-    const ip = c.get('clientIp');
-    limiter.checkCode(ip);
-    const invite = findInviteByToken(deps.db, c.req.param('code'));
-    const valid = !!invite && inviteStatus(invite, deps.now()) === 'active';
-    if (!valid) limiter.badCode(ip);
-    return c.json({ valid, expiresAt: valid ? expiresAtDTO(invite.expires_at) : null } satisfies InviteCheckResponse);
+    const invite = findActiveInvite(deps, c.req.param('code'), limiter.guard(c.get('clientIp')));
+    return c.json({ valid: !!invite, expiresAt: invite ? expiresAtDTO(invite.expires_at) : null } satisfies InviteCheckResponse);
   });
 
   app.post('/register', async (c) => {
@@ -80,8 +76,7 @@ export function webInviteRoutes(deps: AppDeps): Hono<AppEnv> {
     const user = await registerWithInvite(
       deps,
       { code: body.code ?? body.token ?? '', username: body.username, password: body.password, email: body.email },
-      limiter,
-      ip,
+      limiter.guard(ip),
     );
     dropSession(deps.db, c.get('session')?.id, deps.now());
     const session = createSession(deps, c, user);
