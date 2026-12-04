@@ -223,7 +223,9 @@
 .review-page .opt:active{transform:scale(.995)}
 .review-page .opt.sel,.review-page .opt.sel:hover{box-shadow:inset 0 0 0 1.5px var(--ink)}
 .review-page .opt:has(.opt-input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
-.review-page .opt.full{opacity:.5;cursor:not-allowed}
+.review-page .opt.full{background:transparent;cursor:not-allowed}
+.review-page .opt.full .ol{color:var(--ink-3)}
+.review-page .opt.full .od{color:var(--ink-3)}
 /* 原生单选/多选留在原位（键盘、读屏照常），外观由后面的 .opt-box 画 */
 .review-page .opt-input{position:absolute;top:15px;left:16px;width:18px;height:18px;margin:0;opacity:0;pointer-events:none}
 .review-page .opt-box{display:grid;place-items:center;width:18px;height:18px;margin-top:2.5px;border-radius:50%;background:var(--paper);box-shadow:inset 0 0 0 1.5px var(--edge-control);color:var(--paper);transition:box-shadow var(--t-fast) var(--ease), background var(--t-fast) var(--ease)}
@@ -254,7 +256,10 @@
 .review-page.locked .opt:hover{box-shadow:inset 0 0 0 1px var(--edge)}
 .review-page.locked .opt.sel,.review-page.locked .opt.sel:hover{box-shadow:inset 0 0 0 1.5px var(--ink)}
 .review-page.locked .opt:active{transform:none}
-.review-page.locked .opt:not(.sel){opacity:.6}
+.review-page.locked .opt:not(.sel){background:transparent;box-shadow:inset 0 0 0 1px var(--edge)}
+.review-page.locked .opt:not(.sel) .ol{color:var(--ink-2);font-weight:500}
+.review-page.locked .opt:not(.sel) .od{color:var(--ink-3)}
+.review-page.locked .opt:not(.sel) .opt-box{background:transparent}
 
 /* ---------- 右侧栏：背板上的目录和批注，粘顶 ---------- */
 .review-page .r-side{
@@ -299,7 +304,13 @@
 .review-page .anno-item.old{background:color-mix(in oklch, var(--paper) 55%, transparent);box-shadow:inset 0 0 0 .5px var(--edge);cursor:default}
 .review-page .anno-item.old:hover{box-shadow:inset 0 0 0 .5px var(--edge-2)}
 .review-page .anno-item.old:active{transform:none}
-.review-page .anno-item.resolved{opacity:.62}
+/* 已解决：不用整体透明（会把辅助文字压到 AA 以下），改成文字降一档、去掉彩色 */
+.review-page .anno-item.resolved{background:transparent;box-shadow:inset 0 0 0 .5px var(--edge)}
+.review-page .anno-item.resolved .body,.review-page .anno-item.resolved .reply-text{color:var(--ink-2)}
+.review-page .anno-item.resolved .qt{box-shadow:inset 2px 0 0 var(--edge-2)}
+.review-page .anno-item.resolved .kind{background:var(--fill);box-shadow:none;color:var(--ink-2)}
+.review-page .anno-item.resolved .reply{background:var(--fill)}
+.review-page .anno-item.resolved .reply b{color:var(--ink-2)}
 .review-page .anno-item.editing{cursor:default}
 .review-page .anno-item.editing:active{transform:none}
 
@@ -392,6 +403,8 @@ body:has(.review-page .dock) .toast{bottom:104px}
   .review-page .sheet-title{font-size:15px;font-weight:600;color:var(--ink)}
   .review-page.sheet-on .outline-sec{order:9}
   .review-page.sheet-on .anno-item.old{background:var(--sheen)}
+  /* 轻提示放到浮动按钮上方 */
+  body:has(.review-page .dock) .toast{bottom:144px}
 }
 @keyframes rv-sheet-in{from{transform:translateY(100%)}}
 
@@ -448,6 +461,6 @@ body:has(.review-page .dock) .toast{bottom:104px}
   .review-page .fab{right:16px}
   .review-page .rc-row{grid-template-columns:minmax(0,1fr);gap:3px}
   .review-page .modal-foot .btn{flex:1}
-  body:has(.review-page .dock) .toast{bottom:calc(176px + env(safe-area-inset-bottom))}
-  body:has(.review-page .submit-bar.ro) .toast{bottom:calc(128px + env(safe-area-inset-bottom))}
+  body:has(.review-page .dock) .toast{bottom:calc(200px + env(safe-area-inset-bottom))}
+  body:has(.review-page .submit-bar.ro) .toast{bottom:calc(172px + env(safe-area-inset-bottom))}
 }
