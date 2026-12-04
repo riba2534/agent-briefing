@@ -209,3 +209,31 @@ describe('审查修复的回归测试', () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe('数据库迁移', () => {
+  it('已有数据的库在迁移前留快照，新库不留', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { Db, migrate } = await import('./db/db');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ab-migrate-'));
+    const file = path.join(dir, 'agent-briefing.db');
+    const logs: string[] = [];
+    const m1 = 'CREATE TABLE t (x INTEGER)';
+    const db = new Db(file);
+    migrate(db, [m1], (m) => logs.push(m));
+    db.exec('INSERT INTO t VALUES (42)');
+    expect(fs.readdirSync(dir).filter((f) => f.includes('.pre-v'))).toEqual([]);
+    migrate(db, [m1, 'ALTER TABLE t ADD COLUMN y TEXT'], (m) => logs.push(m));
+    const snaps = fs.readdirSync(dir).filter((f) => /^agent-briefing\.pre-v2-\d{8}T\d{6}Z\.db$/.test(f));
+    expect(snaps).toHaveLength(1);
+    const snap = new Db(path.join(dir, snaps[0]!));
+    expect(snap.get<{ x: number }>('SELECT x FROM t')?.x).toBe(42);
+    expect(snap.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(1);
+    snap.close();
+    expect(migrate(db, [m1], (m) => logs.push(m))).toBe(2);
+    expect(logs.some((m) => m.includes('比当前程序认识的 1 新'))).toBe(true);
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});

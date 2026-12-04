@@ -13,10 +13,13 @@ export type SqlParams = SqlParam[] | [Record<string, SqlParam>];
  */
 export class Db {
   readonly raw: DatabaseSync;
+  /** 数据库文件路径；内存库为 ':memory:'。 */
+  readonly filename: string;
   private readonly statements = new Map<string, StatementSync>();
   private txDepth = 0;
 
   constructor(filename: string) {
+    this.filename = filename;
     if (filename !== ':memory:') {
       fs.mkdirSync(path.dirname(filename), { recursive: true });
     }
@@ -82,17 +85,32 @@ export class Db {
   }
 }
 
-/** 执行还没跑过的迁移，版本号记在 PRAGMA user_version。 */
-export function migrate(db: Db): number {
+/**
+ * 执行还没跑过的迁移，版本号记在 PRAGMA user_version。
+ * 已有数据的文件库在迁移前先用 VACUUM INTO 在同目录留一份快照（<库名>.pre-v<新版本>-<时间>.db），
+ * 回滚到旧版本程序时用它恢复。
+ */
+export function migrate(db: Db, migrations: string[] = MIGRATIONS, log: (msg: string) => void = console.log): number {
   const row = db.get<{ user_version: number }>('PRAGMA user_version');
   const current = row?.user_version ?? 0;
-  for (let i = current; i < MIGRATIONS.length; i++) {
+  if (current > migrations.length) {
+    log(`警告：数据库结构版本 ${current} 比当前程序认识的 ${migrations.length} 新，可能是回滚到了旧版本；如有问题请用迁移前的快照恢复。`);
+    return current;
+  }
+  if (current > 0 && current < migrations.length && db.filename !== ':memory:') {
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    const base = path.basename(db.filename).replace(/\.db$/, '');
+    const snapshot = path.join(path.dirname(db.filename), `${base}.pre-v${current + 1}-${stamp}.db`);
+    db.exec(`VACUUM INTO '${snapshot.replace(/'/g, "''")}'`);
+    log(`迁移前已保存快照 ${snapshot}`);
+  }
+  for (let i = current; i < migrations.length; i++) {
     db.tx(() => {
-      db.exec(MIGRATIONS[i]!);
+      db.exec(migrations[i]!);
       db.exec(`PRAGMA user_version = ${i + 1}`);
     });
   }
-  return MIGRATIONS.length;
+  return migrations.length;
 }
 
 export function openDb(filename: string): Db {
