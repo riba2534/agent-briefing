@@ -74,18 +74,19 @@ export interface AgentListQuery {
   path: string | undefined;
   recursive: boolean;
   status: StatusFilter;
-  cursor: { u: string; i: string } | null;
+  cursor: { c: string; i: string } | null;
   limit: number;
 }
 
-export function encodeCursor(updatedAt: string, id: string): string {
-  return Buffer.from(JSON.stringify({ u: updatedAt, i: id }), 'utf8').toString('base64url');
+/** 游标记录上一页最后一条的 (created_at, id)；这两个字段不会变，翻页期间页面状态变化不会造成漏项或重复。 */
+export function encodeCursor(createdAt: string, id: string): string {
+  return Buffer.from(JSON.stringify({ c: createdAt, i: id }), 'utf8').toString('base64url');
 }
 
-export function decodeCursor(raw: string): { u: string; i: string } | null {
+export function decodeCursor(raw: string): { c: string; i: string } | null {
   try {
-    const v = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as { u?: unknown; i?: unknown };
-    if (typeof v.u === 'string' && typeof v.i === 'string') return { u: v.u, i: v.i };
+    const v = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as { c?: unknown; i?: unknown };
+    if (typeof v.c === 'string' && typeof v.i === 'string') return { c: v.c, i: v.i };
   } catch {
     /* 落到 null */
   }
@@ -101,14 +102,20 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
     if (q.path === '/') {
       conds.push('p.folder_id IS NULL');
     } else {
-      const lower = q.path.toLowerCase();
       const folder = findFolderByPath(db, spaceId, q.path);
       if (!folder) missingFolder = true;
       else if (q.recursive) {
+        // 按 parent_id 走真实的树取全部子孙目录，不依赖路径字符串的前缀匹配
         conds.push(
-          `p.folder_id IN (SELECT id FROM folders WHERE space_id = ? AND (path_lower = ? OR substr(path_lower, 1, ?) = ?))`,
+          `p.folder_id IN (
+             WITH RECURSIVE sub(id) AS (
+               SELECT ?
+               UNION ALL
+               SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id WHERE f.space_id = ?
+             )
+             SELECT id FROM sub)`,
         );
-        params.push(spaceId, lower, lower.length + 1, `${lower}/`);
+        params.push(folder.id, spaceId);
       } else {
         conds.push('p.folder_id = ?');
         params.push(folder.id);
@@ -117,13 +124,14 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
   }
   conds.push(statusCondition(q.status));
   if (q.cursor) {
-    conds.push('(p.updated_at < ? OR (p.updated_at = ? AND p.id < ?))');
-    params.push(q.cursor.u, q.cursor.u, q.cursor.i);
+    conds.push('(p.created_at < ? OR (p.created_at = ? AND p.id < ?))');
+    params.push(q.cursor.c, q.cursor.c, q.cursor.i);
   }
+  // 按创建时间倒序：排序键不随取走、发版、归档变化，游标翻页不会漏项
   const rows = missingFolder
     ? []
     : db.all<PageListRow>(
-        `${PAGE_LIST_SELECT} WHERE ${conds.join(' AND ')} ORDER BY p.updated_at DESC, p.id DESC LIMIT ${q.limit + 1}`,
+        `${PAGE_LIST_SELECT} WHERE ${conds.join(' AND ')} ORDER BY p.created_at DESC, p.id DESC LIMIT ${q.limit + 1}`,
         ...params,
       );
   const hasMore = rows.length > q.limit;
@@ -139,7 +147,7 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
     url: pageUrl(deps, r.id),
   }));
   const last = page[page.length - 1];
-  const nextCursor = hasMore && last ? encodeCursor(last.updated_at, last.id) : null;
+  const nextCursor = hasMore && last ? encodeCursor(last.created_at, last.id) : null;
 
   let next: string;
   if (missingFolder) next = `目录 ${q.path} 不存在。用 GET /api/v1/folders 查看已有目录。`;

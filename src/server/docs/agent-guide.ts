@@ -424,7 +424,7 @@ curl -sS -G ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_KEY" \
  "next":"用 GET /api/v1/pages/db-daily-backup 查看某个页面的状态，用 GET /api/v1/pages/db-daily-backup/review 取批阅结果。"}
 \`\`\`
 
-按更新时间倒序。目录不存在时返回空列表，不报错。
+按创建时间倒序（新建的在前）。排序不受取走、发版、归档影响，翻页期间页面状态变化不会让结果漏掉或重复；要看最新状态，翻完后再逐个查。目录不存在时返回空列表，不报错。
 
 ### 列目录：GET /api/v1/folders {#folders}
 

@@ -1,14 +1,40 @@
 /**
  * 页面相关服务共用的小工具：行查询、状态换算、链接、答案和锚点的反序列化。
  */
-import type { AppDeps } from '../context';
+import type { AppDeps, ApiKeyContext } from '../context';
 import { guideUrl } from '../context';
 import type { Db } from '../db/db';
 import type { AnnotationRow, PageRow, PageVersionRow, ReviewRow } from '../auth/rows';
 import { folderPath } from '../folders';
+import { unauthorized } from '../lib/errors';
 import { parseBriefing } from '../../shared/briefing';
 import type { AnnotationAnchor, ParsedBriefing, ReviewAnswers } from '../../shared/briefing/types';
 import type { PageStatusDTO } from '../../shared/web-api';
+
+/**
+ * 重新确认 key 仍然有效（没被吊销、空间所有者没被停用，条件同 requireApiKey）。
+ * 鉴权中间件只在请求开始时检查一次；读完请求体、wait 挂起之后，取走结果或写库之前要再查一次。
+ */
+export function assertKeyActive(deps: AppDeps, key: ApiKeyContext): void {
+  const row = deps.db.get<{ revoked_at: string | null }>(
+    `SELECT k.revoked_at FROM api_keys k JOIN spaces s ON s.id = k.space_id JOIN users u ON u.id = s.owner_id
+     WHERE k.id = ? AND k.space_id = ? AND u.disabled_at IS NULL`,
+    key.id,
+    key.spaceId,
+  );
+  if (!row) {
+    throw unauthorized('invalid_key', 'API key 无效', {
+      hint: '检查 key 是否完整复制（以 abk_ 开头）；找不到原 key 就在网站上新建一个',
+      docs: guideUrl(deps, 'auth'),
+    });
+  }
+  if (row.revoked_at) {
+    throw unauthorized('key_revoked', '这个 API key 已被吊销', {
+      hint: '请用户在网站的「空间设置 · API key」里新建一个 key 交给你',
+      docs: guideUrl(deps, 'auth'),
+    });
+  }
+}
 
 /** 界面和 API 上显示的状态：已归档优先。 */
 export function effectiveStatus(page: Pick<PageRow, 'status' | 'archived_at'>): PageStatusDTO {

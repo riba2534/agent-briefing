@@ -323,6 +323,37 @@ describe('批注', () => {
   });
 });
 
+describe('上一版的批注标为已解决', () => {
+  it('当前版本的批注不能 resolve（409 annotation_not_previous）；旧版本的可以，已被取走也可以', async () => {
+    const { t, alice } = await setup();
+    const { page } = await publish(t, alice.key.secret);
+    const block = blockIn(EXAMPLE_MD, '背景');
+    const an = await annotate(t, alice.auth, page.id, { version: 1, block, body: '补充一下' });
+    const id = an.body.annotation.id;
+    const url = `/api/web/annotations/${id}/resolve`;
+
+    const current = await call(webRequest(t, alice.auth, 'POST', url, { resolved: true }));
+    expect(current.status).toBe(409);
+    expect(current.body.error.code).toBe('annotation_not_previous');
+    expect(t.deps.db.get<{ status: string }>('SELECT status FROM annotations WHERE id = ?', id)!.status).toBe('open');
+
+    // 提交、被 Agent 取走、发布第 2 版之后，第 1 版的批注就是「上一版的批注」
+    await submit(t, alice.auth, page.id, { version: 1, verdict: 'revise' });
+    await agentRequest(t, alice.key.secret, 'GET', `/api/v1/pages/${page.id}/review`);
+    await agentRequest(t, alice.key.secret, 'PUT', `/api/v1/pages/${page.id}`, revised(EXAMPLE_MD, 'v2'));
+    const ok = await call(webRequest(t, alice.auth, 'POST', url, { resolved: true }));
+    expect(ok.status).toBe(200);
+    expect(ok.body.annotation.status).toBe('resolved');
+    const undo = await call(webRequest(t, alice.auth, 'POST', url, { resolved: false }));
+    expect(undo.body.annotation.status).toBe('open');
+
+    // 第 2 版上新写的批注同样不能 resolve
+    const an2 = await annotate(t, alice.auth, page.id, { version: 2, block, body: '新的' });
+    const cur2 = await call(webRequest(t, alice.auth, 'POST', `/api/web/annotations/${an2.body.annotation.id}/resolve`, { resolved: true }));
+    expect(cur2.status).toBe(409);
+  });
+});
+
 describe('移动、归档、恢复', () => {
   it('移动到同空间目录或根目录；归档 / 恢复只改 archived_at', async () => {
     const { t, alice } = await setup();

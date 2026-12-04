@@ -126,7 +126,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
         },
         get: {
           operationId: 'listPages',
-          summary: '列页面（按更新时间倒序，游标翻页）',
+          summary: '列页面（按创建时间倒序，游标翻页；排序不受状态变化影响）',
           parameters: [
             { name: 'path', in: 'query', required: false, description: '目录路径，例如 /基础设施；不传为整个空间', schema: { type: 'string' } },
             {
