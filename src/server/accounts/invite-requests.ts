@@ -29,7 +29,7 @@ export const INVITE_REQUEST_MAX_PER_IP = 3;
 /** 待处理的申请总数上限，到了就暂停接收新申请。 */
 export const INVITE_REQUEST_MAX_PENDING = 50;
 /** 查询令牌的长度上限（randomToken 是 43 个字符），超过的直接当作查不到。 */
-export const INVITE_REQUEST_TOKEN_MAX = 200;
+const INVITE_REQUEST_TOKEN_MAX = 200;
 
 /* ---------------- 提交与查询 ---------------- */
 
@@ -85,16 +85,28 @@ export function insertInviteRequest(deps: AppDeps, form: InviteRequestForm): str
   return token;
 }
 
-type JoinedRequest = InviteRequestRow & {
-  decided_by_username: string | null;
-  i_id: string | null;
-  i_code: string | null;
-  i_used_at: string | null;
-  i_revoked_at: string | null;
-  i_expires_at: string | null;
-  i_max_uses: number | null;
-  i_use_count: number | null;
-};
+/** LEFT JOIN 出来的邀请码列：没有绑定邀请码（或已删除）时全为 NULL，否则 NOT NULL 的列都有值。 */
+type JoinedInviteColumns =
+  | {
+      i_id: string;
+      i_code: string | null;
+      i_used_at: string | null;
+      i_revoked_at: string | null;
+      i_expires_at: string;
+      i_max_uses: number;
+      i_use_count: number;
+    }
+  | {
+      i_id: null;
+      i_code: null;
+      i_used_at: null;
+      i_revoked_at: null;
+      i_expires_at: null;
+      i_max_uses: null;
+      i_use_count: null;
+    };
+
+type JoinedRequest = InviteRequestRow & { decided_by_username: string | null } & JoinedInviteColumns;
 
 const REQUEST_SELECT = `SELECT r.*, u.username AS decided_by_username,
   i.id AS i_id, i.code AS i_code, i.used_at AS i_used_at, i.revoked_at AS i_revoked_at,
@@ -105,14 +117,14 @@ LEFT JOIN invites i ON i.id = r.invite_id`;
 
 /** 申请绑定的邀请码（被删除后为 null）。 */
 function joinedInvite(row: JoinedRequest, now: Date) {
-  if (!row.i_id || !row.i_code || row.i_expires_at === null) return null;
+  if (!row.i_id || !row.i_code) return null;
   const status: InviteStatusDTO = inviteStatus(
     {
       used_at: row.i_used_at,
       revoked_at: row.i_revoked_at,
       expires_at: row.i_expires_at,
-      max_uses: row.i_max_uses ?? 1,
-      use_count: row.i_use_count ?? 0,
+      max_uses: row.i_max_uses,
+      use_count: row.i_use_count,
     },
     now,
   );
@@ -121,8 +133,8 @@ function joinedInvite(row: JoinedRequest, now: Date) {
     code: formatInviteCode(row.i_code),
     status,
     expiresAt: expiresAtDTO(row.i_expires_at),
-    useCount: row.i_use_count ?? 0,
-    maxUses: row.i_max_uses ?? 1,
+    useCount: row.i_use_count,
+    maxUses: row.i_max_uses,
   };
 }
 
@@ -188,7 +200,7 @@ export function listInviteRequests(deps: AppDeps): InviteRequestDTO[] {
     .map((row) => toInviteRequestDTO(row, now));
 }
 
-export function getInviteRequestDTO(deps: AppDeps, requestId: string): InviteRequestDTO {
+function getInviteRequestDTO(deps: AppDeps, requestId: string): InviteRequestDTO {
   const row = deps.db.get<JoinedRequest>(`${REQUEST_SELECT} WHERE r.id = ?`, requestId);
   if (!row) throw requestNotFound();
   return toInviteRequestDTO(row, deps.now());

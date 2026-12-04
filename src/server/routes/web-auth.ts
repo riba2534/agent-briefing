@@ -15,15 +15,15 @@ import { changePassword, dropSession } from '../accounts/users';
 import { PASSWORD_MAX } from '../../shared/account';
 import type { AuthResponse, OkResponse, SessionResponse } from '../../shared/web-api';
 
-const text = textField;
-const required = requiredField;
-
 const loginSchema = z.object(
-  { username: required('username', 200), password: required('password', PASSWORD_MAX * 4) },
+  { username: requiredField('username', 200), password: requiredField('password', PASSWORD_MAX * 4) },
   bodyObject,
 );
 const changePasswordSchema = z.object(
-  { currentPassword: required('currentPassword', PASSWORD_MAX * 4), newPassword: text('newPassword', PASSWORD_MAX * 4) },
+  {
+    currentPassword: requiredField('currentPassword', PASSWORD_MAX * 4),
+    newPassword: textField('newPassword', PASSWORD_MAX * 4),
+  },
   bodyObject,
 );
 

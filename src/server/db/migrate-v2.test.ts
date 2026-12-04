@@ -529,7 +529,7 @@ describe('迁移 2：从上一版的库升级', () => {
     const forever = createInviteCode(deps, 'us_root', { note: '长期', maxUses: 1, expiresInDays: null });
     const partly = createInviteCode(deps, 'us_root', { note: '三次', maxUses: 3, expiresInDays: 30 });
     const full = createInviteCode(deps, 'us_root', { note: '两次', maxUses: 2, expiresInDays: 7 });
-    // 按契约，注册扣次数后：没用完只加 use_count；用掉最后一次时同时写 used_at / used_by
+    // 和 consumeInvite 一样，注册扣次数后：没用完只加 use_count；用掉最后一次时同时写 used_at / used_by
     db.run('UPDATE invites SET use_count = 1 WHERE id = ?', partly.id);
     db.run('UPDATE invites SET use_count = 2, used_at = ?, used_by = ? WHERE id = ?', NOW.toISOString(), 'us_alice', full.id);
     db.run(

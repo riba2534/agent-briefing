@@ -46,7 +46,5 @@ export function deleteUser(deps: AppDeps, actor: UserRow, target: UserRow, confi
       hint: `请输入用户名「${target.username}」确认删除`,
     });
   }
-  deps.db.tx(() => {
-    deps.db.run('DELETE FROM users WHERE id = ?', target.id);
-  });
+  deps.db.run('DELETE FROM users WHERE id = ?', target.id);
 }

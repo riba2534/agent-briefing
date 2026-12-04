@@ -30,7 +30,7 @@ export function generateInviteCode(): string {
 }
 
 /** 有效期天数 → expires_at；null 表示长期。 */
-export function expiresAtFor(now: Date, expiresInDays: number | null): string {
+function expiresAtFor(now: Date, expiresInDays: number | null): string {
   return expiresInDays === null ? NEVER_EXPIRES : new Date(now.getTime() + expiresInDays * DAY_MS).toISOString();
 }
 
@@ -259,7 +259,7 @@ export function listInvites(deps: AppDeps): InviteDTO[] {
   return queryInvites(deps);
 }
 
-export function getInviteDTO(deps: AppDeps, inviteId: string): InviteDTO {
+function getInviteDTO(deps: AppDeps, inviteId: string): InviteDTO {
   const dto = queryInvites(deps, inviteId)[0];
   if (!dto) throw inviteNotFound();
   return dto;
