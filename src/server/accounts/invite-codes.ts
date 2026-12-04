@@ -4,8 +4,7 @@
  */
 import type { AppDeps } from '../context';
 import type { InviteRow } from '../auth/rows';
-import { randomBytes } from 'node:crypto';
-import { newId, randomToken, sha256Hex } from '../lib/ids';
+import { newId, randomString, randomToken, sha256Hex } from '../lib/ids';
 import { INVITE_CODE_ALPHABET, INVITE_CODE_LENGTH } from '../../shared/invite-code';
 import type { InviteStatusDTO } from '../../shared/web-api';
 
@@ -14,18 +13,9 @@ export const NEVER_EXPIRES = '9999-12-31T23:59:59.999Z';
 
 const DAY_MS = 24 * 3600 * 1000;
 
-/** 生成一个规范化形式的邀请码（拒绝采样，没有取模偏差）。 */
+/** 生成一个规范化形式的邀请码。 */
 export function generateInviteCode(): string {
-  const alphabet = INVITE_CODE_ALPHABET;
-  const max = 256 - (256 % alphabet.length);
-  let out = '';
-  while (out.length < INVITE_CODE_LENGTH) {
-    for (const b of randomBytes(INVITE_CODE_LENGTH * 2)) {
-      if (b < max) out += alphabet[b % alphabet.length];
-      if (out.length === INVITE_CODE_LENGTH) break;
-    }
-  }
-  return out;
+  return randomString(INVITE_CODE_ALPHABET, INVITE_CODE_LENGTH);
 }
 
 /** 有效期天数 → expires_at；null 表示长期。 */

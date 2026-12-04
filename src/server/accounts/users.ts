@@ -12,7 +12,8 @@ import type { InviteDTO } from '../../shared/web-api';
 import { toInviteDTO } from './dto';
 import { consumeInvite, inviteStatus } from './invite-codes';
 import { normalizeInviteCode } from '../../shared/invite-code';
-import { rateLimited, type PasswordChangeLimiter } from './login-limit';
+import { rateLimited } from '../lib/rate-limit';
+import type { PasswordChangeLimiter } from './login-limit';
 import type { RegisterLimiter } from './register-limit';
 
 const EMAIL_MAX = 254;

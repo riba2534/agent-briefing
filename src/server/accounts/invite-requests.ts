@@ -4,7 +4,6 @@ import type { Db } from '../db/db';
 import type { InviteRequestRow, UserRow } from '../auth/rows';
 import { ApiError, badRequest, conflict, notFound } from '../lib/errors';
 import { newId, randomToken, sha256Hex } from '../lib/ids';
-import { RateLimiter } from '../lib/rate-limit';
 import {
   checkExpiresInDays,
   checkInviteNote,
@@ -19,9 +18,8 @@ import {
 } from '../../shared/invite-code';
 import type { InviteRequestDTO, InviteRequestStatusResponse, InviteStatusDTO } from '../../shared/web-api';
 import { createInviteCode, expiresAtDTO, inviteStatus } from './invite-codes';
-import { normalizeIp } from './login-limit';
 
-/** 按 IP 限速的窗口。 */
+/** 提交申请按 IP 限速的窗口。 */
 export const INVITE_REQUEST_WINDOW_MS = 60 * 60 * 1000;
 /** 同一 IP 窗口内最多提交几次（校验通过的提交和机器人提交都算）。 */
 export const INVITE_REQUEST_MAX_PER_IP = 3;
@@ -29,27 +27,6 @@ export const INVITE_REQUEST_MAX_PER_IP = 3;
 export const INVITE_REQUEST_MAX_PENDING = 50;
 /** 查询令牌的长度上限（randomToken 是 43 个字符），超过的直接当作查不到。 */
 export const INVITE_REQUEST_TOKEN_MAX = 200;
-
-/**
- * 提交申请的按 IP 限速，IP 先经过 normalizeIp。
- * 先用 check() 挡掉已经超限的 IP（不计数），校验通过后再用 hit() 记一次；
- * 两者之间没有 await，并发请求也绕不过去。
- */
-export class InviteRequestLimiter {
-  private readonly byIp: RateLimiter;
-
-  constructor(now: () => number) {
-    this.byIp = new RateLimiter(INVITE_REQUEST_MAX_PER_IP, INVITE_REQUEST_WINDOW_MS, now);
-  }
-
-  check(rawIp: string): { ok: true } | { ok: false; retryAfterSec: number } {
-    return this.byIp.check(normalizeIp(rawIp));
-  }
-
-  hit(rawIp: string): { ok: true } | { ok: false; retryAfterSec: number } {
-    return this.byIp.hit(normalizeIp(rawIp));
-  }
-}
 
 /* ---------------- 提交与查询 ---------------- */
 

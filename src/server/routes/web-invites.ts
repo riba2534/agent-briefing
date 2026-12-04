@@ -64,7 +64,7 @@ export function webInviteRoutes(deps: AppDeps): Hono<AppEnv> {
   const limiter = new RegisterLimiter(() => deps.now().getTime());
 
   app.get('/invites/:code', (c) => {
-    const ip = c.get('clientIp') || 'unknown';
+    const ip = c.get('clientIp');
     limiter.checkCode(ip);
     const invite = findInviteByToken(deps.db, c.req.param('code'));
     const valid = !!invite && inviteStatus(invite, deps.now()) === 'active';
@@ -73,7 +73,7 @@ export function webInviteRoutes(deps: AppDeps): Hono<AppEnv> {
   });
 
   app.post('/register', async (c) => {
-    const ip = c.get('clientIp') || 'unknown';
+    const ip = c.get('clientIp');
     // 解析请求体之前：不论成败都记一次注册；猜码已到上限时直接拒绝
     limiter.enterRegister(ip);
     const body = await readJson(c, registerSchema);

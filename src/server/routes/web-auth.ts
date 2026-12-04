@@ -9,7 +9,8 @@ import { bodyObject, readJson, requiredField, textField } from '../lib/validate'
 import type { UserRow } from '../auth/rows';
 import { toUserDTO } from '../accounts/dto';
 import { inviteRequestsOpen } from '../accounts/settings';
-import { LoginLimiter, PasswordChangeLimiter, rateLimited } from '../accounts/login-limit';
+import { rateLimited } from '../lib/rate-limit';
+import { LoginLimiter, PasswordChangeLimiter } from '../accounts/login-limit';
 import { changePassword, dropSession } from '../accounts/users';
 import { PASSWORD_MAX } from '../../shared/account';
 import type { AuthResponse, OkResponse, SessionResponse } from '../../shared/web-api';

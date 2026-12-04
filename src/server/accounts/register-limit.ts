@@ -1,5 +1,4 @@
-import { RateLimiter } from '../lib/rate-limit';
-import { normalizeIp, rateLimited } from './login-limit';
+import { normalizeIp, rateLimited, RateLimiter } from '../lib/rate-limit';
 
 /** 猜码：同一 IP 在这个窗口内拿出无效邀请码的次数上限。 */
 export const INVITE_GUESS_WINDOW_MS = 15 * 60 * 1000;
