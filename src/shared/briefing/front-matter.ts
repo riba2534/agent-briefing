@@ -1,4 +1,4 @@
-import { charCount, type IssueCollector } from './issues';
+import { charCount, forbiddenChar, type IssueCollector } from './issues';
 import { SLUG_RE, SUMMARY_MAX_CHARS, TITLE_MAX_CHARS, type AnnotationReply, type FrontMatter, type StageInfo } from './types';
 import { entriesOf, isEmptyValue, parseYaml, scalarString, type YEntry, type YValue } from './yaml';
 
@@ -72,15 +72,15 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
   }
 
   const missing: string[] = [];
-  const title = readText(fields.get('title'), 'title', TITLE_MAX_CHARS, issues, missing);
-  const summary = readText(fields.get('summary'), 'summary', SUMMARY_MAX_CHARS, issues, missing);
+  const title = readText(fields.get('title'), 'title', TITLE_MAX_CHARS, false, issues, missing);
+  const summary = readText(fields.get('summary'), 'summary', SUMMARY_MAX_CHARS, true, issues, missing);
   reportMissingRequired(issues, fenceLine, missing);
 
   return {
     title: title ?? '',
     summary: summary ?? '',
     stage: readStage(fields.get('stage'), issues),
-    recommendation: readOptionalString(fields.get('recommendation'), 'recommendation', issues),
+    recommendation: readOptionalString(fields.get('recommendation'), 'recommendation', issues, true),
     path: readPath(fields.get('path'), issues),
     slug: readSlug(fields.get('slug'), issues),
     replies: readReplies(fields.get('replies'), issues),
@@ -101,11 +101,26 @@ function typeError(issues: IssueCollector, entry: YEntry, field: string, message
   issues.error('invalid_front_matter', message, 'format', { line: entry.value.line, field, hint });
 }
 
-/** 必填的单行文字（title、summary）。没写或为空时记入 missing。 */
+/** 有不允许的字符时报错并返回 true。multiline 为 true 时允许换行和制表符。 */
+function rejectForbidden(issues: IssueCollector, entry: YEntry, field: string, text: string, multiline: boolean): boolean {
+  const bad = forbiddenChar(text, multiline);
+  if (bad === null) return false;
+  typeError(
+    issues,
+    entry,
+    field,
+    `${field} 含有不允许的字符 ${bad}`,
+    multiline ? `${field} 里只能有可见文字、换行和制表符，去掉其他控制字符` : `${field} 只能写一行可见文字，去掉换行和控制字符`,
+  );
+  return true;
+}
+
+/** 必填的文字（title 单行、summary 可多行）。没写或为空时记入 missing。 */
 function readText(
   entry: YEntry | undefined,
   name: string,
   max: number,
+  multiline: boolean,
   issues: IssueCollector,
   missing: string[],
 ): string | null {
@@ -126,17 +141,26 @@ function readText(
     typeError(issues, entry, name, `${name} 最多 ${max} 字，现在是 ${charCount(text)} 字`, `把 ${name} 缩短到 ${max} 字以内，细节写进正文`);
     return null;
   }
+  if (rejectForbidden(issues, entry, name, text, multiline)) return null;
   return text;
 }
 
-function readOptionalString(entry: YEntry | undefined, name: string, issues: IssueCollector): string | null {
+/** 可选文字。multiline 不传时不检查字符（path、slug 另有规则）。 */
+function readOptionalString(
+  entry: YEntry | undefined,
+  name: string,
+  issues: IssueCollector,
+  multiline?: boolean,
+): string | null {
   if (!entry || isEmptyValue(entry.value)) return null;
   const text = scalarString(entry.value);
   if (text === undefined) {
     typeError(issues, entry, name, `${name} 要写成一段文字`, `例如：${name}: ...`);
     return null;
   }
-  return text === '' ? null : text;
+  if (text === '') return null;
+  if (multiline !== undefined && rejectForbidden(issues, entry, name, text, multiline)) return null;
+  return text;
 }
 
 /** path 原样保留（不去空白），规范化交给服务端。 */
@@ -187,6 +211,7 @@ function readStage(entry: YEntry | undefined, issues: IssueCollector): StageInfo
     });
     return null;
   }
+  if (steps.some((step) => rejectForbidden(issues, stepsEntry, 'stage.steps', step, false))) return null;
 
   const currentEntry = fields.get('current');
   if (!currentEntry || isEmptyValue(currentEntry.value)) return { steps, current: null };

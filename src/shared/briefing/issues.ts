@@ -52,3 +52,23 @@ export function charCount(s: string): number {
   for (const _ of s) n++;
   return n;
 }
+
+/** 单行文字（标题、题目、选项等）不允许的字符：C0、DEL、C1 控制字符，以及双向文本控制字符。 */
+const SINGLE_LINE_FORBIDDEN = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
+/** 多行文字（摘要、说明等）另外允许换行（\n）和制表符（\t）。 */
+const MULTI_LINE_FORBIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
+
+const CHAR_NAMES: Record<number, string> = { 0x09: '制表符', 0x0a: '换行', 0x0d: '回车', 0x1b: 'ESC', 0x00: 'NUL' };
+
+/**
+ * 找出文字里第一个不允许的字符，返回给人看的说明（例如「U+000A（换行）」）；没有返回 null。
+ * 这些字符拼进「复制给 Agent 的提示」等纯文本时可以伪造出额外的行或反转显示顺序。
+ */
+export function forbiddenChar(s: string, multiline: boolean): string | null {
+  const m = (multiline ? MULTI_LINE_FORBIDDEN : SINGLE_LINE_FORBIDDEN).exec(s);
+  if (!m) return null;
+  const code = m[0].charCodeAt(0);
+  const hex = `U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
+  const name = CHAR_NAMES[code] ?? (code >= 0x202a ? '双向文本控制字符' : '控制字符');
+  return `${hex}（${name}）`;
+}

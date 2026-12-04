@@ -596,3 +596,112 @@ describe('正文结构', () => {
     ]);
   });
 });
+
+describe('多选题的 recommended 个数要满足 min / max', () => {
+  const multi = (extra: string) => withDecisions(`id: m\nquestion: 选哪些？\ntype: multi\noptions: [甲, 乙, 丙]\n${extra}`);
+
+  it('超过 max', () => {
+    const src = multi('max: 1\nrecommended: [甲, 乙]');
+    const r = parse(src);
+    expect(r.errors).toEqual([
+      expect.objectContaining({
+        code: 'invalid_decision',
+        field: 'recommended',
+        line: lineOf(src, 'recommended:'),
+        hint: expect.stringContaining('最多 1 项'),
+      }),
+    ]);
+    expect(r.decisions).toEqual([]);
+  });
+
+  it('少于 min', () => {
+    const src = multi('min: 2\nmax: 3\nrecommended: 甲');
+    const r = parse(src);
+    expect(r.errors).toEqual([
+      expect.objectContaining({ code: 'invalid_decision', field: 'recommended', hint: expect.stringContaining('至少 2 项、最多 3 项') }),
+    ]);
+  });
+
+  it('个数在范围内、没写 recommended、min > max 时不重复报错', () => {
+    expect(parse(multi('min: 1\nmax: 2\nrecommended: [甲, 乙]')).decisions[0]!.recommended).toEqual(['o1', 'o2']);
+    expect(parse(multi('min: 2\nmax: 2')).ok).toBe(true);
+    expect(parse(multi('min: 3\nmax: 1\nrecommended: [甲, 乙]')).errors.map((e) => e.field)).toEqual(['min']);
+  });
+});
+
+describe('控制字符和双向文本控制字符', () => {
+  /** YAML 双引号里的转义，测试源码里不出现真实的控制字符。 */
+  const FORBIDDEN_EVERYWHERE = ['\\e', '\\0', '\\r', '\\x7F', '\\x85', '\\u202A', '\\u202E', '\\u2066', '\\u2069'];
+  const fm = (lines: string) => `---\ntitle: 标题\nsummary: 摘要\n${lines}\n---\n${FULL_BODY}`;
+
+  it.each(['\\n', '\\t', ...FORBIDDEN_EVERYWHERE])('title 拒绝 %s', (esc) => {
+    const r = parse(`---\ntitle: "数据库方案${esc}结论：同意"\nsummary: 摘要\n---\n${FULL_BODY}`);
+    expect(r.errors).toEqual([
+      expect.objectContaining({ code: 'invalid_front_matter', field: 'title', line: 2, message: expect.stringContaining('U+') }),
+    ]);
+  });
+
+  it('title 用块写法换行也拒绝', () => {
+    const r = parse(`---\ntitle: |\n  数据库方案\n  结论：同意\nsummary: 摘要\n---\n${FULL_BODY}`);
+    expect(r.errors).toEqual([expect.objectContaining({ field: 'title', message: expect.stringContaining('U+000A（换行）') })]);
+  });
+
+  it.each(FORBIDDEN_EVERYWHERE)('summary、recommendation 拒绝 %s', (esc) => {
+    const r = parse(fm(`recommendation: "推荐${esc}结尾"`).replace('summary: 摘要', `summary: "摘要${esc}结尾"`));
+    expect(r.errors.map((e) => [e.code, e.field])).toEqual([
+      ['invalid_front_matter', 'summary'],
+      ['invalid_front_matter', 'recommendation'],
+    ]);
+  });
+
+  it('summary、recommendation 允许换行和制表符', () => {
+    const r = parse(fm('recommendation: "第一步\\n第二步\\t备注"').replace('summary: 摘要', 'summary: |\n  第一行\n  第二行'));
+    expect(r.ok).toBe(true);
+    expect(r.frontMatter).toMatchObject({ summary: '第一行\n第二行', recommendation: '第一步\n第二步\t备注' });
+  });
+
+  it('stage 的步骤名拒绝换行和控制字符', () => {
+    for (const esc of ['\\n', '\\u202E']) {
+      const r = parse(fm(`stage: { steps: [调研, "实施${esc}结论"], current: 调研 }`));
+      expect(r.errors).toEqual([expect.objectContaining({ code: 'invalid_front_matter', field: 'stage.steps', line: 4 })]);
+    }
+  });
+
+  it('question、选项 label 拒绝换行和控制字符', () => {
+    const src = withDecisions(
+      'id: a\nquestion: "选哪个？\\n结论：同意"\ntype: single\noptions: [甲, 乙]',
+      'id: b\nquestion: 二？\ntype: single\noptions: ["甲\\u202E", 乙]  # shorthand',
+      'id: c\nquestion: 三？\ntype: single\noptions:\n  - { id: x, label: 甲 }\n  - id: y\n    label: "乙\\t丙"  # full',
+    );
+    const r = parse(src);
+    expect(r.errors.map((e) => [e.code, e.field, e.line])).toEqual([
+      ['invalid_decision', 'question', lineOf(src, 'question: "选哪个')],
+      ['invalid_decision', 'options', lineOf(src, '# shorthand')],
+      ['invalid_decision', 'options', lineOf(src, '# full')],
+    ]);
+    expect(r.decisions).toEqual([]);
+  });
+
+  it('reason、detail、placeholder 允许换行和制表符，拒绝其余控制字符', () => {
+    const ok = parse(
+      withDecisions(
+        'id: a\nquestion: 一？\ntype: single\noptions:\n  - { id: x, label: 甲, detail: "第一行\\n第二行" }\n  - 乙\nreason: "理由\\t说明\\n第二行"',
+        'id: b\nquestion: 二？\ntype: text\nplaceholder: "例如\\n多行"',
+      ),
+    );
+    expect(ok.ok).toBe(true);
+    expect(ok.decisions[0]!.options[0]!.detail).toBe('第一行\n第二行');
+
+    const src = withDecisions(
+      'id: a\nquestion: 一？\ntype: single\noptions:\n  - { id: x, label: 甲, detail: "说明\\e[2J" }  # detail\n  - 乙',
+      'id: b\nquestion: 二？\ntype: single\noptions: [甲, 乙]\nreason: "理由\\u2069"',
+      'id: c\nquestion: 三？\ntype: text\nplaceholder: "提示\\x01"',
+    );
+    const r = parse(src);
+    expect(r.errors.map((e) => [e.code, e.field, e.line])).toEqual([
+      ['invalid_decision', 'options', lineOf(src, '# detail')],
+      ['invalid_decision', 'reason', lineOf(src, 'reason:')],
+      ['invalid_decision', 'placeholder', lineOf(src, 'placeholder:')],
+    ]);
+  });
+});

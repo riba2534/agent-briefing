@@ -1,5 +1,5 @@
 import type { Code } from 'mdast';
-import type { IssueCollector } from './issues';
+import { forbiddenChar, type IssueCollector } from './issues';
 import { OTHER_OPTION_ID, type Decision, type DecisionOption, type DecisionType } from './types';
 import { entriesOf, isEmptyValue, parseYaml, scalarString, type YEntry, type YValue } from './yaml';
 
@@ -107,6 +107,8 @@ export function parseDecision(
   const question = questionEntry ? scalarString(questionEntry.value) : undefined;
   if (!question) {
     fail(`${name} 缺少 question`, questionEntry?.value.line ?? fenceLine, 'question', '加一行 question: 要用户回答的问题');
+  } else {
+    rejectForbidden(question, false, `${name} 的 question `, questionEntry!.value.line, 'question', fail);
   }
 
   // options（先读，type 的默认值依赖它）
@@ -176,6 +178,20 @@ export function parseDecision(
     if (type === 'text') ignored(name, 'recommended', recEntry.line, '对自由填写题无效');
     else if (optionsOk) recommended = resolveRecommended(recEntry.value, type, options, name, fail);
   }
+  // 推荐项要能直接作为答案提交，所以个数也要满足 min / max（min > max 时上面已报错，这里不重复）
+  if (type === 'multi' && recommended.length > 0 && (min === null || max === null || min <= max)) {
+    const tooMany = max !== null && recommended.length > max;
+    const tooFew = min !== null && recommended.length < min;
+    if (tooMany || tooFew) {
+      const limits = [min !== null ? `至少 ${min} 项` : '', max !== null ? `最多 ${max} 项` : ''].filter(Boolean).join('、');
+      fail(
+        `${name} 推荐了 ${recommended.length} 项，${tooMany ? `超过了 max（${max}）` : `少于 min（${min}）`}`,
+        recEntry!.value.line,
+        'recommended',
+        `多选题 recommended 的个数要符合 min / max 的限制（${limits}），或者调整 min / max`,
+      );
+    }
+  }
 
   const reason = readOptionalText(f.get('reason'), name, fail);
   const placeholder = readOptionalText(f.get('placeholder'), name, fail);
@@ -214,6 +230,7 @@ function readOptions(entry: YEntry, name: string, fail: Fail, issues: IssueColle
     // 简写项和没写 id 的完整写法都按它在列表里的位置编号
     let id = `o${i + 1}`;
     let label: string | undefined;
+    let labelLine = item.line;
     let detail: string | null = null;
     if (item.kind === 'scalar') {
       label = item.text.trim();
@@ -239,6 +256,7 @@ function readOptions(entry: YEntry, name: string, fail: Fail, issues: IssueColle
       }
       const labelEntry = f.get('label');
       label = labelEntry ? scalarString(labelEntry.value) : undefined;
+      if (labelEntry) labelLine = labelEntry.value.line;
       const detailEntry = f.get('detail');
       if (detailEntry && !isEmptyValue(detailEntry.value)) {
         const d = scalarString(detailEntry.value);
@@ -246,6 +264,7 @@ function readOptions(entry: YEntry, name: string, fail: Fail, issues: IssueColle
           fail(`${name} ${nth}的 detail 要写成一段文字`, detailEntry.value.line, 'options', OPTIONS_HINT);
           return;
         }
+        if (rejectForbidden(d, true, `${name} ${nth}的 detail `, detailEntry.value.line, 'options', fail)) return;
         detail = d || null;
       }
     } else {
@@ -256,6 +275,7 @@ function readOptions(entry: YEntry, name: string, fail: Fail, issues: IssueColle
       fail(`${name} ${nth}缺少 label`, item.line, 'options', OPTIONS_HINT);
       return;
     }
+    if (rejectForbidden(label, false, `${name} ${nth}的 label `, labelLine, 'options', fail)) return;
     if (idLines.has(id)) {
       fail(`${name} ${nth}的 id「${id}」和第 ${idLines.get(id)} 行的选项重复`, item.line, 'options', '选项 id 在同一道题里必须唯一');
       return;
@@ -327,5 +347,22 @@ function readOptionalText(entry: YEntry | undefined, name: string, fail: Fail): 
     fail(`${name} 的 ${entry.key} 要写成一段文字`, entry.value.line, entry.key);
     return null;
   }
+  if (rejectForbidden(s, true, `${name} 的 ${entry.key} `, entry.value.line, entry.key, fail)) return null;
   return s || null;
+}
+
+/**
+ * 有不允许的字符（控制字符、双向文本控制字符）时报错并返回 true。
+ * multiline 为 true 时允许换行和制表符（reason、detail、placeholder）；单行（question、label）都不允许。
+ */
+function rejectForbidden(text: string, multiline: boolean, what: string, line: number, field: string, fail: Fail): boolean {
+  const bad = forbiddenChar(text, multiline);
+  if (bad === null) return false;
+  fail(
+    `${what}含有不允许的字符 ${bad}`,
+    line,
+    field,
+    multiline ? '只能写可见文字、换行和制表符，去掉其他控制字符' : '只能写一行可见文字，去掉换行和控制字符',
+  );
+  return true;
 }
