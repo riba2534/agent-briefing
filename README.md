@@ -347,7 +347,7 @@ flowchart LR
 | 数据库 | SQLite（Node 内置的 `node:sqlite`） |
 | 前端 | React 19、React Router、Vite |
 | Markdown | unified / remark（GFM、front matter） |
-| 打包与测试 | esbuild 打成单文件，运行时不需要 `node_modules`；Vitest |
+| 打包与测试 | 服务端用 esbuild 打成单文件，运行时不需要 `node_modules`；测试用 Vitest |
 
 ## 配置
 
