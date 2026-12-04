@@ -4,9 +4,9 @@ import { Modal } from '../../ui/Modal';
 import { useToast } from '../../ui/toast';
 import { copyWithToast } from '../../ui/clipboard';
 import { formatDateTime, formatRelative } from '../../ui/format';
-import type { CreateInviteRequest, CreateInviteResponse, InviteDTO, InviteListResponse } from '../../../shared/web-api';
+import type { CreateInviteRequest, CreateInviteResponse, InviteDTO, InviteListResponse, InviteResponse } from '../../../shared/web-api';
 import { INVITE_DEFAULT_EXPIRES_IN_DAYS, INVITE_DEFAULT_MAX_USES } from '../../../shared/invite-code';
-import { effectiveInviteStatus, expiryText, inviteTermsText, usersText, usesText } from '../../pages/lib/admin';
+import { effectiveInviteStatus, expiryText, INVITE_STATUS_TEXT, inviteTermsText, usersText, usesText } from '../../pages/lib/admin';
 import { ConfirmDialog, FormFooter, useGuardedClose, useInitialFocus } from '../dialogs';
 import { useApiGet } from '../hooks';
 import { IconPlus } from '../icons';
@@ -62,8 +62,9 @@ export function InvitesTab() {
           danger
           onClose={() => setRevoking(null)}
           onConfirm={async () => {
-            await api('POST', `${LIST_PATH}/${enc(revoking.id)}/revoke`);
-            toast('已吊销');
+            const res = await api<InviteResponse>('POST', `${LIST_PATH}/${enc(revoking.id)}/revoke`);
+            // 服务端只吊销还有效的码：页面开着时已经过期或用完的，原样返回当前状态
+            toast(res.invite.status === 'revoked' ? '已吊销' : `${INVITE_STATUS_TEXT[res.invite.status].label}，不用再吊销`);
             list.reload();
           }}
         >

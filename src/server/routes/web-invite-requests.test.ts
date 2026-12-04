@@ -229,6 +229,21 @@ describe('提交申请', () => {
     expect(requestCount(t)).toBe(INVITE_REQUEST_MAX_PER_BLOCK + 2);
   });
 
+  it('/48 到上限时被拒的请求不占用自己 /64 的额度（并发时也一样），提示说明是网段上限', async () => {
+    const { t } = await setup();
+    // 同一个 /48 里别的 /64 先用掉 5 次
+    for (let i = 1; i <= INVITE_REQUEST_MAX_PER_BLOCK - 1; i++) await submitOk(t, FORM, { 'x-forwarded-for': `2001:db8:9:${i}::1` });
+    t.clock.now = new Date(t.clock.now.getTime() + 30 * MIN);
+    const a = { 'x-forwarded-for': '2001:db8:9:aa::1' };
+    const results = await Promise.all([submit(t, FORM, a), submit(t, FORM, a), submit(t, FORM, a)]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 429, 429]);
+    const rejected = results.find((r) => r.status === 429)!;
+    expect((await errorOf(rejected)).hint).toContain(`同一网段每小时最多提交 ${INVITE_REQUEST_MAX_PER_BLOCK} 次申请`);
+    // /48 的窗口过了以后，A 只用过 1 次，还能再提交
+    t.clock.now = new Date(t.clock.now.getTime() + 31 * MIN);
+    await submitOk(t, FORM, a);
+  });
+
   it('读请求体期间入口被关掉：拒绝，不入库', async () => {
     const { t } = await setup();
     const payload = new TextEncoder().encode(JSON.stringify(FORM));
