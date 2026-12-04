@@ -27,7 +27,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': backend,
+      // 用正则只匹配 /api/ 开头的接口，不然源码文件 /api.ts 也会被转给后端，开发时页面空白
+      '^/api/': backend,
       '/agent-guide.md': backend,
       '/llms.txt': backend,
       '/openapi.json': backend,
