@@ -27,7 +27,7 @@
 | 纸面 | `--paper`（白）、`--paper-fade`（底部带一点色相） + `--shadow-paper` | 卡片、表格、正文、弹窗 |
 | 墨 | `--ink` › `--ink-2` › `--ink-3` | 标题和正文 › 次要说明 › 辅助信息 |
 
-透明层以墨色为底：`--fill`（槽、次要按钮底）、`--fill-2`（悬停）、`--hair`（分隔线）、`--edge`（纸面描边）、`--edge-2`、`--edge-control`（输入框边，和白底 ≥ 3:1）。
+透明层以墨色为底（`color-mix(in oklch, var(--ink) x%, transparent)`）：`--fill`（槽、次要按钮底）、`--fill-2`（悬停）、`--hair`（分隔线）、`--edge`（纸面描边）、`--edge-2`、`--scrim`（弹窗、底部面板、抽屉的遮罩，不做背景模糊）；`--edge-control`（输入框边，和白底 ≥ 3:1）是实色。`--accent-weak`、`--accent-ring` 同样以 `--accent` 为底。
 
 语义色只用于记号和文字，不做大面积底色：
 
@@ -69,4 +69,4 @@
 | 伸展位 | `.grow` | flex 行里占满剩余宽度（`flex:1; min-width:0`） |
 | 品牌 | `LogoMark`（`src/web/components/Logo.tsx`）、`public/favicon.svg` | 色板底上一张白纸，右下角一枚墨色对勾 |
 
-颗粒纹理 `src/web/assets/grain.png` 由 `node scripts/make-grain.mjs` 生成（64×64，约 2.5 KB），随构建打包，由本站提供。
+颗粒纹理 `src/web/assets/grain.png` 由 `node scripts/make-grain.mjs [种子] [透明度系数]` 生成（64×64，约 2.5 KB），随构建打包，由本站提供。透明度系数（默认 0.6）烘进图片，`body`、`.plate`、`.plate-soft` 把它作为最上层背景直接叠在渐变上，不另设 opacity。

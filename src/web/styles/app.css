@@ -17,9 +17,10 @@
 .page-title{margin:0;font-size:34px;line-height:var(--lh-tight);letter-spacing:-.02em}
 .page-lead{margin:var(--s-2) 0 0;max-width:60ch;color:var(--ink-2);font-size:var(--fs-md);line-height:1.6}
 
-/* 加载中：转动的光环 + 一句话 */
-.loading-line{padding:var(--s-8) var(--s-1);color:var(--ink-3);font-size:var(--fs-sm)}
+/* 加载中：一直转动的光环 + 一句话 */
+.loading-line{padding:var(--s-8) var(--s-1)}
 .loading-inner{display:inline-flex;align-items:center;gap:var(--s-2);font-size:var(--fs-sm);color:var(--ink-3)}
+.loading-inner .mark.halo.spin::before{animation-iteration-count:infinite}
 
 /* 弹窗正文里的说明、提示行 */
 .dialog-text{margin:0 0 var(--s-1);color:var(--ink-2);font-size:var(--fs-base);line-height:1.7}
@@ -355,7 +356,7 @@
   .space-layout{grid-template-columns:minmax(0,1fr)}
   .sidebar{display:none}
   .drawer-on .sidebar{display:block;position:fixed;z-index:56;top:calc(var(--topbar-h) + 6px);bottom:6px;left:6px;width:min(86vw, 320px);height:auto;padding:var(--s-4) var(--s-3) var(--s-6);border-radius:var(--r-xl);background:var(--paper);box-shadow:var(--shadow-raise);animation:drawer-in var(--t-mid) var(--ease) both}
-  .drawer-on .drawer-mask{display:block;position:fixed;z-index:55;inset:var(--topbar-h) 0 0 0;background:color-mix(in oklch, var(--ink) 24%, transparent);animation:ab-fade var(--t-mid) var(--ease) both}
+  .drawer-on .drawer-mask{display:block;position:fixed;z-index:55;inset:var(--topbar-h) 0 0 0;background:var(--scrim);animation:ab-fade var(--t-mid) var(--ease) both}
   /* 抽屉本身是白纸，当前项改用 fill 滑块 */
   .drawer-on .side-link.on,.drawer-on .tree .node.on{background:var(--fill-2);box-shadow:none}
   .main-pane{padding:var(--s-4) var(--s-4) var(--s-12)}

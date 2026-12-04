@@ -365,7 +365,7 @@ body:has(.review-page .dock) .toast{bottom:104px}
   .review-page .fab:active{transform:scale(.97)}
   .review-page .fab b{font-weight:650;font-variant-numeric:tabular-nums}
   .review-page.sheet-on .fab{visibility:hidden}
-  .review-page.sheet-on .sheet-mask{display:block;position:fixed;inset:0;z-index:79;background:color-mix(in oklch, var(--ink) 24%, transparent);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);animation:ab-fade var(--t-mid) var(--ease) both}
+  .review-page.sheet-on .sheet-mask{display:block;position:fixed;inset:0;z-index:79;background:var(--scrim);animation:ab-fade var(--t-mid) var(--ease) both}
   .review-page.sheet-on .r-side{
     position:fixed;top:auto;bottom:0;left:max(0px, calc(50% - 360px));right:max(0px, calc(50% - 360px));z-index:80;display:flex;gap:24px;
     max-height:min(78vh, 760px);max-height:min(78dvh, 760px);margin:0;padding:0 18px calc(24px + env(safe-area-inset-bottom));

@@ -24,11 +24,13 @@
   --ink-2:oklch(.40 var(--chroma) var(--hue));
   --ink-3:oklch(.515 calc(var(--chroma) * .85) var(--hue));
   /* 以墨为底的透明层 */
-  --fill:oklch(.255 calc(var(--chroma) * 1.1) var(--hue) / .06);
-  --fill-2:oklch(.255 calc(var(--chroma) * 1.1) var(--hue) / .10);
-  --hair:oklch(.255 calc(var(--chroma) * 1.1) var(--hue) / .08);
-  --edge:oklch(.255 calc(var(--chroma) * 1.1) var(--hue) / .15);
-  --edge-2:oklch(.255 calc(var(--chroma) * 1.1) var(--hue) / .24);
+  --fill:color-mix(in oklch, var(--ink) 6%, transparent);
+  --fill-2:color-mix(in oklch, var(--ink) 10%, transparent);
+  --hair:color-mix(in oklch, var(--ink) 8%, transparent);
+  --edge:color-mix(in oklch, var(--ink) 15%, transparent);
+  --edge-2:color-mix(in oklch, var(--ink) 24%, transparent);
+  /* 弹窗、底部面板、抽屉的遮罩 */
+  --scrim:color-mix(in oklch, var(--ink) 30%, transparent);
   /* 输入框、单选多选的边：和白底对比度 ≥ 3:1 */
   --edge-control:oklch(.62 calc(var(--chroma) * .7) var(--hue));
 
@@ -40,8 +42,8 @@
   /* 强调色：Agent、焦点、链接、进行中 */
   --accent:oklch(.53 calc(var(--chroma) * 2.4 + .05) var(--hue));
   --accent-ink:oklch(.47 calc(var(--chroma) * 2.4 + .04) var(--hue));
-  --accent-weak:oklch(.53 calc(var(--chroma) * 2.4 + .05) var(--hue) / .10);
-  --accent-ring:oklch(.53 calc(var(--chroma) * 2.4 + .05) var(--hue) / .22);
+  --accent-weak:color-mix(in oklch, var(--accent) 10%, transparent);
+  --accent-ring:color-mix(in oklch, var(--accent) 22%, transparent);
 
   /* 语义色：只用于记号和文字，不做大面积底色 */
   --amber:oklch(.80 .15 74);
@@ -64,14 +66,14 @@
   /* 投影 */
   --shadow-paper:
     0 0 0 .5px var(--edge),
-    0 1px 2px oklch(.255 calc(var(--chroma) * 1.1) var(--hue) / .05),
-    0 10px 30px -14px oklch(.255 calc(var(--chroma) * 1.1) var(--hue) / .20);
+    0 1px 2px color-mix(in oklch, var(--ink) 5%, transparent),
+    0 10px 30px -14px color-mix(in oklch, var(--ink) 20%, transparent);
   --shadow-raise:
     0 0 0 .5px var(--edge),
-    0 2px 6px oklch(.255 calc(var(--chroma) * 1.1) var(--hue) / .06),
+    0 2px 6px color-mix(in oklch, var(--ink) 6%, transparent),
     0 22px 48px -18px oklch(.22 var(--chroma) var(--hue) / .34);
   --shadow-thumb:0 0 0 .5px var(--edge), 0 1px 3px var(--hair);
-  --well:inset 0 1px 1.5px oklch(.255 calc(var(--chroma) * 1.1) var(--hue) / .09), inset 0 0 0 .5px oklch(.255 calc(var(--chroma) * 1.1) var(--hue) / .05);
+  --well:inset 0 1px 1.5px color-mix(in oklch, var(--ink) 9%, transparent), inset 0 0 0 .5px color-mix(in oklch, var(--ink) 5%, transparent);
 
   /* 圆角 */
   --r-xs:6px; --r-sm:9px; --r-md:12px; --r-lg:16px; --r-xl:22px; --r-2xl:30px; --r-pill:999px;
@@ -101,11 +103,10 @@ html{-webkit-text-size-adjust:100%;color-scheme:light}
 html,body{margin:0;padding:0}
 body{
   font-family:var(--font);font-size:var(--fs-base);line-height:var(--lh-ui);color:var(--ink);
-  background:linear-gradient(180deg, var(--backboard) 0, var(--backboard-2) 1400px) no-repeat, var(--backboard-2);
+  /* 背板：细颗粒（透明度已烘进图片）叠在纵向渐变上 */
+  background:url(../assets/grain.png) 0 0 / 64px 64px, linear-gradient(180deg, var(--backboard) 0, var(--backboard-2) 1400px) no-repeat, var(--backboard-2);
   min-height:100vh;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
 }
-/* 背板上的细颗粒 */
-body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:url(../assets/grain.png) 0 0 / 64px 64px;opacity:.55}
 h1,h2,h3,h4{color:var(--ink);font-weight:600}
 a{color:var(--accent-ink);text-decoration:none}
 button{font:inherit;color:inherit;cursor:pointer}
@@ -225,7 +226,8 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .mark.needs::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 3px var(--amber-weak)}
 .mark.halo::before{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 200deg, transparent 0 25%, var(--accent) 80%, transparent 96%);-webkit-mask:radial-gradient(closest-side, transparent 62%, #000 66%);mask:radial-gradient(closest-side, transparent 62%, #000 66%)}
 .mark.halo::after{content:"";width:5px;height:5px;border-radius:50%;background:var(--accent)}
-.mark.halo.spin::before{animation:mark-spin 1.4s linear infinite}
+/* spin：转 4 圈后停成静态光环（加载中的光环在 app.css 里改成一直转） */
+.mark.halo.spin::before{animation:mark-spin 1.4s linear 4}
 .mark.done{background:var(--ink);color:#fff}
 .mark.done.ok{background:var(--green)}
 .mark.idle{box-shadow:inset 0 0 0 1.5px var(--ink-3)}
@@ -248,11 +250,11 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 /* ---------- 纸面与色板 ---------- */
 .card{background:var(--paper-fade);border-radius:var(--r-lg);box-shadow:var(--shadow-paper)}
 .paper{background:var(--paper);border-radius:var(--r-lg);box-shadow:var(--shadow-paper)}
-.plate,.plate-soft{position:relative;isolation:isolate;border-radius:var(--r-2xl);background:var(--plate);box-shadow:inset 0 0 0 .5px var(--edge)}
-.plate-soft{background:var(--plate-soft)}
 /* 色板比背板深：最浅一档墨色在色板里加深，保证辅助文字仍过 AA（4.5:1）；色板上的强调色文字用 --accent-ink */
-.plate,.plate-soft{--ink-3:oklch(.44 calc(var(--chroma) * .9) var(--hue))}
-.plate::before,.plate-soft::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;background:url(../assets/grain.png) 0 0 / 64px 64px;opacity:.7}
+.plate,.plate-soft{position:relative;border-radius:var(--r-2xl);box-shadow:inset 0 0 0 .5px var(--edge);--ink-3:oklch(.44 calc(var(--chroma) * .9) var(--hue))}
+/* 颗粒直接叠在渐变上 */
+.plate{background:url(../assets/grain.png) 0 0 / 64px 64px, var(--plate)}
+.plate-soft{background:url(../assets/grain.png) 0 0 / 64px 64px, var(--plate-soft)}
 /* 色板上的半透明白层（列表行、分组） */
 .glass-row{background:rgb(255 255 255 / .42);border-radius:var(--r-md)}
 
@@ -294,7 +296,7 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 
 /* ---------- 弹窗 ---------- */
 /* 网格轨道按内容撑开时 max-width:100% 约束不住内联的 width，所以轨道用 minmax(0,1fr)，并直接按视口限宽 */
-.modal-mask{position:fixed;inset:0;z-index:90;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;padding:16px;background:oklch(.255 calc(var(--chroma) * 1.1) var(--hue) / .24);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);animation:ab-fade var(--t-mid) var(--ease) both}
+.modal-mask{position:fixed;inset:0;z-index:90;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;padding:16px;background:var(--scrim);animation:ab-fade var(--t-mid) var(--ease) both}
 .modal{max-width:min(100%, calc(100vw - 32px));max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow:auto;background:var(--paper);border-radius:var(--r-xl);box-shadow:var(--shadow-raise);padding:24px 26px 22px;outline:none;animation:ab-pop var(--t-mid) var(--ease) both}
 .modal-title{margin:0 0 10px;font-size:19px;font-weight:600;letter-spacing:var(--tracking-tight);line-height:1.35}
 .modal-foot{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:22px;flex-wrap:wrap}
@@ -318,7 +320,7 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .menu-sep{height:.5px;background:var(--edge);margin:6px 4px}
 
 /* ---------- 轻提示 ---------- */
-.toast{position:fixed;left:50%;bottom:96px;z-index:100;max-width:calc(100vw - 32px);padding:10px 16px;border-radius:14px;background:oklch(.22 calc(var(--chroma) * .9) var(--hue) / .92);color:#fff;font-size:var(--fs-sm);font-weight:520;box-shadow:inset 0 0 0 1px rgb(255 255 255 / .1), 0 14px 32px -12px rgb(0 0 0 / .4);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);opacity:0;pointer-events:none;transform:translateX(-50%) translateY(10px);transition:opacity var(--t-mid) var(--ease), transform var(--t-mid) var(--ease)}
+.toast{position:fixed;left:50%;bottom:96px;z-index:100;max-width:calc(100vw - 32px);padding:10px 16px;border-radius:14px;background:oklch(.22 calc(var(--chroma) * .9) var(--hue) / .92);color:#fff;font-size:var(--fs-sm);font-weight:520;box-shadow:inset 0 0 0 1px rgb(255 255 255 / .1), 0 14px 32px -12px rgb(0 0 0 / .4);opacity:0;pointer-events:none;transform:translateX(-50%) translateY(10px);transition:opacity var(--t-mid) var(--ease), transform var(--t-mid) var(--ease)}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 
 /* ---------- 少动 ---------- */

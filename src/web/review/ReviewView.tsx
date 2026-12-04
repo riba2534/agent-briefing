@@ -797,7 +797,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             <div className="r-head">
               <h1>{title}</h1>
               <div className="r-status">
-                {isCurrent ? <StatusChip status={pageStatus} spin={pageStatus === 'reviewed' && !conflict} /> : <MarkLabel kind="idle">旧版本 · 只读</MarkLabel>}
+                {isCurrent ? <StatusChip status={pageStatus} /> : <MarkLabel kind="idle">旧版本 · 只读</MarkLabel>}
               </div>
             </div>
             <div className="r-meta">
