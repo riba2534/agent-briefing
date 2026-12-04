@@ -74,8 +74,9 @@ input,textarea,select{font:inherit;color:inherit}
 .center-pad{min-height:calc(100vh - var(--topbar-h));display:grid;place-items:center;padding:24px;color:var(--text-2)}
 
 /* 弹窗 */
-.modal-mask{position:fixed;inset:0;background:rgba(16,24,40,.32);display:grid;place-items:center;z-index:90;padding:16px}
-.modal{max-width:100%;max-height:calc(100vh - 32px);overflow:auto;background:var(--surface);border-radius:12px;box-shadow:var(--shadow-pop);padding:22px 24px;outline:none}
+/* 网格轨道按内容撑开时 max-width:100% 约束不住内联的 width，所以轨道用 minmax(0,1fr)，并直接按视口限宽 */
+.modal-mask{position:fixed;inset:0;background:rgba(16,24,40,.32);display:grid;grid-template-columns:minmax(0,1fr);place-items:center;z-index:90;padding:16px}
+.modal{max-width:min(100%, calc(100vw - 32px));max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow:auto;background:var(--surface);border-radius:12px;box-shadow:var(--shadow-pop);padding:22px 24px;outline:none}
 .modal-title{margin:0 0 12px;font-size:17px}
 .modal-foot{display:flex;justify-content:flex-end;gap:10px;margin-top:18px;flex-wrap:wrap}
 
