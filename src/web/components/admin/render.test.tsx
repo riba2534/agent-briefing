@@ -156,6 +156,14 @@ describe('InviteTable', () => {
     expect((html.match(/>删除<\/button>/g) ?? []).length).toBe(2);
     expect(html).toContain('无备注');
   });
+  it('服务端说有效、本地时钟已过到期时间：显示已过期，但仍然给吊销（服务端还不允许删除）', () => {
+    const late = render(
+      <InviteTable items={[invite({ expiresAt: '2026-12-03T00:00:00Z' })]} now={now} onRevoke={noop} onDelete={noop} />,
+    );
+    expect(late).toContain('已过期');
+    expect((late.match(/>吊销<\/button>/g) ?? []).length).toBe(1);
+    expect(late).not.toContain('>删除</button>');
+  });
   it('旧邀请链接不能复制', () => {
     expect(html).toContain('旧邀请链接');
     expect((html.match(/>复制链接<\/button>/g) ?? []).length).toBe(2);

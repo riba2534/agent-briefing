@@ -165,7 +165,8 @@ export function InviteTable({ items, now, onRevoke, onDelete }: InviteTableProps
                   复制链接
                 </button>
               ) : null}
-              {status === 'active' ? (
+              {/* 吊销还是删除按服务端的状态定：服务端要「不再有效」才允许删除，浏览器时钟偏快时不能只看本地判断 */}
+              {inv.status === 'active' ? (
                 <button type="button" className="btn sm danger" onClick={() => onRevoke(inv)}>
                   吊销
                 </button>

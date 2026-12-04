@@ -102,8 +102,12 @@ describe('ApplyPage', () => {
     expect(html).toContain('0 / 1000');
     expect(html).toContain('管理员会在站外联系你');
     const trap = /<div class="apply-trap" aria-hidden="true">.*?<\/div>/.exec(html)?.[0] ?? '';
-    expect(trap).toContain('name="website"');
     expect(trap).toContain('tabindex="-1"');
+    // 不能用浏览器和密码管理器会自动填充的名字，并显式让它们忽略
+    expect(trap).not.toMatch(/name="(website|url|homepage|email|name)"/);
+    expect(trap).toMatch(/autocomplete="off"/i);
+    expect(trap).toContain('data-1p-ignore="true"');
+    expect(trap).toContain('data-lpignore="true"');
     expect(trap).toMatch(/autocomplete="off"/i);
     expect(trap).not.toContain('type="hidden"');
     expect(html).not.toContain('display:none');

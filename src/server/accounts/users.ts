@@ -62,6 +62,11 @@ export async function registerWithInvite(
 
   return deps.db.tx(() => {
     if (findUserByUsername(deps, username)) throw usernameTaken();
+    // 哈希密码期间邀请码可能被删掉：先确认它还在，否则插入用户时 invite_id 的外键会报错（变成 500）
+    if (!deps.db.get('SELECT 1 FROM invites WHERE id = ?', invite.id)) {
+      guard.fail();
+      throw invalidInvite();
+    }
     const now = deps.now().toISOString();
     const row: UserRow = {
       id: newId('us'),

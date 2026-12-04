@@ -175,11 +175,26 @@ function ApplyForm({ onCreated, onClosed }: { onCreated: (res: CreateInviteReque
             <small className={reasonCount.over ? 'char-count is-over' : 'char-count'}>{reasonCount.text}</small>
           </span>
         </label>
-        {/* 给机器人的隐藏字段：放在屏幕外（不是 display:none），读屏和 Tab 都跳过它 */}
+        {/*
+          给机器人的隐藏字段：放在屏幕外（不是 display:none），读屏和 Tab 都跳过它。
+          名字和标签不像任何常见字段，并告诉密码管理器忽略它，免得浏览器自动填充把真人当成机器人
+          （填了这个字段的申请不会入库）。提交时作为请求体里的 website 发出。
+        */}
         <div className="apply-trap" aria-hidden="true">
           <label>
-            网站（请留空）
-            <input type="text" name="website" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
+            请留空
+            <input
+              type="text"
+              name="ab-trap"
+              tabIndex={-1}
+              autoComplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
+              data-form-type="other"
+              value={website}
+              onChange={(e) => setWebsite(e.target.value)}
+            />
           </label>
         </div>
         {waitSec > 0 ? (
