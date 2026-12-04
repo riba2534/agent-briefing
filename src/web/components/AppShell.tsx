@@ -6,6 +6,7 @@ import { useToast } from '../ui/toast';
 import type { SpaceDTO } from '../../shared/web-api';
 import { Dropdown } from './Dropdown';
 import { IconCaretDown } from './icons';
+import { LogoMark } from './Logo';
 import '../styles/app.css';
 
 export interface AppShellProps {
@@ -152,7 +153,7 @@ export function AppShell({ space, leading, children }: AppShellProps) {
       <header className="topbar">
         {leading}
         <Link to="/" className="logo" aria-label="Agent Briefing，回到空间列表">
-          <i />
+          <LogoMark />
           <span>Agent Briefing</span>
         </Link>
         {space ? <SpaceSwitch space={space} /> : null}

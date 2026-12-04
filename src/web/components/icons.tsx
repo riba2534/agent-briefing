@@ -62,3 +62,36 @@ export function IconPlus(p: IconProps) {
     </Svg>
   );
 }
+
+/** Agent 的推荐用的四角星（✦）。实心，随文字颜色。 */
+export function IconSparkle({ className }: IconProps) {
+  return (
+    <svg className={`svg-ico${className ? ` ${className}` : ''}`} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path d="M8 1.5c.4 3.3 1.9 5 5.5 6.5-3.6 1.5-5.1 3.2-5.5 6.5-.4-3.3-1.9-5-5.5-6.5 3.6-1.5 5.1-3.2 5.5-6.5z" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function IconCheck(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M3.2 8.4l2.9 2.9 6.7-6.7" />
+    </Svg>
+  );
+}
+
+export function IconClose(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </Svg>
+  );
+}
+
+export function IconArrowRight(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M3 8h10M9 4l4 4-4 4" />
+    </Svg>
+  );
+}
