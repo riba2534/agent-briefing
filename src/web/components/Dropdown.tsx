@@ -43,7 +43,11 @@ export function Dropdown({
   const menu = useRef<HTMLDivElement>(null);
   /** 这次是用键盘打开的：打开后把焦点放进第一项 */
   const viaKeyboard = useRef(false);
-  const close = useCallback(() => setOpen(false), []);
+  const close = useCallback(() => {
+    // 焦点在菜单里（点了某一项）时先还给触发按钮：菜单项随后被移除，接着打开的弹窗关闭后也能把焦点还到这里
+    if (wrap.current && wrap.current.contains(document.activeElement)) trigger.current?.focus();
+    setOpen(false);
+  }, []);
 
   // 键盘打开：菜单内容就绪后焦点进第一项
   useEffect(() => {

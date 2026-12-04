@@ -13,7 +13,7 @@ export interface ModalProps {
 const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 /**
- * 居中弹窗：Esc 和点遮罩关闭；打开时把焦点放进弹窗，Tab 只在弹窗内循环，关闭后焦点回到打开前的位置。
+ * 居中弹窗：Esc 和点遮罩关闭；打开时把焦点放进弹窗，焦点只在弹窗内循环，关闭后焦点回到打开前的位置。
  */
 export function Modal({ title, onClose, children, footer, width = 520 }: ModalProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -26,14 +26,21 @@ export function Modal({ title, onClose, children, footer, width = 520 }: ModalPr
   useEffect(() => {
     const current = document.activeElement instanceof HTMLElement && !ref.current?.contains(document.activeElement) ? document.activeElement : null;
     const opener = renderOpener?.isConnected ? renderOpener : current;
+    /** 弹窗里能用 Tab 走到的元素（看得见、没禁用、tabindex 不是 -1） */
+    const focusables = (box: HTMLElement) =>
+      Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0);
+    let backwards = false;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // 捕获阶段处理并拦下：Esc 只关最上面的弹窗，不连带关掉抽屉、底部面板
+        e.stopPropagation();
         onCloseRef.current();
         return;
       }
       const box = ref.current;
       if (e.key !== 'Tab' || !box) return;
-      const items = Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.getClientRects().length > 0);
+      backwards = e.shiftKey;
+      const items = focusables(box);
       if (items.length === 0) {
         e.preventDefault();
         box.focus();
@@ -42,18 +49,27 @@ export function Modal({ title, onClose, children, footer, width = 520 }: ModalPr
       const first = items[0]!;
       const last = items[items.length - 1]!;
       const active = document.activeElement;
-      if (e.shiftKey && (active === first || active === box || !box.contains(active))) {
+      if (e.shiftKey && (active === first || active === box)) {
         e.preventDefault();
         last.focus();
-      } else if (!e.shiftKey && (active === last || !box.contains(active))) {
+      } else if (!e.shiftKey && active === last) {
         e.preventDefault();
         first.focus();
       }
     };
-    document.addEventListener('keydown', onKey);
+    // 兜底：焦点不管怎么跑到了弹窗外（单选组只占一个 Tab 停靠点、可聚焦的滚动区等），都拉回弹窗的首个或末个元素
+    const onFocusIn = (e: FocusEvent) => {
+      const box = ref.current;
+      if (!box || (e.target instanceof Node && box.contains(e.target))) return;
+      const items = focusables(box);
+      (items.length === 0 ? box : backwards ? items[items.length - 1]! : items[0]!).focus({ preventScroll: true });
+    };
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('focusin', onFocusIn);
     if (ref.current && !ref.current.contains(document.activeElement)) ref.current.focus();
     return () => {
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('focusin', onFocusIn);
       // 打开弹窗的按钮还在页面上时，把焦点还给它（提交成功后按钮可能已经换掉，就不管）
       if (opener && opener.isConnected) opener.focus({ preventScroll: true });
     };

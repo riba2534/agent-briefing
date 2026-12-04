@@ -76,7 +76,7 @@ export function atTime(iso: string | null | undefined): string {
   return digit ? `在 ${rel} ` : `在${rel} `;
 }
 
-/** 滚到题目并闪一下。focus 为 true 时（用键盘在概要卡上跳转）把焦点放进题目，可以直接作答；鼠标和触屏不移焦点，免得手机弹出键盘。 */
+/** 滚到题目并闪一下。focus 为 true 时（用键盘在概要卡上跳转）把焦点放进题目的选项或输入框，可以直接作答；否则焦点落在题目卡片上，免得手机弹出键盘。 */
 function scrollToDecision(id: string, focus = false) {
   const el = document.getElementById(`dec-${id}`);
   if (!el) return;
@@ -85,10 +85,15 @@ function scrollToDecision(id: string, focus = false) {
   void el.offsetWidth; // 连续点同一题时重新播放动画
   el.classList.add('dec-flash');
   window.setTimeout(() => el.classList.remove('dec-flash'), 1400);
-  if (focus) {
-    const target =
-      el.querySelector<HTMLElement>('input:checked:not(:disabled)') ?? el.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled)');
-    target?.focus({ preventScroll: true });
+  const input = focus
+    ? (el.querySelector<HTMLElement>('input:checked:not(:disabled)') ?? el.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled)'))
+    : null;
+  if (input) {
+    input.focus({ preventScroll: true });
+  } else {
+    // 鼠标、触屏、读屏点按或只读页面：焦点落在题目卡片上（不弹键盘），读屏光标也跟过去
+    if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
+    el.focus({ preventScroll: true });
   }
 }
 

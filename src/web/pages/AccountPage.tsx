@@ -238,6 +238,7 @@ function NewInviteDialog({ onCreated, onClose }: { onCreated: () => void; onClos
   if (created) {
     return (
       <Modal
+        key="created"
         title="邀请链接已生成"
         onClose={close}
         width={540}
@@ -259,6 +260,7 @@ function NewInviteDialog({ onCreated, onClose }: { onCreated: () => void; onClos
 
   return (
     <Modal
+      key="form"
       title="生成邀请链接"
       onClose={close}
       width={460}

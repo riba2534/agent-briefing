@@ -6,7 +6,7 @@ import type { FolderNodeDTO } from '../../shared/web-api';
 import { IconCheck, IconFolder, IconTray } from './icons';
 
 /**
- * 给 Modal 用的关闭回调：引用保持不变（Modal 的 effect 依赖 onClose，引用一变就会把焦点抢回弹窗本身），
+ * 给 Modal 用的关闭回调：引用保持不变，
  * 请求进行中（busy）时忽略 Esc 和点遮罩。
  */
 export function useGuardedClose(onClose: () => void, busy = false): () => void {

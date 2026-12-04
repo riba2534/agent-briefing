@@ -379,6 +379,7 @@ function NewKeyDialog({ spaceId, onCreated, onClose }: { spaceId: string; onCrea
   if (created) {
     return (
       <Modal
+        key="created"
         title="key 已创建"
         onClose={close}
         width={560}
@@ -400,6 +401,7 @@ function NewKeyDialog({ spaceId, onCreated, onClose }: { spaceId: string; onCrea
 
   return (
     <Modal
+      key="form"
       title="新建 API key"
       onClose={close}
       width={460}
