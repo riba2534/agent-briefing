@@ -5,7 +5,7 @@ import { useSession } from '../session';
 import type { AuthResponse, LoginRequest } from '../../shared/web-api';
 import { AuthLayout } from '../components/AuthLayout';
 import { usePageTitle } from '../components/hooks';
-import { Loading } from '../components/StateViews';
+import { Loading } from '../components/EmptyState';
 import { retryAfterSeconds, safeNextPath } from './lib/nav';
 import '../styles/app.css';
 

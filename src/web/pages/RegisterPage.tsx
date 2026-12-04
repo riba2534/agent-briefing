@@ -7,7 +7,7 @@ import { formatDateTime } from '../ui/format';
 import type { AuthResponse, InviteCheckResponse, RegisterRequest } from '../../shared/web-api';
 import { AuthLayout } from '../components/AuthLayout';
 import { useApiGet, usePageTitle } from '../components/hooks';
-import { Loading } from '../components/StateViews';
+import { Loading } from '../components/EmptyState';
 import { PASSWORD_MIN } from '../../shared/account';
 import { validateRegister, type FieldErrors, type RegisterForm } from './lib/account';
 import '../styles/app.css';
