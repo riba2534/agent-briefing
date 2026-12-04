@@ -1,6 +1,6 @@
 /**
- * 邀请码的核心函数（leader 写的契约，签名不要改）：生成、新建、状态。
- * 列表、吊销、删除、注册时扣次数等在这个文件里继续追加（子项 S1）。
+ * 邀请码的核心函数（leader 写的契约，签名不要改）：生成、新建、状态；以及注册时扣次数。
+ * 列表、吊销、删除要拼 DTO，放在 accounts/users.ts（避免和 dto.ts 互相引用）。
  */
 import type { AppDeps } from '../context';
 import type { InviteRow } from '../auth/rows';
