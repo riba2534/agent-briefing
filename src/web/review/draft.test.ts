@@ -103,7 +103,8 @@ describe('sanitizeAnswers', () => {
 });
 
 describe('initialDraft', () => {
-  const base = { decisions, previousReview: null, editable: true };
+  // 浏览器当前时间：比本机草稿的 savedAt（12-04 10:05）晚一天多，12 小时的新鲜期已过
+  const base = { decisions, previousReview: null, editable: true, now: Date.parse('2026-12-05T12:00:00.000Z') };
 
   it('本机有未同步的修改、服务端没被别处改过（updatedAt 等于基准）：用本机的，并需要同步', () => {
     const r = initialDraft({ ...base, review: review(), local: local() });
@@ -134,6 +135,23 @@ describe('initialDraft', () => {
     expect(r.answers).toEqual({ storage: ans(['a']) });
     expect(r.comment).toBe('服务端总评');
     expect(r.needsSync).toBe(false);
+  });
+
+  it('保存的响应没处理页面就崩了（基准停在旧值）：本机 12 小时内改过就用本机的', () => {
+    const crashed = {
+      review: review({ updatedAt: '2026-12-04T10:06:00.000Z' }),
+      local: local({ savedAt: '2026-12-04T10:05:00.000Z', baseUpdatedAt: '2026-12-04T10:00:00.000Z' }),
+    };
+    const hourLater = Date.parse('2026-12-04T11:05:00.000Z');
+    expect(initialDraft({ ...base, ...crashed, now: hourLater }).source).toBe('local');
+    expect(initialDraft({ ...base, ...crashed, now: hourLater }).needsSync).toBe(true);
+    // 刚好 12 小时：不再优先本机
+    expect(initialDraft({ ...base, ...crashed, now: Date.parse('2026-12-04T22:05:00.000Z') }).source).toBe('server');
+    expect(initialDraft({ ...base, ...crashed, now: Date.parse('2026-12-04T22:04:59.999Z') }).source).toBe('local');
+    // 本机已同步过：仍以服务端为准
+    expect(initialDraft({ ...base, ...crashed, local: { ...crashed.local, synced: true }, now: hourLater }).source).toBe('server');
+    // savedAt 坏掉时不当成新鲜
+    expect(initialDraft({ ...base, ...crashed, local: { ...crashed.local, savedAt: 'bad' }, now: hourLater }).source).toBe('server');
   });
 
   it('本机草稿没有基准（当时服务端还没有批阅）而服务端现在有了：用服务端的', () => {

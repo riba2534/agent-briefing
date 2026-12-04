@@ -77,6 +77,67 @@ describe('DraftSyncer', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('旧请求 A 在途时切到后台发出 B：A 之后网络失败不再重试，服务端不会被 A 覆盖，B 成功后才标已同步', async () => {
+    const { syncer, calls, saved } = setup();
+    syncer.schedule(body('A'), 't1');
+    void syncer.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    syncer.schedule(body('B'), 't2');
+    syncer.flushOnLeave();
+    expect(calls.map((c) => [c.body.comment, c.keepalive])).toEqual([
+      ['A', false],
+      ['B', true],
+    ]);
+    calls[1]!.resolve(review('2026-01-01T00:00:02Z'));
+    await vi.advanceTimersByTimeAsync(0);
+    // A 还在途：服务端可能在 B 之后才处理 A，先不结算
+    expect(saved).toEqual([]);
+    calls[0]!.reject(new TypeError('Failed to fetch'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saved).toEqual(['t2']);
+    await syncer.flush();
+    await vi.advanceTimersByTimeAsync(60_000);
+    // 没有把过时的 A 放回队列重发
+    expect(calls.map((c) => c.body.comment)).toEqual(['A', 'B']);
+  });
+
+  it('服务端后处理了旧请求 A（updatedAt 更晚）：不标已同步，把最新内容 B 再发一次', async () => {
+    const { syncer, calls, saved } = setup();
+    syncer.schedule(body('A'), 't1');
+    void syncer.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    syncer.schedule(body('B'), 't2');
+    syncer.flushOnLeave();
+    calls[1]!.resolve(review('2026-01-01T00:00:02Z'));
+    calls[0]!.resolve(review('2026-01-01T00:00:03Z'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saved).toEqual([]);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toMatchObject({ body: body('B'), keepalive: false });
+    calls[2]!.resolve(review('2026-01-01T00:00:04Z'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saved).toEqual(['t2']);
+  });
+
+  it('乱序到达的旧请求成功不会回调 onSaved（不会把本机标成已同步）', async () => {
+    const { syncer, calls, saved } = setup();
+    syncer.schedule(body('A'), 't1');
+    void syncer.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    syncer.schedule(body('B'), 't2');
+    syncer.flushOnLeave();
+    calls[1]!.reject(new TypeError('Failed to fetch')); // 最新的 B 失败：放回队列重试
+    calls[0]!.resolve(review('2026-01-01T00:00:01Z')); // 旧的 A 成功
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saved).toEqual([]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]!.body).toEqual(body('B'));
+    calls[2]!.resolve(review('2026-01-01T00:00:06Z'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saved).toEqual(['t2']);
+  });
+
   it('没有未保存的内容时离开页面不发请求', () => {
     const { syncer, calls } = setup();
     syncer.flushOnLeave();
