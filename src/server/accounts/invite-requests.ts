@@ -4,52 +4,32 @@ import type { Db } from '../db/db';
 import type { InviteRequestRow, UserRow } from '../auth/rows';
 import { ApiError, badRequest, conflict, notFound } from '../lib/errors';
 import { newId, randomToken, sha256Hex } from '../lib/ids';
-import { RateLimiter } from '../lib/rate-limit';
 import {
-  checkExpiresInDays,
-  checkInviteNote,
   checkInviteRequest,
-  checkMaxUses,
   checkRejectReason,
+  defaultApproveNote,
   formatInviteCode,
-  INVITE_DEFAULT_MAX_USES,
-  INVITE_NOTE_MAX,
   REQUEST_INVITE_DEFAULT_EXPIRES_IN_DAYS,
   type InviteRequestForm,
 } from '../../shared/invite-code';
 import type { InviteRequestDTO, InviteRequestStatusResponse, InviteStatusDTO } from '../../shared/web-api';
-import { createInviteCode, expiresAtDTO, inviteStatus } from './invite-codes';
-import { normalizeIp } from './login-limit';
+import {
+  createInviteCode,
+  expiresAtDTO,
+  inviteStatus,
+  parseInviteTerms,
+  registerUrlFor,
+  type InviteTermsInput,
+} from './invite-codes';
 
-/** 按 IP 限速的窗口。 */
+/** 提交申请按 IP 限速的窗口。 */
 export const INVITE_REQUEST_WINDOW_MS = 60 * 60 * 1000;
 /** 同一 IP 窗口内最多提交几次（校验通过的提交和机器人提交都算）。 */
 export const INVITE_REQUEST_MAX_PER_IP = 3;
 /** 待处理的申请总数上限，到了就暂停接收新申请。 */
 export const INVITE_REQUEST_MAX_PENDING = 50;
 /** 查询令牌的长度上限（randomToken 是 43 个字符），超过的直接当作查不到。 */
-export const INVITE_REQUEST_TOKEN_MAX = 200;
-
-/**
- * 提交申请的按 IP 限速，IP 先经过 normalizeIp。
- * 先用 check() 挡掉已经超限的 IP（不计数），校验通过后再用 hit() 记一次；
- * 两者之间没有 await，并发请求也绕不过去。
- */
-export class InviteRequestLimiter {
-  private readonly byIp: RateLimiter;
-
-  constructor(now: () => number) {
-    this.byIp = new RateLimiter(INVITE_REQUEST_MAX_PER_IP, INVITE_REQUEST_WINDOW_MS, now);
-  }
-
-  check(rawIp: string): { ok: true } | { ok: false; retryAfterSec: number } {
-    return this.byIp.check(normalizeIp(rawIp));
-  }
-
-  hit(rawIp: string): { ok: true } | { ok: false; retryAfterSec: number } {
-    return this.byIp.hit(normalizeIp(rawIp));
-  }
-}
+const INVITE_REQUEST_TOKEN_MAX = 200;
 
 /* ---------------- 提交与查询 ---------------- */
 
@@ -105,16 +85,28 @@ export function insertInviteRequest(deps: AppDeps, form: InviteRequestForm): str
   return token;
 }
 
-type JoinedRequest = InviteRequestRow & {
-  decided_by_username: string | null;
-  i_id: string | null;
-  i_code: string | null;
-  i_used_at: string | null;
-  i_revoked_at: string | null;
-  i_expires_at: string | null;
-  i_max_uses: number | null;
-  i_use_count: number | null;
-};
+/** LEFT JOIN 出来的邀请码列：没有绑定邀请码（或已删除）时全为 NULL，否则 NOT NULL 的列都有值。 */
+type JoinedInviteColumns =
+  | {
+      i_id: string;
+      i_code: string | null;
+      i_used_at: string | null;
+      i_revoked_at: string | null;
+      i_expires_at: string;
+      i_max_uses: number;
+      i_use_count: number;
+    }
+  | {
+      i_id: null;
+      i_code: null;
+      i_used_at: null;
+      i_revoked_at: null;
+      i_expires_at: null;
+      i_max_uses: null;
+      i_use_count: null;
+    };
+
+type JoinedRequest = InviteRequestRow & { decided_by_username: string | null } & JoinedInviteColumns;
 
 const REQUEST_SELECT = `SELECT r.*, u.username AS decided_by_username,
   i.id AS i_id, i.code AS i_code, i.used_at AS i_used_at, i.revoked_at AS i_revoked_at,
@@ -125,14 +117,14 @@ LEFT JOIN invites i ON i.id = r.invite_id`;
 
 /** 申请绑定的邀请码（被删除后为 null）。 */
 function joinedInvite(row: JoinedRequest, now: Date) {
-  if (!row.i_id || !row.i_code || row.i_expires_at === null) return null;
+  if (!row.i_id || !row.i_code) return null;
   const status: InviteStatusDTO = inviteStatus(
     {
       used_at: row.i_used_at,
       revoked_at: row.i_revoked_at,
       expires_at: row.i_expires_at,
-      max_uses: row.i_max_uses ?? 1,
-      use_count: row.i_use_count ?? 0,
+      max_uses: row.i_max_uses,
+      use_count: row.i_use_count,
     },
     now,
   );
@@ -141,8 +133,8 @@ function joinedInvite(row: JoinedRequest, now: Date) {
     code: formatInviteCode(row.i_code),
     status,
     expiresAt: expiresAtDTO(row.i_expires_at),
-    useCount: row.i_use_count ?? 0,
-    maxUses: row.i_max_uses ?? 1,
+    useCount: row.i_use_count,
+    maxUses: row.i_max_uses,
   };
 }
 
@@ -166,7 +158,7 @@ export function getInviteRequestStatus(deps: AppDeps, token: string): InviteRequ
       code: invite.code,
       status: invite.status,
       expiresAt: invite.expiresAt,
-      registerUrl: `${deps.config.publicUrl}/register?code=${invite.code}`,
+      registerUrl: registerUrlFor(deps.config.publicUrl, invite.code),
     },
   };
 }
@@ -208,7 +200,7 @@ export function listInviteRequests(deps: AppDeps): InviteRequestDTO[] {
     .map((row) => toInviteRequestDTO(row, now));
 }
 
-export function getInviteRequestDTO(deps: AppDeps, requestId: string): InviteRequestDTO {
+function getInviteRequestDTO(deps: AppDeps, requestId: string): InviteRequestDTO {
   const row = deps.db.get<JoinedRequest>(`${REQUEST_SELECT} WHERE r.id = ?`, requestId);
   if (!row) throw requestNotFound();
   return toInviteRequestDTO(row, deps.now());
@@ -240,40 +232,15 @@ function claimPending(
   return row;
 }
 
-function invalidField(field: string, message: string): ApiError {
-  return badRequest('invalid_request', message, { field });
-}
-
-/** 把字符串截到最多 max 个字符（按码点，不切断代理对）。 */
-function truncateChars(s: string, max: number): string {
-  const chars = Array.from(s);
-  return chars.length > max ? chars.slice(0, max).join('') : s;
-}
-
-export interface ApproveInput {
-  maxUses?: number;
-  /** null 表示长期；不传用 REQUEST_INVITE_DEFAULT_EXPIRES_IN_DAYS。 */
-  expiresInDays?: number | null;
-  /** 不传或为空白时用「申请：<称呼>」。 */
-  note?: string;
-}
-
-/** 通过申请：生成一个绑定这条申请的邀请码。只能处理待处理的申请。 */
-export function approveInviteRequest(deps: AppDeps, admin: UserRow, requestId: string, input: ApproveInput): InviteRequestDTO {
-  const maxUses = input.maxUses ?? INVITE_DEFAULT_MAX_USES;
-  const maxUsesErr = checkMaxUses(maxUses);
-  if (maxUsesErr) throw invalidField('maxUses', maxUsesErr);
-  const expiresInDays = input.expiresInDays === undefined ? REQUEST_INVITE_DEFAULT_EXPIRES_IN_DAYS : input.expiresInDays;
-  const expiresErr = checkExpiresInDays(expiresInDays);
-  if (expiresErr) throw invalidField('expiresInDays', expiresErr);
-  const customNote = (input.note ?? '').trim();
-  const noteErr = checkInviteNote(customNote);
-  if (noteErr) throw invalidField('note', noteErr);
-
+/**
+ * 通过申请：生成一个绑定这条申请的邀请码。只能处理待处理的申请。
+ * 有效期不传用 REQUEST_INVITE_DEFAULT_EXPIRES_IN_DAYS；备注不传或为空白时用 defaultApproveNote(称呼)。
+ */
+export function approveInviteRequest(deps: AppDeps, admin: UserRow, requestId: string, input: InviteTermsInput): InviteRequestDTO {
+  const terms = parseInviteTerms(input, { expiresInDays: REQUEST_INVITE_DEFAULT_EXPIRES_IN_DAYS });
   deps.db.tx(() => {
     const row = claimPending(deps, requestId, admin, 'approved', null);
-    const note = customNote || truncateChars(`申请：${row.name}`, INVITE_NOTE_MAX);
-    const invite = createInviteCode(deps, admin.id, { note, maxUses, expiresInDays });
+    const invite = createInviteCode(deps, admin.id, { ...terms, note: terms.note || defaultApproveNote(row.name) });
     deps.db.run('UPDATE invite_requests SET invite_id = ? WHERE id = ?', invite.id, requestId);
   });
   return getInviteRequestDTO(deps, requestId);
@@ -283,7 +250,7 @@ export function approveInviteRequest(deps: AppDeps, admin: UserRow, requestId: s
 export function rejectInviteRequest(deps: AppDeps, admin: UserRow, requestId: string, reason: string | undefined): InviteRequestDTO {
   const trimmed = (reason ?? '').trim();
   const err = checkRejectReason(trimmed);
-  if (err) throw invalidField('reason', err);
+  if (err) throw badRequest('invalid_request', err, { field: 'reason' });
   deps.db.tx(() => claimPending(deps, requestId, admin, 'rejected', trimmed || null));
   return getInviteRequestDTO(deps, requestId);
 }

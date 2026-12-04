@@ -1,4 +1,4 @@
-/** 站点设置（settings 表，值是 JSON）。没有记录时用默认值。leader 写的契约。 */
+/** 站点设置（settings 表，值是 JSON）。没有记录时用默认值。 */
 import type { AppDeps } from '../context';
 import type { Db } from '../db/db';
 import type { SettingRow } from '../auth/rows';

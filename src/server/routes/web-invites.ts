@@ -2,28 +2,22 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppDeps, AppEnv } from '../context';
 import { createSession, currentUser, requireAdmin } from '../auth/session';
-import { badRequest } from '../lib/errors';
 import { bodyObject, readJson, textField } from '../lib/validate';
 import { toUserDTO } from '../accounts/dto';
-import { createInviteCode, expiresAtDTO, inviteStatus } from '../accounts/invite-codes';
 import {
+  createInviteCode,
   deleteInvite,
-  dropSession,
-  findInviteByToken,
-  getInviteDTO,
+  expiresAtDTO,
+  findActiveInvite,
   listInvites,
-  registerWithInvite,
+  parseInviteTerms,
   revokeInvite,
-} from '../accounts/users';
+  toInviteDTO,
+} from '../accounts/invite-codes';
+import { dropSession, registerWithInvite } from '../accounts/users';
 import { RegisterLimiter } from '../accounts/register-limit';
 import { PASSWORD_MAX } from '../../shared/account';
-import {
-  INVITE_DEFAULT_EXPIRES_IN_DAYS,
-  INVITE_DEFAULT_MAX_USES,
-  checkExpiresInDays,
-  checkInviteNote,
-  checkMaxUses,
-} from '../../shared/invite-code';
+import { INVITE_DEFAULT_EXPIRES_IN_DAYS, INVITE_NOTE_MAX } from '../../shared/invite-code';
 import type {
   AuthResponse,
   CreateInviteResponse,
@@ -43,9 +37,13 @@ const registerSchema = z.object(
   },
   bodyObject,
 );
-// 次数和有效期的类型、范围交给 shared 的 check 函数，错误信息和前端一致
+// 次数和有效期的类型、范围交给 parseInviteTerms（shared 的 check 函数），错误信息和前端一致
 const createInviteSchema = z.object(
-  { note: textField('note', 1000).optional(), maxUses: z.unknown().optional(), expiresInDays: z.unknown().optional() },
+  {
+    note: textField('note', INVITE_NOTE_MAX * 4).optional(),
+    maxUses: z.unknown().optional(),
+    expiresInDays: z.unknown().optional(),
+  },
   bodyObject,
 );
 
@@ -64,24 +62,19 @@ export function webInviteRoutes(deps: AppDeps): Hono<AppEnv> {
   const limiter = new RegisterLimiter(() => deps.now().getTime());
 
   app.get('/invites/:code', (c) => {
-    const ip = c.get('clientIp') || 'unknown';
-    limiter.checkCode(ip);
-    const invite = findInviteByToken(deps.db, c.req.param('code'));
-    const valid = !!invite && inviteStatus(invite, deps.now()) === 'active';
-    if (!valid) limiter.badCode(ip);
-    return c.json({ valid, expiresAt: valid ? expiresAtDTO(invite.expires_at) : null } satisfies InviteCheckResponse);
+    const invite = findActiveInvite(deps, c.req.param('code'), limiter.guard(c.get('clientIp')));
+    return c.json({ valid: !!invite, expiresAt: invite ? expiresAtDTO(invite.expires_at) : null } satisfies InviteCheckResponse);
   });
 
   app.post('/register', async (c) => {
-    const ip = c.get('clientIp') || 'unknown';
+    const ip = c.get('clientIp');
     // 解析请求体之前：不论成败都记一次注册；猜码已到上限时直接拒绝
     limiter.enterRegister(ip);
     const body = await readJson(c, registerSchema);
     const user = await registerWithInvite(
       deps,
       { code: body.code ?? body.token ?? '', username: body.username, password: body.password, email: body.email },
-      limiter,
-      ip,
+      limiter.guard(ip),
     );
     dropSession(deps.db, c.get('session')?.id, deps.now());
     const session = createSession(deps, c, user);
@@ -92,21 +85,14 @@ export function webInviteRoutes(deps: AppDeps): Hono<AppEnv> {
 
   app.post('/admin/invites', requireAdmin, async (c) => {
     const body = await readJson(c, createInviteSchema);
-    const note = (body.note ?? '').trim();
-    const maxUses = body.maxUses === undefined ? INVITE_DEFAULT_MAX_USES : body.maxUses;
-    const expiresInDays = body.expiresInDays === undefined ? INVITE_DEFAULT_EXPIRES_IN_DAYS : body.expiresInDays;
-    const errors: [string, string | null][] = [
-      ['note', checkInviteNote(note)],
-      ['maxUses', checkMaxUses(maxUses)],
-      ['expiresInDays', checkExpiresInDays(expiresInDays)],
-    ];
-    for (const [field, err] of errors) if (err) throw badRequest('invalid_request', err, { field });
-    const row = createInviteCode(deps, currentUser(c).id, {
-      note,
-      maxUses: maxUses as number,
-      expiresInDays: expiresInDays as number | null,
+    const terms = parseInviteTerms(body, { expiresInDays: INVITE_DEFAULT_EXPIRES_IN_DAYS });
+    const admin = currentUser(c);
+    const row = createInviteCode(deps, admin.id, terms);
+    const invite = toInviteDTO({ ...row, created_by_username: admin.username }, deps.now(), deps.config.publicUrl, {
+      users: [],
+      request: null,
     });
-    return c.json({ invite: getInviteDTO(deps, row.id) } satisfies CreateInviteResponse, 201);
+    return c.json({ invite } satisfies CreateInviteResponse, 201);
   });
 
   app.post('/admin/invites/:inviteId/revoke', requireAdmin, (c) =>

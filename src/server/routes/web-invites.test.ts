@@ -101,7 +101,7 @@ function insertLegacyInvite(t: TestContext, createdBy: UserRow, opts: { usedBy?:
   return { token, id };
 }
 
-/** 直接往 invite_requests 插一条已通过的申请（申请接口在子项 S2）。 */
+/** 直接往 invite_requests 插一条已通过的申请（申请接口在 routes/web-invite-requests.ts）。 */
 function insertRequest(t: TestContext, inviteId: string | null, name: string): string {
   const id = newId('rq');
   const now = t.deps.now().toISOString();

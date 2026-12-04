@@ -4,7 +4,7 @@ import type { AppDeps, AppEnv } from '../context';
 import { currentUser, requireAdmin } from '../auth/session';
 import { randomToken } from '../lib/ids';
 import { bodyObject, readJson, textField } from '../lib/validate';
-import { rateLimited } from '../accounts/login-limit';
+import { normalizeIp, rateLimited, RateLimiter } from '../lib/rate-limit';
 import { inviteRequestsOpen, setInviteRequestsOpen } from '../accounts/settings';
 import {
   approveInviteRequest,
@@ -14,7 +14,7 @@ import {
   getInviteRequestStatus,
   insertInviteRequest,
   INVITE_REQUEST_MAX_PER_IP,
-  InviteRequestLimiter,
+  INVITE_REQUEST_WINDOW_MS,
   listInviteRequests,
   rejectInviteRequest,
   requestsClosed,
@@ -48,11 +48,12 @@ const createSchema = z.object(
   },
   bodyObject,
 );
+// 次数和有效期的类型、范围交给 parseInviteTerms（shared 的 check 函数），错误信息和前端一致
 const approveSchema = z.object(
   {
-    maxUses: z.number({ error: 'maxUses 必须是数字' }).optional(),
-    expiresInDays: z.number({ error: 'expiresInDays 必须是数字或 null' }).nullable().optional(),
     note: textField('note', INVITE_NOTE_MAX * 4).optional(),
+    maxUses: z.unknown().optional(),
+    expiresInDays: z.unknown().optional(),
   },
   bodyObject,
 );
@@ -73,7 +74,8 @@ const settingsSchema = z.object({ open: z.boolean({ error: 'open 必须是 true 
  */
 export function webInviteRequestRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
-  const limiter = new InviteRequestLimiter(() => deps.now().getTime());
+  // 按 IP（先经过 normalizeIp）限速：已超限的先用 check() 挡掉（不计数），校验通过后再 hit() 记一次
+  const limiter = new RateLimiter(INVITE_REQUEST_MAX_PER_IP, INVITE_REQUEST_WINDOW_MS, () => deps.now().getTime());
   const limitedError = (retryAfterSec: number) =>
     rateLimited('提交申请过于频繁，请稍后再试', retryAfterSec, `同一网络每小时最多提交 ${INVITE_REQUEST_MAX_PER_IP} 次申请`);
 
@@ -84,7 +86,7 @@ export function webInviteRequestRoutes(deps: AppDeps): Hono<AppEnv> {
    */
   app.post('/invite-requests', async (c) => {
     if (!inviteRequestsOpen(deps.db)) throw requestsClosed();
-    const ip = c.get('clientIp') || 'unknown';
+    const ip = normalizeIp(c.get('clientIp'));
     const pre = limiter.check(ip);
     if (!pre.ok) throw limitedError(pre.retryAfterSec);
     const body = await readJson(c, createSchema);
@@ -100,13 +102,14 @@ export function webInviteRequestRoutes(deps: AppDeps): Hono<AppEnv> {
     c.json(getInviteRequestStatus(deps, c.req.param('token')) satisfies InviteRequestStatusResponse),
   );
 
-  app.get('/admin/invite-requests', requireAdmin, (c) =>
-    c.json({
-      items: listInviteRequests(deps),
-      pending: countPendingRequests(deps.db),
+  app.get('/admin/invite-requests', requireAdmin, (c) => {
+    const items = listInviteRequests(deps);
+    return c.json({
+      items,
+      pending: items.filter((r) => r.status === 'pending').length,
       open: inviteRequestsOpen(deps.db),
-    } satisfies InviteRequestListResponse),
-  );
+    } satisfies InviteRequestListResponse);
+  });
 
   app.get('/admin/invite-requests/summary', requireAdmin, (c) =>
     c.json({ pending: countPendingRequests(deps.db), open: inviteRequestsOpen(deps.db) } satisfies InviteRequestSummaryResponse),
@@ -115,7 +118,7 @@ export function webInviteRequestRoutes(deps: AppDeps): Hono<AppEnv> {
   app.put('/admin/invite-requests/settings', requireAdmin, async (c) => {
     const body = await readJson(c, settingsSchema);
     setInviteRequestsOpen(deps, body.open);
-    return c.json({ open: inviteRequestsOpen(deps.db) } satisfies InviteRequestSettings);
+    return c.json({ open: body.open } satisfies InviteRequestSettings);
   });
 
   app.post('/admin/invite-requests/:requestId/approve', requireAdmin, async (c) => {

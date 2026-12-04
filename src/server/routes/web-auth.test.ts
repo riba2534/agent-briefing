@@ -3,7 +3,8 @@ import { createUser, makeTestContext, sessionFor, webRequest, type TestContext, 
 import { findUserByUsername } from '../auth/users';
 import { verifyPassword } from '../auth/password';
 import { sha256Hex } from '../lib/ids';
-import { LOGIN_MAX_INFLIGHT_PER_IP, normalizeIp } from '../accounts/login-limit';
+import { LOGIN_MAX_INFLIGHT_PER_IP } from '../accounts/login-limit';
+import { normalizeIp } from '../lib/rate-limit';
 import type { ApiErrorBody } from '../../shared/api-error';
 import type { AuthResponse, SessionResponse } from '../../shared/web-api';
 

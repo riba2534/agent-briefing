@@ -1,111 +1,19 @@
-/** 账号相关的服务函数：邀请、注册、改密码。路由在 routes/web-invites.ts、routes/web-auth.ts。 */
+/** 账号的服务函数：用邀请码注册、改密码、建新会话前清理旧会话。路由在 routes/web-invites.ts（注册）、routes/web-auth.ts。 */
 import type { AppDeps } from '../context';
 import type { Db } from '../db/db';
 import { destroyUserSessions } from '../auth/session';
 import { hashPassword, verifyPassword } from '../auth/password';
 import { findUserByUsername, insertUserRow } from '../auth/users';
-import type { InviteRow, UserRow } from '../auth/rows';
-import { badRequest, conflict, notFound } from '../lib/errors';
-import { newId, sha256Hex } from '../lib/ids';
+import type { UserRow } from '../auth/rows';
+import { badRequest, conflict } from '../lib/errors';
+import { newId } from '../lib/ids';
+import { rateLimited } from '../lib/rate-limit';
 import { checkNewPassword, checkUsername } from '../../shared/account';
-import type { InviteDTO } from '../../shared/web-api';
-import { toInviteDTO } from './dto';
-import { consumeInvite, inviteStatus } from './invite-codes';
-import { normalizeInviteCode } from '../../shared/invite-code';
-import { rateLimited, type PasswordChangeLimiter } from './login-limit';
-import type { RegisterLimiter } from './register-limit';
+import { consumeInvite, findActiveInvite, type InviteGuessGuard } from './invite-codes';
+import type { PasswordChangeLimiter } from './login-limit';
 
 const EMAIL_MAX = 254;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+$/;
-
-type InviteWithCreator = InviteRow & { created_by_username: string | null };
-
-const INVITE_SELECT = `SELECT i.*, u.username AS created_by_username FROM invites i LEFT JOIN users u ON u.id = i.created_by`;
-
-/* ---------------- 邀请 ---------------- */
-
-/** 按邀请码或旧邀请链接的令牌查邀请（旧令牌库里只存 SHA-256）。 */
-export function findInviteByToken(db: Db, token: string): InviteRow | undefined {
-  if (!token || token.length > 200) return undefined;
-  const code = normalizeInviteCode(token);
-  if (code) return db.get<InviteRow>('SELECT * FROM invites WHERE code = ?', code);
-  return db.get<InviteRow>('SELECT * FROM invites WHERE token_hash = ? AND code IS NULL', sha256Hex(token));
-}
-
-/**
- * 查邀请并带上用它注册的用户和来源申请。不传 inviteId 时查全部（按创建时间倒序）。
- * 固定三条查询，不随条数增长。
- */
-function queryInvites(deps: AppDeps, inviteId?: string): InviteDTO[] {
-  const one = inviteId !== undefined;
-  const params = one ? [inviteId] : [];
-  const rows = deps.db.all<InviteWithCreator>(
-    `${INVITE_SELECT} ${one ? 'WHERE i.id = ?' : ''} ORDER BY i.created_at DESC, i.rowid DESC`,
-    ...params,
-  );
-  if (rows.length === 0) return [];
-  const users = deps.db.all<{ invite_id: string; id: string; username: string; created_at: string }>(
-    `SELECT invite_id, id, username, created_at FROM users
-     WHERE ${one ? 'invite_id = ?' : 'invite_id IS NOT NULL'} ORDER BY created_at, rowid`,
-    ...params,
-  );
-  const requests = deps.db.all<{ invite_id: string; id: string; name: string }>(
-    `SELECT invite_id, id, name FROM invite_requests
-     WHERE ${one ? 'invite_id = ?' : 'invite_id IS NOT NULL'} ORDER BY created_at, rowid`,
-    ...params,
-  );
-  const usersByInvite = new Map<string, InviteDTO['users']>();
-  for (const u of users) {
-    let list = usersByInvite.get(u.invite_id);
-    if (!list) usersByInvite.set(u.invite_id, (list = []));
-    list.push({ id: u.id, username: u.username, createdAt: u.created_at });
-  }
-  const requestByInvite = new Map<string, NonNullable<InviteDTO['request']>>();
-  for (const r of requests) if (!requestByInvite.has(r.invite_id)) requestByInvite.set(r.invite_id, { id: r.id, name: r.name });
-  const now = deps.now();
-  return rows.map((row) =>
-    toInviteDTO(row, now, deps.config.publicUrl, {
-      users: usersByInvite.get(row.id) ?? [],
-      request: requestByInvite.get(row.id) ?? null,
-    }),
-  );
-}
-
-export function listInvites(deps: AppDeps): InviteDTO[] {
-  return queryInvites(deps);
-}
-
-export function getInviteDTO(deps: AppDeps, inviteId: string): InviteDTO {
-  const dto = queryInvites(deps, inviteId)[0];
-  if (!dto) throw notFound('invite_not_found', '邀请码不存在');
-  return dto;
-}
-
-/** 吊销邀请码。已吊销、已用完、已过期的原样返回当前状态。 */
-export function revokeInvite(deps: AppDeps, inviteId: string): InviteDTO {
-  getInviteDTO(deps, inviteId);
-  const now = deps.now().toISOString();
-  deps.db.run(
-    `UPDATE invites SET revoked_at = ?
-     WHERE id = ? AND revoked_at IS NULL AND used_at IS NULL AND use_count < max_uses AND expires_at > ?`,
-    now,
-    inviteId,
-    now,
-  );
-  return getInviteDTO(deps, inviteId);
-}
-
-/** 删除邀请码。还有效的要先吊销（409 invite_active）；用它注册的用户、来源申请的 invite_id 由外键置空。 */
-export function deleteInvite(deps: AppDeps, inviteId: string): void {
-  deps.db.tx(() => {
-    const row = deps.db.get<InviteRow>('SELECT * FROM invites WHERE id = ?', inviteId);
-    if (!row) throw notFound('invite_not_found', '邀请码不存在');
-    if (inviteStatus(row, deps.now()) === 'active') {
-      throw conflict('invite_active', '这个邀请码还有效，不能删除', { hint: '先吊销再删除' });
-    }
-    deps.db.run('DELETE FROM invites WHERE id = ?', inviteId);
-  });
-}
 
 /* ---------------- 注册 ---------------- */
 
@@ -130,23 +38,17 @@ function usernameTaken() {
 }
 
 /**
- * 用邀请码（或旧邀请链接的令牌）注册：先过猜码限速并校验邀请，再校验用户名、密码、邮箱和用户名占用；
- * 建用户和扣邀请次数在同一个事务里完成，次数被并发用掉时整体回滚。拿出的码无效时记一次猜码失败。
+ * 用邀请码（或旧邀请链接的令牌）注册：先过猜码限速并校验邀请（findActiveInvite），再校验用户名、密码、邮箱和用户名占用；
+ * 建用户和扣邀请次数在同一个事务里完成，次数被并发用掉时整体回滚，并记一次猜码失败。
  */
 export async function registerWithInvite(
   deps: AppDeps,
   input: { code: string; username: string; password: string; email?: string | null },
-  limiter: RegisterLimiter,
-  clientIp: string,
+  guard: InviteGuessGuard,
 ): Promise<UserRow> {
   if (!input.code.trim()) throw badRequest('invalid_request', '请填写邀请码', { field: 'code' });
-  // 限速检查、查码、记失败在同一段同步代码里，并发请求绕不过去
-  limiter.checkCode(clientIp);
-  const invite = findInviteByToken(deps.db, input.code);
-  if (!invite || inviteStatus(invite, deps.now()) !== 'active') {
-    limiter.badCode(clientIp);
-    throw invalidInvite();
-  }
+  const invite = findActiveInvite(deps, input.code, guard);
+  if (!invite) throw invalidInvite();
 
   const username = input.username.trim();
   const usernameErr = checkUsername(username);
@@ -175,7 +77,7 @@ export async function registerWithInvite(
     };
     insertUserRow(deps.db, row);
     if (!consumeInvite(deps, invite.id, row.id)) {
-      limiter.badCode(clientIp);
+      guard.fail();
       throw invalidInvite();
     }
     return row;
