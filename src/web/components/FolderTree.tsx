@@ -2,7 +2,7 @@ import { Link } from 'react-router';
 import type { FolderNodeDTO } from '../../shared/web-api';
 import { flattenTree, subtreePageCount } from '../pages/lib/folders';
 import { spaceHref } from '../pages/lib/space-view';
-import { IconCaretDown, IconCaretRight } from './icons';
+import { IconCaretDown, IconCaretRight, IconFolder, IconTray } from './icons';
 
 export interface FolderTreeProps {
   spaceId: string;
@@ -16,7 +16,10 @@ export interface FolderTreeProps {
   onNavigate?: () => void;
 }
 
-/** 左侧目录树：根目录 + 可展开的目录；数字优先显示待批阅数（橙色），否则显示页面数。 */
+/**
+ * 左侧目录树：根目录 + 可展开的目录。每行是圆角药丸，当前项是白纸滑块。
+ * 数字优先显示待批阅数（琥珀点 + 数字，class 带 hot），否则显示页面数。
+ */
 export function FolderTree({ spaceId, tree, rootPageCount, activeId, expanded, onToggle, onNavigate }: FolderTreeProps) {
   const rows = flattenTree(tree, expanded);
   return (
@@ -24,7 +27,7 @@ export function FolderTree({ spaceId, tree, rootPageCount, activeId, expanded, o
       <div className={`node lvl0${activeId === 'root' ? ' on' : ''}`}>
         <span className="caret" />
         <Link to={spaceHref(spaceId, { kind: 'root' })} onClick={onNavigate} aria-current={activeId === 'root' ? 'page' : undefined}>
-          <span className="root-ico" aria-hidden="true" />
+          <IconTray className="node-ico" />
           <span className="label">根目录</span>
           <span className="count" title={`根目录下直接放的页面 ${rootPageCount} 个`}>
             {rootPageCount}
@@ -56,7 +59,7 @@ export function FolderTree({ spaceId, tree, rootPageCount, activeId, expanded, o
               aria-current={on ? 'page' : undefined}
               title={node.path}
             >
-              <i className="folder-ico" aria-hidden="true" />
+              <IconFolder className="node-ico" />
               <span className="label">{node.name}</span>
               {pending > 0 ? (
                 <span className="count hot" title={`待批阅 ${pending} 个（含子目录）`}>

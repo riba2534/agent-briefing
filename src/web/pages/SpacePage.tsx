@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, errorMessage, errorStatus } from '../api';
 import { useToast } from '../ui/toast';
@@ -15,9 +15,23 @@ import { AppShell } from '../components/AppShell';
 import { ConfirmDialog, MoveDialog, TextInputDialog } from '../components/dialogs';
 import { FolderTree } from '../components/FolderTree';
 import { useApiGet, usePageTitle, type ApiResource } from '../components/hooks';
-import { IconMenu, IconPlus } from '../components/icons';
+import {
+  IconArchive,
+  IconClock,
+  IconFolder,
+  IconInbox,
+  IconMenu,
+  IconMove,
+  IconPencil,
+  IconPlus,
+  IconSearch,
+  IconSettings,
+  IconStack,
+  IconTrash,
+} from '../components/icons';
 import { PageList } from '../components/PageList';
-import { LoadError, SpaceNotReady } from '../components/StateViews';
+import { EmptyState, Loading, LoadError, SpaceNotReady } from '../components/StateViews';
+import { StatusMark } from '../ui/StatusChip';
 import { findFolder, folderTrail } from './lib/folders';
 import {
   emptyListText,
@@ -62,6 +76,7 @@ function SpaceView({ spaceId }: { spaceId: string }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const sideRef = useRef<HTMLElement>(null);
 
   const activeFolderId = scope.kind === 'folder' ? scope.id : null;
   const folders = tree.data?.folders ?? null;
@@ -79,9 +94,11 @@ function SpaceView({ spaceId }: { spaceId: string }) {
     });
   }, [folders, activeFolderId]);
 
-  // 手机抽屉：Esc 关闭
+  // 手机抽屉：打开时焦点进抽屉，Esc 关闭
   useEffect(() => {
     if (!drawerOpen) return;
+    const side = sideRef.current;
+    (side?.querySelector<HTMLElement>('a[aria-current="page"]') ?? side?.querySelector<HTMLElement>('a'))?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setDrawerOpen(false);
     };
@@ -133,31 +150,46 @@ function SpaceView({ spaceId }: { spaceId: string }) {
     inAllView && (s === 'all' ? !['pending', 'reviewed', 'archived'].includes(status) : status === s);
 
   const sidebar = (
-    <aside className="sidebar" aria-label="空间导航">
-      <Link to={spaceHref(spaceId, { kind: 'all' })} className="side-link space-name" onClick={closeDrawer} title={spaceData.name}>
+    <aside className="sidebar" aria-label="空间导航" ref={sideRef}>
+      <Link to={spaceHref(spaceId, { kind: 'all' })} className="side-space" onClick={closeDrawer} title={spaceData.name}>
         <span className="label">{spaceData.name}</span>
       </Link>
       <div className="side-title">视图</div>
-      <Link to={spaceHref(spaceId, { kind: 'all' })} className={`side-link${viewOn('all') ? ' on' : ''}`} onClick={closeDrawer}>
-        全部页面 <span className="count">{c.pages}</span>
-      </Link>
-      <Link
-        to={spaceHref(spaceId, { kind: 'all' }, 'pending')}
-        className={`side-link${viewOn('pending') ? ' on' : ''}`}
-        onClick={closeDrawer}
-      >
-        待批阅 <span className={`count${c.pending > 0 ? ' hot' : ''}`}>{c.pending}</span>
-      </Link>
-      <Link
-        to={spaceHref(spaceId, { kind: 'all' }, 'reviewed')}
-        className={`side-link${viewOn('reviewed') ? ' on' : ''}`}
-        onClick={closeDrawer}
-      >
-        等 Agent 取走 <span className="count">{c.reviewed}</span>
-      </Link>
+      <div className="side-group">
+        <Link
+          to={spaceHref(spaceId, { kind: 'all' })}
+          className={`side-link${viewOn('all') ? ' on' : ''}`}
+          aria-current={viewOn('all') ? 'page' : undefined}
+          onClick={closeDrawer}
+        >
+          <IconStack className="side-ico" />
+          <span className="label">全部页面</span>
+          <span className="count">{c.pages}</span>
+        </Link>
+        <Link
+          to={spaceHref(spaceId, { kind: 'all' }, 'pending')}
+          className={`side-link${viewOn('pending') ? ' on' : ''}`}
+          aria-current={viewOn('pending') ? 'page' : undefined}
+          onClick={closeDrawer}
+        >
+          <IconInbox className="side-ico" />
+          <span className="label">待批阅</span>
+          <span className={`count${c.pending > 0 ? ' hot' : ''}`}>{c.pending}</span>
+        </Link>
+        <Link
+          to={spaceHref(spaceId, { kind: 'all' }, 'reviewed')}
+          className={`side-link${viewOn('reviewed') ? ' on' : ''}`}
+          aria-current={viewOn('reviewed') ? 'page' : undefined}
+          onClick={closeDrawer}
+        >
+          <IconClock className="side-ico" />
+          <span className="label">等 Agent 取走</span>
+          <span className="count">{c.reviewed}</span>
+        </Link>
+      </div>
       <div className="side-title with-action">
         <span>目录</span>
-        <button type="button" className="link-btn" onClick={() => setDialog({ kind: 'newFolder', parent: null })}>
+        <button type="button" className="side-add" aria-label="新建目录" onClick={() => setDialog({ kind: 'newFolder', parent: null })}>
           <IconPlus /> 新建
         </button>
       </div>
@@ -172,7 +204,7 @@ function SpaceView({ spaceId }: { spaceId: string }) {
           onNavigate={closeDrawer}
         />
       ) : tree.error ? (
-        <div className="side-note error-text">
+        <div className="side-note error-text" role="alert">
           目录加载失败{' '}
           <button type="button" className="link-btn" onClick={tree.reload}>
             重试
@@ -182,16 +214,22 @@ function SpaceView({ spaceId }: { spaceId: string }) {
         <div className="side-note faint">加载中…</div>
       )}
       <div className="side-title">空间</div>
-      <Link to={spaceSettingsHref(spaceId, 'keys')} className="side-link" onClick={closeDrawer}>
-        API key 与设置
-      </Link>
-      <Link
-        to={spaceHref(spaceId, { kind: 'all' }, 'archived')}
-        className={`side-link${viewOn('archived') ? ' on' : ''}`}
-        onClick={closeDrawer}
-      >
-        已归档 <span className="count">{c.archived}</span>
-      </Link>
+      <div className="side-group">
+        <Link to={spaceSettingsHref(spaceId, 'keys')} className="side-link" onClick={closeDrawer}>
+          <IconSettings className="side-ico" />
+          <span className="label">API key 与设置</span>
+        </Link>
+        <Link
+          to={spaceHref(spaceId, { kind: 'all' }, 'archived')}
+          className={`side-link${viewOn('archived') ? ' on' : ''}`}
+          aria-current={viewOn('archived') ? 'page' : undefined}
+          onClick={closeDrawer}
+        >
+          <IconArchive className="side-ico" />
+          <span className="label">已归档</span>
+          <span className="count">{c.archived}</span>
+        </Link>
+      </div>
     </aside>
   );
 
@@ -349,13 +387,17 @@ function MainPane({
   // 目录已被删除或不属于这个空间
   if (scope.kind === 'folder' && ((folders && !treeLoading && !folder) || errorStatus(list.error) === 404)) {
     return (
-      <div className="card empty-state">
-        <h2>找不到这个目录</h2>
-        <p className="muted">目录可能已被删除或移动。</p>
-        <Link to={spaceHref(spaceId, { kind: 'root' })} className="btn">
-          回到根目录
-        </Link>
-      </div>
+      <EmptyState
+        icon={<IconSearch />}
+        title="找不到这个目录"
+        actions={
+          <Link to={spaceHref(spaceId, { kind: 'root' })} className="btn">
+            回到根目录
+          </Link>
+        }
+      >
+        目录可能已被删除或移动。
+      </EmptyState>
     );
   }
 
@@ -400,10 +442,10 @@ function MainPane({
     actions = (
       <>
         <button type="button" className="btn sm ghost" onClick={() => onDialog({ kind: 'renameFolder', folder })}>
-          重命名
+          <IconPencil /> 重命名
         </button>
         <button type="button" className="btn sm ghost" onClick={() => onDialog({ kind: 'moveFolder', folder })}>
-          移动
+          <IconMove /> 移动
         </button>
         <button
           type="button"
@@ -412,7 +454,7 @@ function MainPane({
           title="只能删除空目录"
           onClick={() => (empty ? onDialog({ kind: 'deleteFolder', folder }) : onNotEmpty())}
         >
-          删除
+          <IconTrash /> 删除
         </button>
         <button type="button" className="btn sm" onClick={() => onDialog({ kind: 'newFolder', parent: folder })}>
           <IconPlus /> 子目录
@@ -436,27 +478,32 @@ function MainPane({
     if (subfolders.length === 0 && pages.length === 0) {
       listBody =
         spaceEmpty && scope.kind === 'all' ? (
-          <div className="card empty-state">
-            <h2>这个空间还没有页面</h2>
-            <p className="muted">
-              页面只能由 Agent 通过 API 创建。
-              {space.counts.keys > 0
-                ? `空间里已有 ${space.counts.keys} 个 API key，把新建 key 时的「交给 Agent 的说明」发给 Agent，它发布的页面会出现在这里。`
-                : '先新建一个 API key，把「交给 Agent 的说明」发给你的 Agent，它发布的页面会出现在这里。'}
-            </p>
-            <Link to={spaceSettingsHref(spaceId, 'keys')} className="btn primary">
-              {space.counts.keys > 0 ? '管理 API key' : '去新建 API key'}
-            </Link>
-          </div>
+          <EmptyState
+            icon={<IconStack />}
+            title="这个空间还没有页面"
+            actions={
+              <Link to={spaceSettingsHref(spaceId, 'keys')} className="btn primary">
+                {space.counts.keys > 0 ? '管理 API key' : '去新建 API key'}
+              </Link>
+            }
+          >
+            页面只能由 Agent 通过 API 创建。
+            {space.counts.keys > 0
+              ? `空间里已有 ${space.counts.keys} 个 API key，把新建 key 时的「交给 Agent 的说明」发给 Agent，它发布的页面会出现在这里。`
+              : '先新建一个 API key，把「交给 Agent 的说明」发给你的 Agent，它发布的页面会出现在这里。'}
+          </EmptyState>
         ) : (
-          <div className="card empty-state compact">
-            <p className="muted">{emptyListText(status)}</p>
+          <EmptyState
+            compact
+            icon={status === 'pending' ? <StatusMark kind="done" /> : folder ? <IconFolder /> : <IconStack />}
+            title={emptyListText(status)}
+          >
             {folder && status === 'all' ? (
-              <p className="faint">
+              <>
                 Agent 发布页面时把 front matter 的 path 写成 <span className="mono">{folder.path}</span>，页面就会放进这个目录。
-              </p>
+              </>
             ) : null}
-          </div>
+          </EmptyState>
         );
     } else {
       listBody = (
@@ -473,9 +520,9 @@ function MainPane({
       );
     }
   } else if (list.error) {
-    listBody = <LoadError error={list.error} onRetry={list.reload} />;
+    listBody = <LoadError compact error={list.error} onRetry={list.reload} />;
   } else {
-    listBody = <div className="loading-line">加载中…</div>;
+    listBody = <Loading />;
   }
 
   return (
@@ -489,29 +536,32 @@ function MainPane({
         ))}
       </nav>
       <div className="pane-head">
-        <h1>{title}</h1>
-        {summary ? <span className="faint">{summary}</span> : null}
-        <div className="grow" />
+        <div className="pane-title">
+          <h1>{title}</h1>
+          {summary ? <span className="pane-sum">{summary}</span> : null}
+        </div>
         {actions ? <div className="pane-actions">{actions}</div> : null}
       </div>
       {counts ? (
-        <div className="tabs" role="tablist">
-          {statusTabs(counts, status).map((t) => (
-            <Link
-              key={t.key}
-              role="tab"
-              aria-selected={t.key === status}
-              className={t.key === status ? 'on' : undefined}
-              to={spaceHref(spaceId, scope, t.key)}
-            >
-              {t.label}
-              <span className="n">{t.count}</span>
-            </Link>
-          ))}
+        <div className="pane-bar">
+          <div className="seg status-seg" role="tablist" aria-label="按状态筛选">
+            {statusTabs(counts, status).map((t) => (
+              <Link
+                key={t.key}
+                role="tab"
+                aria-selected={t.key === status}
+                className={t.key === status ? 'on' : undefined}
+                to={spaceHref(spaceId, scope, t.key)}
+              >
+                {t.label}
+                <span className={`n${t.key === 'pending' && t.count > 0 ? ' hot' : ''}`}>{t.count}</span>
+              </Link>
+            ))}
+          </div>
         </div>
       ) : null}
       {listBody}
-      <p className="faint pane-foot">
+      <p className="pane-foot">
         页面只能由 Agent 通过 API 创建和更新；这里可以移动、归档页面，管理目录。
         <Link to={spaceSettingsHref(spaceId, 'keys')}>API key 与设置</Link>
       </p>
