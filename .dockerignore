@@ -1,0 +1,15 @@
+# 构建上下文只需要源码、配置和锁文件
+.git
+.github
+node_modules
+dist
+data
+coverage
+.vite
+*.db
+*.db-shm
+*.db-wal
+*.log
+.env
+.env.*
+.DS_Store

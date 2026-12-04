@@ -1,0 +1,18 @@
+# 只打包本机已经构建好的 dist/（deploy.sh 用）：构建上下文里只有这个文件（改名为 Dockerfile）和 dist/，
+# 服务器上不需要 Node 和 npm，只需要拉基础镜像。运行配置和根目录 Dockerfile 的运行阶段一致。
+ARG NODE_IMAGE=node:26-slim
+
+FROM ${NODE_IMAGE}
+WORKDIR /app
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080 DATA_DIR=/data
+COPY dist ./dist
+RUN mkdir -p /data && chown node:node /data
+USER node
+VOLUME /data
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+ARG APP_COMMIT=dev
+ENV APP_COMMIT=${APP_COMMIT}
+LABEL org.opencontainers.image.revision=${APP_COMMIT}
+CMD ["node", "dist/server/main.js"]
