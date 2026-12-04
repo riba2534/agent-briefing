@@ -1,0 +1,23 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head><body>
+<div class="frame"><div class="cap"><div class="no">7</div><div class="t">Agent 用 wait 挂着等，你一提交，它就取回结构化的结果</div><div class="who agent">Agent</div></div>
+<div class="body"><div class="term"><span class="p">$</span> <span class="c">curl -sS "$BRIEFING_URL/api/v1/pages/node-26-upgrade/review?wait=50" \
+    -H "Authorization: Bearer $BRIEFING_KEY" | jq</span>
+{
+  <span class="k">"status"</span>: <span class="s">"collected"</span>,
+  <span class="k">"version"</span>: 1,
+  <span class="k">"review"</span>: {
+    <span class="k">"verdict"</span>: <span class="s hl">"approve"</span>,
+    <span class="k">"comment"</span>: <span class="s">"同意，周末升级。"</span>,
+    <span class="k">"decisions"</span>: [ {
+      <span class="k">"id"</span>: <span class="s">"when"</span>, <span class="k">"question"</span>: <span class="s">"什么时候升级？"</span>,
+      <span class="k">"answer_labels"</span>: [<span class="s hl">"周末"</span>], <span class="k">"followed_recommendation"</span>: true, <span class="m">…</span>
+    } ],
+    <span class="k">"annotations"</span>: [ {
+      <span class="k">"kind"</span>: <span class="s">"comment"</span>, <span class="k">"section"</span>: <span class="s">"背景"</span>, <span class="k">"quote"</span>: <span class="s">"测试已经在 Node 26 上跑通"</span>,
+      <span class="k">"body"</span>: <span class="s hl">"升级后盯一下内存占用，有异常就回滚。"</span>, <span class="m">…</span>
+    } ],
+    <span class="m">…</span>
+  },
+  <span class="k">"markdown"</span>: <span class="s">"# 批阅结果：同意（第 1 版）\n…"</span>,
+  <span class="k">"next"</span>: <span class="s">"用户同意了方案：按方案和 decisions 里的选择开始执行；…"</span>
+}</div></div></div></body></html>
