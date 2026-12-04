@@ -8,7 +8,7 @@ import { createElement, Fragment, memo, useMemo, useState, type ReactNode } from
 import type { Code, ListItem, Nodes, PhrasingContent, Table } from 'mdast';
 import { toString } from 'mdast-util-to-string';
 import type { AlertKind, BriefingBlock } from '../../shared/briefing/types';
-import { linkTextIsUrl, safeImage, safeLink } from './links';
+import { needsDestinationLabel, safeImage, safeLink } from './links';
 import { NO_QUOTE_ATTR } from './dom-text';
 
 /** 代码块超过这个行数默认折叠。 */
@@ -44,7 +44,7 @@ function renderLink(url: string, title: string | null | undefined, children: Nod
   const link = ctx.inLink ? null : safeLink(url);
   const inner = renderInlines(children, { ...ctx, inLink: true });
   if (!link) {
-    // 不允许的协议：只留文字。
+    // 不允许的协议、带用户名密码的地址：只留文字。
     return (
       <span key={key} className="link-plain">
         {inner}
@@ -57,11 +57,11 @@ function renderLink(url: string, title: string | null | undefined, children: Nod
       <a href={link.href} target="_blank" rel="noopener noreferrer" title={title ?? undefined}>
         {inner}
       </a>
-      {linkTextIsUrl(text, link) ? null : (
+      {needsDestinationLabel(text, link) ? (
         <span className="link-domain" {...nq}>
           （{link.kind === 'mail' ? `邮件：${link.display}` : link.display}）
         </span>
-      )}
+      ) : null}
     </Fragment>
   );
 }

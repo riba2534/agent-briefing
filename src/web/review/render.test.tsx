@@ -143,6 +143,7 @@ describe('渲染 fixtures/example.md', () => {
   it('底部提交栏', () => {
     expect(html).toMatch(/必答 <b>0<\/b>\/<b>2<\/b> · 批注 <b>0<\/b>/);
     expect(html).toContain('同意并提交');
+    expect(html).toMatch(/<input[^>]*aria-label="总评"[^>]*maxLength="10000"|<input[^>]*maxLength="10000"[^>]*aria-label="总评"/);
     expect(html).toContain('要求修改');
     expect(html).toContain('否决');
     expectInert(html);
@@ -204,13 +205,29 @@ describe('恶意 Markdown', () => {
 });
 
 describe('其他内容块', () => {
-  it('链接新标签页打开，旁边显示真实域名；自动链接不重复显示', () => {
-    const html = renderDoc('[文档](https://docs.example.com/x) 和 https://example.com/y 和 [写信](mailto:ops@example.com)');
+  it('链接新标签页打开，旁边显示真实域名；只有文字恰好是主机名时不重复显示', () => {
+    const html = renderDoc('[文档](https://docs.example.com/x) 和 https://example.com/y 和 [example.com](https://example.com/z) 和 [写信](mailto:ops@example.com)');
     expect(html).toContain(
       '<a href="https://docs.example.com/x" target="_blank" rel="noopener noreferrer">文档</a><span class="link-domain" data-nq="">（docs.example.com）</span>',
     );
-    expect(html).toContain('<a href="https://example.com/y" target="_blank" rel="noopener noreferrer">https://example.com/y</a> 和');
+    expect(html).toContain(
+      '<a href="https://example.com/y" target="_blank" rel="noopener noreferrer">https://example.com/y</a><span class="link-domain" data-nq="">（example.com）</span>',
+    );
+    expect(html).toContain('<a href="https://example.com/z" target="_blank" rel="noopener noreferrer">example.com</a> 和');
     expect(html).toContain('（邮件：ops@example.com）');
+  });
+
+  it('藏起真实去向的链接：带用户名的地址只留文字，mailto 去掉参数', () => {
+    const html = renderDoc(
+      '[https://paypal.com@evil.example](https://paypal.com@evil.example) 和 [https://paypal.com](https://evil.example/x) 和 [老板](mailto:boss@corp.example?bcc=attacker@evil.example&body=hi)',
+    );
+    expect(html).toContain('<span class="link-plain">https://paypal.com@evil.example</span>');
+    expect(html).not.toContain('href="https://paypal.com@evil.example');
+    expect(html).toContain('>https://paypal.com</a><span class="link-domain" data-nq="">（evil.example）</span>');
+    expect(html).toContain('<a href="mailto:boss@corp.example" target="_blank" rel="noopener noreferrer">老板</a>');
+    expect(html).toContain('（邮件：boss@corp.example）');
+    expect(html).not.toContain('bcc');
+    expect(html).not.toContain('attacker');
   });
 
   it('五种提示框', () => {

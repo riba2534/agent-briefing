@@ -6,9 +6,11 @@ import {
   clearLocalDraft,
   draftStorageKey,
   initialDraft,
+  markDraftSaved,
   patchAnswer,
   readLocalDraft,
   sanitizeAnswers,
+  serverChangedSince,
   writeLocalDraft,
   type LocalDraft,
   type StorageLike,
@@ -70,6 +72,7 @@ function local(over: Partial<LocalDraft> = {}): LocalDraft {
     carriedFrom: null,
     savedAt: '2026-12-04T10:05:00.000Z',
     synced: false,
+    baseUpdatedAt: '2026-12-04T10:00:00.000Z',
     ...over,
   };
 }
@@ -102,7 +105,7 @@ describe('sanitizeAnswers', () => {
 describe('initialDraft', () => {
   const base = { decisions, previousReview: null, editable: true };
 
-  it('本机有未同步的修改且比服务端新：用本机的，并需要同步', () => {
+  it('本机有未同步的修改、服务端没被别处改过（updatedAt 等于基准）：用本机的，并需要同步', () => {
     const r = initialDraft({ ...base, review: review(), local: local() });
     expect(r.source).toBe('local');
     expect(r.answers).toEqual({ storage: ans(['b']) });
@@ -110,12 +113,32 @@ describe('initialDraft', () => {
     expect(r.needsSync).toBe(true);
   });
 
-  it('本机的比服务端旧：用服务端的', () => {
-    const r = initialDraft({ ...base, review: review(), local: local({ savedAt: '2026-12-04T09:00:00.000Z' }) });
+  it('浏览器时钟比服务端慢几分钟：较新的本机修改不会被当成旧的丢掉', () => {
+    // 服务端 10:00 存过草稿；本机随后又改了，但浏览器时钟慢 7 分钟，记下的是 09:58
+    const r = initialDraft({
+      ...base,
+      review: review({ updatedAt: '2026-12-04T10:00:00.000Z' }),
+      local: local({ savedAt: '2026-12-04T09:58:00.000Z', baseUpdatedAt: '2026-12-04T10:00:00.000Z' }),
+    });
+    expect(r.source).toBe('local');
+    expect(r.answers).toEqual({ storage: ans(['b']) });
+  });
+
+  it('服务端在本机草稿之后被别处改过：用服务端的，即使浏览器时钟更快、本机时间看起来更新', () => {
+    const r = initialDraft({
+      ...base,
+      review: review({ updatedAt: '2026-12-04T10:10:00.000Z' }),
+      local: local({ savedAt: '2026-12-04T11:00:00.000Z', baseUpdatedAt: '2026-12-04T10:00:00.000Z' }),
+    });
     expect(r.source).toBe('server');
     expect(r.answers).toEqual({ storage: ans(['a']) });
     expect(r.comment).toBe('服务端总评');
     expect(r.needsSync).toBe(false);
+  });
+
+  it('本机草稿没有基准（当时服务端还没有批阅）而服务端现在有了：用服务端的', () => {
+    const r = initialDraft({ ...base, review: review(), local: local({ baseUpdatedAt: null }) });
+    expect(r.source).toBe('server');
   });
 
   it('本机的已经同步过：即使时间更新也以服务端为准（别的设备可能改过）', () => {
@@ -175,6 +198,25 @@ describe('initialDraft', () => {
   });
 });
 
+describe('markDraftSaved / serverChangedSince', () => {
+  it('保存成功：基准换成服务端返回的 updatedAt；内容就是这次发出的才标为已同步', () => {
+    const l = local({ savedAt: 'S1', baseUpdatedAt: '2026-12-04T10:00:00.000Z' });
+    expect(markDraftSaved(l, 'S1', '2026-12-04T10:01:00.000Z')).toEqual({ ...l, synced: true, baseUpdatedAt: '2026-12-04T10:01:00.000Z' });
+    // 发出后本机又改了：基准前进，但仍是未同步
+    expect(markDraftSaved(l, 'S0', '2026-12-04T10:01:00.000Z')).toEqual({ ...l, synced: false, baseUpdatedAt: '2026-12-04T10:01:00.000Z' });
+    // 乱序到达的旧响应不会把基准改回去
+    const later = local({ baseUpdatedAt: '2026-12-04T10:05:00.000Z' });
+    expect(markDraftSaved(later, 'x', '2026-12-04T10:01:00.000Z').baseUpdatedAt).toBe('2026-12-04T10:05:00.000Z');
+    expect(markDraftSaved(local({ baseUpdatedAt: null }), 'x', '2026-12-04T10:01:00.000Z').baseUpdatedAt).toBe('2026-12-04T10:01:00.000Z');
+  });
+
+  it('只比较服务端自己的两个时间', () => {
+    expect(serverChangedSince(review({ updatedAt: '2026-12-04T10:00:00.000Z' }), '2026-12-04T10:00:00.000Z')).toBe(false);
+    expect(serverChangedSince(review({ updatedAt: '2026-12-04T10:00:00.001Z' }), '2026-12-04T10:00:00.000Z')).toBe(true);
+    expect(serverChangedSince(review(), null)).toBe(true);
+  });
+});
+
 describe('本机缓存读写', () => {
   function memoryStorage(): StorageLike & { data: Map<string, string> } {
     const data = new Map<string, string>();
@@ -204,6 +246,8 @@ describe('本机缓存读写', () => {
     expect(readLocalDraft(s, 'pg_1', 1)).toBeNull();
     s.data.set(draftStorageKey('pg_1', 1), JSON.stringify({ answers: [], savedAt: 1 }));
     expect(readLocalDraft(s, 'pg_1', 1)).toBeNull();
+    s.data.set(draftStorageKey('pg_1', 1), JSON.stringify({ answers: {}, savedAt: 'S' }));
+    expect(readLocalDraft(s, 'pg_1', 1)?.baseUpdatedAt).toBeNull();
     const broken: StorageLike = {
       getItem: () => {
         throw new Error('denied');

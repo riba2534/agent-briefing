@@ -13,7 +13,11 @@ export interface SafeLink {
 
 const WEB_PROTOCOLS = new Set(['http:', 'https:']);
 
-/** 返回可以安全渲染成 <a> 的地址；不允许的协议或无法解析时返回 null。 */
+/**
+ * 返回可以安全渲染成 <a> 的地址；不允许的协议或无法解析时返回 null。
+ * - http(s) 地址带用户名或密码（https://paypal.com@evil.example 这种）时返回 null：真实主机容易被藏起来。
+ * - mailto 只保留收件地址，去掉 ? 之后的 cc、bcc、subject、body 等参数（用户看不见它们）。
+ */
 export function safeLink(raw: string | null | undefined): SafeLink | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -27,13 +31,14 @@ export function safeLink(raw: string | null | undefined): SafeLink | null {
   }
   const protocol = url.protocol.toLowerCase();
   if (WEB_PROTOCOLS.has(protocol)) {
-    if (!url.host) return null;
+    if (!url.host || url.username || url.password) return null;
     return { href: url.href, kind: 'web', display: url.host };
   }
   if (protocol === 'mailto:') {
     const address = safeDecode(url.pathname);
-    if (!address) return null;
-    return { href: url.href, kind: 'mail', display: address };
+    // 收件地址里不能有空白和控制字符（防止拼出额外的邮件头）
+    if (!address || /[\s\u0000-\u001f\u007f-\u009f]/.test(address)) return null;
+    return { href: `mailto:${url.pathname}`, kind: 'mail', display: address };
   }
   return null;
 }
@@ -44,14 +49,12 @@ export function safeImage(raw: string | null | undefined): SafeLink | null {
   return link && link.kind === 'web' ? link : null;
 }
 
-/** 链接文字已经就是地址本身（自动链接）时，不再重复显示域名。 */
-export function linkTextIsUrl(text: string, link: SafeLink): boolean {
-  const t = text.trim().replace(/\/$/, '');
-  if (!t) return false;
-  const href = link.href.replace(/\/$/, '');
-  if (t === href) return true;
-  if (link.kind === 'mail') return t === link.display || `mailto:${t}` === href;
-  return href === `http://${t}` || href === `https://${t}`;
+/**
+ * 链接旁边要不要显示真实去向：除非链接文字恰好就是主机名（邮件是收件地址），否则一律显示。
+ * 文字看起来像网址也要显示，因为它可以和真实地址不一样。
+ */
+export function needsDestinationLabel(text: string, link: SafeLink): boolean {
+  return text.trim() !== link.display;
 }
 
 function safeDecode(s: string): string {
