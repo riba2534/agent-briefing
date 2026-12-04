@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# 部署脚本测试用的假 docker：只实现 deploy/*.sh 用到的子命令，状态存在 $FAKE_DOCKER_DIR 里。
+#   容器：containers/<64 位 ID>/{name,image,commit,status,port,behavior}
+#   镜像：images/<名字:tag，/ 和 : 换成 _>，内容是「提交号 行为」
+# 行为由构建目录里的 fake-behavior 文件决定：ok；crash（起不来，一直 restarting）；
+# wrong-version（/healthz 返回别的版本号）；no-listen（不监听端口）。
+# 测试钩子：
+#   FAKE_KILL_AFTER_RENAME_TO=<名字>  改名成这个名字之后立刻给调用者发 SIGTERM（只发一次）
+#   FAKE_KILL_AFTER_RUN=1             docker run 建好容器后立刻给调用者发 SIGTERM（只发一次）
+#   $FAKE_DOCKER_DIR/daemon-down      存在时每个命令都报「连不上守护进程」
+set -euo pipefail
+S=${FAKE_DOCKER_DIR:?需要设置 FAKE_DOCKER_DIR}
+C=$S/containers
+mkdir -p "$C" "$S/images"
+printf '%s\n' "$*" >>"$S/calls.log"
+
+if [[ -e $S/daemon-down ]]; then
+  echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2
+  exit 1
+fi
+
+fail() {
+  echo "Error response from daemon: $*" >&2
+  exit 1
+}
+new_id() { od -An -tx1 -N32 /dev/urandom | tr -d ' \n'; }
+image_file() { printf '%s/images/%s' "$S" "$(printf '%s' "$1" | tr '/:' '__')"; }
+field() { cat "$C/$1/$2" 2>/dev/null || true; }
+set_field() { printf '%s\n' "$3" >"$C/$1/$2"; }
+
+# 和真的 docker 一样按「完整 ID → 精确名字 → 唯一的 ID 前缀」查找
+resolve() {
+  local ref=$1 d id hits=0 hit=""
+  if [[ ${#ref} -eq 64 && -d $C/$ref ]]; then
+    echo "$ref"
+    return 0
+  fi
+  for d in "$C"/*; do
+    [[ -d $d ]] || continue
+    if [[ $(cat "$d/name") == "$ref" ]]; then
+      basename "$d"
+      return 0
+    fi
+  done
+  for d in "$C"/*; do
+    [[ -d $d ]] || continue
+    id=$(basename "$d")
+    if [[ $id == "$ref"* ]]; then
+      hits=$((hits + 1))
+      hit=$id
+    fi
+  done
+  if ((hits == 1)); then
+    echo "$hit"
+    return 0
+  fi
+  ((hits == 0)) || fail "Multiple IDs found with provided prefix: $ref"
+  echo "Error: No such container: $ref" >&2
+  return 1
+}
+
+name_taken() {
+  local d
+  for d in "$C"/*; do
+    if [[ -d $d && $(cat "$d/name") == "$1" ]]; then return 0; fi
+  done
+  return 1
+}
+
+kill_caller_once() {
+  if [[ ! -e $S/killed ]]; then
+    touch "$S/killed"
+    kill -TERM "$PPID"
+  fi
+}
+
+cmd=${1:-}
+shift || true
+case $cmd in
+  info) echo "fake docker" ;;
+  build)
+    commit="" tag="" ctx=""
+    while (($#)); do
+      case $1 in
+        --build-arg)
+          if [[ $2 == APP_COMMIT=* ]]; then commit=${2#APP_COMMIT=}; fi
+          shift 2
+          ;;
+        -t)
+          tag=$2
+          shift 2
+          ;;
+        *)
+          ctx=$1
+          shift
+          ;;
+      esac
+    done
+    behavior=ok
+    if [[ -f $ctx/fake-behavior ]]; then behavior=$(cat "$ctx/fake-behavior"); fi
+    echo "$commit $behavior" >"$(image_file "$tag")"
+    echo "Successfully tagged $tag"
+    ;;
+  container | inspect)
+    if [[ $cmd == container ]]; then
+      [[ $1 == inspect ]] || fail "假 docker 不支持 container $1"
+      shift
+    fi
+    fmt='[{}]'
+    if [[ $1 == -f || $1 == --format ]]; then
+      fmt=$2
+      shift 2
+    fi
+    id=$(resolve "$1") || exit 1
+    nm="/$(field "$id" name)"
+    out=$fmt
+    out=${out//'{{.Id}}'/$id}
+    out=${out//'{{.Name}}'/$nm}
+    out=${out//'{{.State.Status}}'/$(field "$id" status)}
+    out=${out//'{{.Config.Image}}'/$(field "$id" image)}
+    out=${out//'{{index .Config.Labels "org.opencontainers.image.revision"}}'/$(field "$id" commit)}
+    printf '%s\n' "$out"
+    ;;
+  ps)
+    for d in "$C"/*; do
+      [[ -d $d && $(cat "$d/status") == running ]] || continue
+      printf '%s|127.0.0.1:%s->8080/tcp\n' "$(cat "$d/name")" "$(cat "$d/port")"
+    done
+    ;;
+  stop)
+    [[ $1 == -t ]] && shift 2
+    id=$(resolve "$1") || exit 1
+    set_field "$id" status exited
+    echo "$1"
+    ;;
+  start)
+    id=$(resolve "$1") || exit 1
+    if [[ $(field "$id" behavior) == crash ]]; then set_field "$id" status restarting; else set_field "$id" status running; fi
+    echo "$1"
+    ;;
+  rename)
+    id=$(resolve "$1") || exit 1
+    if name_taken "$2"; then fail "Conflict. The container name \"/$2\" is already in use"; fi
+    set_field "$id" name "$2"
+    if [[ ${FAKE_KILL_AFTER_RENAME_TO:-} == "$2" ]]; then kill_caller_once; fi
+    ;;
+  rm)
+    [[ $1 == -f ]] && shift
+    id=$(resolve "$1") || exit 1
+    rm -rf -- "${C:?}/${id:?}"
+    echo "$1"
+    ;;
+  run)
+    name="" port="" image="" rm_flag=0
+    while (($#)); do
+      case $1 in
+        --rm)
+          rm_flag=1
+          shift
+          ;;
+        -d) shift ;;
+        --name)
+          name=$2
+          shift 2
+          ;;
+        -p)
+          port=${2#127.0.0.1:}
+          port=${port%%:*}
+          shift 2
+          ;;
+        --env-file)
+          [[ -r $2 ]] || fail "open $2: no such file or directory"
+          shift 2
+          ;;
+        -e | -v | --restart | --user | --network | --entrypoint) shift 2 ;;
+        -*) fail "假 docker 不支持 run 参数 $1" ;;
+        *)
+          image=$1
+          break
+          ;;
+      esac
+    done
+    # 改数据目录属主用的一次性容器
+    ((rm_flag)) && exit 0
+    [[ -f $(image_file "$image") ]] || fail "Unable to find image '$image' locally"
+    if name_taken "$name"; then fail "Conflict. The container name \"/$name\" is already in use"; fi
+    read -r commit behavior <"$(image_file "$image")"
+    id=$(new_id)
+    mkdir "$C/$id"
+    set_field "$id" name "$name"
+    set_field "$id" image "$image"
+    set_field "$id" commit "$commit"
+    set_field "$id" behavior "$behavior"
+    set_field "$id" port "$port"
+    if [[ $behavior == crash ]]; then set_field "$id" status restarting; else set_field "$id" status running; fi
+    echo "$id"
+    if [[ ${FAKE_KILL_AFTER_RUN:-} == 1 ]]; then kill_caller_once; fi
+    ;;
+  logs)
+    [[ $1 == --tail ]] && shift 2
+    id=$(resolve "$1") || exit 1
+    echo "假日志：$(field "$id" name)"
+    ;;
+  exec)
+    id=$(resolve "$1") || exit 1
+    [[ $(field "$id" status) == running ]] || fail "container $1 is not running"
+    if [[ -e $S/exec-fail ]]; then
+      echo "备份失败：假的错误" >&2
+      exit 1
+    fi
+    echo "已生成快照：/data/backups/agent-briefing-20261204T031700Z.db（4096 字节，quick_check 通过）"
+    ;;
+  *) fail "假 docker 不支持命令 $cmd" ;;
+esac

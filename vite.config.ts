@@ -1,0 +1,37 @@
+import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+
+// 开发时前端跑在 5173，接口转发到 `npm run dev:server` 起的后端（默认 8787）。
+const backend = process.env.DEV_BACKEND ?? 'http://127.0.0.1:8787';
+
+export default defineConfig({
+  root: 'src/web',
+  plugins: [react()],
+  resolve: {
+    alias: [
+      // micromark 在浏览器条件下会用 innerHTML 解码命名字符实体（&amp; 等），这在 Trusted Types 下会抛错；
+      // 统一改用查表实现，前端和服务端解析结果也因此一致。
+      {
+        find: /^decode-named-character-reference$/,
+        replacement: fileURLToPath(new URL('./node_modules/decode-named-character-reference/index.js', import.meta.url)),
+      },
+    ],
+  },
+  build: {
+    outDir: '../../dist/web',
+    emptyOutDir: true,
+    // 不内联任何资源，配合 CSP（script-src 'self'、img-src 'self' data:）
+    assetsInlineLimit: 0,
+  },
+  server: {
+    port: 5173,
+    proxy: {
+      '/api': backend,
+      '/agent-guide.md': backend,
+      '/llms.txt': backend,
+      '/openapi.json': backend,
+      '/healthz': backend,
+    },
+  },
+});

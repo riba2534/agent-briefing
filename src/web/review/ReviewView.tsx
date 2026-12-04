@@ -1,0 +1,1008 @@
+/**
+ * 批阅视图主体：页头、横幅、概要卡、正文与选择题、侧栏批注、底部提交栏。
+ * 数据由 ReviewPage 加载并解析好后传进来；切换版本时整个组件重新挂载。
+ */
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { Link } from 'react-router';
+import { countRequired, isDecisionAnswered } from '../../shared/briefing';
+import type { AnnotationAnchor, AnnotationKind, BriefingBlock, DecisionAnswer, ParsedBriefing, ReviewAnswers, Verdict } from '../../shared/briefing/types';
+import type {
+  AnnotationDTO,
+  AnnotationResponse,
+  CreateAnnotationRequest,
+  OkResponse,
+  PageDetailResponse,
+  ReopenReviewRequest,
+  ResolveAnnotationRequest,
+  ReviewMutationResponse,
+  SubmitReviewRequest,
+  UpdateAnnotationRequest,
+} from '../../shared/web-api';
+import { api, errorCode, errorField, errorMessage } from '../api';
+import { spaceHref } from '../pages/lib/space-view';
+import { useSession } from '../session';
+import { copyText } from '../ui/clipboard';
+import { formatDateTime, formatRelative } from '../ui/format';
+import { Modal } from '../ui/Modal';
+import { StatusChip, VerdictChip } from '../ui/StatusChip';
+import { useToast } from '../ui/toast';
+import { AnnotationItem, AnnotationPopover, PreviousAnnotationItem, type PopoverState } from './annotations';
+import { DecisionCard } from './DecisionCard';
+import { blockText, highlightSupported, rangeFromOffsets, selectionOffsets, setHighlight } from './dom-text';
+import {
+  answersForDraftSave,
+  browserStorage,
+  clearLocalDraft,
+  initialDraft,
+  issueDecisionId,
+  markDraftSaved,
+  patchAnswer,
+  readLocalDraft,
+  sanitizeAnswers,
+  writeLocalDraft,
+} from './draft';
+import { blockSnippet, BriefingDocument, headingAnchorId, PencilIcon } from './markdown';
+import { buildQuote, locateQuote } from './quote';
+import { Overview } from './Overview';
+import { VERDICT_LABEL } from '../../shared/review';
+import { agentPrompt, answerSummary, checkSubmit, COMMENT_MAX_CHARS } from './submit';
+import { useDraftSync } from './useDraftSync';
+
+interface DraftState {
+  answers: ReviewAnswers;
+  comment: string;
+  /** 答案沿用上一版的题目 id。 */
+  carried: string[];
+}
+
+export interface ReviewViewProps {
+  data: PageDetailResponse;
+  parsed: ParsedBriefing;
+  /** 重新加载当前地址。 */
+  onReload: () => void;
+  /** 切换到某个版本；null 表示最新版。 */
+  onGoVersion: (version: number | null) => void;
+}
+
+/** 接在主语后面的时间短语：「刚刚」「 5 分钟前」「在今天 10:58 」「在 11-20 」。 */
+export function atTime(iso: string | null | undefined): string {
+  const rel = formatRelative(iso);
+  const digit = /^\d/.test(rel);
+  if (rel === '刚刚') return rel;
+  if (rel.endsWith('前')) return ` ${rel}`;
+  return digit ? `在 ${rel} ` : `在${rel} `;
+}
+
+function scrollToDecision(id: string) {
+  document.getElementById(`dec-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+const POP_WIDTH = 320;
+
+function popGeometry(clientX: number, clientY: number): { x: number; y: number } {
+  const vw = document.documentElement.clientWidth;
+  const width = Math.min(POP_WIDTH, vw - 24);
+  const x = Math.max(12, Math.min(clientX, vw - width - 12));
+  return { x: window.scrollX + x, y: window.scrollY + clientY };
+}
+
+export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewProps) {
+  const toast = useToast();
+  const { publicUrl } = useSession();
+  const pageId = data.page.id;
+  const version = data.version.version;
+  const isCurrent = data.version.isCurrent;
+  const { decisions, blocks } = parsed;
+  const title = parsed.frontMatter?.title || data.page.title;
+  const blockById = useMemo(() => new Map(blocks.map((b) => [b.id, b])), [blocks]);
+  const decisionIndex = useMemo(() => new Map(decisions.map((d, i) => [d.id, i])), [decisions]);
+
+  const [pageStatus, setPageStatus] = useState(data.page.status);
+  const [review, setReview] = useState(data.review);
+  const [annotations, setAnnotations] = useState(data.annotations);
+  const [prevAnnotations, setPrevAnnotations] = useState(data.previousAnnotations);
+  const [conflict, setConflict] = useState<{ latest: number | null; latestHasReview: boolean } | null>(null);
+  const submitted = review?.state === 'submitted';
+  const collected = !!review?.collectedAt;
+  const editable = isCurrent && !submitted && !conflict;
+
+  /* ---------------- 草稿 ---------------- */
+
+  const storage = useMemo(() => browserStorage(), []);
+  const [init] = useState(() =>
+    initialDraft({
+      decisions,
+      review: data.review,
+      previousReview: data.previousReview,
+      local: readLocalDraft(storage, pageId, version),
+      editable: isCurrent && data.review?.state !== 'submitted',
+    }),
+  );
+  const [draft, setDraft] = useState<DraftState>({ answers: init.answers, comment: init.comment, carried: init.carried });
+  const draftRef = useRef(draft);
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
+  /** 本机草稿所基于的服务端 updatedAt（见 LocalDraft.baseUpdatedAt）：载入时的值，之后跟着每次保存成功更新。 */
+  const baseRef = useRef<string | null>(data.review?.updatedAt ?? null);
+
+  const handleWriteErrorRef = useRef<(err: unknown) => void>(() => {});
+  const { status: saveStatus, schedule, flush, cancel } = useDraftSync({
+    pageId,
+    // 总评超长时服务端会拒绝整份草稿：先截断再发，完整内容仍在本机，提交前 checkSubmit 会提示删减。
+    prepare: (body) => ({ ...body, answers: answersForDraftSave(decisions, body.answers), comment: body.comment.slice(0, COMMENT_MAX_CHARS) }),
+    onSaved: (r, savedAt) => {
+      setReview((prev) => (prev?.state === 'submitted' ? prev : r));
+      const local = readLocalDraft(storage, pageId, version);
+      const next = local ? markDraftSaved(local, savedAt, r.updatedAt) : null;
+      baseRef.current = next?.baseUpdatedAt ?? r.updatedAt;
+      if (next) writeLocalDraft(storage, pageId, version, next);
+    },
+    onRejected: (err) => handleWriteErrorRef.current(err),
+  });
+
+  useEffect(() => {
+    if (data.review?.state === 'submitted') {
+      clearLocalDraft(storage, pageId, version);
+    } else if (init.needsSync && isCurrent) {
+      const local = readLocalDraft(storage, pageId, version);
+      schedule({ version, answers: init.answers, comment: init.comment }, local?.savedAt ?? new Date().toISOString());
+    }
+    // 只在挂载时执行一次
+  }, []);
+
+  /** 每次修改：先同步写本机缓存，再防抖保存到服务端。 */
+  const commit = useCallback(
+    (patch: Partial<DraftState>) => {
+      const next = { ...draftRef.current, ...patch };
+      draftRef.current = next;
+      setDraft(next);
+      const savedAt = new Date().toISOString();
+      writeLocalDraft(storage, pageId, version, {
+        ...next,
+        carriedFrom: init.carriedFrom,
+        savedAt,
+        synced: false,
+        baseUpdatedAt: baseRef.current,
+      });
+      schedule({ version, answers: next.answers, comment: next.comment }, savedAt);
+    },
+    [storage, pageId, version, init.carriedFrom, schedule],
+  );
+
+  const [need, setNeed] = useState<ReadonlySet<string>>(new Set());
+
+  const onAnswer = useCallback(
+    (decisionId: string, answer: DecisionAnswer | null) => {
+      const answers = { ...draftRef.current.answers };
+      if (answer) answers[decisionId] = answer;
+      else delete answers[decisionId];
+      commit({ answers, carried: draftRef.current.carried.filter((id) => id !== decisionId) });
+      setNeed((prev) => {
+        if (!prev.has(decisionId)) return prev;
+        const next = new Set(prev);
+        next.delete(decisionId);
+        return next;
+      });
+    },
+    [commit],
+  );
+
+  const onAllRecommended = () => {
+    const answers = { ...draftRef.current.answers };
+    const touched: string[] = [];
+    for (const d of decisions) {
+      if (d.recommended.length === 0 || isDecisionAnswered(d, answers[d.id])) continue;
+      const a = patchAnswer(d, answers[d.id], { selected: [...d.recommended] });
+      if (a) {
+        answers[d.id] = a;
+        touched.push(d.id);
+      }
+    }
+    if (touched.length === 0) {
+      toast('有推荐的题都已经答过了');
+      return;
+    }
+    commit({ answers, carried: draftRef.current.carried.filter((id) => !touched.includes(id)) });
+    setNeed((prev) => new Set([...prev].filter((id) => !touched.includes(id))));
+    toast('已把有推荐的题按推荐选好，可以逐个改');
+  };
+
+  /* ---------------- 冲突与写操作的错误 ---------------- */
+
+  const detectConflict = useCallback(async () => {
+    cancel();
+    let latest: number | null = null;
+    let latestHasReview = false;
+    try {
+      const d = await api<PageDetailResponse>('GET', `/api/web/pages/${encodeURIComponent(pageId)}`);
+      latest = d.page.currentVersion;
+      latestHasReview = d.review !== null;
+    } catch {
+      /* 拿不到最新版本号时只提示有新版本 */
+    }
+    setConflict({ latest, latestHasReview });
+  }, [cancel, pageId]);
+
+  const handleWriteError = useCallback(
+    (err: unknown) => {
+      const code = errorCode(err);
+      if (code === 'version_conflict') {
+        void detectConflict();
+        return;
+      }
+      if (code === 'review_submitted') {
+        // 自己刚提交时在途的草稿请求会收到这个错误，忽略。
+        if (reviewRef.current?.state === 'submitted') return;
+        toast('这份批阅已经在别处提交，页面已刷新');
+        onReload();
+        return;
+      }
+      if (code === 'already_collected') {
+        toast('Agent 已经取走了批阅结果，不能再修改');
+        onReload();
+        return;
+      }
+      toast(errorMessage(err));
+    },
+    [detectConflict, onReload, toast],
+  );
+  handleWriteErrorRef.current = handleWriteError;
+
+  /** 跳到最新版：把这一版还没提交的答案带过去（新版本还没有批阅记录时）。 */
+  const goLatestCarrying = () => {
+    if (conflict?.latest && !conflict.latestHasReview) {
+      const d = draftRef.current;
+      if (Object.keys(d.answers).length > 0 || d.comment.trim()) {
+        writeLocalDraft(storage, pageId, conflict.latest, {
+          answers: d.answers,
+          comment: d.comment,
+          carried: Object.keys(d.answers),
+          carriedFrom: version,
+          savedAt: new Date().toISOString(),
+          synced: false,
+          baseUpdatedAt: null,
+        });
+      }
+    }
+    onGoVersion(null);
+  };
+
+  /* ---------------- 批注：选中文字、整段、高亮 ---------------- */
+
+  const docRef = useRef<HTMLElement>(null);
+  const [selBtn, setSelBtn] = useState<{ x: number; y: number; anchor: AnnotationAnchor; preview: string } | null>(null);
+  const [pop, setPop] = useState<(PopoverState & { anchor: AnnotationAnchor }) | null>(null);
+  const popOpenRef = useRef(false);
+  popOpenRef.current = pop !== null;
+
+  const checkSelection = useCallback(() => {
+    if (popOpenRef.current) return;
+    const sel = window.getSelection();
+    const doc = docRef.current;
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !doc) {
+      setSelBtn(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    // 选区跨块时（例如三击选中整段会延伸到下一块开头）只取起点所在的块。
+    const blockOf = (n: Node): [Element, BriefingBlock] | null => {
+      const el = n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement;
+      const blockEl = el?.closest('[data-block]');
+      const block = blockEl ? blockById.get(blockEl.getAttribute('data-block') ?? '') : undefined;
+      return blockEl && block && !block.decisionId && doc.contains(blockEl) ? [blockEl, block] : null;
+    };
+    const found = blockOf(range.startContainer) ?? blockOf(range.commonAncestorContainer);
+    if (!found) {
+      setSelBtn(null);
+      return;
+    }
+    const [blockEl, block] = found;
+    const off = selectionOffsets(blockEl, range);
+    const q = off ? buildQuote(off.text, off.start, off.end) : null;
+    if (!q) {
+      setSelBtn(null);
+      return;
+    }
+    const rect = range.getBoundingClientRect();
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    const vw = document.documentElement.clientWidth;
+    const x = Math.max(8, Math.min(rect.left + rect.width / 2 - 40, vw - 100));
+    // 触屏上系统菜单在选区上方，按钮放到选区下方。
+    const y = coarse || rect.top < 110 ? rect.bottom + 10 : rect.top - 42;
+    const exact = q.quote.exact;
+    setSelBtn({
+      x: window.scrollX + x,
+      y: window.scrollY + y,
+      anchor: { type: 'text', block: block.id, section: block.section, quote: q.quote },
+      preview: exact.length > 80 ? `${exact.slice(0, 80)}…` : exact,
+    });
+  }, [blockById]);
+
+  useEffect(() => {
+    if (!editable) {
+      setSelBtn(null);
+      setPop(null);
+      return;
+    }
+    let timer = 0;
+    const later = (ms: number) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(checkSelection, ms);
+    };
+    const onUp = (e: Event) => {
+      const t = e.target as Element | null;
+      if (t && typeof t.closest === 'function' && t.closest('.sel-btn, .pop')) return;
+      later(10);
+    };
+    const onSelChange = () => {
+      if (window.matchMedia('(pointer: coarse)').matches) later(300);
+      else if (window.getSelection()?.isCollapsed) setSelBtn(null);
+    };
+    document.addEventListener('mouseup', onUp);
+    document.addEventListener('keyup', onUp);
+    document.addEventListener('touchend', onUp);
+    document.addEventListener('selectionchange', onSelChange);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('mouseup', onUp);
+      document.removeEventListener('keyup', onUp);
+      document.removeEventListener('touchend', onUp);
+      document.removeEventListener('selectionchange', onSelChange);
+    };
+  }, [editable, checkSelection]);
+
+  const openPopFromSelection = () => {
+    if (!selBtn) return;
+    const { x, y } = popGeometry(selBtn.x - window.scrollX, selBtn.y - window.scrollY + 40);
+    setPop({ x, y, preview: selBtn.preview, anchor: selBtn.anchor });
+    setSelBtn(null);
+  };
+
+  const onBlockAnnotate = useCallback((block: BriefingBlock, el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const { x, y } = popGeometry(rect.left + Math.min(40, Math.max(0, rect.width - POP_WIDTH)), rect.top + 28);
+    window.getSelection()?.removeAllRanges();
+    setSelBtn(null);
+    setPop({ x, y, preview: `整段：${blockSnippet(block)}`, anchor: { type: 'block', block: block.id, section: block.section } });
+  }, []);
+
+  const closePop = () => {
+    setPop(null);
+    window.getSelection()?.removeAllRanges();
+  };
+
+  const createAnnotation = async (kind: AnnotationKind, body: string): Promise<boolean> => {
+    if (!pop) return false;
+    try {
+      const req: CreateAnnotationRequest = { version, anchor: pop.anchor, kind, body };
+      const res = await api<AnnotationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/annotations`, req);
+      setAnnotations((list) => [...list, res.annotation]);
+      closePop();
+      toast('批注已保存，提交时一起发出');
+      return true;
+    } catch (err) {
+      handleWriteError(err);
+      return false;
+    }
+  };
+
+  const updateAnnotation = async (a: AnnotationDTO, kind: AnnotationKind, body: string): Promise<boolean> => {
+    try {
+      const req: UpdateAnnotationRequest = { kind, body };
+      const res = await api<AnnotationResponse>('PATCH', `/api/web/annotations/${encodeURIComponent(a.id)}`, req);
+      setAnnotations((list) => list.map((x) => (x.id === a.id ? res.annotation : x)));
+      return true;
+    } catch (err) {
+      handleWriteError(err);
+      return false;
+    }
+  };
+
+  const deleteAnnotation = async (a: AnnotationDTO) => {
+    try {
+      await api<OkResponse>('DELETE', `/api/web/annotations/${encodeURIComponent(a.id)}`);
+      setAnnotations((list) => list.filter((x) => x.id !== a.id));
+      toast('批注已删除');
+    } catch (err) {
+      handleWriteError(err);
+    }
+  };
+
+  const [resolving, setResolving] = useState<string | null>(null);
+  const toggleResolved = async (a: AnnotationDTO) => {
+    setResolving(a.id);
+    try {
+      const req: ResolveAnnotationRequest = { resolved: a.status !== 'resolved' };
+      const res = await api<AnnotationResponse>('POST', `/api/web/annotations/${encodeURIComponent(a.id)}/resolve`, req);
+      setPrevAnnotations((list) => list.map((x) => (x.id === a.id ? res.annotation : x)));
+    } catch (err) {
+      toast(errorMessage(err));
+    } finally {
+      setResolving(null);
+    }
+  };
+
+  // 文字批注的原文高亮：CSS Custom Highlight API，不支持时只在侧栏显示。
+  const rangesRef = useRef(new Map<string, Range>());
+  useLayoutEffect(() => {
+    const doc = docRef.current;
+    const ranges = new Map<string, Range>();
+    if (doc && highlightSupported()) {
+      for (const a of annotations) {
+        if (a.anchor.type !== 'text') continue;
+        const el = doc.querySelector(`[data-block="${CSS.escape(a.anchor.block)}"]`);
+        if (!el) continue;
+        const pos = locateQuote(blockText(el).text, a.anchor.quote);
+        const r = pos ? rangeFromOffsets(el, pos.start, pos.end) : null;
+        if (r) ranges.set(a.id, r);
+      }
+    }
+    rangesRef.current = ranges;
+    setHighlight('anno', [...ranges.values()]);
+  }, [annotations, blocks]);
+  useEffect(
+    () => () => {
+      setHighlight('anno', []);
+      setHighlight('anno-flash', []);
+    },
+    [],
+  );
+
+  const [flashBlock, setFlashBlock] = useState<string | null>(null);
+  const flashTimer = useRef(0);
+  const [sheetOpen, setSheetOpen] = useState(false);
+
+  const jumpToAnnotation = (a: AnnotationDTO) => {
+    setSheetOpen(false);
+    window.clearTimeout(flashTimer.current);
+    const range = rangesRef.current.get(a.id);
+    if (range) {
+      const rect = range.getBoundingClientRect();
+      window.scrollTo({ top: window.scrollY + rect.top - window.innerHeight / 3, behavior: 'smooth' });
+      setHighlight('anno-flash', [range]);
+      flashTimer.current = window.setTimeout(() => setHighlight('anno-flash', []), 1200);
+      return;
+    }
+    const el = docRef.current?.querySelector(`[data-block="${CSS.escape(a.anchor.block)}"]`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setFlashBlock(a.anchor.block);
+    flashTimer.current = window.setTimeout(() => setFlashBlock(null), 1200);
+  };
+
+  const annotatedBlocks = useMemo(() => new Set(annotations.filter((a) => a.anchor.type === 'block').map((a) => a.anchor.block)), [annotations]);
+
+  const quoteOf = (a: AnnotationDTO) => {
+    if (a.anchor.type === 'text') return a.anchor.quote.exact;
+    const snippet = blockSnippet(blockById.get(a.anchor.block));
+    return `整段：${snippet || a.anchor.section || a.anchor.block}`;
+  };
+
+  /* ---------------- 提交、修改批阅、复制提示 ---------------- */
+
+  const [confirm, setConfirm] = useState<Verdict | null>(null);
+  const [busy, setBusy] = useState(false);
+  const commentRef = useRef<HTMLInputElement>(null);
+
+  const startSubmit = (verdict: Verdict) => {
+    const check = checkSubmit({ verdict, decisions, answers: draft.answers, comment: draft.comment, annotationCount: annotations.length });
+    if (!check.ok) {
+      toast(check.message);
+      if (check.code === 'required_unanswered') setNeed(new Set(check.missing));
+      if (check.decisionId) scrollToDecision(check.decisionId);
+      else commentRef.current?.focus();
+      return;
+    }
+    setConfirm(verdict);
+  };
+
+  const doSubmit = async () => {
+    if (!confirm) return;
+    setBusy(true);
+    try {
+      await flush();
+      const d = draftRef.current;
+      const req: SubmitReviewRequest = { version, verdict: confirm, answers: d.answers, comment: d.comment };
+      const res = await api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/submit`, req);
+      cancel();
+      reviewRef.current = res.review;
+      setReview(res.review);
+      setPageStatus(res.page.status);
+      clearLocalDraft(storage, pageId, version);
+      setNeed(new Set());
+      setConfirm(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      toast('已提交批阅');
+    } catch (err) {
+      setConfirm(null);
+      if (errorCode(err) === 'required_unanswered') {
+        const id = issueDecisionId(errorField(err));
+        if (id) {
+          setNeed(new Set([id]));
+          scrollToDecision(id);
+        }
+      }
+      handleWriteError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reopen = async () => {
+    setBusy(true);
+    try {
+      const req: ReopenReviewRequest = { version };
+      const res = await api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/reopen`, req);
+      const next: DraftState = { answers: sanitizeAnswers(decisions, res.review.answers), comment: res.review.comment, carried: [] };
+      draftRef.current = next;
+      setDraft(next);
+      reviewRef.current = res.review;
+      baseRef.current = res.review.updatedAt;
+      setReview(res.review);
+      setPageStatus(res.page.status);
+      toast('已撤回提交，可以继续修改；改完需要重新提交');
+    } catch (err) {
+      handleWriteError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const [promptFallback, setPromptFallback] = useState<string | null>(null);
+  const copyPrompt = async () => {
+    if (!review?.verdict) return;
+    const text = agentPrompt({ publicUrl, title, version, verdict: review.verdict, ref: data.page.slug ?? pageId });
+    if (await copyText(text)) toast('已复制，发给 Agent 即可');
+    else setPromptFallback(text);
+  };
+
+  /* ---------------- 渲染 ---------------- */
+
+  const { answers, comment, carried } = draft;
+  const required = countRequired(decisions, answers);
+  const answeredAll = decisions.filter((d) => isDecisionAnswered(d, answers[d.id])).length;
+  const openPrev = prevAnnotations.filter((a) => a.status === 'open');
+  const repliedPrev = openPrev.filter((a) => a.agentReply).length;
+  const prevCardRef = useRef<HTMLDivElement>(null);
+  const showSidebarSection = (ref: RefObject<HTMLElement | null>) => {
+    if (window.matchMedia('(max-width: 1080px)').matches) setSheetOpen(true);
+    else ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  const renderDecision = useCallback(
+    (block: BriefingBlock) => {
+      const d = decisions.find((x) => x.id === block.decisionId);
+      if (!d) return null;
+      return (
+        <DecisionCard
+          decision={d}
+          index={(decisionIndex.get(d.id) ?? 0) + 1}
+          answer={answers[d.id]}
+          editable={editable}
+          carriedFrom={editable && carried.includes(d.id) ? init.carriedFrom : null}
+          need={need.has(d.id)}
+          onChange={onAnswer}
+        />
+      );
+    },
+    [decisions, decisionIndex, answers, editable, carried, init.carriedFrom, need, onAnswer],
+  );
+
+  const versions = [...data.page.versions].sort((a, b) => b.version - a.version);
+  const breadcrumbs = data.page.breadcrumbs;
+  const space = data.page.space;
+  const verdict = review?.verdict ?? null;
+  const verdictClass = verdict === 'approve' ? 'ok' : verdict ?? 'ok';
+
+  let stateBanner: ReactNode = null;
+  if (submitted && verdict) {
+    if (collected) {
+      stateBanner = (
+        <div className="banner blue">
+          <span className="ico blue" aria-hidden="true">
+            <ArrowDownIcon />
+          </span>
+          <div className="grow">
+            <b>{review.collectedByKeyName ?? 'Agent'}</b> {atTime(review.collectedAt).trimStart()}取走了批阅结果（结论 <VerdictChip verdict={verdict} />）。
+            <div className="sub">页面已只读。如需补充意见，请让 Agent 发布新版本。</div>
+            {review.comment ? <div className="said">总评：{review.comment}</div> : null}
+          </div>
+        </div>
+      );
+    } else {
+      stateBanner = (
+        <div className={`banner ${verdictClass}`}>
+          <span className={`ico ${verdictClass}`} aria-hidden="true">
+            <CheckMark />
+          </span>
+          <div className="grow">
+            你{atTime(review.submittedAt)}提交了批阅，结论 <VerdictChip verdict={verdict} />。
+            {isCurrent ? <div className="sub">等待 Agent 来取。取走之前你还可以修改；取走后页面变为只读，Agent 发布新版本时会回到「待批阅」。</div> : null}
+            {review.comment ? <div className="said">总评：{review.comment}</div> : null}
+          </div>
+          {isCurrent ? (
+            <div className="acts">
+              <button type="button" className="btn sm" onClick={() => void copyPrompt()}>
+                复制给 Agent 的提示
+              </button>
+              <button type="button" className="btn sm" disabled={busy} onClick={() => void reopen()}>
+                修改批阅
+              </button>
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+  }
+
+  let bar: ReactNode;
+  if (editable) {
+    const pct = required.total === 0 ? 100 : Math.round((required.answered / required.total) * 100);
+    bar = (
+      <>
+        <div className="progress">
+          <div>
+            必答 <b>{required.answered}</b>/<b>{required.total}</b> · 批注 <b>{annotations.length}</b>
+            {saveStatus === 'error' ? (
+              <span className="unsaved" title="草稿暂时没能存到服务器，已保存在这台设备上，会自动重试">
+                {' '}
+                · 未同步
+              </span>
+            ) : null}
+          </div>
+          <div className="bar">
+            <i style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+        <input
+          ref={commentRef}
+          className="input comment"
+          aria-label="总评"
+          placeholder="总评（可选；选「否决」时必填）"
+          value={comment}
+          maxLength={COMMENT_MAX_CHARS}
+          onChange={(e) => commit({ comment: e.target.value })}
+        />
+        <div className="btns">
+          <button type="button" className="btn danger" disabled={busy} onClick={() => startSubmit('reject')}>
+            否决
+          </button>
+          <button type="button" className="btn warn" disabled={busy} onClick={() => startSubmit('revise')}>
+            要求修改
+          </button>
+          <button type="button" className="btn primary" disabled={busy} onClick={() => startSubmit('approve')}>
+            同意并提交
+          </button>
+        </div>
+      </>
+    );
+  } else {
+    const summary = `已答 ${answeredAll}/${decisions.length} 题 · 批注 ${annotations.length} 条`;
+    let chip: ReactNode;
+    let text: string;
+    let actions: ReactNode = null;
+    if (submitted && verdict) {
+      chip = <StatusChip status={collected ? 'collected' : 'reviewed'} />;
+      text = collected
+        ? `已被取走 · ${review.collectedByKeyName ?? 'Agent'} ${formatRelative(review.collectedAt)} 取走 · 结论：${VERDICT_LABEL[verdict]} · ${summary}`
+        : `结论：${VERDICT_LABEL[verdict]} · ${summary}`;
+      if (!isCurrent || conflict) actions = null;
+      else if (collected) actions = <span className="faint">只读</span>;
+      else
+        actions = (
+          <>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => void reopen()}>
+              修改批阅
+            </button>
+            <button type="button" className="btn sm primary" onClick={() => void copyPrompt()}>
+              复制给 Agent 的提示
+            </button>
+          </>
+        );
+    } else if (conflict) {
+      chip = <span className="chip pending">有新版本</span>;
+      text = conflict.latest ? `Agent 刚发布了第 ${conflict.latest} 版，这一版不能再提交` : 'Agent 刚发布了新版本，这一版不能再提交';
+    } else {
+      chip = <span className="chip plain">只读</span>;
+      text = `第 ${version} 版是旧版本，没有提交过批阅`;
+    }
+    if (!isCurrent || conflict) {
+      actions = (
+        <button type="button" className="btn sm primary" onClick={conflict ? goLatestCarrying : () => onGoVersion(null)}>
+          {conflict?.latest ? `去第 ${conflict.latest} 版` : '查看最新版'}
+        </button>
+      );
+    }
+    bar = (
+      <div className="done-bar">
+        {chip}
+        <span className="grow muted">{text}</span>
+        {actions}
+      </div>
+    );
+  }
+
+  const floating = (
+    <div className="review-page">
+      {selBtn && !pop ? (
+        <button type="button" className="sel-btn" style={{ left: selBtn.x, top: selBtn.y }} onMouseDown={(e) => e.preventDefault()} onClick={openPopFromSelection}>
+          <PencilIcon /> 批注
+        </button>
+      ) : null}
+      {pop ? <AnnotationPopover state={pop} onSave={createAnnotation} onCancel={closePop} /> : null}
+    </div>
+  );
+
+  return (
+    <div className={`review-page${editable ? '' : ' locked'}${sheetOpen ? ' sheet-on' : ''}`}>
+      <div className="review-wrap">
+        <div className="review-main">
+          <nav className="crumbs" aria-label="所在位置">
+            <Link to={spaceHref(space.id, { kind: 'all' })}>{space.name}</Link>
+            {breadcrumbs.map((b) => (
+              <Fragment key={b.id}>
+                <span className="sep">/</span>
+                <Link to={spaceHref(space.id, { kind: 'folder', id: b.id })}>{b.name}</Link>
+              </Fragment>
+            ))}
+          </nav>
+          <div className="r-head">
+            <h1>{title}</h1>
+            {isCurrent ? <StatusChip status={pageStatus} /> : <span className="chip plain">旧版本 · 只读</span>}
+          </div>
+          <div className="r-meta">
+            <select className="ver" aria-label="切换版本" value={version} onChange={(e) => {
+              const v = Number(e.target.value);
+              onGoVersion(v === data.page.currentVersion ? null : v);
+            }}>
+              {versions.map((v) => (
+                <option key={v.version} value={v.version}>
+                  {v.version === data.page.currentVersion ? `v${v.version}（最新）` : `v${v.version} · ${formatRelative(v.createdAt)}`}
+                </option>
+              ))}
+            </select>
+            <span>{data.version.keyName ?? '未知来源'} 提交</span>
+            <span aria-hidden="true">·</span>
+            <span title={formatDateTime(data.version.createdAt)}>{formatRelative(data.version.createdAt)}</span>
+            {data.page.slug ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="mono faint">{data.page.slug}</span>
+              </>
+            ) : null}
+          </div>
+
+          {conflict ? (
+            <div className="banner revise" role="alert">
+              <span className="ico revise" aria-hidden="true">
+                !
+              </span>
+              <div className="grow">
+                <b>Agent 刚发布了{conflict.latest ? `第 ${conflict.latest} 版` : '新版本'}。</b>这一版已不能再批阅。
+                <div className="sub">
+                  {conflict.latestHasReview
+                    ? '新版本上已经有批阅草稿，去新版本继续即可。'
+                    : '你在这一版填的答案和总评会带到新版本（按题目预填）；批注留在这一版，会出现在新版本的「上一版的批注」里。'}
+                </div>
+              </div>
+              <button type="button" className="btn sm primary" onClick={goLatestCarrying}>
+                {conflict.latest ? `去第 ${conflict.latest} 版` : '查看最新版'}
+              </button>
+            </div>
+          ) : null}
+
+          {!isCurrent ? (
+            <div className="banner plain">
+              <span className="ico" aria-hidden="true">
+                i
+              </span>
+              <div className="grow">
+                你在看第 {version} 版，这是旧版本，只读。最新是第 {data.page.currentVersion} 版。
+              </div>
+              <button type="button" className="linkish" onClick={() => onGoVersion(null)}>
+                查看最新版
+              </button>
+            </div>
+          ) : null}
+
+          {isCurrent && pageStatus === 'archived' ? (
+            <div className="banner plain">
+              <span className="ico" aria-hidden="true">
+                i
+              </span>
+              <div className="grow">这个页面已归档。</div>
+            </div>
+          ) : null}
+
+          {stateBanner}
+
+          {editable && openPrev.length > 0 ? (
+            <div className="banner info">
+              <span className="ico blue" aria-hidden="true">
+                i
+              </span>
+              <div className="grow">
+                这是第 {version} 版。之前的版本里还有 <b>{openPrev.length} 条批注</b>没标为已解决
+                {repliedPrev > 0 ? `，Agent 已回复其中 ${repliedPrev} 条` : ''}，见批注栏。
+              </div>
+              <button type="button" className="linkish" onClick={() => showSidebarSection(prevCardRef)}>
+                查看
+              </button>
+            </div>
+          ) : null}
+
+          <Overview
+            frontMatter={parsed.frontMatter}
+            decisions={decisions}
+            answers={answers}
+            editable={editable}
+            onJump={scrollToDecision}
+            onAllRecommended={onAllRecommended}
+          />
+
+          <article className="doc" ref={docRef}>
+            <BriefingDocument
+              blocks={blocks}
+              renderDecision={renderDecision}
+              onBlockAnnotate={editable ? onBlockAnnotate : undefined}
+              annotatedBlocks={annotatedBlocks}
+              flashBlock={flashBlock}
+            />
+          </article>
+        </div>
+
+        <aside className="r-side" aria-label="目录与批注">
+          <button type="button" className="btn sm sheet-close" onClick={() => setSheetOpen(false)}>
+            收起
+          </button>
+          {parsed.toc.length > 0 ? (
+            <div className="card side-card outline-card">
+              <h4>本页</h4>
+              <nav className="outline">
+                {parsed.toc.map((t) => (
+                  <a
+                    key={t.blockId}
+                    href={`#${headingAnchorId(t.blockId)}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      document.getElementById(headingAnchorId(t.blockId))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                  >
+                    {t.text}
+                  </a>
+                ))}
+              </nav>
+            </div>
+          ) : null}
+          <div className="card side-card">
+            <h4>
+              批注 <span className="chip plain">{annotations.length}</span>
+            </h4>
+            {annotations.length === 0 ? (
+              <div className="empty">
+                {editable ? '选中正文里的文字，点「批注」写下意见；悬停段落时右侧也有整段批注按钮。批注会和你的选择一起提交。' : '这一版没有批注。'}
+              </div>
+            ) : (
+              annotations.map((a) => (
+                <AnnotationItem
+                  key={a.id}
+                  annotation={a}
+                  quote={quoteOf(a)}
+                  editable={editable}
+                  onJump={jumpToAnnotation}
+                  onUpdate={updateAnnotation}
+                  onDelete={(x) => void deleteAnnotation(x)}
+                />
+              ))
+            )}
+          </div>
+          {prevAnnotations.length > 0 ? (
+            <div className="card side-card" ref={prevCardRef}>
+              <h4>
+                上一版的批注 <span className="chip plain">{openPrev.length}</span>
+              </h4>
+              {prevAnnotations.map((a) => (
+                <PreviousAnnotationItem key={a.id} annotation={a} canResolve={isCurrent} busy={resolving === a.id} onToggle={(x) => void toggleResolved(x)} />
+              ))}
+            </div>
+          ) : null}
+        </aside>
+      </div>
+
+      {sheetOpen ? <div className="sheet-mask" onClick={() => setSheetOpen(false)} /> : null}
+      {!sheetOpen ? (
+        <button type="button" className="fab" onClick={() => setSheetOpen(true)}>
+          批注 <b>{annotations.length + openPrev.length}</b>
+        </button>
+      ) : null}
+
+      <div className="submit-bar">
+        <div className="submit-inner">{bar}</div>
+      </div>
+
+      {typeof document !== 'undefined' ? createPortal(floating, document.body) : null}
+
+      {confirm ? (
+        <Modal
+          title={`确认提交：${VERDICT_LABEL[confirm]}`}
+          onClose={() => !busy && setConfirm(null)}
+          footer={
+            <>
+              <button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirm(null)}>
+                再看看
+              </button>
+              <button type="button" className="btn primary" disabled={busy} onClick={() => void doSubmit()}>
+                {busy ? '提交中…' : '确认提交'}
+              </button>
+            </>
+          }
+        >
+          <div className="muted cf-sub">提交后 Agent 就能取走结果。Agent 取走之前，你还可以修改。</div>
+          <div className="recap">
+            <div>
+              <span>结论</span>
+              <span>
+                <b>{VERDICT_LABEL[confirm]}</b>
+              </span>
+            </div>
+            {decisions.map((d) => {
+              const a = answers[d.id];
+              const text = answerSummary(d, a);
+              return (
+                <div key={d.id}>
+                  <span>{d.question}</span>
+                  <span>
+                    {text ?? <span className="faint">未作答</span>}
+                    {a?.note ? <span className="rnote">备注：{a.note}</span> : null}
+                  </span>
+                </div>
+              );
+            })}
+            <div>
+              <span>批注</span>
+              <span>{annotations.length} 条</span>
+            </div>
+            {comment.trim() ? (
+              <div>
+                <span>总评</span>
+                <span>{comment.trim()}</span>
+              </div>
+            ) : null}
+          </div>
+        </Modal>
+      ) : null}
+
+      {promptFallback ? (
+        <Modal
+          title="复制给 Agent 的提示"
+          onClose={() => setPromptFallback(null)}
+          footer={
+            <button type="button" className="btn primary" onClick={() => setPromptFallback(null)}>
+              关闭
+            </button>
+          }
+        >
+          <div className="muted cf-sub">浏览器没有允许自动复制，请手动选中下面的文字复制。</div>
+          <textarea className="input prompt-box" readOnly value={promptFallback} rows={5} onFocus={(e) => e.currentTarget.select()} />
+        </Modal>
+      ) : null}
+    </div>
+  );
+}
+
+function CheckMark() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 8.5l3 3 7-7" />
+    </svg>
+  );
+}
+
+function ArrowDownIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 2.5v10" />
+      <path d="M3.5 8.5L8 13l4.5-4.5" />
+    </svg>
+  );
+}

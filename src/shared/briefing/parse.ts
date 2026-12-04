@@ -1,0 +1,127 @@
+import type { RootContent } from 'mdast';
+import { toString } from 'mdast-util-to-string';
+import remarkFrontmatter from 'remark-frontmatter';
+import remarkGfm from 'remark-gfm';
+import remarkParse from 'remark-parse';
+import { unified } from 'unified';
+import { isDecisionCode, parseDecision } from './decision';
+import { parseFrontMatter, reportMissingFrontMatter } from './front-matter';
+import { IssueCollector, sortIssues } from './issues';
+import { extractAlert, sanitizeBody } from './markdown';
+import {
+  MAX_SOURCE_BYTES,
+  type BriefingBlock,
+  type Decision,
+  type FrontMatter,
+  type ParseOptions,
+  type ParsedBriefing,
+  type TocEntry,
+} from './types';
+
+/** 推荐的章节（方案 §2.2），缺了只给一条汇总警告。二级标题包含这些字即算有。 */
+export const RECOMMENDED_SECTIONS = ['背景', '做了什么', '方案', '需要你决定', '风险', '下一步'];
+
+/** 原始 HTML 警告最多逐行列出这么多条，其余合并成一条。 */
+const HTML_WARNING_LIMIT = 20;
+
+const processor = unified().use(remarkParse).use(remarkGfm).use(remarkFrontmatter, ['yaml']).freeze();
+
+/** UTF-8 字节数（浏览器和 Node 都能用）。 */
+export function utf8ByteLength(s: string): number {
+  return new TextEncoder().encode(s).byteLength;
+}
+
+/**
+ * 解析 Agent 提交的 Markdown（front matter + 正文 + ```decision 选择题）。
+ * 纯函数，服务端和浏览器都能运行。
+ */
+export function parseBriefing(source: string, options: ParseOptions = {}): ParsedBriefing {
+  const issues = new IssueCollector(options.docsUrl);
+
+  const bytes = utf8ByteLength(source);
+  if (bytes > MAX_SOURCE_BYTES) {
+    issues.error('too_large', `内容有 ${bytes} 字节，超过了单个版本 1 MiB 的上限`, 'format', {
+      hint: '拆成多页，或把长日志换成链接',
+    });
+    return { ok: false, frontMatter: null, blocks: [], decisions: [], toc: [], errors: issues.errors, warnings: [] };
+  }
+
+  const tree = processor.parse(source);
+  let frontMatter: FrontMatter | null = null;
+  const first = tree.children[0];
+  if (first?.type === 'yaml') {
+    frontMatter = parseFrontMatter(first.value, first.position?.start.line ?? 1, issues);
+  } else {
+    reportMissingFrontMatter(issues, /^\uFEFF?---[ \t]*\r?\n/.test(source));
+  }
+
+  const { nodes, report } = sanitizeBody(tree.children.filter((n) => n.type !== 'yaml'));
+  reportHtml(report.htmlLines, issues);
+  for (const code of report.nestedDecisions) {
+    issues.error('invalid_decision', '选择题要写在顶层，不能放在列表或引用里', 'decision', {
+      line: code.position?.start.line,
+      hint: '把 ```decision 代码块移到行首，前后各空一行',
+    });
+  }
+
+  const blocks: BriefingBlock[] = [];
+  const decisions: Decision[] = [];
+  const toc: TocEntry[] = [];
+  const seenIds = new Map<string, number>();
+  let section: string | null = null;
+
+  nodes.forEach((node: RootContent, i) => {
+    const block: BriefingBlock = { id: `b${i + 1}`, node, section, line: node.position?.start.line ?? 1 };
+    if (node.type === 'heading' && node.depth === 2) {
+      section = toString(node).trim();
+      block.section = section;
+      toc.push({ blockId: block.id, text: section });
+    } else if (node.type === 'blockquote') {
+      const alert = extractAlert(node);
+      if (alert) block.alert = alert;
+    } else if (node.type === 'code' && isDecisionCode(node)) {
+      node.lang = 'decision';
+      const decision = parseDecision(node, block.id, seenIds, issues);
+      if (decision) {
+        block.decisionId = decision.id;
+        decisions.push(decision);
+      }
+    }
+    blocks.push(block);
+  });
+
+  if (blocks.length === 0) {
+    issues.warn('empty_body', '正文是空的', 'format', {
+      hint: `在 front matter 后面用二级标题分节写正文，推荐顺序：${RECOMMENDED_SECTIONS.join(' → ')}`,
+    });
+  } else {
+    const missing = RECOMMENDED_SECTIONS.filter((name) => !toc.some((t) => t.text.includes(name)));
+    if (missing.length > 0) {
+      issues.warn('missing_section', `缺少推荐的章节：${missing.join('、')}`, 'format', {
+        hint: `用二级标题分节，推荐顺序：${RECOMMENDED_SECTIONS.map((s) => `## ${s}`).join(' → ')}`,
+      });
+    }
+  }
+
+  const errors = sortIssues(issues.errors);
+  return {
+    ok: errors.length === 0,
+    frontMatter,
+    blocks,
+    decisions,
+    toc,
+    errors,
+    warnings: sortIssues(issues.warnings),
+  };
+}
+
+function reportHtml(lines: number[], issues: IssueCollector): void {
+  const hint = '第一版不支持 HTML，改用 Markdown：加粗写 **文字**，提示框写 > [!NOTE]，表格用 GFM 表格';
+  for (const line of lines.slice(0, HTML_WARNING_LIMIT)) {
+    issues.warn('raw_html_dropped', `第 ${line} 行的原始 HTML 已删除`, 'format', { line, hint });
+  }
+  if (lines.length > HTML_WARNING_LIMIT) {
+    const rest = lines.slice(HTML_WARNING_LIMIT);
+    issues.warn('raw_html_dropped', `另有 ${rest.length} 行的原始 HTML 也已删除`, 'format', { line: rest[0], hint });
+  }
+}

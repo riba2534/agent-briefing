@@ -1,0 +1,156 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { Hono, type Context } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { bodyLimit } from 'hono/body-limit';
+import { getConnInfo } from '@hono/node-server/conninfo';
+import { serveStatic } from '@hono/node-server/serve-static';
+import type { AppDeps, AppEnv } from './context';
+import { AppEvents, guideUrl } from './context';
+import type { Config } from './config';
+import type { Db } from './db/db';
+import { ApiError } from './lib/errors';
+import { csrfProtection, sessionMiddleware } from './auth/session';
+import { webAuthRoutes } from './routes/web-auth';
+import { webSpaceRoutes } from './routes/web-spaces';
+import { webPageRoutes } from './routes/web-pages';
+import { agentApiRoutes } from './routes/agent-api';
+import { docsRoutes } from './routes/docs';
+
+/** 网页的内容安全策略：不允许内联脚本和样式表、不加载外部资源、开启 Trusted Types。 */
+export const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "require-trusted-types-for 'script'",
+  "trusted-types 'none'",
+].join('; ');
+
+/** 网页接口单个请求体的上限：要容得下最大的批阅草稿（每题填空和备注各 4000 字），同时挡住无界的请求体。 */
+export const WEB_BODY_MAX_BYTES = 4 * 1024 * 1024;
+
+export function createDeps(input: { db: Db; config: Config; now?: () => Date }): AppDeps {
+  return { db: input.db, config: input.config, now: input.now ?? (() => new Date()), events: new AppEvents() };
+}
+
+function clientIp(c: Context<AppEnv>, trustProxy: boolean): string {
+  if (trustProxy) {
+    const xff = c.req.header('x-forwarded-for');
+    if (xff) {
+      const parts = xff.split(',').map((s) => s.trim()).filter(Boolean);
+      const last = parts[parts.length - 1];
+      if (last) return last;
+    }
+  }
+  try {
+    return getConnInfo(c as unknown as Context).remote.address ?? 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+export function createApp(deps: AppDeps): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+
+  app.use('*', async (c, next) => {
+    c.set('clientIp', clientIp(c, deps.config.trustProxy));
+    await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Referrer-Policy', 'no-referrer');
+    c.header('X-Frame-Options', 'DENY');
+    c.header('Cross-Origin-Opener-Policy', 'same-origin');
+    c.header('Cross-Origin-Resource-Policy', 'same-origin');
+    c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    c.header('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+    if (deps.config.cookieSecure) c.header('Strict-Transport-Security', 'max-age=31536000');
+    if (c.req.path.startsWith('/api/')) c.header('Cache-Control', 'no-store');
+  });
+
+  app.onError((err, c) => {
+    if (err instanceof ApiError) {
+      for (const [k, v] of Object.entries(err.headers)) c.header(k, v);
+      return c.json(err.toBody(), err.status as 400);
+    }
+    if (err instanceof HTTPException) {
+      const status = err.status;
+      const body = { error: { code: 'http_error', message: err.message || 'HTTP 错误' }, errors: [] as unknown[] };
+      body.errors.push(body.error);
+      return c.json(body, status);
+    }
+    console.error('[error]', c.req.method, c.req.path, err);
+    const item = { code: 'internal_error', message: '服务器内部错误，请稍后重试' };
+    return c.json({ error: item, errors: [item] }, 500);
+  });
+
+  app.get('/healthz', (c) => {
+    deps.db.get('SELECT 1');
+    return c.json({ ok: true, version: deps.config.commit });
+  });
+
+  // 给 Agent 读的说明：/agent-guide.md、/llms.txt、/openapi.json
+  app.route('/', docsRoutes(deps));
+
+  // Agent API：只认 Bearer key
+  app.route('/api/v1', agentApiRoutes(deps));
+
+  // 网页接口：只认会话 cookie + CSRF
+  const web = new Hono<AppEnv>();
+  // 网页接口的请求体都是小 JSON；限制大小，防止未登录的请求把整个请求体读进内存
+  web.use(
+    '*',
+    bodyLimit({
+      maxSize: WEB_BODY_MAX_BYTES,
+      onError: () => {
+        throw new ApiError(413, 'too_large', `请求体超过 ${WEB_BODY_MAX_BYTES / 1024 / 1024} MiB`);
+      },
+    }),
+  );
+  web.use('*', sessionMiddleware(deps));
+  web.use('*', csrfProtection(deps));
+  web.route('/', webAuthRoutes(deps));
+  web.route('/', webSpaceRoutes(deps));
+  web.route('/', webPageRoutes(deps));
+  app.route('/api/web', web);
+
+  app.all('/api/*', (c) => {
+    const item = {
+      code: 'not_found',
+      message: `没有这个接口：${c.req.method} ${c.req.path}`,
+      hint: `Agent 请先读 ${guideUrl(deps)}`,
+      docs: guideUrl(deps),
+    };
+    return c.json({ error: item, errors: [item] }, 404);
+  });
+
+  // 前端静态文件与 SPA 回退
+  const webDir = deps.config.webDistDir;
+  const indexFile = path.join(webDir, 'index.html');
+  if (fs.existsSync(indexFile)) {
+    const root = path.relative(process.cwd(), webDir) || '.';
+    app.use(
+      '/assets/*',
+      serveStatic({
+        root,
+        onFound: (_p, c) => {
+          c.header('Cache-Control', 'public, max-age=31536000, immutable');
+        },
+      }),
+    );
+    app.use('/favicon.svg', serveStatic({ root }));
+    app.get('*', (c) => {
+      c.header('Cache-Control', 'no-cache');
+      return c.html(fs.readFileSync(indexFile, 'utf8'));
+    });
+  } else {
+    app.get('*', (c) => c.text('前端尚未构建：先运行 npm run build:web', 503));
+  }
+
+  return app;
+}

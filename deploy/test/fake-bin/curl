@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# 部署脚本测试用的假 curl：只回答 http://127.0.0.1:<端口>/healthz，
+# 按假 docker 里占用这个端口、正在运行的容器的「行为」返回。
+set -euo pipefail
+S=${FAKE_DOCKER_DIR:?需要设置 FAKE_DOCKER_DIR}
+url=${!#}
+port=${url#http://127.0.0.1:}
+port=${port%%/*}
+for d in "$S"/containers/*; do
+  [[ -d $d ]] || continue
+  [[ $(cat "$d/status") == running && $(cat "$d/port") == "$port" ]] || continue
+  case $(cat "$d/behavior") in
+    ok)
+      printf '{"ok":true,"version":"%s"}' "$(cat "$d/commit")"
+      exit 0
+      ;;
+    wrong-version)
+      printf '{"ok":true,"version":"wrong"}'
+      exit 0
+      ;;
+    *) exit 7 ;;
+  esac
+done
+exit 7

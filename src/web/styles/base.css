@@ -1,0 +1,90 @@
+/* 设计基调（方案 §5.4）与通用组件，取自界面样张。leader 负责；页面专属样式放在 app.css（F1）和 review.css（F2）。 */
+:root{
+  --bg:#F6F7F9; --surface:#FFFFFF; --surface-2:#FAFBFC; --border:#E4E7EC; --border-strong:#D0D5DD;
+  --text:#1D2433; --text-2:#5B6475; --text-3:#8A93A3;
+  --primary:#3366E6; --primary-hover:#2852C4; --primary-weak:#EEF3FF;
+  --rec:#9A6212; --rec-bg:#FFF6E0; --rec-border:#F2D08A;
+  --hl:#FFF0B3; --hl-strong:#FFDF6B;
+  --pending:#B45309; --pending-bg:#FEF3E2;
+  --reviewed:#15803D; --reviewed-bg:#E7F6EC;
+  --collected:#3157C9; --collected-bg:#EAF0FF;
+  --archived:#667085; --archived-bg:#F2F4F7;
+  --revise:#C2410C; --revise-bg:#FFF1E7;
+  --reject:#B42318; --reject-bg:#FEECEB;
+  --radius:10px; --radius-sm:7px;
+  --shadow:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.06);
+  --shadow-pop:0 8px 24px rgba(16,24,40,.12),0 2px 6px rgba(16,24,40,.08);
+  --font:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",Roboto,"Noto Sans CJK SC",sans-serif;
+  --mono:"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:var(--font);font-size:14px;line-height:1.5;color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased}
+a{color:var(--primary);text-decoration:none}
+button{font:inherit;cursor:pointer}
+input,textarea,select{font:inherit;color:inherit}
+
+
+/* 顶栏 */
+.topbar{position:sticky;top:0;z-index:50;height:52px;display:flex;align-items:center;gap:12px;padding:0 20px;background:var(--surface);border-bottom:1px solid var(--border)}
+.logo{display:flex;align-items:center;gap:8px;font-weight:650;font-size:15px;color:var(--text)}
+.logo i{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#3366E6,#6C8CFF);display:inline-block;position:relative}
+.logo i::after{content:"";position:absolute;left:6px;top:5px;width:10px;height:12px;border:2px solid #fff;border-radius:2px;border-top-width:4px}
+.space-switch{display:flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);color:var(--text);font-size:13px}
+.topbar .grow{flex:1}
+.avatar{width:28px;height:28px;border-radius:50%;background:#DCE5FF;color:var(--primary);display:grid;place-items:center;font-size:12px;font-weight:600}
+.icon-btn{border:1px solid var(--border);background:var(--surface);border-radius:var(--radius-sm);padding:5px 9px;color:var(--text-2)}
+
+/* 通用组件 */
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);border-radius:var(--radius-sm);padding:7px 14px;font-size:14px;line-height:20px;transition:background .15s,border-color .15s,box-shadow .15s}
+.btn:hover{background:var(--surface-2);border-color:#B8BFCC}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.primary:hover{background:var(--primary-hover)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--text-2)}
+.btn.ghost:hover{background:#EEF0F3}
+.btn.warn{color:var(--revise);border-color:#F3C3A4;background:#fff}
+.btn.warn:hover{background:var(--revise-bg)}
+.btn.danger{color:var(--reject);border-color:#F4B8B3;background:#fff}
+.btn.danger:hover{background:var(--reject-bg)}
+.btn.sm{padding:4px 10px;font-size:13px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:550;line-height:18px;white-space:nowrap}
+.chip::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.chip.pending{color:var(--pending);background:var(--pending-bg)}
+.chip.reviewed{color:var(--reviewed);background:var(--reviewed-bg)}
+.chip.collected{color:var(--collected);background:var(--collected-bg)}
+.chip.archived{color:var(--archived);background:var(--archived-bg)}
+.chip.revise{color:var(--revise);background:var(--revise-bg)}
+.chip.reject{color:var(--reject);background:var(--reject-bg)}
+.chip.plain{color:var(--text-2);background:#F0F2F5}
+.chip.plain::before,.chip.rec::before{display:none}
+.chip.rec{color:var(--rec);background:var(--rec-bg);border:1px solid var(--rec-border)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
+.muted{color:var(--text-2)}
+.faint{color:var(--text-3)}
+.mono{font-family:var(--mono);font-size:12.5px}
+.toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%) translateY(12px);background:#1D2433;color:#fff;padding:9px 16px;border-radius:8px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:100}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+
+
+:root{ --topbar-h:52px; }
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.error-text{color:var(--reject);font-size:13px}
+.center-pad{min-height:calc(100vh - var(--topbar-h));display:grid;place-items:center;padding:24px;color:var(--text-2)}
+
+/* 弹窗 */
+.modal-mask{position:fixed;inset:0;background:rgba(16,24,40,.32);display:grid;place-items:center;z-index:90;padding:16px}
+.modal{max-width:100%;max-height:calc(100vh - 32px);overflow:auto;background:var(--surface);border-radius:12px;box-shadow:var(--shadow-pop);padding:22px 24px;outline:none}
+.modal-title{margin:0 0 12px;font-size:17px}
+.modal-foot{display:flex;justify-content:flex-end;gap:10px;margin-top:18px;flex-wrap:wrap}
+
+/* 表单 */
+.field{display:block;margin:14px 0}
+.field>span{display:block;font-size:13px;color:var(--text-2);margin-bottom:6px}
+.field .hint,.field .error-text{display:block;font-size:12px;margin-top:5px;line-height:1.5}
+.field .hint{color:var(--text-3)}
+.input{width:100%;padding:9px 11px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:#fff;outline:none;transition:border-color .15s,box-shadow .15s}
+.input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(51,102,230,.14)}
+.input.invalid{border-color:#F4B8B3}
+.input.invalid:focus{box-shadow:0 0 0 3px rgba(180,35,24,.12)}

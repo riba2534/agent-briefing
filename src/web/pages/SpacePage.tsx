@@ -1,0 +1,520 @@
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { api, errorMessage, errorStatus } from '../api';
+import { useToast } from '../ui/toast';
+import { checkFolderName } from '../../shared/folder-path';
+import type {
+  FolderNodeDTO,
+  FolderTreeResponse,
+  PageListItemDTO,
+  PageListResponse,
+  PageResponse,
+  SpaceDTO,
+} from '../../shared/web-api';
+import { AppShell } from '../components/AppShell';
+import { ConfirmDialog, MoveDialog, TextInputDialog } from '../components/dialogs';
+import { FolderTree } from '../components/FolderTree';
+import { useApiGet, usePageTitle, type ApiResource } from '../components/hooks';
+import { IconMenu, IconPlus } from '../components/icons';
+import { PageList } from '../components/PageList';
+import { LoadError, SpaceNotReady } from '../components/StateViews';
+import { findFolder, folderTrail } from './lib/folders';
+import {
+  emptyListText,
+  pageListPath,
+  parseScope,
+  parseStatus,
+  spaceHref,
+  spaceSettingsHref,
+  statusTabs,
+  viewTitle,
+  type FolderScope,
+  type StatusFilter,
+} from './lib/space-view';
+
+type Dialog =
+  | { kind: 'newFolder'; parent: FolderNodeDTO | null }
+  | { kind: 'renameFolder'; folder: FolderNodeDTO }
+  | { kind: 'moveFolder'; folder: FolderNodeDTO }
+  | { kind: 'deleteFolder'; folder: FolderNodeDTO }
+  | { kind: 'movePage'; page: PageListItemDTO };
+
+/** 空间（/s/:spaceId）：左侧视图和目录树，右侧按状态分标签的页面列表。 */
+export default function SpacePage() {
+  const { spaceId = '' } = useParams();
+  // 换空间时整体重建，展开状态、弹窗等都从头开始
+  return <SpaceView key={spaceId} spaceId={spaceId} />;
+}
+
+function SpaceView({ spaceId }: { spaceId: string }) {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const scope = parseScope(params.get('folder'));
+  const status = parseStatus(params.get('status'));
+  const enc = encodeURIComponent(spaceId);
+
+  const space = useApiGet<{ space: SpaceDTO }>(`/api/web/spaces/${enc}`);
+  const tree = useApiGet<FolderTreeResponse>(`/api/web/spaces/${enc}/folders`);
+  const list = useApiGet<PageListResponse>(pageListPath(spaceId, scope, status));
+
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const activeFolderId = scope.kind === 'folder' ? scope.id : null;
+  const folders = tree.data?.folders ?? null;
+
+  // 打开某个目录时，把它和它的上级都展开
+  useEffect(() => {
+    if (!folders || !activeFolderId) return;
+    const trail = folderTrail(folders, activeFolderId);
+    if (!trail) return;
+    setExpanded((prev) => {
+      if (trail.every((n) => prev.has(n.id))) return prev;
+      const next = new Set(prev);
+      for (const n of trail) next.add(n.id);
+      return next;
+    });
+  }, [folders, activeFolderId]);
+
+  // 手机抽屉：Esc 关闭
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [drawerOpen]);
+
+  const toggle = useCallback((id: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+
+  const spaceData = space.data?.space ?? null;
+  usePageTitle(spaceData?.name);
+
+  if (!spaceData) return <SpaceNotReady error={space.error} onRetry={space.reload} />;
+
+  const reloadAll = () => {
+    space.reload();
+    tree.reload();
+    list.reload();
+  };
+  const reloadStructure = () => {
+    space.reload();
+    tree.reload();
+  };
+
+  const archive = async (page: PageListItemDTO, action: 'archive' | 'restore') => {
+    setBusyId(page.id);
+    try {
+      await api<PageResponse>('POST', `/api/web/pages/${encodeURIComponent(page.id)}/${action}`);
+      toast(action === 'archive' ? `已归档「${page.title}」，可以在「已归档」里恢复` : `已恢复「${page.title}」`);
+      reloadAll();
+    } catch (err) {
+      toast(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const c = spaceData.counts;
+  const inAllView = scope.kind === 'all';
+  const viewOn = (s: StatusFilter) =>
+    inAllView && (s === 'all' ? !['pending', 'reviewed', 'archived'].includes(status) : status === s);
+
+  const sidebar = (
+    <aside className="sidebar" aria-label="空间导航">
+      <Link to={spaceHref(spaceId, { kind: 'all' })} className="side-link space-name" onClick={closeDrawer} title={spaceData.name}>
+        <span className="label">{spaceData.name}</span>
+      </Link>
+      <div className="side-title">视图</div>
+      <Link to={spaceHref(spaceId, { kind: 'all' })} className={`side-link${viewOn('all') ? ' on' : ''}`} onClick={closeDrawer}>
+        全部页面 <span className="count">{c.pages}</span>
+      </Link>
+      <Link
+        to={spaceHref(spaceId, { kind: 'all' }, 'pending')}
+        className={`side-link${viewOn('pending') ? ' on' : ''}`}
+        onClick={closeDrawer}
+      >
+        待批阅 <span className={`count${c.pending > 0 ? ' hot' : ''}`}>{c.pending}</span>
+      </Link>
+      <Link
+        to={spaceHref(spaceId, { kind: 'all' }, 'reviewed')}
+        className={`side-link${viewOn('reviewed') ? ' on' : ''}`}
+        onClick={closeDrawer}
+      >
+        等 Agent 取走 <span className="count">{c.reviewed}</span>
+      </Link>
+      <div className="side-title with-action">
+        <span>目录</span>
+        <button type="button" className="link-btn" onClick={() => setDialog({ kind: 'newFolder', parent: null })}>
+          <IconPlus /> 新建
+        </button>
+      </div>
+      {folders ? (
+        <FolderTree
+          spaceId={spaceId}
+          tree={folders}
+          rootPageCount={tree.data?.rootPageCount ?? 0}
+          activeId={scope.kind === 'root' ? 'root' : activeFolderId}
+          expanded={expanded}
+          onToggle={toggle}
+          onNavigate={closeDrawer}
+        />
+      ) : tree.error ? (
+        <div className="side-note error-text">
+          目录加载失败{' '}
+          <button type="button" className="link-btn" onClick={tree.reload}>
+            重试
+          </button>
+        </div>
+      ) : (
+        <div className="side-note faint">加载中…</div>
+      )}
+      <div className="side-title">空间</div>
+      <Link to={spaceSettingsHref(spaceId, 'keys')} className="side-link" onClick={closeDrawer}>
+        API key 与设置
+      </Link>
+      <Link
+        to={spaceHref(spaceId, { kind: 'all' }, 'archived')}
+        className={`side-link${viewOn('archived') ? ' on' : ''}`}
+        onClick={closeDrawer}
+      >
+        已归档 <span className="count">{c.archived}</span>
+      </Link>
+    </aside>
+  );
+
+  const drawerButton = (
+    <button
+      type="button"
+      className="icon-btn drawer-btn"
+      aria-label={drawerOpen ? '关闭目录' : '打开目录'}
+      aria-expanded={drawerOpen}
+      onClick={() => setDrawerOpen((o) => !o)}
+    >
+      <IconMenu />
+    </button>
+  );
+
+  return (
+    <AppShell space={{ id: spaceData.id, name: spaceData.name }} leading={drawerButton}>
+      <div className={`space-layout${drawerOpen ? ' drawer-on' : ''}`}>
+        {sidebar}
+        <div className="drawer-mask" onClick={closeDrawer} aria-hidden="true" />
+        <div className="main-pane">
+          <MainPane
+            spaceId={spaceId}
+            space={spaceData}
+            scope={scope}
+            status={status}
+            folders={folders}
+            treeLoading={tree.loading}
+            list={list}
+            busyId={busyId}
+            onDialog={setDialog}
+            onArchive={(p) => void archive(p, 'archive')}
+            onRestore={(p) => void archive(p, 'restore')}
+            onNotEmpty={() => toast('目录里还有页面（含已归档）或子目录，移走后才能删除')}
+          />
+        </div>
+      </div>
+
+      {dialog?.kind === 'newFolder' ? (
+        <TextInputDialog
+          title={dialog.parent ? `在「${dialog.parent.name}」下新建子目录` : '新建目录'}
+          label="目录名"
+          placeholder="例如：备份"
+          maxLength={64}
+          submitText="创建"
+          validate={checkFolderName}
+          onClose={() => setDialog(null)}
+          onSubmit={async (name) => {
+            await api('POST', `/api/web/spaces/${enc}/folders`, { parentId: dialog.parent?.id ?? null, name });
+            toast(`已新建目录「${name}」`);
+            reloadStructure();
+          }}
+        />
+      ) : null}
+      {dialog?.kind === 'renameFolder' ? (
+        <TextInputDialog
+          title="重命名目录"
+          label="目录名"
+          initial={dialog.folder.name}
+          maxLength={64}
+          submitText="保存"
+          validate={checkFolderName}
+          onClose={() => setDialog(null)}
+          onSubmit={async (name) => {
+            if (name === dialog.folder.name) return;
+            await api('PATCH', `/api/web/folders/${encodeURIComponent(dialog.folder.id)}`, { name });
+            toast('已重命名');
+            reloadAll();
+          }}
+        >
+          <p className="muted dialog-text">目录里的页面和子目录跟着改路径。之后 Agent 新建页面时如果还写旧路径，会重新建出一个旧名字的目录。</p>
+        </TextInputDialog>
+      ) : null}
+      {dialog?.kind === 'moveFolder' ? (
+        <MoveDialog
+          title={`移动目录「${dialog.folder.name}」`}
+          tree={folders ?? []}
+          currentId={dialog.folder.parentId}
+          excludeId={dialog.folder.id}
+          onClose={() => setDialog(null)}
+          onSubmit={async (parentId) => {
+            await api('PATCH', `/api/web/folders/${encodeURIComponent(dialog.folder.id)}`, { parentId });
+            toast('目录已移动');
+            reloadAll();
+          }}
+        />
+      ) : null}
+      {dialog?.kind === 'deleteFolder' ? (
+        <ConfirmDialog
+          title="删除目录"
+          confirmText="删除"
+          danger
+          onClose={() => setDialog(null)}
+          onConfirm={async () => {
+            const f = dialog.folder;
+            await api('DELETE', `/api/web/folders/${encodeURIComponent(f.id)}`);
+            toast(`已删除目录「${f.name}」`);
+            navigate(spaceHref(spaceId, f.parentId ? { kind: 'folder', id: f.parentId } : { kind: 'root' }), { replace: true });
+            reloadStructure();
+          }}
+        >
+          确定删除空目录「{dialog.folder.name}」吗？
+        </ConfirmDialog>
+      ) : null}
+      {dialog?.kind === 'movePage' ? (
+        <MoveDialog
+          title={`移动页面「${dialog.page.title}」`}
+          tree={folders ?? []}
+          currentId={dialog.page.folderId}
+          onClose={() => setDialog(null)}
+          onSubmit={async (folderId) => {
+            await api<PageResponse>('POST', `/api/web/pages/${encodeURIComponent(dialog.page.id)}/move`, { folderId });
+            const target = folderId && folders ? findFolder(folders, folderId) : null;
+            toast(`已移动到「${target ? target.name : '根目录'}」`);
+            reloadAll();
+          }}
+        />
+      ) : null}
+    </AppShell>
+  );
+}
+
+interface MainPaneProps {
+  spaceId: string;
+  space: SpaceDTO;
+  scope: FolderScope;
+  status: StatusFilter;
+  folders: FolderNodeDTO[] | null;
+  treeLoading: boolean;
+  list: ApiResource<PageListResponse>;
+  busyId: string | null;
+  onDialog: (d: Dialog) => void;
+  onArchive: (p: PageListItemDTO) => void;
+  onRestore: (p: PageListItemDTO) => void;
+  onNotEmpty: () => void;
+}
+
+function MainPane({
+  spaceId,
+  space,
+  scope,
+  status,
+  folders,
+  treeLoading,
+  list,
+  busyId,
+  onDialog,
+  onArchive,
+  onRestore,
+  onNotEmpty,
+}: MainPaneProps) {
+  const folder = scope.kind === 'folder' && folders ? findFolder(folders, scope.id) : null;
+  const trail = scope.kind === 'folder' && folders ? (folderTrail(folders, scope.id) ?? []) : [];
+
+  // 目录已被删除或不属于这个空间
+  if (scope.kind === 'folder' && ((folders && !treeLoading && !folder) || errorStatus(list.error) === 404)) {
+    return (
+      <div className="card empty-state">
+        <h2>找不到这个目录</h2>
+        <p className="muted">目录可能已被删除或移动。</p>
+        <Link to={spaceHref(spaceId, { kind: 'root' })} className="btn">
+          回到根目录
+        </Link>
+      </div>
+    );
+  }
+
+  const counts = list.data?.counts;
+
+  // 面包屑
+  const crumbs: ReactNode[] = [
+    <Link key="space" to={spaceHref(spaceId, { kind: 'all' })}>
+      {space.name}
+    </Link>,
+  ];
+  let title: string;
+  let summary: string | null = null;
+  if (scope.kind === 'folder') {
+    trail.forEach((n, i) => {
+      crumbs.push(
+        i === trail.length - 1 ? (
+          <span key={n.id}>{n.name}</span>
+        ) : (
+          <Link key={n.id} to={spaceHref(spaceId, { kind: 'folder', id: n.id })}>
+            {n.name}
+          </Link>
+        ),
+      );
+    });
+    title = folder?.name ?? '';
+    if (counts && folder) summary = `${counts.all} 个页面 · ${folder.children.length} 个子目录`;
+  } else if (scope.kind === 'root') {
+    crumbs.push(<span key="root">根目录</span>);
+    title = '根目录';
+    if (counts && folders) summary = `${counts.all} 个页面 · ${folders.length} 个目录`;
+  } else {
+    title = viewTitle(status);
+    crumbs.push(<span key="view">{title}</span>);
+    if (counts) summary = `${status === 'all' ? counts.all : counts[status]} 个页面`;
+  }
+
+  // 目录操作
+  let actions: ReactNode = null;
+  if (folder) {
+    const empty = folder.children.length === 0 && !!counts && counts.all === 0 && counts.archived === 0;
+    actions = (
+      <>
+        <button type="button" className="btn sm ghost" onClick={() => onDialog({ kind: 'renameFolder', folder })}>
+          重命名
+        </button>
+        <button type="button" className="btn sm ghost" onClick={() => onDialog({ kind: 'moveFolder', folder })}>
+          移动
+        </button>
+        <button
+          type="button"
+          className="btn sm ghost"
+          disabled={!counts}
+          title="只能删除空目录"
+          onClick={() => (empty ? onDialog({ kind: 'deleteFolder', folder }) : onNotEmpty())}
+        >
+          删除
+        </button>
+        <button type="button" className="btn sm" onClick={() => onDialog({ kind: 'newFolder', parent: folder })}>
+          <IconPlus /> 子目录
+        </button>
+      </>
+    );
+  } else if (scope.kind === 'root') {
+    actions = (
+      <button type="button" className="btn sm" onClick={() => onDialog({ kind: 'newFolder', parent: null })}>
+        <IconPlus /> 新建目录
+      </button>
+    );
+  }
+
+  // 列表内容
+  let listBody: ReactNode;
+  if (list.data && counts) {
+    const subfolders = status === 'all' ? (folder ? folder.children : scope.kind === 'root' ? (folders ?? []) : []) : [];
+    const pages = list.data.items;
+    const spaceEmpty = space.counts.pages === 0 && space.counts.archived === 0;
+    if (subfolders.length === 0 && pages.length === 0) {
+      listBody =
+        spaceEmpty && scope.kind === 'all' ? (
+          <div className="card empty-state">
+            <h2>这个空间还没有页面</h2>
+            <p className="muted">
+              页面只能由 Agent 通过 API 创建。
+              {space.counts.keys > 0
+                ? `空间里已有 ${space.counts.keys} 个 API key，把新建 key 时的「交给 Agent 的说明」发给 Agent，它发布的页面会出现在这里。`
+                : '先新建一个 API key，把「交给 Agent 的说明」发给你的 Agent，它发布的页面会出现在这里。'}
+            </p>
+            <Link to={spaceSettingsHref(spaceId, 'keys')} className="btn primary">
+              {space.counts.keys > 0 ? '管理 API key' : '去新建 API key'}
+            </Link>
+          </div>
+        ) : (
+          <div className="card empty-state compact">
+            <p className="muted">{emptyListText(status)}</p>
+            {folder && status === 'all' ? (
+              <p className="faint">
+                Agent 发布页面时把 front matter 的 path 写成 <span className="mono">{folder.path}</span>，页面就会放进这个目录。
+              </p>
+            ) : null}
+          </div>
+        );
+    } else {
+      listBody = (
+        <PageList
+          folders={subfolders}
+          pages={pages}
+          showPath={scope.kind === 'all'}
+          folderHref={(id) => spaceHref(spaceId, { kind: 'folder', id })}
+          onMove={(page) => onDialog({ kind: 'movePage', page })}
+          onArchive={onArchive}
+          onRestore={onRestore}
+          busyId={busyId}
+        />
+      );
+    }
+  } else if (list.error) {
+    listBody = <LoadError error={list.error} onRetry={list.reload} />;
+  } else {
+    listBody = <div className="loading-line">加载中…</div>;
+  }
+
+  return (
+    <>
+      <nav className="crumbs" aria-label="位置">
+        {crumbs.map((c, i) => (
+          <span key={i} className="crumb">
+            {i > 0 ? <span className="sep">/</span> : null}
+            {c}
+          </span>
+        ))}
+      </nav>
+      <div className="pane-head">
+        <h1>{title}</h1>
+        {summary ? <span className="faint">{summary}</span> : null}
+        <div className="grow" />
+        {actions ? <div className="pane-actions">{actions}</div> : null}
+      </div>
+      {counts ? (
+        <div className="tabs" role="tablist">
+          {statusTabs(counts, status).map((t) => (
+            <Link
+              key={t.key}
+              role="tab"
+              aria-selected={t.key === status}
+              className={t.key === status ? 'on' : undefined}
+              to={spaceHref(spaceId, scope, t.key)}
+            >
+              {t.label}
+              <span className="n">{t.count}</span>
+            </Link>
+          ))}
+        </div>
+      ) : null}
+      {listBody}
+      <p className="faint pane-foot">
+        页面只能由 Agent 通过 API 创建和更新；这里可以移动、归档页面，管理目录。
+        <Link to={spaceSettingsHref(spaceId, 'keys')}>API key 与设置</Link>
+      </p>
+    </>
+  );
+}

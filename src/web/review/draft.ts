@@ -1,0 +1,301 @@
+/**
+ * 批阅草稿：本机缓存（localStorage）、与服务端草稿合并、按上一版答案预填。都是纯函数。
+ */
+import { validateAnswers } from '../../shared/briefing/answers';
+import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type ReviewAnswers } from '../../shared/briefing/types';
+import type { PageDetailResponse, ReviewDTO } from '../../shared/web-api';
+
+export interface LocalDraft {
+  answers: ReviewAnswers;
+  comment: string;
+  /** 沿用上一版答案的题目 id（题目上标「沿用上一版」）。 */
+  carried: string[];
+  /** 沿用的是第几版的答案。 */
+  carriedFrom: number | null;
+  /** 本机最后一次修改的时间（ISO 8601，浏览器时钟）。只用来和同一台机器上的保存请求对应，不和服务端时间比较。 */
+  savedAt: string;
+  /** 这份内容是否已经存到服务端。 */
+  synced: boolean;
+  /**
+   * 这份本机草稿所基于的服务端批阅的 updatedAt（服务端时钟）：从服务端载入时、或最近一次保存成功时的值。
+   * 服务端还没有批阅记录时为 null。载入时据此判断服务端在这期间有没有被别处改过。
+   */
+  baseUpdatedAt: string | null;
+}
+
+export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+export function draftStorageKey(pageId: string, version: number): string {
+  return `agent-briefing:draft:${pageId}:v${version}`;
+}
+
+/** 浏览器禁用存储（隐私模式等）时返回 null。 */
+export function browserStorage(): StorageLike | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readLocalDraft(storage: StorageLike | null, pageId: string, version: number): LocalDraft | null {
+  if (!storage) return null;
+  let raw: string | null;
+  try {
+    raw = storage.getItem(draftStorageKey(pageId, version));
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isObject(v) || !isObject(v.answers) || typeof v.savedAt !== 'string') return null;
+  return {
+    answers: v.answers as ReviewAnswers,
+    comment: typeof v.comment === 'string' ? v.comment : '',
+    carried: Array.isArray(v.carried) ? v.carried.filter((x): x is string => typeof x === 'string') : [],
+    carriedFrom: typeof v.carriedFrom === 'number' ? v.carriedFrom : null,
+    savedAt: v.savedAt,
+    synced: v.synced === true,
+    baseUpdatedAt: typeof v.baseUpdatedAt === 'string' ? v.baseUpdatedAt : null,
+  };
+}
+
+/**
+ * 保存成功后更新本机缓存：基准改成服务端返回的 updatedAt（取较晚的一个，防止乱序到达的响应把它改回去）；
+ * 本机内容就是这次发出去的（savedAt 相同）时标为已同步，否则还有更新的修改没发出。
+ */
+export function markDraftSaved(local: LocalDraft, savedAt: string, serverUpdatedAt: string): LocalDraft {
+  const base = local.baseUpdatedAt && time(local.baseUpdatedAt) > time(serverUpdatedAt) ? local.baseUpdatedAt : serverUpdatedAt;
+  return { ...local, baseUpdatedAt: base, synced: local.synced || local.savedAt === savedAt };
+}
+
+/** 服务端的批阅在本机草稿所基于的版本之后被改过（两个时间都来自服务端时钟）。 */
+export function serverChangedSince(review: ReviewDTO, baseUpdatedAt: string | null): boolean {
+  if (baseUpdatedAt === null) return true;
+  return time(review.updatedAt) > time(baseUpdatedAt);
+}
+
+export function writeLocalDraft(storage: StorageLike | null, pageId: string, version: number, draft: LocalDraft): void {
+  if (!storage) return;
+  try {
+    storage.setItem(draftStorageKey(pageId, version), JSON.stringify(draft));
+  } catch {
+    /* 存储满了或被禁用：只能依赖服务端草稿 */
+  }
+}
+
+export function clearLocalDraft(storage: StorageLike | null, pageId: string, version: number): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(draftStorageKey(pageId, version));
+  } catch {
+    /* 忽略 */
+  }
+}
+
+/** 一道题的答案是不是什么都没填（没选、没写、没备注）。 */
+export function isEmptyAnswer(a: DecisionAnswer): boolean {
+  return a.selected.length === 0 && !a.other && !a.text && !a.note;
+}
+
+/**
+ * 按当前版本的题目整理一道题的答案：去掉不存在的选项、单选只留一个、多选去重并按上限截断、
+ * 没开「其他」时去掉其他、非填空题清掉 text。什么都没填时返回 null。
+ */
+export function normalizeAnswer(decision: Decision, raw: unknown): DecisionAnswer | null {
+  if (!isObject(raw)) return null;
+  const str = (x: unknown) => (typeof x === 'string' && x !== '' ? x : null);
+  const note = str(raw.note);
+  if (decision.type === 'text') {
+    const a: DecisionAnswer = { selected: [], other: null, text: str(raw.text), note };
+    return isEmptyAnswer(a) ? null : a;
+  }
+  const allowed = new Set(decision.options.map((o) => o.id));
+  if (decision.allowOther) allowed.add(OTHER_OPTION_ID);
+  const picked: string[] = [];
+  for (const id of Array.isArray(raw.selected) ? raw.selected : []) {
+    if (typeof id === 'string' && allowed.has(id) && !picked.includes(id)) picked.push(id);
+  }
+  let selected = picked;
+  if (decision.type === 'single') selected = picked.slice(0, 1);
+  else if (decision.max !== null && picked.length > decision.max) selected = picked.slice(0, decision.max);
+  const other = selected.includes(OTHER_OPTION_ID) ? str(raw.other) ?? '' : null;
+  const a: DecisionAnswer = { selected, other, text: null, note };
+  return isEmptyAnswer(a) ? null : a;
+}
+
+/** 只保留当前版本存在的题目，并逐题整理。 */
+export function sanitizeAnswers(decisions: Decision[], raw: unknown): ReviewAnswers {
+  const out: ReviewAnswers = {};
+  if (!isObject(raw)) return out;
+  for (const d of decisions) {
+    if (!Object.hasOwn(raw, d.id)) continue;
+    const a = normalizeAnswer(d, raw[d.id]);
+    if (a) out[d.id] = a;
+  }
+  return out;
+}
+
+/** 在已有答案上改一处；改完什么都没填时返回 null（从答案里去掉这道题）。 */
+export function patchAnswer(decision: Decision, prev: DecisionAnswer | undefined, patch: Partial<DecisionAnswer>): DecisionAnswer | null {
+  const base: DecisionAnswer = prev ?? { selected: [], other: null, text: null, note: null };
+  const next: DecisionAnswer = { ...base, ...patch };
+  if (decision.type === 'text') {
+    next.selected = [];
+    next.other = null;
+  } else {
+    next.text = null;
+    if (!next.selected.includes(OTHER_OPTION_ID)) next.other = null;
+    else if (next.other === null) next.other = '';
+  }
+  if (next.text === '') next.text = null;
+  if (next.note === '') next.note = null;
+  return isEmptyAnswer(next) ? null : next;
+}
+
+export function sameAnswer(a: DecisionAnswer | undefined, b: DecisionAnswer | undefined): boolean {
+  if (!a || !b) return a === b;
+  return (
+    a.other === b.other &&
+    a.text === b.text &&
+    a.note === b.note &&
+    a.selected.length === b.selected.length &&
+    a.selected.every((x, i) => x === b.selected[i])
+  );
+}
+
+export interface InitialDraft {
+  answers: ReviewAnswers;
+  comment: string;
+  carried: string[];
+  carriedFrom: number | null;
+  /** 草稿来自哪里：服务端、本机缓存、上一版答案预填、空白。 */
+  source: 'server' | 'local' | 'previous' | 'empty';
+  /** 本机缓存比服务端新：载入后要马上同步到服务端。 */
+  needsSync: boolean;
+}
+
+export interface InitialDraftInput {
+  decisions: Decision[];
+  review: ReviewDTO | null;
+  previousReview: PageDetailResponse['previousReview'];
+  local: LocalDraft | null;
+  /** 当前版本、批阅未提交时才能编辑；只读时只看服务端的数据。 */
+  editable: boolean;
+  /** 浏览器当前时间（毫秒），测试时传入；默认 Date.now()。只和本机草稿的 savedAt（同样是浏览器时钟）比较。 */
+  now?: number;
+}
+
+/** 本机草稿在这段时间内修改过，就优先于服务端草稿（见 initialDraft 的取舍说明）。 */
+export const LOCAL_DRAFT_FRESH_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * 本机未同步的草稿要不要优先于服务端草稿：
+ * - 服务端 updatedAt 不晚于 baseUpdatedAt（服务端在这期间没被别处改过），或
+ * - 本机草稿的 savedAt 距现在不到 12 小时（两个都是浏览器自己的时钟）。
+ * 取舍：在途保存的响应还没处理页面就崩了时，baseUpdatedAt 会停在旧值，服务端 updatedAt 看起来更新，
+ * 只看第一条会把本机之后的修改丢掉。第一版按单用户、通常一台设备在批的场景，宁可在 12 小时内让本机覆盖服务端：
+ * 代价是同一份批阅在两台设备上交替修改时，12 小时内另一台设备的修改可能被这台的本机草稿盖掉。
+ */
+export function preferLocalDraft(local: LocalDraft, review: ReviewDTO, now: number): boolean {
+  if (local.synced) return false;
+  if (!serverChangedSince(review, local.baseUpdatedAt)) return true;
+  const savedAt = Date.parse(local.savedAt);
+  return !Number.isNaN(savedAt) && now - savedAt < LOCAL_DRAFT_FRESH_MS;
+}
+
+function time(iso: string | null | undefined): number {
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isNaN(t) ? -Infinity : t;
+}
+
+/**
+ * 载入页面时决定用哪份草稿：
+ * 1. 只读（旧版本或已提交）：用服务端的批阅。
+ * 2. 本机有还没同步的修改，且服务端还没有批阅、或 preferLocalDraft() 成立（服务端没被别处改过，
+ *    或本机 12 小时内改过）：用本机的，并同步到服务端。不拿浏览器时钟和服务端时钟比较。
+ * 3. 服务端有草稿：用服务端的。
+ * 4. 都没有：用 previousReview 按题目 id 预填，标「沿用上一版」。
+ */
+export function initialDraft(input: InitialDraftInput): InitialDraft {
+  const { decisions, review, previousReview, local, editable, now = Date.now() } = input;
+  if (!editable) {
+    return {
+      answers: sanitizeAnswers(decisions, review?.answers ?? {}),
+      comment: review?.comment ?? '',
+      carried: [],
+      carriedFrom: null,
+      source: review ? 'server' : 'empty',
+      needsSync: false,
+    };
+  }
+  if (local && (!review || preferLocalDraft(local, review, now))) {
+    const answers = sanitizeAnswers(decisions, local.answers);
+    return {
+      answers,
+      comment: local.comment,
+      carried: local.carried.filter((id) => id in answers),
+      carriedFrom: local.carriedFrom,
+      source: 'local',
+      needsSync: true,
+    };
+  }
+  if (review) {
+    const answers = sanitizeAnswers(decisions, review.answers);
+    // 「沿用上一版」的标记只记在本机：答案没被改过时继续显示。
+    const carried = local ? local.carried.filter((id) => sameAnswer(answers[id], local.answers[id]) && id in answers) : [];
+    return {
+      answers,
+      comment: review.comment,
+      carried,
+      carriedFrom: carried.length ? local!.carriedFrom : null,
+      source: 'server',
+      needsSync: false,
+    };
+  }
+  if (previousReview) {
+    const answers = sanitizeAnswers(decisions, previousReview.answers);
+    const carried = Object.keys(answers);
+    return {
+      answers,
+      comment: '',
+      carried,
+      carriedFrom: carried.length ? previousReview.version : null,
+      source: carried.length ? 'previous' : 'empty',
+      needsSync: false,
+    };
+  }
+  return { answers: {}, comment: '', carried: [], carriedFrom: null, source: 'empty', needsSync: false };
+}
+
+/** 校验问题的 field（answers.<题目id>）对应的题目 id；不是某道题的问题返回 null。 */
+export function issueDecisionId(field: string | null | undefined): string | null {
+  return field?.startsWith('answers.') ? field.slice('answers.'.length) : null;
+}
+
+/**
+ * 存草稿前去掉结构暂不合法的题（按草稿规则校验），免得一道题的问题让整份草稿被服务端拒绝。
+ * 完整内容仍在本机缓存里，改对之后下一次保存会带上。
+ */
+export function answersForDraftSave(decisions: Decision[], answers: ReviewAnswers): ReviewAnswers {
+  const issues = validateAnswers(decisions, answers, { draft: true });
+  if (issues.length === 0) return answers;
+  const bad = new Set<string>();
+  for (const issue of issues) {
+    const id = issueDecisionId(issue.field);
+    if (id === null) return {};
+    bad.add(id);
+  }
+  const out: ReviewAnswers = {};
+  for (const [id, a] of Object.entries(answers)) if (!bad.has(id)) out[id] = a;
+  return out;
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}

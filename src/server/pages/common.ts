@@ -1,0 +1,122 @@
+/**
+ * 页面相关服务共用的小工具：行查询、状态换算、链接、答案和锚点的反序列化。
+ */
+import type { AppDeps, ApiKeyContext } from '../context';
+import { guideUrl } from '../context';
+import type { Db } from '../db/db';
+import type { AnnotationRow, PageRow, PageVersionRow, ReviewRow } from '../auth/rows';
+import { folderPath } from '../folders';
+import { unauthorized } from '../lib/errors';
+import { parseBriefing } from '../../shared/briefing';
+import type { AnnotationAnchor, ParsedBriefing, ReviewAnswers } from '../../shared/briefing/types';
+import type { PageStatusDTO } from '../../shared/web-api';
+
+/**
+ * 重新确认 key 仍然有效（没被吊销、空间所有者没被停用，条件同 requireApiKey）。
+ * 鉴权中间件只在请求开始时检查一次；读完请求体、wait 挂起之后，取走结果或写库之前要再查一次。
+ */
+export function assertKeyActive(deps: AppDeps, key: ApiKeyContext): void {
+  const row = deps.db.get<{ revoked_at: string | null }>(
+    `SELECT k.revoked_at FROM api_keys k JOIN spaces s ON s.id = k.space_id JOIN users u ON u.id = s.owner_id
+     WHERE k.id = ? AND k.space_id = ? AND u.disabled_at IS NULL`,
+    key.id,
+    key.spaceId,
+  );
+  if (!row) {
+    throw unauthorized('invalid_key', 'API key 无效', {
+      hint: '检查 key 是否完整复制（以 abk_ 开头）；找不到原 key 就在网站上新建一个',
+      docs: guideUrl(deps, 'auth'),
+    });
+  }
+  if (row.revoked_at) {
+    throw unauthorized('key_revoked', '这个 API key 已被吊销', {
+      hint: '请用户在网站的「空间设置 · API key」里新建一个 key 交给你',
+      docs: guideUrl(deps, 'auth'),
+    });
+  }
+}
+
+/** 界面和 API 上显示的状态：已归档优先。 */
+export function effectiveStatus(page: Pick<PageRow, 'status' | 'archived_at'>): PageStatusDTO {
+  return page.archived_at ? 'archived' : page.status;
+}
+
+export function pageUrl(deps: AppDeps, pageId: string): string {
+  return `${deps.config.publicUrl}/p/${pageId}`;
+}
+
+/** 说明文档的地址；anchor 是小节锚点（不带 #）。 */
+/** 给 Agent 看的页面引用：有 slug 用 slug，否则用 id。 */
+export function pageRef(page: Pick<PageRow, 'id' | 'slug'>): string {
+  return page.slug ?? page.id;
+}
+
+/** Agent API 响应里的 page 对象。 */
+export function pageSummary(deps: AppDeps, page: PageRow) {
+  return {
+    id: page.id,
+    slug: page.slug,
+    title: page.title,
+    path: folderPath(deps.db, page.folder_id),
+    status: effectiveStatus(page),
+    version: page.current_version,
+    url: pageUrl(deps, page.id),
+  };
+}
+
+/** 归档页面；已归档的不动。 */
+export function archivePage(deps: AppDeps, page: PageRow): void {
+  if (page.archived_at) return;
+  const now = deps.now().toISOString();
+  deps.db.run('UPDATE pages SET archived_at = ?, updated_at = ? WHERE id = ? AND space_id = ?', now, now, page.id, page.space_id);
+}
+
+export function getPageVersion(db: Db, pageId: string, version: number): PageVersionRow | undefined {
+  return db.get<PageVersionRow>('SELECT * FROM page_versions WHERE page_id = ? AND version = ?', pageId, version);
+}
+
+export function getReview(db: Db, pageId: string, version: number): ReviewRow | undefined {
+  return db.get<ReviewRow>('SELECT * FROM reviews WHERE page_id = ? AND version = ?', pageId, version);
+}
+
+export function getPage(db: Db, pageId: string): PageRow | undefined {
+  return db.get<PageRow>('SELECT * FROM pages WHERE id = ?', pageId);
+}
+
+/** 某一版的批注，按写的先后。 */
+export function listAnnotations(db: Db, pageId: string, version: number): AnnotationRow[] {
+  return db.all<AnnotationRow>('SELECT * FROM annotations WHERE page_id = ? AND version = ? ORDER BY created_at, id', pageId, version);
+}
+
+/** 解析某个版本的原文。入库前已经校验过，这里不再报错，只取块和选择题。 */
+export function parseSource(deps: AppDeps, source: string): ParsedBriefing {
+  return parseBriefing(source, { docsUrl: guideUrl(deps) });
+}
+
+export function parseAnswersJson(json: string): ReviewAnswers {
+  try {
+    const v = JSON.parse(json) as unknown;
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v as ReviewAnswers;
+  } catch {
+    /* 损坏的数据按空答案处理 */
+  }
+  return {};
+}
+
+export function parseAnchorJson(json: string): AnnotationAnchor {
+  try {
+    const v = JSON.parse(json) as AnnotationAnchor;
+    if (v && typeof v === 'object' && (v.type === 'text' || v.type === 'block')) return v;
+  } catch {
+    /* 落到下面的兜底 */
+  }
+  return { type: 'block', block: '', section: null };
+}
+
+/** 查询参数里的正整数；没传返回 undefined，不合法返回 null。 */
+export function parsePositiveInt(value: string | undefined): number | undefined | null {
+  if (value === undefined || value === '') return undefined;
+  if (!/^\d{1,9}$/.test(value)) return null;
+  const n = Number(value);
+  return n >= 1 ? n : null;
+}
