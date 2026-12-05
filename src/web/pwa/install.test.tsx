@@ -188,9 +188,18 @@ describe('安装事件与头像菜单里的「安装应用」', () => {
 });
 
 describe('空间列表页的引导卡', () => {
-  it('iOS Safari：给三步，按 Apple 支持页的说法', () => {
+  it('iOS Safari：步骤默认收起，卡片只有一句话和「怎么添加」', () => {
     const html = renderToStaticMarkup(<InstallHintView state="ios-safari" onInstall={() => {}} onDismiss={() => {}} />);
     expect(html).toContain('添加到主屏幕');
+    expect(html).not.toContain('install-steps');
+    expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*>怎么添加<\/button>/);
+    expect(html).toContain('aria-label="关掉安装提示"');
+  });
+  it('iOS Safari：展开后是三步，按 Apple 支持页的说法', () => {
+    const html = renderToStaticMarkup(<InstallHintView state="ios-safari" onInstall={() => {}} onDismiss={() => {}} defaultOpen />);
+    expect(html).toMatch(/<button[^>]*aria-expanded="true"[^>]*aria-controls="([^"]+)"[^>]*>收起步骤<\/button>/);
+    const controls = html.match(/aria-controls="([^"]+)"/)![1];
+    expect(html).toContain(`<ol class="install-steps" id="${controls}">`);
     expect(html).toContain('「页面菜单」');
     expect(html).toContain('「共享」');
     expect(html).toContain('「编辑操作」');

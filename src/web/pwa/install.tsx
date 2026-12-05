@@ -6,7 +6,7 @@
  * 用户设置页的「装到手机或平板」卡片（说明当前状态和办法）。Safari 里没法知道是否已经添加过，引导卡可以关掉，
  * 关掉记在这台设备上（DEVICE_STORAGE_PREFIX，退出登录不清）。
  */
-import { useState, useSyncExternalStore } from 'react';
+import { useId, useState, useSyncExternalStore } from 'react';
 import { DEVICE_STORAGE_PREFIX } from '../../shared/pwa';
 import { IconClose } from '../components/icons';
 import { LogoMark } from '../components/Logo';
@@ -200,12 +200,10 @@ function IconInstall() {
 }
 
 /** iOS / iPadOS 上 Safari 添加到主屏幕的步骤（文字照 Apple 中文支持页）。 */
-export function IosSteps() {
+export function IosSteps({ id }: { id?: string }) {
   return (
-    <ol className="install-steps">
-      <li>
-        点「页面菜单」，再点「共享」。标签页布局为「底部」或「顶部」时，直接点「共享」。
-      </li>
+    <ol className="install-steps" id={id}>
+      <li>点「页面菜单」，再点「共享」。标签页布局为「底部」或「顶部」时，直接点「共享」。</li>
       <li>往下找到「添加到主屏幕」。没有的话，在列表底部点「编辑操作」把它加上。</li>
       <li>打开「作为网页 App 打开」，再点「添加」。</li>
     </ol>
@@ -237,29 +235,36 @@ export interface InstallHintViewProps {
   state: 'ios-safari' | 'prompt';
   onInstall: () => void;
   onDismiss: () => void;
+  /** iOS 的步骤一开始是否展开（默认收起，卡片只占两三行，不把空间列表挤下去）。 */
+  defaultOpen?: boolean;
 }
 
 /** 空间列表页顶部的引导卡（只管显示）。 */
-export function InstallHintView({ state, onInstall, onDismiss }: InstallHintViewProps) {
+export function InstallHintView({ state, onInstall, onDismiss, defaultOpen = false }: InstallHintViewProps) {
   const ios = state === 'ios-safari';
+  const [open, setOpen] = useState(defaultOpen);
+  const stepsId = useId();
   return (
-    <section className="install-hint" aria-labelledby="install-hint-title">
+    <section className="install-hint" aria-labelledby={`${stepsId}-title`}>
       <LogoMark className="ih-logo" />
       <div className="grow">
-        <h2 className="ih-title" id="install-hint-title">
+        <h2 className="ih-title" id={`${stepsId}-title`}>
           {ios ? '添加到主屏幕，像应用一样打开' : '安装到这台设备'}
         </h2>
         <p className="ih-text">从主屏幕的图标直接打开，不显示浏览器的地址栏。</p>
-        {ios ? (
-          <IosSteps />
-        ) : (
-          <div className="ih-acts">
+        {ios && open ? <IosSteps id={stepsId} /> : null}
+        <div className="ih-acts">
+          {ios ? (
+            <button type="button" className="btn sm" aria-expanded={open} aria-controls={open ? stepsId : undefined} onClick={() => setOpen(!open)}>
+              {open ? '收起步骤' : '怎么添加'}
+            </button>
+          ) : (
             <button type="button" className="btn primary sm" onClick={onInstall}>
               <IconInstall />
               安装
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
       <button type="button" className="icon-btn ih-close" onClick={onDismiss} aria-label="关掉安装提示" title="不再提示">
         <IconClose />

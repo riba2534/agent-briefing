@@ -9,8 +9,12 @@
 .ih-title{margin:0;font-size:var(--fs-md);line-height:1.45;letter-spacing:var(--tracking-tight)}
 .ih-text{margin:2px 0 0;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.6}
 .ih-acts{display:flex;flex-wrap:wrap;gap:var(--s-2);margin-top:var(--s-3)}
-/* 引导卡只在触屏上出现：关闭按钮直接给足 44×44 */
-.ih-close{position:absolute;top:6px;right:6px;width:44px;height:44px;-webkit-tap-highlight-color:transparent}
+/* 小号按钮看起来 30px 高，点击区域用伪元素上下各扩 7px，凑够 44px */
+.ih-acts .btn{position:relative}
+.ih-acts .btn::after{content:"";position:absolute;inset:-7px 0}
+.install-hint .install-steps{margin-top:var(--s-4)}
+/* 引导卡只在触屏上出现：关闭按钮直接给足 44×44（选择器多一层，盖过 base.css 里 .icon-btn 的 34px） */
+.install-hint .ih-close{position:absolute;top:6px;right:6px;width:44px;height:44px;-webkit-tap-highlight-color:transparent}
 
 /* 添加到主屏幕的步骤：墨色小圆编号 */
 .install-steps{counter-reset:install-step;display:flex;flex-direction:column;gap:var(--s-2);margin:var(--s-3) 0 0;padding:0;list-style:none;color:var(--ink);font-size:var(--fs-sm);line-height:1.6}

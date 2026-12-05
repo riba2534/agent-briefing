@@ -46,7 +46,7 @@ export function NextPendingView({ outcome, onRetry }: { outcome: Exclude<Outcome
   if (outcome.kind === 'none') {
     return (
       <EmptyState className="is-page" icon={<StatusMark kind="done" />} title="待批阅都批完了" actions={home}>
-        所有空间里都没有等你批阅的页面。Agent 发来新的页面后，从这里能直接打开。
+        所有空间里都没有等你批阅的页面。
       </EmptyState>
     );
   }
