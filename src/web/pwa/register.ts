@@ -1,5 +1,5 @@
 /**
- * Service Worker 的注册、更新检查和「有新版本」提示的状态（子项 sw-update 实现）。
+ * Service Worker 的注册、更新检查和「有新版本」提示的状态。
  *
  * 更新怎么生效：Service Worker 里页面导航是网络优先，打开应用拿到的总是服务器上的当前版本。
  * 新的 Service Worker 装好后不自动接管（开着的旧页面还要从旧缓存里取懒加载的代码），由这里判断：
@@ -9,8 +9,8 @@
  * 这时取一次入口 HTML，没有 X-Briefing-Sw 头就注销、清缓存，并提示刷新。
  */
 import { useSyncExternalStore } from 'react';
-import { BUILD_META_NAME, CACHE_PREFIX, DEVICE_STORAGE_PREFIX, SW_URL, type SwBuildReply, type SwRequest } from '../../shared/pwa';
-import { isRollbackResponse } from '../sw/shell';
+import { BUILD_META_NAME, DEVICE_STORAGE_PREFIX, SW_URL, type SwBuildReply, type SwRequest } from '../../shared/pwa';
+import { deleteShellCaches, isRollbackResponse } from '../sw/shell';
 import { isOnline, subscribeNetwork } from '../ui/network';
 
 /* ---------- 「有新版本」提示的状态 ---------- */
@@ -191,8 +191,8 @@ function onPreloadError(): void {
 /* ---------- 启动 ---------- */
 
 /** 回到前台时检查更新的最小间隔；前台时定期检查的间隔。 */
-export const VISIBLE_CHECK_GAP_MS = 60_000;
-export const PERIODIC_CHECK_MS = 30 * 60_000;
+const VISIBLE_CHECK_GAP_MS = 60_000;
+const PERIODIC_CHECK_MS = 30 * 60_000;
 
 /** 页面的构建号；没有（PWA=off 的构建）返回 null。 */
 export function readPageBuild(doc: Pick<Document, 'querySelector'>): string | null {
@@ -201,8 +201,7 @@ export function readPageBuild(doc: Pick<Document, 'querySelector'>): string | nu
 
 async function clearShellCaches(): Promise<void> {
   if (typeof caches === 'undefined') return;
-  const keys = await caches.keys();
-  await Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX)).map((k) => caches.delete(k)));
+  await deleteShellCaches(caches);
 }
 
 /**
@@ -261,10 +260,9 @@ async function register(pageBuild: string): Promise<void> {
   const tt = (window as { trustedTypes?: ScriptUrlPolicyFactory }).trustedTypes;
   const reg = await registerWorker(container, tt);
   if (!reg) return;
-  const registration = reg;
   const deps: UpdateDeps = {
     pageBuild,
-    askBuild: (w) => askBuild(w),
+    askBuild,
     fetchEntry: () => fetch('/', { cache: 'no-store', credentials: 'same-origin' }),
     online: isOnline,
     clearCaches: clearShellCaches,
@@ -273,11 +271,11 @@ async function register(pageBuild: string): Promise<void> {
   let lastCheck = 0;
   const check = () => {
     lastCheck = Date.now();
-    void checkForUpdate(registration, deps);
+    void checkForUpdate(reg, deps);
   };
 
   // 浏览器自己发现了新版本（导航后的例行检查等）：同样判断
-  registration.addEventListener('updatefound', () => void settleWaiting(registration, deps));
+  reg.addEventListener('updatefound', () => void settleWaiting(reg, deps));
   // 别的标签页让新版本接管了这一页：这一页不是新版就提示刷新
   container.addEventListener('controllerchange', () => {
     const controller = container.controller;

@@ -3,6 +3,7 @@
  */
 import { validateAnswers } from '../../shared/briefing/answers';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type ReviewAnswers } from '../../shared/briefing/types';
+import { DRAFT_KEY_PREFIX } from '../../shared/pwa';
 import type { PageDetailResponse, ReviewDTO } from '../../shared/web-api';
 
 export interface LocalDraft {
@@ -26,16 +27,7 @@ export interface LocalDraft {
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export function draftStorageKey(pageId: string, version: number): string {
-  return `agent-briefing:draft:${pageId}:v${version}`;
-}
-
-/** 浏览器禁用存储（隐私模式等）时返回 null。 */
-export function browserStorage(): StorageLike | null {
-  try {
-    return typeof window !== 'undefined' ? window.localStorage : null;
-  } catch {
-    return null;
-  }
+  return `${DRAFT_KEY_PREFIX}${pageId}:v${version}`;
 }
 
 export function readLocalDraft(storage: StorageLike | null, pageId: string, version: number): LocalDraft | null {

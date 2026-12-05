@@ -23,10 +23,10 @@ export const BUILD_META_NAME = 'ab-build';
 export const CACHE_PREFIX = 'ab-shell-';
 
 /** Service Worker 不接管（不调用 respondWith，直接走网络）的路径前缀：接口返回用户的私有数据，一律不缓存。 */
-export const SW_BYPASS_PREFIXES: readonly string[] = ['/api/'];
+const SW_BYPASS_PREFIXES: readonly string[] = ['/api/'];
 
 /** Service Worker 不接管的完整路径：健康检查、给 Agent 读的说明、Service Worker 脚本和 Manifest 本身。 */
-export const SW_BYPASS_PATHS: readonly string[] = ['/healthz', '/agent-guide.md', '/llms.txt', '/openapi.json', SW_URL, MANIFEST_URL];
+const SW_BYPASS_PATHS: readonly string[] = ['/healthz', '/agent-guide.md', '/llms.txt', '/openapi.json', SW_URL, MANIFEST_URL];
 
 /** 路径是否必须直接走网络（不经过 Service Worker 的缓存）。 */
 export function swBypasses(pathname: string): boolean {
@@ -50,4 +50,6 @@ export interface SwBuildReply {
  * 和用户无关、属于这台设备的偏好（例如「添加到主屏幕」的引导已关掉）用 DEVICE_STORAGE_PREFIX，退出登录时保留。
  */
 export const USER_STORAGE_PREFIX = 'agent-briefing:';
+/** 批阅草稿的键：`${DRAFT_KEY_PREFIX}<页面 id>:v<版本>`。退出登录时据此数还没同步的草稿。 */
+export const DRAFT_KEY_PREFIX = `${USER_STORAGE_PREFIX}draft:`;
 export const DEVICE_STORAGE_PREFIX = 'agent-briefing-device:';

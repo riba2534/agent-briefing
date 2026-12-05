@@ -10,6 +10,7 @@ import { useId, useState, useSyncExternalStore } from 'react';
 import { DEVICE_STORAGE_PREFIX } from '../../shared/pwa';
 import { IconClose } from '../components/icons';
 import { LogoMark } from '../components/Logo';
+import { browserStorage } from '../ui/storage';
 import { useInputModality, useStandalone } from '../ui/viewport';
 import './install.css';
 
@@ -150,15 +151,7 @@ export const INSTALL_HINT_KEY = `${DEVICE_STORAGE_PREFIX}install-hint-dismissed`
 
 type FlagStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
-function deviceStorage(): FlagStorage | null {
-  try {
-    return typeof window !== 'undefined' ? window.localStorage : null;
-  } catch {
-    return null; // 存储被禁用
-  }
-}
-
-export function isHintDismissed(storage: FlagStorage | null = deviceStorage()): boolean {
+export function isHintDismissed(storage: FlagStorage | null = browserStorage()): boolean {
   try {
     return storage?.getItem(INSTALL_HINT_KEY) === '1';
   } catch {
@@ -166,7 +159,7 @@ export function isHintDismissed(storage: FlagStorage | null = deviceStorage()): 
   }
 }
 
-export function dismissHint(storage: FlagStorage | null = deviceStorage()): void {
+export function dismissHint(storage: FlagStorage | null = browserStorage()): void {
   try {
     storage?.setItem(INSTALL_HINT_KEY, '1');
   } catch {

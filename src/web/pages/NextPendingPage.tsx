@@ -6,6 +6,7 @@ import { AppShell } from '../components/AppShell';
 import { usePageTitle } from '../components/hooks';
 import { EmptyState, Loading } from '../components/StateViews';
 import { IconAlert } from '../components/icons';
+import { sortsAfter } from '../review/navigation';
 import { FROM_QUEUE } from '../review/PageQueue';
 import { useReconnect } from '../ui/network';
 import { StatusMark } from '../ui/StatusChip';
@@ -20,8 +21,7 @@ export function latestPending(lists: readonly PageListResponse[]): PageListItemD
   for (const list of lists) {
     const first = list.items[0];
     if (!first) continue;
-    // 时间都是服务端生成的同一格式的 ISO 字符串，可以直接按字符串比较
-    if (!best || first.updatedAt > best.updatedAt || (first.updatedAt === best.updatedAt && first.id > best.id)) best = first;
+    if (!best || sortsAfter(best, first)) best = first;
   }
   return best;
 }
@@ -70,7 +70,7 @@ export function NextPendingView({ outcome, onRetry }: { outcome: Exclude<Outcome
 }
 
 /**
- * /next：打开下一份待批阅（Manifest 快捷方式「下一份待批阅」的目标，子项 install 实现）。
+ * /next：打开下一份待批阅（Manifest 快捷方式「下一份待批阅」的目标）。
  * 有待批阅时直接打开最近更新的一份；都批完了显示一句话和回到空间列表的入口。
  */
 export default function NextPendingPage() {

@@ -1,5 +1,5 @@
 /**
- * 页面和 Service Worker 共用的小工具：入口 HTML 里的构建号、回滚判断、缓存名。
+ * 页面和 Service Worker 共用的小工具：入口 HTML 里的构建号、回滚判断、缓存名与清理。
  * 这里不能依赖 DOM：Service Worker 里没有 document。
  */
 import { BUILD_META_NAME, CACHE_PREFIX, SW_MARKER_HEADER, SW_MARKER_VALUE } from '../../shared/pwa';
@@ -7,6 +7,18 @@ import { BUILD_META_NAME, CACHE_PREFIX, SW_MARKER_HEADER, SW_MARKER_VALUE } from
 /** 当前构建的应用外壳缓存名。 */
 export function shellCacheName(build: string): string {
   return `${CACHE_PREFIX}${build}`;
+}
+
+/** 清理缓存用到的 Cache Storage 能力（页面的 caches 和 Service Worker 的 deps.caches 都满足）。 */
+export interface CacheKeyStore {
+  keys(): Promise<string[]>;
+  delete(name: string): Promise<boolean>;
+}
+
+/** 删掉应用外壳缓存（名字以 CACHE_PREFIX 开头的）；keep 指定的那一个留下。别的缓存一律不动。 */
+export async function deleteShellCaches(store: CacheKeyStore, keep?: string): Promise<void> {
+  const keys = await store.keys();
+  await Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== keep).map((k) => store.delete(k)));
 }
 
 const BUILD_META_RE = new RegExp(`<meta\\s+name="${BUILD_META_NAME}"\\s+content="([^"]+)"`, 'i');

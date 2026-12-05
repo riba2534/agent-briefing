@@ -2,23 +2,13 @@
  * 本机上和当前用户有关的数据：退出登录时清掉（批阅草稿、应用角标），退出前可以先数一数还没同步的草稿。
  * Service Worker 的缓存里只有应用外壳和静态资源，不含用户数据，退出登录时不用清。
  */
-import { USER_STORAGE_PREFIX } from '../../shared/pwa';
+import { DRAFT_KEY_PREFIX, USER_STORAGE_PREFIX } from '../../shared/pwa';
+import { browserStorage } from '../ui/storage';
 
 type KeyedStorage = Pick<Storage, 'length' | 'key' | 'getItem' | 'removeItem'>;
 
 function storages(): KeyedStorage[] {
-  const out: KeyedStorage[] = [];
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) out.push(window.localStorage);
-  } catch {
-    /* 存储被禁用（隐私模式等） */
-  }
-  try {
-    if (typeof window !== 'undefined' && window.sessionStorage) out.push(window.sessionStorage);
-  } catch {
-    /* 同上 */
-  }
-  return out;
+  return [browserStorage('localStorage'), browserStorage('sessionStorage')].filter((s) => s !== null);
 }
 
 function userKeys(storage: KeyedStorage): string[] {
@@ -39,7 +29,7 @@ export function countUnsyncedDrafts(list: KeyedStorage[] = storages()): number {
   let n = 0;
   for (const s of list) {
     for (const k of userKeys(s)) {
-      if (!k.startsWith(`${USER_STORAGE_PREFIX}draft:`)) continue;
+      if (!k.startsWith(DRAFT_KEY_PREFIX)) continue;
       try {
         const v = JSON.parse(s.getItem(k) ?? 'null') as { synced?: unknown } | null;
         if (v && v.synced === false) n++;

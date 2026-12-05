@@ -39,6 +39,7 @@ import { IconCaretRight, IconCheck, IconClose, IconPencil, IconSparkle } from '.
 import { formatDateTime, formatRelative } from '../ui/format';
 import { Modal } from '../ui/Modal';
 import { MarkLabel, StatusChip, StatusMark, VerdictChip } from '../ui/StatusChip';
+import { browserStorage } from '../ui/storage';
 import { useToast } from '../ui/toast';
 import { isNetworkError, useOnline, useReconnect } from '../ui/network';
 import { inputModality, useInputModality, type InputModality } from '../ui/viewport';
@@ -48,7 +49,6 @@ import { DecisionCard, type NextTarget } from './DecisionCard';
 import { blockText, highlightSupported, rangeFromOffsets, selectionOffsets, setHighlight } from './dom-text';
 import {
   answersForDraftSave,
-  browserStorage,
   clearLocalDraft,
   initialDraft,
   issueDecisionId,
@@ -152,6 +152,11 @@ function popGeometry(clientX: number, clientY: number): { x: number; y: number }
   const width = Math.min(POP_WIDTH, vw - 24);
   const x = Math.max(12, Math.min(clientX, vw - width - 12));
   return { x: window.scrollX + x, y: window.scrollY + clientY };
+}
+
+/** 给整段写批注时弹层里显示的引用和锚点。 */
+function blockPopContent(block: BriefingBlock): { preview: string; anchor: AnnotationAnchor } {
+  return { preview: `整段：${blockSnippet(block)}`, anchor: { type: 'block', block: block.id, section: block.section } };
 }
 
 export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewProps) {
@@ -494,7 +499,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     const { x, y } = popGeometry(rect.left + Math.min(40, Math.max(0, rect.width - POP_WIDTH)), rect.top + 28);
     window.getSelection()?.removeAllRanges();
     setSel(null);
-    setPop({ x, y, preview: `整段：${blockSnippet(block)}`, anchor: { type: 'block', block: block.id, section: block.section } });
+    setPop({ x, y, ...blockPopContent(block) });
   }, []);
 
   /** 触屏上给点选的段落写批注：底部面板，这一段在写的时候一直标着。 */
@@ -502,7 +507,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     const block = picked ? blockById.get(picked) : undefined;
     if (!block) return;
     setSel(null);
-    setPop({ x: 0, y: 0, sheet: true, preview: `整段：${blockSnippet(block)}`, anchor: { type: 'block', block: block.id, section: block.section } });
+    setPop({ x: 0, y: 0, sheet: true, ...blockPopContent(block) });
   };
 
   const isAnnotatableId = useCallback((id: string) => {

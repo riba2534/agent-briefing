@@ -9,8 +9,8 @@
  * - 回滚检测：导航拿到 200 的 HTML 却没有 X-Briefing-Sw，说明服务器换回了没有 Service Worker 的版本。
  *   浏览器对返回 HTML 的 sw.js 只会更新失败、不会注销，所以只能由这里发现：照常返回这个页面，同时清缓存、注销自己。
  */
-import { CACHE_PREFIX, swBypasses, type SwBuildReply, type SwRequest } from '../../shared/pwa';
-import { isRollbackResponse, readBuildMeta, shellCacheName } from './shell';
+import { swBypasses, type SwBuildReply, type SwRequest } from '../../shared/pwa';
+import { deleteShellCaches, isRollbackResponse, readBuildMeta, shellCacheName } from './shell';
 
 /** 用到的 Cache Storage 能力（浏览器的 caches 直接满足）。 */
 export interface ShellCacheStorage {
@@ -47,11 +47,6 @@ export function createShellWorker(deps: WorkerDeps) {
   // 发现回滚之后不再往缓存里写东西，免得刚删掉的缓存又被建出来
   let retired = false;
 
-  async function deleteCaches(keep?: string): Promise<void> {
-    const keys = await deps.caches.keys();
-    await Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== keep).map((k) => deps.caches.delete(k)));
-  }
-
   async function cachedShell(): Promise<Response | undefined> {
     if (retired) return undefined;
     return deps.caches.match(entryUrl, { cacheName });
@@ -60,7 +55,7 @@ export function createShellWorker(deps: WorkerDeps) {
   async function retire(): Promise<void> {
     if (retired) return;
     retired = true;
-    await deleteCaches();
+    await deleteShellCaches(deps.caches);
     await deps.unregister();
   }
 
@@ -123,7 +118,7 @@ export function createShellWorker(deps: WorkerDeps) {
 
     /** 激活：删掉其他构建的缓存，开启 Navigation Preload（导航请求和启动 Service Worker 并行），接管已打开的页面。 */
     async activate(): Promise<void> {
-      await deleteCaches(cacheName);
+      await deleteShellCaches(deps.caches, cacheName);
       if (deps.enableNavigationPreload) await deps.enableNavigationPreload().catch(() => undefined);
       await deps.claim();
     },
@@ -156,5 +151,3 @@ export function createShellWorker(deps: WorkerDeps) {
     },
   };
 }
-
-export type ShellWorker = ReturnType<typeof createShellWorker>;

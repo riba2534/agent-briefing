@@ -64,7 +64,7 @@ export interface QueueAnchor {
 }
 
 /** a 在列表里是否排在锚点后面。时间都是服务端生成的同一格式的 ISO 字符串，可以直接按字符串比较。 */
-function sortsAfter(a: { id: string; updatedAt: string }, anchor: QueueAnchor): boolean {
+export function sortsAfter(a: { id: string; updatedAt: string }, anchor: QueueAnchor): boolean {
   return a.updatedAt < anchor.updatedAt || (a.updatedAt === anchor.updatedAt && a.id < anchor.id);
 }
 

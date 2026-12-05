@@ -11,7 +11,7 @@ import { AppShell } from '../components/AppShell';
 import { IconAlert, IconSearch } from '../components/icons';
 import { EmptyState, Loading } from '../components/StateViews';
 import { pageHref } from '../pages/lib/space-view';
-import { useReconnect } from '../ui/network';
+import { isNetworkError, useReconnect } from '../ui/network';
 import { loadErrorView, type LoadErrorKind } from './load-error';
 import { ReviewView } from './ReviewView';
 import '../styles/review.css';
@@ -77,7 +77,7 @@ export default function ReviewPage() {
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
   // 打开时没联网（独立窗口里没有刷新按钮）：联网后自动重新加载
   useReconnect(() => {
-    if (state.status === 'error' && loadErrorView(state.error, v).kind === 'offline') reload();
+    if (state.status === 'error' && isNetworkError(state.error)) reload();
   });
   const goVersion = useCallback(
     (version: number | null) => {
