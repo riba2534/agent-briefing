@@ -3,7 +3,7 @@
  * 页面组件只通过 api() 调用 /api/web/*，不直接 fetch。
  */
 import type { ApiErrorBody } from '../shared/api-error';
-import { reportNetworkFailure, reportNetworkSuccess } from './ui/network';
+import { isNetworkError, reportNetworkFailure, reportNetworkSuccess } from './ui/network';
 
 let csrfToken: string | null = null;
 
@@ -85,10 +85,15 @@ export async function api<T>(
   return json as T;
 }
 
+/** 网络层失败（没连上服务器）是怎么回事：浏览器明确报告离线时说没联网，否则说连不上服务器。 */
+export function networkProblemText(browserOnline: boolean | undefined = typeof navigator === 'undefined' ? undefined : navigator.onLine): string {
+  return browserOnline === false ? '设备没有联网' : '连不上服务器，可能是网络断了';
+}
+
 /** 把任意错误转成给人看的一句话。 */
 export function errorMessage(err: unknown): string {
   if (err instanceof ApiRequestError) return err.message;
-  if (err instanceof TypeError) return '网络连接失败，请检查网络后重试';
+  if (isNetworkError(err)) return `${networkProblemText()}，联网后再试一次`;
   if (err instanceof Error) return err.message;
   return '出错了，请重试';
 }

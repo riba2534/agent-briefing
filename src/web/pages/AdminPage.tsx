@@ -1,6 +1,7 @@
 import { Link, useSearchParams } from 'react-router';
 import { useSession } from '../session';
 import { AppShell } from '../components/AppShell';
+import { Crumbs } from '../components/Crumbs';
 import { usePageTitle } from '../components/hooks';
 import { IconAlert } from '../components/icons';
 import { EmptyState } from '../components/StateViews';
@@ -48,6 +49,7 @@ export default function AdminPage() {
   return (
     <AppShell>
       <div className="settings admin-page">
+        <Crumbs items={[{ to: '/', label: '全部空间' }, { label: '管理后台' }]} />
         <h1 className="settings-title">管理后台</h1>
         <p className="page-lead">处理邀请码申请、管理邀请码和用户。网站不会发通知，有新申请时头像上会出现琥珀点。</p>
         <div className="seg set-tabs" role="tablist" aria-label="管理分类">

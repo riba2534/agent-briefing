@@ -8,8 +8,8 @@
    1. 通用：页面容器、页头、加载中、空状态、弹窗正文、凹槽
    =================================================================== */
 
-/* 页面容器：空间列表、404 等单栏页面 */
-.page-pad{max-width:1120px;margin:0 auto;padding:var(--s-12) var(--s-8) var(--s-16)}
+/* 页面容器：空间列表、404 等单栏页面。横屏时左右让开刘海（安全区） */
+.page-pad{max-width:1120px;margin:0 auto;padding:var(--s-12) max(var(--s-8), env(safe-area-inset-right, 0px)) var(--s-16) max(var(--s-8), env(safe-area-inset-left, 0px))}
 
 /* 页头：大标题 + 一句说明，右侧放主按钮 */
 .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:var(--s-4) var(--s-6);flex-wrap:wrap;margin-bottom:var(--s-8)}
@@ -79,7 +79,11 @@
 /* ===================================================================
    3. 登录、邀请注册：离边缘留一点的大色板 + 居中 logo、大标题 + 白纸表单卡
    =================================================================== */
-.auth{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh;padding:var(--s-4)}
+/* 独立窗口里四周让开状态栏、刘海和底部横条（安全区） */
+.auth{
+  display:flex;flex-direction:column;min-height:100vh;min-height:100dvh;
+  padding:max(var(--s-4), env(safe-area-inset-top, 0px)) max(var(--s-4), env(safe-area-inset-right, 0px)) max(var(--s-4), env(safe-area-inset-bottom, 0px)) max(var(--s-4), env(safe-area-inset-left, 0px))
+}
 .auth-plate{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--s-8);padding:var(--s-16) var(--s-6)}
 .auth-hero{display:flex;flex-direction:column;align-items:center;max-width:760px;text-align:center}
 .auth-logo{display:block;width:60px;height:60px;border-radius:17px;box-shadow:0 0 0 1.5px color-mix(in oklch, var(--paper) 75%, transparent), 0 14px 30px -12px color-mix(in oklch, var(--ink) 45%, transparent)}
@@ -131,10 +135,13 @@
 /* ===================================================================
    5. 空间内（/s/:id）：背板上的目录侧栏 + 主区（面包屑、标题、分段筛选、页面表格）
    =================================================================== */
-.space-layout{display:grid;grid-template-columns:264px minmax(0,1fr);min-height:calc(100vh - var(--topbar-h))}
+.space-layout{display:grid;grid-template-columns:264px minmax(0,1fr);min-height:calc(100vh - var(--topbar-total));min-height:calc(100dvh - var(--topbar-total))}
 
 /* 侧栏：直接放在背板上，行是圆角药丸，当前项是白纸滑块 */
-.sidebar{position:sticky;top:var(--topbar-h);height:calc(100vh - var(--topbar-h));overflow:auto;padding:var(--s-5) var(--s-3) var(--s-8) var(--s-4);scrollbar-width:thin}
+.sidebar{
+  position:sticky;top:var(--topbar-total);height:calc(100vh - var(--topbar-total));height:calc(100dvh - var(--topbar-total));overflow:auto;
+  padding:var(--s-5) var(--s-3) var(--s-8) max(var(--s-4), env(safe-area-inset-left, 0px));scrollbar-width:thin
+}
 .side-space{display:flex;align-items:center;min-height:36px;padding:6px 10px;border-radius:var(--r-sm);color:var(--ink);font-size:var(--fs-lg);font-weight:650;letter-spacing:var(--tracking-tight);transition:background var(--t-fast) var(--ease)}
 .side-space:hover{background:var(--fill)}
 .side-space .label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -174,7 +181,7 @@
 .tree .lvl5{padding-left:80px}.tree .lvl6{padding-left:96px}.tree .lvl7{padding-left:112px}
 
 /* 主区 */
-.main-pane{min-width:0;max-width:1180px;padding:var(--s-6) var(--s-8) var(--s-16) var(--s-4)}
+.main-pane{min-width:0;max-width:1180px;padding:var(--s-6) max(var(--s-8), env(safe-area-inset-right, 0px)) var(--s-16) var(--s-4)}
 .pane-head{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:var(--s-3) var(--s-4);margin:var(--s-3) 0 var(--s-5)}
 .pane-title{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px var(--s-3);min-width:0}
 .pane-title h1{margin:0;font-size:30px;line-height:var(--lh-tight);letter-spacing:-.02em;overflow-wrap:anywhere}
@@ -231,7 +238,7 @@
 /* ===================================================================
    7. 设置页：空间设置（概览 / API key）、用户设置
    =================================================================== */
-.settings{max-width:960px;margin:0 auto;padding:var(--s-8) var(--s-8) var(--s-16)}
+.settings{max-width:960px;margin:0 auto;padding:var(--s-8) max(var(--s-8), env(safe-area-inset-right, 0px)) var(--s-16) max(var(--s-8), env(safe-area-inset-left, 0px))}
 .settings-title{margin:var(--s-3) 0 0;font-size:30px;line-height:var(--lh-tight);letter-spacing:-.02em}
 .set-tabs.seg{margin:var(--s-5) 0 var(--s-6)}
 .set-stack,.admin-stack{display:flex;flex-direction:column;gap:var(--s-4)}
@@ -302,7 +309,7 @@
    =================================================================== */
 @media (max-width:1080px){
   .space-layout{grid-template-columns:232px minmax(0,1fr)}
-  .main-pane{padding-right:var(--s-6)}
+  .main-pane{padding-right:max(var(--s-6), env(safe-area-inset-right, 0px))}
   .row{grid-template-columns:108px minmax(0,1fr) 88px 40px 80px 32px}
   .row .c-src{display:none}
   .keyrow{grid-template-columns:minmax(0,1fr) 140px 90px 90px 90px 64px}
@@ -330,51 +337,53 @@
 }
 
 @media (max-width:760px){
-  /* 顶栏：有空间时收起字标，只留 logo 记号和空间药丸 */
-  .topbar{gap:6px;padding:0 10px 0 8px}
+  /* 顶栏：手机上收紧左右内边距（仍让开安全区） */
+  .topbar{gap:6px;padding-right:max(10px, env(safe-area-inset-right, 0px));padding-left:max(8px, env(safe-area-inset-left, 0px))}
   .drawer-btn{display:inline-flex}
-  .topbar.has-space .wordmark{display:none}
   .space-switch-wrap{margin-left:2px}
   .btn.space-switch{max-width:min(220px, 52vw)}
 
   /* 单栏页面 */
-  .page-pad{padding:var(--s-6) var(--s-4) var(--s-12)}
+  .page-pad{padding:var(--s-6) max(var(--s-4), env(safe-area-inset-right, 0px)) var(--s-12) max(var(--s-4), env(safe-area-inset-left, 0px))}
   .page-head{align-items:flex-start;margin-bottom:var(--s-6)}
   .page-title{font-size:28px}
   .page-lead{font-size:var(--fs-base)}
 
   /* 登录注册：色板几乎占满宽度、圆角收小 */
-  .auth{padding:6px}
+  .auth{padding:max(6px, env(safe-area-inset-top, 0px)) max(6px, env(safe-area-inset-right, 0px)) max(6px, env(safe-area-inset-bottom, 0px)) max(6px, env(safe-area-inset-left, 0px))}
   .auth-plate{gap:var(--s-6);padding:var(--s-8) var(--s-3) var(--s-4);border-radius:var(--r-xl)}
   .auth-logo{width:52px;height:52px;border-radius:15px}
   .auth-lead{margin-top:var(--s-4);font-size:var(--fs-md)}
   .auth-card{padding:var(--s-5) var(--s-4) var(--s-4)}
 
-  /* 空间卡片单列 */
-  .grid-spaces{grid-template-columns:minmax(0,1fr);gap:var(--s-4)}
+  /* 空间卡片：放得下两列（平板竖屏、分屏）就两列，手机上自然变成单列 */
+  .grid-spaces{gap:var(--s-4)}
   .space-card.new{min-height:120px;flex-direction:row}
   .se-text h2{font-size:var(--fs-2xl)}
 
-  /* 空间内：目录变成从左侧滑出的白纸抽屉 */
+  /* 空间内：目录变成从左侧滑出的白纸抽屉（让开刘海和底部横条，里面的滚动不带动页面，打开时页面不滚） */
   .space-layout{grid-template-columns:minmax(0,1fr)}
   .sidebar{display:none}
-  .drawer-on .sidebar{display:block;position:fixed;z-index:56;top:calc(var(--topbar-h) + 6px);bottom:6px;left:6px;width:min(86vw, 320px);height:auto;padding:var(--s-4) var(--s-3) var(--s-6);border-radius:var(--r-xl);background:var(--paper);box-shadow:var(--shadow-raise);animation:drawer-in var(--t-mid) var(--ease) both}
-  .drawer-on .drawer-mask{display:block;position:fixed;z-index:55;inset:var(--topbar-h) 0 0 0;background:var(--scrim);animation:ab-fade var(--t-mid) var(--ease) both}
+  .drawer-on .sidebar{
+    display:block;position:fixed;z-index:56;top:calc(var(--topbar-total) + 6px);bottom:calc(6px + env(safe-area-inset-bottom, 0px));left:calc(6px + env(safe-area-inset-left, 0px));
+    width:min(86vw, 320px);height:auto;padding:var(--s-4) var(--s-3) var(--s-6);border-radius:var(--r-xl);background:var(--paper);box-shadow:var(--shadow-raise);
+    overscroll-behavior:contain;animation:drawer-in var(--t-mid) var(--ease) both
+  }
+  .drawer-on .drawer-mask{display:block;position:fixed;z-index:55;inset:var(--topbar-total) 0 0 0;background:var(--scrim);animation:ab-fade var(--t-mid) var(--ease) both}
+  html:has(.drawer-on){overflow:hidden}
   /* 抽屉本身是白纸，当前项改用 fill 滑块 */
   .drawer-on .side-link.on,.drawer-on .tree .node.on{background:var(--fill-2);box-shadow:none}
-  .main-pane{padding:var(--s-4) var(--s-4) var(--s-12)}
+  .main-pane{padding:var(--s-4) max(var(--s-4), env(safe-area-inset-right, 0px)) var(--s-12) max(var(--s-4), env(safe-area-inset-left, 0px))}
   .pane-head{margin:var(--s-2) 0 var(--s-4)}
   .pane-title h1{font-size:26px}
   .pane-bar{margin-right:calc(var(--s-4) * -1)}
 
   /* 设置页 */
-  .settings{padding:var(--s-5) var(--s-4) var(--s-12)}
+  .settings{padding:var(--s-5) max(var(--s-4), env(safe-area-inset-right, 0px)) var(--s-12) max(var(--s-4), env(safe-area-inset-left, 0px))}
   .settings-title{font-size:26px}
   .set-card{padding:var(--s-5) var(--s-4)}
-  .stat-grid{grid-template-columns:repeat(2, minmax(0,1fr))}
-  .danger-zone{flex-direction:column;align-items:stretch;gap:var(--s-4);padding:var(--s-5) var(--s-4)}
+  .danger-zone{padding:var(--s-5) var(--s-4)}
   .key-intro.plate-soft{flex-wrap:wrap;padding:var(--s-5) var(--s-4)}
-  .key-intro .btn{width:100%}
   .keyrow{grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:14px 14px 14px 16px}
   .keyrow.head{display:none}
   .keyrow .kname,.keyrow .k-prefix,.keyrow .k-created,.keyrow .k-used{grid-column:1}
@@ -384,6 +393,17 @@
   .sess{flex-wrap:wrap;gap:6px 10px}
   .sess-time{min-width:0}
   .sess-act-ph{display:none}
+}
+
+/*
+  手机竖屏（≤560）：有空间时收起字标，只留 logo 记号和空间药丸；概况数字两列；主按钮撑满一行、危险操作区上下排。
+  平板竖屏的分屏（561–760）放得下，保持横排，不把手机版拉宽。
+*/
+@media (max-width:560px){
+  .topbar.has-space .wordmark{display:none}
+  .stat-grid{grid-template-columns:repeat(2, minmax(0,1fr))}
+  .danger-zone{flex-direction:column;align-items:stretch;gap:var(--s-4)}
+  .key-intro .btn{width:100%}
 }
 
 @keyframes drawer-in{from{opacity:0;transform:translateX(-14px)}}
@@ -418,3 +438,29 @@
 .apply-dead-code{margin:var(--s-4) 0 0;color:var(--ink-3);font-size:var(--fs-sm)}
 .apply-dead-code .mono{color:var(--ink-2);text-decoration:line-through}
 .apply-reject-reason{margin:0;padding:10px 12px;border-radius:10px;background:var(--fill);color:var(--ink);font-size:var(--fs-base);line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* ===================================================================
+   10. 触屏：点击区域 ≥ 44、点击高亮、长按菜单（基础组件的部分在 base.css）
+   =================================================================== */
+/* 导航和列表行点按时不出系统的灰色高亮，改用自己的按下反馈 */
+.avatar,.side-space,.side-link,.side-add,.tree a,.tree .caret,.crumbs a,.space-card,.row,.pick-opt,.drawer-mask{-webkit-tap-highlight-color:transparent}
+/* 用手指时：导航（侧栏、目录树、面包屑、头像、空间卡片）不弹长按菜单（独立窗口里长按链接会出「在新标签页打开」），
+   界面控件不误选文字；列表里的页面标题、摘要照常可选 */
+html[data-input="touch"] :is(.avatar,.sidebar,.crumbs,.space-card,.pick-opt,.side-add){-webkit-touch-callout:none}
+html[data-input="touch"] :is(.avatar,.side-space,.side-link,.side-title,.tree,.crumbs,.pick-opt,.sc-plate,.sc-stats,.new-ico){-webkit-user-select:none;user-select:none}
+/* 按下反馈：触屏没有悬停 */
+html[data-input="touch"] .row:active:not(.head){background:var(--sheen)}
+html[data-input="touch"] :is(.side-link,.side-space,.tree .node):active{background:var(--fill)}
+/* 侧栏、抽屉、目录树、弹窗里的目录选择：每行加高到 44 */
+html[data-input="touch"] :is(.side-link,.side-space,.pick-opt){min-height:44px}
+html[data-input="touch"] .tree .node a{min-height:44px}
+html[data-input="touch"] .tree .caret{width:30px;height:44px;margin-left:0}
+html[data-input="touch"] .tree button.caret:hover{background:none}
+/* 小控件外观不变，用透明伪元素把点击区域撑到 44 */
+html[data-input="touch"] :is(.avatar,.side-add,.crumbs a){position:relative}
+html[data-input="touch"] :is(.avatar,.side-add,.crumbs a)::after{content:"";position:absolute;left:50%;top:50%;width:max(100%, 44px);height:max(100%, 44px);transform:translate(-50%, -50%)}
+/* 面包屑之间多留一点，相邻的点击区域不重叠太多 */
+html[data-input="touch"] .crumbs{gap:6px 10px}
+/* 登录、注册、申请：软键盘弹出、浏览器把输入框滚进可视区时，下面多留出一截，提交按钮不贴在键盘边上 */
+html[data-input="touch"] .auth-card .input{scroll-margin:24px 0 96px}
+
