@@ -224,8 +224,9 @@ export default function SpacesPage() {
             </button>
           ) : null}
         </header>
-        {spaces.data ? <InstallHint /> : null}
         {body}
+        {/* 安装提示放在空间卡片下面：不挡住要批阅的内容，往下翻一屏就能看到 */}
+        {spaces.data ? <InstallHint /> : null}
       </div>
       {creating ? <NewSpaceDialog onClose={() => setCreating(false)} onCreated={onCreated} /> : null}
     </AppShell>

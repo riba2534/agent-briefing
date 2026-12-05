@@ -347,7 +347,7 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 
 /* ---------- 轻提示 ---------- */
 /* 避开底部横条；软键盘打开时停在键盘上方 */
-.toast{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom, 0px));z-index:100;max-width:calc(100vw - 32px);padding:10px 16px;border-radius:14px;background:oklch(.22 calc(var(--chroma) * .9) var(--hue) / .92);color:#fff;font-size:var(--fs-sm);font-weight:520;box-shadow:inset 0 0 0 1px rgb(255 255 255 / .1), 0 14px 32px -12px rgb(0 0 0 / .4);opacity:0;pointer-events:none;transform:translateX(-50%) translateY(10px);transition:opacity var(--t-mid) var(--ease), transform var(--t-mid) var(--ease)}
+.toast{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom, 0px));z-index:100;width:max-content;max-width:calc(100vw - 32px);padding:10px 16px;border-radius:14px;background:oklch(.22 calc(var(--chroma) * .9) var(--hue) / .92);color:#fff;font-size:var(--fs-sm);font-weight:520;box-shadow:inset 0 0 0 1px rgb(255 255 255 / .1), 0 14px 32px -12px rgb(0 0 0 / .4);opacity:0;pointer-events:none;transform:translateX(-50%) translateY(10px);transition:opacity var(--t-mid) var(--ease), transform var(--t-mid) var(--ease)}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 html[data-kb="open"] .toast{bottom:calc(var(--kb-inset, 0px) + 16px)}
 

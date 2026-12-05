@@ -4,7 +4,7 @@
 */
 
 /* 空间列表页顶部的引导卡：白纸，左边 logo，右上角关闭 */
-.install-hint{position:relative;display:flex;align-items:flex-start;gap:var(--s-4);margin:0 0 var(--s-6);padding:var(--s-4) calc(var(--s-4) + 40px) var(--s-4) var(--s-5);border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-paper)}
+.install-hint{position:relative;display:flex;align-items:flex-start;gap:var(--s-4);margin:var(--s-8) 0 0;padding:var(--s-4) calc(var(--s-4) + 40px) var(--s-4) var(--s-5);border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-paper)}
 .ih-logo{flex:none;display:block;width:40px;height:40px;margin-top:2px;filter:drop-shadow(0 3px 6px color-mix(in oklch, var(--ink) 18%, transparent))}
 .ih-title{margin:0;font-size:var(--fs-md);line-height:1.45;letter-spacing:var(--tracking-tight)}
 .ih-text{margin:2px 0 0;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.6}
@@ -28,6 +28,6 @@
 .install-host{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
 
 @media (max-width:760px){
-  .install-hint{gap:var(--s-3);margin-bottom:var(--s-5);padding:var(--s-4) calc(var(--s-3) + 40px) var(--s-4) var(--s-4)}
+  .install-hint{gap:var(--s-3);margin-top:var(--s-6);padding:var(--s-4) calc(var(--s-3) + 40px) var(--s-4) var(--s-4)}
   .ih-logo{width:34px;height:34px}
 }
