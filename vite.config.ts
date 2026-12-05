@@ -1,13 +1,15 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { pwaBuild } from './scripts/vite-pwa.mjs';
 
 // 开发时前端跑在 5173，接口转发到 `npm run dev:server` 起的后端（默认 8787）。
 const backend = process.env.DEV_BACKEND ?? 'http://127.0.0.1:8787';
 
 export default defineConfig({
   root: 'src/web',
-  plugins: [react()],
+  // pwaBuild：构建号、sw.js（PWA=off 时不生成），见 scripts/vite-pwa.mjs
+  plugins: [react(), pwaBuild()],
   resolve: {
     alias: [
       // micromark 在浏览器条件下会用 innerHTML 解码命名字符实体（&amp; 等），这在 Trusted Types 下会抛错；
