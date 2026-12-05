@@ -1,10 +1,11 @@
 import { useId, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { api } from '../api';
+import { api, networkProblemText } from '../api';
 import { useSession } from '../session';
 import { checkInviteRequest, REQUEST_CONTACT_MAX, REQUEST_NAME_MAX, REQUEST_REASON_MAX, type InviteRequestForm } from '../../shared/invite-code';
 import type { CreateInviteRequestResponse } from '../../shared/web-api';
 import { lengthCounter } from '../ui/format';
+import { useOnline } from '../ui/network';
 import { AuthLayout, AuthRetry } from '../components/AuthLayout';
 import { usePageTitle, useRetryLock } from '../components/hooks';
 import { Loading } from '../components/EmptyState';
@@ -20,6 +21,7 @@ const FIELD_ORDER: (keyof InviteRequestForm)[] = ['name', 'contact', 'reason'];
 export default function ApplyPage() {
   usePageTitle('申请邀请码');
   const { status, inviteRequestsOpen, refresh } = useSession();
+  const online = useOnline();
   /** 提交时才发现入口已关闭 */
   const [closed, setClosed] = useState(false);
   const [created, setCreated] = useState<CreateInviteRequestResponse | null>(null);
@@ -27,7 +29,15 @@ export default function ApplyPage() {
   if (created) return <ApplySubmitted created={created} />;
   if (closed) return <ApplyClosed afterSubmit />;
   if (status === 'loading') return <Loading block />;
-  if (status === 'error') return <AuthRetry title="暂时连不上服务器。" lead="请检查网络后重试。" onRetry={() => void refresh()} />;
+  if (status === 'error') {
+    return (
+      <AuthRetry
+        title="暂时连不上服务器。"
+        lead={online ? '服务器暂时没有响应，请稍后重试。' : `${networkProblemText()}，联网后会自动重试。`}
+        onRetry={() => void refresh()}
+      />
+    );
+  }
   if (!inviteRequestsOpen) return <ApplyClosed />;
   return (
     <ApplyForm
@@ -244,6 +254,9 @@ function ApplySubmitted({ created }: { created: CreateInviteRequestResponse }) {
         <Link to={`/apply/${encodeURIComponent(created.token)}`} className="btn primary block lg apply-open">
           打开查询页
         </Link>
+        <p className="auth-foot">
+          <Link to="/login">回到登录页</Link>
+        </p>
       </section>
     </AuthLayout>
   );

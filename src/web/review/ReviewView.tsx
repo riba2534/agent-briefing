@@ -2,7 +2,18 @@
  * 批阅视图主体：页头、横幅、概要卡、正文与选择题、侧栏批注、底部提交栏。
  * 数据由 ReviewPage 加载并解析好后传进来；切换版本时整个组件重新挂载。
  */
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { countRequired, isDecisionAnswered } from '../../shared/briefing';
@@ -28,29 +39,36 @@ import { IconCaretRight, IconCheck, IconClose, IconPencil, IconSparkle } from '.
 import { formatDateTime, formatRelative } from '../ui/format';
 import { Modal } from '../ui/Modal';
 import { MarkLabel, StatusChip, StatusMark, VerdictChip } from '../ui/StatusChip';
+import { browserStorage } from '../ui/storage';
 import { useToast } from '../ui/toast';
+import { isNetworkError, useOnline, useReconnect } from '../ui/network';
+import { inputModality, useInputModality, type InputModality } from '../ui/viewport';
+import { notifyPendingChanged } from '../pwa/badge';
 import { AnnotationItem, AnnotationPopover, PreviousAnnotationItem, type PopoverState } from './annotations';
 import { DecisionCard, type NextTarget } from './DecisionCard';
 import { blockText, highlightSupported, rangeFromOffsets, selectionOffsets, setHighlight } from './dom-text';
 import {
   answersForDraftSave,
-  browserStorage,
   clearLocalDraft,
   initialDraft,
   issueDecisionId,
   markDraftSaved,
   patchAnswer,
+  olderUnsyncedDraft,
   readLocalDraft,
+  readLocalDrafts,
   sanitizeAnswers,
   writeLocalDraft,
 } from './draft';
-import { blockSnippet, BriefingDocument, headingAnchorId } from './markdown';
+import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR, isAnnotatableBlock } from './markdown';
 import { isTypingTarget, nextUnanswered, previousDecision } from './navigation';
 import { cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
 import { buildQuote, locateQuote } from './quote';
 import { Overview } from './Overview';
 import { VERDICT_LABEL } from '../../shared/review';
 import { agentPrompt, answerSummary, checkSubmit, COMMENT_MAX_CHARS } from './submit';
+import { draftSyncNote, OFFLINE_ACTION_MESSAGE, OFFLINE_ANNOTATION_MESSAGE, OFFLINE_SUBMIT_MESSAGE } from './offline';
+import { nextPicked, pendingHighlight, tappedBlock, TOUCH_ACTION_LABEL, TOUCH_SELECTION_SETTLE_MS, touchActionKind } from './touch';
 import { useDraftSync } from './useDraftSync';
 
 interface DraftState {
@@ -128,11 +146,19 @@ function ProgressRing({ pct }: { pct: number }) {
 
 const POP_WIDTH = 320;
 
+/** 窄屏版面（没有右侧栏，批注和目录收进底部面板），和 review.css 的断点一致。 */
+const SHEET_LAYOUT_QUERY = '(max-width: 999px)';
+
 function popGeometry(clientX: number, clientY: number): { x: number; y: number } {
   const vw = document.documentElement.clientWidth;
   const width = Math.min(POP_WIDTH, vw - 24);
   const x = Math.max(12, Math.min(clientX, vw - width - 12));
   return { x: window.scrollX + x, y: window.scrollY + clientY };
+}
+
+/** 给整段写批注时弹层里显示的引用和锚点。 */
+function blockPopContent(block: BriefingBlock): { preview: string; anchor: AnnotationAnchor } {
+  return { preview: `整段：${blockSnippet(block)}`, anchor: { type: 'block', block: block.id, section: block.section } };
 }
 
 export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewProps) {
@@ -157,6 +183,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
 
   /** 这个空间的待批阅队列（页头的上一份、下一份，提交后的「下一份」）。锚点用打开页面时的更新时间，提交后也按原来的位置找下一份。 */
   const queueState = useReviewQueue(data.page.space.id, { id: pageId, updatedAt: data.page.updatedAt });
+  const online = useOnline();
+  // 断网时没拿到待批阅队列：联网后再取一次
+  useReconnect(() => {
+    if (!queueState.queue) queueState.reload();
+  });
   const h1Ref = useRef<HTMLHeadingElement>(null);
   const nextActionRef = useRef<HTMLAnchorElement>(null);
   const [focusNextUp, setFocusNextUp] = useState(false);
@@ -175,15 +206,17 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   /* ---------------- 草稿 ---------------- */
 
   const storage = useMemo(() => browserStorage(), []);
-  const [init] = useState(() =>
-    initialDraft({
+  const [init] = useState(() => {
+    const older = isCurrent ? readLocalDrafts(storage, pageId, data.page.versions.map((v) => v.version).filter((v) => v < version)) : [];
+    return initialDraft({
       decisions,
       review: data.review,
       previousReview: data.previousReview,
       local: readLocalDraft(storage, pageId, version),
+      olderLocal: olderUnsyncedDraft(older, data.previousReview),
       editable: isCurrent && data.review?.state !== 'submitted',
-    }),
-  );
+    });
+  });
   const [draft, setDraft] = useState<DraftState>({ answers: init.answers, comment: init.comment, carried: init.carried });
   const draftRef = useRef(draft);
   const reviewRef = useRef(review);
@@ -209,6 +242,20 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   useEffect(() => {
     if (data.review?.state === 'submitted') {
       clearLocalDraft(storage, pageId, version);
+    } else if (init.source === 'older-local' && init.carriedFrom !== null) {
+      // 旧版本没同步的草稿带到这一版：存成这一版的本机草稿、发到服务端，旧版本那份删掉，免得下次再带一遍
+      const savedAt = new Date().toISOString();
+      writeLocalDraft(storage, pageId, version, {
+        answers: init.answers,
+        comment: init.comment,
+        carried: init.carried,
+        carriedFrom: init.carriedFrom,
+        savedAt,
+        synced: false,
+        baseUpdatedAt: null,
+      });
+      clearLocalDraft(storage, pageId, init.carriedFrom);
+      schedule({ version, answers: init.answers, comment: init.comment }, savedAt);
     } else if (init.needsSync && isCurrent) {
       const local = readLocalDraft(storage, pageId, version);
       schedule({ version, answers: init.answers, comment: init.comment }, local?.savedAt ?? new Date().toISOString());
@@ -293,8 +340,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     setConflict({ latest, latestHasReview });
   }, [cancel, pageId]);
 
+  /** 写操作失败：版本冲突、已提交、已被取走按各自的情况处理；断网时说清楚没改成功（offlineMessage）。 */
   const handleWriteError = useCallback(
-    (err: unknown) => {
+    (err: unknown, offlineMessage: string = OFFLINE_ACTION_MESSAGE) => {
+      if (isNetworkError(err)) {
+        toast(offlineMessage);
+        return;
+      }
       const code = errorCode(err);
       if (code === 'version_conflict') {
         void detectConflict();
@@ -340,20 +392,32 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   /* ---------------- 批注：选中文字、整段、高亮 ---------------- */
 
   const docRef = useRef<HTMLElement>(null);
-  const [selBtn, setSelBtn] = useState<{ x: number; y: number; anchor: AnnotationAnchor; preview: string } | null>(null);
-  const [pop, setPop] = useState<(PopoverState & { anchor: AnnotationAnchor }) | null>(null);
+  /**
+   * 选中了正文里的文字。鼠标：选区旁的「批注」浮钮（x、y 是文档坐标）；触屏：屏幕下方的操作条（见 touch.ts）。
+   * range 是选区的副本：触屏上输入框聚焦后系统选区会消失，用它标出正在批注的文字。
+   */
+  const [sel, setSel] = useState<{ x: number; y: number; anchor: AnnotationAnchor; preview: string; via: InputModality; range: Range } | null>(null);
+  /** 正在写的新批注；range 是触屏上选中的文字（输入框聚焦后系统选区会消失，靠它标着正在批注的文字）。 */
+  const [pop, setPop] = useState<(PopoverState & { anchor: AnnotationAnchor; range?: Range }) | null>(null);
+  // 「正在批注的文字」的高亮跟着状态走：面板关掉（保存、取消、页面变成只读）时一起消失
+  useLayoutEffect(() => setHighlight('anno-pending', pendingHighlight(pop, editable)), [pop, editable]);
   const popOpenRef = useRef(false);
   popOpenRef.current = pop !== null;
+  const selRef = useRef(sel);
+  selRef.current = sel;
+  /** 触屏上点选的段落（准备给它写整段批注），淡淡标出。 */
+  const [picked, setPicked] = useState<string | null>(null);
+  const touch = useInputModality() === 'touch';
 
   const checkSelection = useCallback(() => {
     if (popOpenRef.current) return;
-    const sel = window.getSelection();
+    const selection = window.getSelection();
     const doc = docRef.current;
-    if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !doc) {
-      setSelBtn(null);
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0 || !doc) {
+      setSel(null);
       return;
     }
-    const range = sel.getRangeAt(0);
+    const range = selection.getRangeAt(0);
     // 选区跨块时（例如三击选中整段会延伸到下一块开头）只取起点所在的块。
     const blockOf = (n: Node): [Element, BriefingBlock] | null => {
       const el = n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement;
@@ -363,16 +427,17 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     };
     const found = blockOf(range.startContainer) ?? blockOf(range.commonAncestorContainer);
     if (!found) {
-      setSelBtn(null);
+      setSel(null);
       return;
     }
     const [blockEl, block] = found;
     const off = selectionOffsets(blockEl, range);
     const q = off ? buildQuote(off.text, off.start, off.end) : null;
     if (!q) {
-      setSelBtn(null);
+      setSel(null);
       return;
     }
+    const via = inputModality();
     const rect = range.getBoundingClientRect();
     const coarse = window.matchMedia('(pointer: coarse)').matches;
     const vw = document.documentElement.clientWidth;
@@ -380,18 +445,26 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     // 触屏上系统菜单在选区上方，按钮放到选区下方。
     const y = coarse || rect.top < 110 ? rect.bottom + 10 : rect.top - 42;
     const exact = q.quote.exact;
-    setSelBtn({
+    setSel({
       x: window.scrollX + x,
       y: window.scrollY + y,
       anchor: { type: 'text', block: block.id, section: block.section, quote: q.quote },
       preview: exact.length > 80 ? `${exact.slice(0, 80)}…` : exact,
+      via,
+      range: range.cloneRange(),
     });
+    // 选了文字就不再标着点选的段落：底部操作条一次只做一件事
+    if (via === 'touch') setPicked(null);
   }, [blockById]);
+
+  /** 这次点按只是收起已有的选区（手指点一下屏幕，系统先取消选择），不算点选段落。 */
+  const dismissTapRef = useRef(false);
 
   useEffect(() => {
     if (!editable) {
-      setSelBtn(null);
+      setSel(null);
       setPop(null);
+      setPicked(null);
       return;
     }
     let timer = 0;
@@ -399,45 +472,118 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       window.clearTimeout(timer);
       timer = window.setTimeout(checkSelection, ms);
     };
+    const touchNow = () => inputModality() === 'touch';
     const onUp = (e: Event) => {
       const t = e.target as Element | null;
-      if (t && typeof t.closest === 'function' && t.closest('.sel-btn, .pop')) return;
-      later(10);
+      if (t && typeof t.closest === 'function' && t.closest('.sel-btn, .pop, .touch-act')) return;
+      later(touchNow() ? TOUCH_SELECTION_SETTLE_MS : 10);
     };
     const onSelChange = () => {
-      if (window.matchMedia('(pointer: coarse)').matches) later(300);
-      else if (window.getSelection()?.isCollapsed) setSelBtn(null);
+      // 触屏：拖动选择柄时会连续触发，等选区稳定了再显示底部操作条（不拦触摸事件，不影响系统的选择柄和菜单）
+      if (touchNow()) later(TOUCH_SELECTION_SETTLE_MS);
+      else if (window.getSelection()?.isCollapsed) setSel(null);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const selection = window.getSelection();
+      dismissTapRef.current = e.pointerType !== 'mouse' && (selRef.current !== null || (!!selection && !selection.isCollapsed));
     };
     document.addEventListener('mouseup', onUp);
     document.addEventListener('keyup', onUp);
     document.addEventListener('touchend', onUp);
     document.addEventListener('selectionchange', onSelChange);
+    document.addEventListener('pointerdown', onPointerDown, true);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener('mouseup', onUp);
       document.removeEventListener('keyup', onUp);
       document.removeEventListener('touchend', onUp);
       document.removeEventListener('selectionchange', onSelChange);
+      document.removeEventListener('pointerdown', onPointerDown, true);
     };
   }, [editable, checkSelection]);
 
   const openPopFromSelection = () => {
-    if (!selBtn) return;
-    const { x, y } = popGeometry(selBtn.x - window.scrollX, selBtn.y - window.scrollY + 40);
-    setPop({ x, y, preview: selBtn.preview, anchor: selBtn.anchor });
-    setSelBtn(null);
+    if (!sel) return;
+    if (sel.via === 'touch') {
+      setPop({ x: 0, y: 0, sheet: true, preview: sel.preview, anchor: sel.anchor, range: sel.range });
+    } else {
+      const { x, y } = popGeometry(sel.x - window.scrollX, sel.y - window.scrollY + 40);
+      setPop({ x, y, preview: sel.preview, anchor: sel.anchor });
+    }
+    setSel(null);
   };
 
   const onBlockAnnotate = useCallback((block: BriefingBlock, el: HTMLElement) => {
     const rect = el.getBoundingClientRect();
     const { x, y } = popGeometry(rect.left + Math.min(40, Math.max(0, rect.width - POP_WIDTH)), rect.top + 28);
     window.getSelection()?.removeAllRanges();
-    setSelBtn(null);
-    setPop({ x, y, preview: `整段：${blockSnippet(block)}`, anchor: { type: 'block', block: block.id, section: block.section } });
+    setSel(null);
+    setPop({ x, y, ...blockPopContent(block) });
   }, []);
+
+  /** 触屏上给点选的段落写批注：底部面板，这一段在写的时候一直标着。 */
+  const openPickedBlock = () => {
+    const block = picked ? blockById.get(picked) : undefined;
+    if (!block) return;
+    setSel(null);
+    setPop({ x: 0, y: 0, sheet: true, ...blockPopContent(block) });
+  };
+
+  const isAnnotatableId = useCallback((id: string) => {
+    const b = blockById.get(id);
+    return !!b && isAnnotatableBlock(b);
+  }, [blockById]);
+
+  /**
+   * 正文里的点按：指向本站应用页面的链接在应用里跳转；触屏上点一下段落（不是链接、按钮、选项）就点选这一段，
+   * 再点一次或点别处取消。
+   */
+  const onDocClick = (e: ReactMouseEvent<HTMLElement>) => {
+    const target = e.target as Element;
+    const inApp = target.closest(`a[${IN_APP_ATTR}]`);
+    if (inApp) {
+      // 按着修饰键或用中键时照浏览器的默认处理（例如在新标签页打开）
+      if (!e.defaultPrevented && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        navigate(inApp.getAttribute('href') ?? '/');
+      }
+      return;
+    }
+    const dismissed = dismissTapRef.current;
+    dismissTapRef.current = false;
+    if (!editable || pop || dismissed || inputModality() !== 'touch') return;
+    const tapped = tappedBlock(target, isAnnotatableId);
+    setPicked((cur) => nextPicked(cur, tapped));
+  };
+
+  useEffect(() => {
+    if (picked === null) return;
+    // 点到正文以外（顶栏、概要卡、提交栏……）取消；正文里的点按由 onDocClick 处理
+    const onClick = (e: MouseEvent) => {
+      const t = e.target;
+      if (t instanceof Node && docRef.current?.contains(t)) return;
+      if (t instanceof Element && t.closest('.touch-act, .pop')) return;
+      setPicked(null);
+    };
+    document.addEventListener('click', onClick, true);
+    // 这一段整个滚出屏幕时自动收起
+    const el = docRef.current?.querySelector(`[data-block="${CSS.escape(picked)}"]`);
+    const io =
+      el && typeof IntersectionObserver === 'function'
+        ? new IntersectionObserver((entries) => {
+            if (entries.some((x) => !x.isIntersecting)) setPicked(null);
+          })
+        : null;
+    if (el) io?.observe(el);
+    return () => {
+      document.removeEventListener('click', onClick, true);
+      io?.disconnect();
+    };
+  }, [picked]);
 
   const closePop = () => {
     setPop(null);
+    setPicked(null);
     window.getSelection()?.removeAllRanges();
   };
 
@@ -451,7 +597,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       toast('批注已保存，提交时一起发出');
       return true;
     } catch (err) {
-      handleWriteError(err);
+      // 保存失败时编辑框和文字都留着（AnnotationEditor 只在成功后关闭）
+      handleWriteError(err, OFFLINE_ANNOTATION_MESSAGE);
       return false;
     }
   };
@@ -463,7 +610,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       setAnnotations((list) => list.map((x) => (x.id === a.id ? res.annotation : x)));
       return true;
     } catch (err) {
-      handleWriteError(err);
+      handleWriteError(err, OFFLINE_ANNOTATION_MESSAGE);
       return false;
     }
   };
@@ -486,7 +633,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       const res = await api<AnnotationResponse>('POST', `/api/web/annotations/${encodeURIComponent(a.id)}/resolve`, req);
       setPrevAnnotations((list) => list.map((x) => (x.id === a.id ? res.annotation : x)));
     } catch (err) {
-      toast(errorMessage(err));
+      toast(isNetworkError(err) ? OFFLINE_ACTION_MESSAGE : errorMessage(err));
     } finally {
       setResolving(null);
     }
@@ -514,6 +661,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     () => () => {
       setHighlight('anno', []);
       setHighlight('anno-flash', []);
+      setHighlight('anno-pending', []);
     },
     [],
   );
@@ -579,6 +727,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       else commentRef.current?.focus();
       return;
     }
+    if (!online) {
+      // 不打开确认弹窗：草稿已经在本机，什么都不会丢
+      toast(OFFLINE_SUBMIT_MESSAGE);
+      return;
+    }
     setConfirm(verdict);
   };
 
@@ -600,6 +753,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       // 回到顶部看「下一份待批阅」：等最新的队列回来后焦点放到「打开下一份」上
       setFocusNextUp(true);
       queueState.reload();
+      notifyPendingChanged();
       window.scrollTo({ top: 0, behavior: 'smooth' });
       toast('已提交批阅');
     } catch (err) {
@@ -611,7 +765,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
           scrollToDecision(id);
         }
       }
-      handleWriteError(err);
+      handleWriteError(err, OFFLINE_SUBMIT_MESSAGE);
     } finally {
       setBusy(false);
     }
@@ -632,6 +786,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       // 提交后还没等到队列就撤回了：不再把焦点挪到「下一份」上
       setFocusNextUp(false);
       queueState.reload();
+      notifyPendingChanged();
       toast('已撤回提交，可以继续修改；改完需要重新提交');
     } catch (err) {
       handleWriteError(err);
@@ -727,6 +882,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
 
   /* ---------------- 渲染 ---------------- */
 
+  const actKind = touchActionKind({ touch, editable, writing: pop !== null, textSelected: sel?.via === 'touch', picked });
+
   const { answers, comment, carried } = draft;
   const required = countRequired(decisions, answers);
   const answeredAll = decisions.filter((d) => isDecisionAnswered(d, answers[d.id])).length;
@@ -734,7 +891,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   const repliedPrev = openPrev.filter((a) => a.agentReply).length;
   const prevCardRef = useRef<HTMLElement>(null);
   const showSidebarSection = (ref: RefObject<HTMLElement | null>) => {
-    if (window.matchMedia('(max-width: 1080px)').matches) setSheetOpen(true);
+    if (window.matchMedia(SHEET_LAYOUT_QUERY).matches) setSheetOpen(true);
     else ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
@@ -812,6 +969,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   const nextPage = submitted && isCurrent && !conflict && queueState.fresh ? (queueState.queue?.next ?? null) : null;
 
   let bar: ReactNode;
+  const syncNote = editable ? draftSyncNote(saveStatus, online) : null;
   if (editable) {
     const pct = required.total === 0 ? 100 : Math.round((required.answered / required.total) * 100);
     const hasOpen = nextUnanswered(decisions, answers, null) !== null;
@@ -822,13 +980,17 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
           <ProgressRing pct={pct} />
           <div className="progress-text">
             必答 <b>{required.answered}</b>/<b>{required.total}</b> · 批注 <b>{annotations.length}</b>
-            {saveStatus === 'error' ? (
-              <span className="unsaved" title="草稿暂时没能存到服务器，已保存在这台设备上，会自动重试">
+            {syncNote?.kind === 'unsynced' ? (
+              <span className="unsaved" title={syncNote.title}>
                 {' '}
-                · 未同步
+                · {syncNote.text}
               </span>
             ) : null}
           </div>
+        </div>
+        {/* 离线、或草稿被服务器拒绝时单独一行说清楚（一直挂着，读屏才会播报内容的变化） */}
+        <div className="sync-note" role="status">
+          {syncNote && syncNote.kind !== 'unsynced' ? syncNote.text : null}
         </div>
         {hasOpen ? (
           <button
@@ -937,8 +1099,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
 
   const floating = (
     <div className="review-page">
-      {selBtn && !pop ? (
-        <button type="button" className="sel-btn" style={{ left: selBtn.x, top: selBtn.y }} onMouseDown={(e) => e.preventDefault()} onClick={openPopFromSelection}>
+      {sel && sel.via === 'mouse' && !pop ? (
+        <button type="button" className="sel-btn" style={{ left: sel.x, top: sel.y }} onMouseDown={(e) => e.preventDefault()} onClick={openPopFromSelection}>
           <IconPencil />
           批注
         </button>
@@ -1059,6 +1221,18 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
               <NextUp queue={queueState.queue} others={queueState.others} space={space} actionRef={nextActionRef} />
             ) : null}
 
+            {editable && init.source === 'older-local' ? (
+              <div className="banner warn older-draft">
+                <span className="ico" aria-hidden="true">
+                  <IconPencil />
+                </span>
+                <div className="grow">
+                  你在第 {init.carriedFrom} 版填的内容还没同步到服务器，Agent 就发了第 {version} 版。
+                  <div className="sub">这份草稿存在这台设备上，已按题目带到这一版（标「沿用上一版」），检查一遍再提交。</div>
+                </div>
+              </div>
+            ) : null}
+
             {editable && openPrev.length > 0 ? (
               <div className="banner info">
                 <span className="ico" aria-hidden="true">
@@ -1089,6 +1263,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
           <article
             className="doc"
             ref={docRef}
+            onClick={onDocClick}
             onFocus={(e) => {
               // 用 Tab 或点选进到某道题里：「下一题」「上一题」从这道题算起
               const id = (e.target as Element).closest('.dec')?.id;
@@ -1102,12 +1277,31 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
                 onBlockAnnotate={editable ? onBlockAnnotate : undefined}
                 annotatedBlocks={annotatedBlocks}
                 flashBlock={flashBlock}
+                pickedBlock={picked}
+                origin={typeof window === 'undefined' ? null : window.location.origin}
               />
             </div>
           </article>
 
-          <div className="dock">
-            <div ref={barRef} className={`submit-bar${editable ? '' : ' ro'}`} role="region" aria-label={editable ? '提交批阅' : '批阅状态'}>
+          <div className={`dock${actKind ? ' has-act' : ''}`}>
+            {actKind ? (
+              // 触屏上选好文字或点选段落后，在拇指够得到的屏幕下方给出入口（见 touch.ts）
+              <button
+                type="button"
+                className="touch-act"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={actKind === 'text' ? openPopFromSelection : openPickedBlock}
+              >
+                <IconPencil />
+                {TOUCH_ACTION_LABEL[actKind]}
+              </button>
+            ) : null}
+            <div
+              ref={barRef}
+              className={`submit-bar${editable ? '' : ' ro'}${syncNote && syncNote.kind !== 'unsynced' ? ' has-note' : ''}`}
+              role="region"
+              aria-label={editable ? '提交批阅' : '批阅状态'}
+            >
               {bar}
             </div>
             <button type="button" ref={fabRef} className="fab" aria-expanded={sheetOpen} onClick={() => setSheetOpen(true)}>
@@ -1158,7 +1352,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             </h4>
             {annotations.length === 0 ? (
               <div className="side-empty">
-                {editable ? '选中正文里的文字，点「批注」写下意见；也可以给整段加批注。批注会和你的选择一起提交。' : '这一版没有批注。'}
+                {!editable
+                  ? '这一版没有批注。'
+                  : touch
+                    ? '长按选中正文里的文字，或点一下某一段，再点屏幕下方出现的按钮写批注。批注会和你的选择一起提交。'
+                    : '选中正文里的文字，点「批注」写下意见；也可以给整段加批注。批注会和你的选择一起提交。'}
               </div>
             ) : (
               <div className="anno-list">

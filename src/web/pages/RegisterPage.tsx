@@ -258,6 +258,7 @@ function RegisterCard({ linkToken, linkExpiresAt = null, onInviteGone, initialCo
             name: 'username',
             autoComplete: 'username',
             autoCapitalize: 'none',
+            autoCorrect: 'off',
             spellCheck: false,
             autoFocus: linkMode || (!!prefill && !prefillError),
             maxLength: 32,
@@ -266,7 +267,7 @@ function RegisterCard({ linkToken, linkExpiresAt = null, onInviteGone, initialCo
         )}
         {input('password', '密码', { type: 'password', name: 'new-password', autoComplete: 'new-password' }, `至少 ${PASSWORD_MIN} 个字符`)}
         {input('confirm', '确认密码', { type: 'password', name: 'confirm-password', autoComplete: 'new-password' })}
-        {input('email', '邮箱（可选）', { type: 'email', name: 'email', autoComplete: 'email' })}
+        {input('email', '邮箱（可选）', { type: 'email', name: 'email', autoComplete: 'email', autoCapitalize: 'none', enterKeyHint: 'go' })}
         {waitSec > 0 ? (
           <p className="form-error" role="alert">
             尝试次数过多，请 {waitText(waitSec)}后再试

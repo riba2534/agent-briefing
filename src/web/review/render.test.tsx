@@ -27,6 +27,7 @@ vi.mock('./PageQueue', async (importOriginal) => ({ ...(await importOriginal<typ
 const { BriefingDocument } = await import('./markdown');
 const { ReviewView } = await import('./ReviewView');
 const { NextUp, QueueNav } = await import('./PageQueue');
+const { AnnotationPopover } = await import('./annotations');
 
 const example = readFileSync(fileURLToPath(new URL('../../shared/briefing/fixtures/example.md', import.meta.url)), 'utf8');
 
@@ -489,5 +490,47 @@ describe('待批阅队列：上一份、下一份', () => {
     } finally {
       mocks.queue = { queue: null, others: [], fresh: false, reload: () => {} };
     }
+  });
+});
+
+describe('手机和平板', () => {
+  it('正文里指向本站应用页面的链接：站内地址、不开新窗口，带 data-in-app；外链照旧新标签页打开', () => {
+    const md = '见 [上一版](https://briefing.example.com/p/pg_2?v=1) 和 [外部](https://docs.example.com/x)，[说明](https://briefing.example.com/agent-guide.md)';
+    const parsed = parseBriefing(FRONT + md);
+    const html = renderToStaticMarkup(<BriefingDocument blocks={parsed.blocks} renderDecision={() => null} origin="https://briefing.example.com" />);
+    expect(html).toContain('<a href="/p/pg_2?v=1" data-in-app="">上一版</a><span class="link-domain" data-nq="">（briefing.example.com）</span>');
+    expect(html).toContain('<a href="https://docs.example.com/x" target="_blank" rel="noopener noreferrer">外部</a>');
+    expect(html).toContain('<a href="https://briefing.example.com/agent-guide.md" target="_blank" rel="noopener noreferrer">说明</a>');
+    // 不知道当前来源时一律新标签页打开
+    const plain = renderToStaticMarkup(<BriefingDocument blocks={parsed.blocks} renderDecision={() => null} />);
+    expect(plain).toContain('<a href="https://briefing.example.com/p/pg_2?v=1" target="_blank" rel="noopener noreferrer">上一版</a>');
+    expect(plain).not.toContain('data-in-app');
+    expectInert(html);
+  });
+
+  it('触屏上点选的段落淡淡标出（blk-picked），标题不能点选', () => {
+    const parsed = parseBriefing(FRONT + '## 标题\n\n第一段\n\n第二段');
+    const para = parsed.blocks.find((b) => b.node.type === 'paragraph')!;
+    const html = renderToStaticMarkup(<BriefingDocument blocks={parsed.blocks} renderDecision={() => null} onBlockAnnotate={() => {}} pickedBlock={para.id} />);
+    expect(html).toContain(`<div class="blk blk-picked" data-block="${para.id}">`);
+    expect(html.match(/blk-picked/g)).toHaveLength(1);
+  });
+
+  it('写批注：触屏是贴底的面板（带小横条），鼠标是定位在选区旁的气泡', () => {
+    const sheet = renderToStaticMarkup(<AnnotationPopover state={{ x: 10, y: 20, preview: '选中的文字', sheet: true }} onSave={async () => true} onCancel={() => {}} />);
+    expect(sheet).toMatch(/^<div class="pop as-sheet" role="dialog" aria-label="写批注"><span class="sheet-grip" aria-hidden="true"><\/span><div class="qt">选中的文字<\/div>/);
+    expect(sheet).not.toContain('style=');
+    const bubble = renderToStaticMarkup(<AnnotationPopover state={{ x: 10, y: 20, preview: '选中的文字' }} onSave={async () => true} onCancel={() => {}} />);
+    expect(bubble).toMatch(/^<div class="pop" style="left:10px;top:20px" role="dialog" aria-label="写批注">/);
+    expect(bubble).not.toContain('sheet-grip');
+  });
+
+  it('提交栏里留着离线说明的位置（role=status，空的时候不显示）；鼠标用的说明和快捷键提示照旧', () => {
+    const html = renderView(detail());
+    expect(html).toContain('<div class="sync-note" role="status"></div>');
+    expect(html).toContain('选中正文任意文字可以写批注；悬停段落右侧也有批注按钮。');
+    expect(html).toContain('kbd-hint');
+    expect(html).toContain('选中正文里的文字，点「批注」写下意见');
+    expect(html).not.toContain('touch-act');
   });
 });

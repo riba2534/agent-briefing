@@ -7,23 +7,26 @@ import { formatDateTime } from '../ui/format';
 import { MarkLabel } from '../ui/StatusChip';
 import type { ChangePasswordRequest } from '../../shared/web-api';
 import { AppShell, useLogout } from '../components/AppShell';
+import { Crumbs } from '../components/Crumbs';
 import { usePageTitle } from '../components/hooks';
 import { IconLogout } from '../components/icons';
 import { adminHref, pendingLabel } from '../components/admin/nav';
 import { PASSWORD_MIN } from '../../shared/account';
 import { validatePasswordChange, type FieldErrors, type PasswordForm } from './lib/account';
+import { InstallCard } from '../pwa/install';
 import '../styles/admin.css';
 
 /** 用户设置（/account）：账号信息、修改密码；管理员另有进入管理后台的卡片。 */
 export default function AccountPage() {
   usePageTitle('用户设置');
-  const { user, version } = useSession();
+  const { user, version, publicUrl } = useSession();
   const { busy: loggingOut, logout } = useLogout();
   if (!user) return null;
 
   return (
     <AppShell>
       <div className="settings">
+        <Crumbs items={[{ to: '/', label: '全部空间' }, { label: '用户设置' }]} />
         <h1 className="settings-title">用户设置</h1>
         <p className="page-lead account-lead">账号信息和密码{user.isAdmin ? '；邀请码、申请和用户在管理后台' : ''}。</p>
         <div className="two-col">
@@ -48,6 +51,7 @@ export default function AccountPage() {
           </div>
           <PasswordCard username={user.username} />
         </div>
+        <InstallCard publicUrl={publicUrl} />
         {user.isAdmin ? (
           <div className="admin-stack">
             <AdminEntryCard />

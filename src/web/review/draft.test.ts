@@ -7,8 +7,10 @@ import {
   draftStorageKey,
   initialDraft,
   markDraftSaved,
+  olderUnsyncedDraft,
   patchAnswer,
   readLocalDraft,
+  readLocalDrafts,
   sanitizeAnswers,
   serverChangedSince,
   writeLocalDraft,
@@ -312,5 +314,71 @@ describe('patchAnswer', () => {
   it('填空题只保留 text 和 note', () => {
     expect(patchAnswer(text, undefined, { text: '内容' })).toEqual({ selected: [], other: null, text: '内容', note: null });
     expect(patchAnswer(text, undefined, { text: '' })).toBeNull();
+  });
+});
+
+describe('断网时在旧版本填的草稿：联网前 Agent 发了新版本', () => {
+  const offline = (over: Partial<LocalDraft> = {}) => local({ answers: { storage: ans(['b']), gone: ans(['x']) }, comment: '离线写的总评', ...over });
+
+  it('olderUnsyncedDraft：取版本最新的一份没同步、有内容的旧草稿', () => {
+    const v1 = { version: 1, draft: offline() };
+    const v2 = { version: 2, draft: offline({ comment: '第 2 版' }) };
+    expect(olderUnsyncedDraft([v1, v2], null)).toBe(v2);
+    expect(olderUnsyncedDraft([v2, v1], null)).toBe(v2);
+    // 已经同步过、或什么都没填的不带
+    expect(olderUnsyncedDraft([v1, { version: 2, draft: offline({ synced: true }) }], null)).toBe(v1);
+    expect(olderUnsyncedDraft([{ version: 2, draft: offline({ answers: {}, comment: '  ' }) }], null)).toBeNull();
+    expect(olderUnsyncedDraft([], null)).toBeNull();
+  });
+
+  it('olderUnsyncedDraft：服务端的上一版批阅来自更晚的版本时以服务端为准；同一版时用本机没同步的', () => {
+    const v1 = { version: 1, draft: offline() };
+    expect(olderUnsyncedDraft([v1], { version: 2, answers: { storage: ans(['a']) } })).toBeNull();
+    expect(olderUnsyncedDraft([v1], { version: 1, answers: { storage: ans(['a']) } })).toBe(v1);
+    const v2 = { version: 2, draft: offline() };
+    expect(olderUnsyncedDraft([v2], { version: 1, answers: { storage: ans(['a']) } })).toBe(v2);
+  });
+
+  it('initialDraft：新版本没有本机草稿、服务端也没有批阅时，用旧版本没同步的草稿按题目预填，标沿用并需要同步', () => {
+    const r = initialDraft({
+      decisions,
+      review: null,
+      previousReview: { version: 1, answers: { storage: ans(['a']) } },
+      local: null,
+      olderLocal: { version: 1, draft: offline() },
+      editable: true,
+    });
+    expect(r).toEqual({
+      answers: { storage: ans(['b']) },
+      comment: '离线写的总评',
+      carried: ['storage'],
+      carriedFrom: 1,
+      source: 'older-local',
+      needsSync: true,
+    });
+  });
+
+  it('initialDraft：这一版已经有本机草稿或服务端批阅时，不再带旧版本的；只读时也不带', () => {
+    const olderLocal = { version: 1, draft: offline() };
+    const common = { decisions, previousReview: null, olderLocal, editable: true };
+    expect(initialDraft({ ...common, review: null, local: local({ comment: '这一版' }) }).source).toBe('local');
+    expect(initialDraft({ ...common, review: review(), local: null }).source).toBe('server');
+    expect(initialDraft({ ...common, review: null, local: null, editable: false }).source).toBe('empty');
+  });
+
+  it('readLocalDrafts：按版本读出本机草稿，没有的跳过', () => {
+    const store = new Map<string, string>();
+    const storage: StorageLike = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => void store.set(k, v),
+      removeItem: (k) => void store.delete(k),
+    };
+    writeLocalDraft(storage, 'pg_1', 1, offline());
+    writeLocalDraft(storage, 'pg_1', 3, offline({ synced: true }));
+    expect(readLocalDrafts(storage, 'pg_1', [1, 2, 3]).map((d) => [d.version, d.draft.synced])).toEqual([
+      [1, false],
+      [3, true],
+    ]);
+    expect(readLocalDrafts(null, 'pg_1', [1])).toEqual([]);
   });
 });

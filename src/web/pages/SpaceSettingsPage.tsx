@@ -8,6 +8,7 @@ import { copyWithToast } from '../ui/clipboard';
 import { formatDateTime, formatRelative } from '../ui/format';
 import type { ApiKeyDTO, CreateApiKeyResponse, SpaceDTO } from '../../shared/web-api';
 import { AppShell } from '../components/AppShell';
+import { Crumbs } from '../components/Crumbs';
 import { ConfirmDialog, FormFooter, useGuardedClose, useInitialFocus } from '../components/dialogs';
 import { useApiGet, usePageTitle } from '../components/hooks';
 import { IconCopy, IconKey, IconPlus } from '../components/icons';
@@ -34,15 +35,7 @@ export default function SpaceSettingsPage() {
   return (
     <AppShell space={{ id: s.id, name: s.name }}>
       <div className="settings">
-        <nav className="crumbs" aria-label="位置">
-          <span className="crumb">
-            <Link to={spaceHref(s.id, { kind: 'all' })}>{s.name}</Link>
-          </span>
-          <span className="crumb">
-            <span className="sep">/</span>
-            <span>空间设置</span>
-          </span>
-        </nav>
+        <Crumbs items={[{ to: spaceHref(s.id, { kind: 'all' }), label: s.name }, { label: '空间设置' }]} />
         <h1 className="settings-title">空间设置</h1>
         <div className="seg set-tabs" role="tablist" aria-label="设置分类">
           <Link to={spaceSettingsHref(spaceId, 'overview')} role="tab" aria-selected={tab === 'overview'} className={tab === 'overview' ? 'on' : undefined}>

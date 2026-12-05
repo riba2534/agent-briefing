@@ -3,6 +3,7 @@ import { countRequired, isDecisionAnswered } from '../../shared/briefing';
 import type { Decision, FrontMatter, ReviewAnswers } from '../../shared/briefing/types';
 import { IconSparkle } from '../components/icons';
 import { StatusMark, type MarkKind } from '../ui/StatusChip';
+import { useInputModality } from '../ui/viewport';
 import { answerSummary, optionLabels } from './submit';
 
 export interface OverviewProps {
@@ -46,6 +47,8 @@ export function Overview({ frontMatter, decisions, answers, editable, onJump, on
   const hasRec = decisions.some((d) => d.recommended.length > 0);
   const canUseRec = decisions.some((d) => d.recommended.length > 0 && !isDecisionAnswered(d, answers[d.id]));
   const stage = frontMatter?.stage && frontMatter.stage.steps.length > 0 ? frontMatter.stage : null;
+  // 触屏上没有悬停和实体键盘：说手指的用法，不提快捷键
+  const touch = useInputModality() === 'touch';
   return (
     <section className="overview plate-soft" aria-label="概要">
       {frontMatter?.summary ? (
@@ -122,8 +125,10 @@ export function Overview({ frontMatter, decisions, answers, editable, onJump, on
               全部按推荐
             </button>
           ) : null}
-          <span className="ov-hint">选中正文任意文字可以写批注；悬停段落右侧也有批注按钮。</span>
-          {decisions.length > 0 ? (
+          <span className="ov-hint">
+            {touch ? '长按选中正文里的文字可以写批注；点一下段落，可以给整段写批注。' : '选中正文任意文字可以写批注；悬停段落右侧也有批注按钮。'}
+          </span>
+          {decisions.length > 0 && !touch ? (
             <span className="ov-hint kbd-hint">
               <kbd>J</kbd> 下一题 <kbd>K</kbd> 上一题
             </span>

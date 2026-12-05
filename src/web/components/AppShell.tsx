@@ -1,13 +1,17 @@
-import { useState, type ReactNode } from 'react';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../api';
 import { useSession } from '../session';
 import { useToast } from '../ui/toast';
+import { isNetworkError } from '../ui/network';
+import { countUnsyncedDrafts } from '../pwa/user-data';
 import type { SpaceDTO } from '../../shared/web-api';
+import { ConfirmDialog } from './dialogs';
 import { Dropdown } from './Dropdown';
 import { adminHref, pendingLabel } from './admin/nav';
 import { IconCaretDown, IconCheck, IconLogout, IconSettings, IconUser } from './icons';
 import { LogoMark } from './Logo';
+import { InstallMenuItem } from '../pwa/install';
 import '../styles/app.css';
 
 export interface AppShellProps {
@@ -95,24 +99,96 @@ function SpaceSwitch({ space }: { space: { id: string; name: string } }) {
   );
 }
 
-/** 退出登录：请求失败时提示一句，无论成败都回到登录页。 */
-export function useLogout(): { busy: boolean; logout: () => Promise<void> } {
+/*
+  退出登录。本机还有没同步到服务器的批阅草稿时（离线时写的），先弹确认：退出会清掉本机上属于这个用户的数据。
+  顶栏头像菜单和账号页都有退出按钮，确认框和「正在退出」放在模块里共用，确认框由 AppShell 渲染。
+*/
+interface LogoutState {
+  /** 要确认时是没同步的草稿份数，否则为 null */
+  confirm: number | null;
+  busy: boolean;
+}
+let logoutState: LogoutState = { confirm: null, busy: false };
+const logoutListeners = new Set<() => void>();
+function setLogoutState(patch: Partial<LogoutState>): void {
+  logoutState = { ...logoutState, ...patch };
+  for (const l of logoutListeners) l();
+}
+function subscribeLogout(l: () => void): () => void {
+  logoutListeners.add(l);
+  return () => logoutListeners.delete(l);
+}
+function useLogoutState(): LogoutState {
+  return useSyncExternalStore(subscribeLogout, () => logoutState, () => logoutState);
+}
+
+/**
+ * 退出前确认框里的话。只陈述事实：这些草稿里可能有服务器已经明确拒绝、再也不会同步的（例如旧版本的草稿），
+ * 所以不给「联网后打开就会同步」这类做不到的建议。
+ */
+export function logoutDraftWarning(unsynced: number): string {
+  return `这台设备上还有 ${unsynced} 份批阅草稿没同步到服务器，退出登录后会删掉，删掉后找不回来。`;
+}
+
+/** 退出请求没连上服务器时的提示：这时还没退出（服务器上的会话还在）。 */
+export const LOGOUT_OFFLINE_TEXT = '没联网，退出不了，联网后再试';
+
+/** 点了退出：有没同步的草稿就打开确认框并返回 true（这次先不退出），没有返回 false。 */
+export function askBeforeLogout(unsynced: number): boolean {
+  if (unsynced <= 0) return false;
+  setLogoutState({ confirm: unsynced });
+  return true;
+}
+
+/**
+ * 真正退出：退出成功（或服务器说会话已失效）后关掉确认框、回到登录页。
+ * 没连上服务器时什么都不动（不跳转、确认框留着），抛出一句给人看的错误。
+ */
+export async function runLogout(logout: () => Promise<void>, done: () => void): Promise<void> {
+  setLogoutState({ busy: true });
+  try {
+    await logout();
+  } catch (err) {
+    throw new Error(isNetworkError(err) ? LOGOUT_OFFLINE_TEXT : errorMessage(err));
+  } finally {
+    setLogoutState({ busy: false });
+  }
+  setLogoutState({ confirm: null });
+  done();
+}
+
+function useRunLogout(): () => Promise<void> {
   const { logout } = useSession();
   const navigate = useNavigate();
+  return () => runLogout(logout, () => navigate('/login', { replace: true }));
+}
+
+/** 退出登录（头像菜单、账号页共用）：本机有没同步的批阅草稿时先确认；没联网退出不了时提示一句。 */
+export function useLogout(): { busy: boolean; logout: () => Promise<void> } {
+  const { busy } = useLogoutState();
+  const run = useRunLogout();
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const run = async () => {
-    setBusy(true);
+  const logout = async () => {
+    if (logoutState.busy || askBeforeLogout(countUnsyncedDrafts())) return;
     try {
-      await logout();
+      await run();
     } catch (err) {
       toast(errorMessage(err));
-    } finally {
-      setBusy(false);
-      navigate('/login', { replace: true });
     }
   };
-  return { busy, logout: run };
+  return { busy, logout };
+}
+
+/** 退出前的确认框（AppShell 里渲染）。没联网退出不了时错误显示在框里，框不关。 */
+function LogoutConfirm() {
+  const { confirm } = useLogoutState();
+  const run = useRunLogout();
+  if (confirm === null) return null;
+  return (
+    <ConfirmDialog title="退出登录" confirmText="仍然退出" danger onConfirm={run} onClose={() => setLogoutState({ confirm: null })}>
+      {logoutDraftWarning(confirm)}
+    </ConfirmDialog>
+  );
 }
 
 /** 头像菜单（圆形 fill 按钮）：用户设置、管理后台（管理员）、退出登录。有待处理申请时头像上有琥珀点。 */
@@ -166,6 +242,7 @@ function UserMenu() {
               ) : null}
             </Link>
           ) : null}
+          <InstallMenuItem onDone={close} />
           <button
             type="button"
             role="menuitem"
@@ -203,6 +280,7 @@ export function AppShell({ space, leading, children }: AppShellProps) {
         <UserMenu />
       </header>
       <main>{children}</main>
+      <LogoutConfirm />
     </>
   );
 }

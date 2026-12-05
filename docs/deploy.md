@@ -28,7 +28,7 @@ dist/ + Dockerfile + 运维脚本 ──tar | ssh──▶  $DEPLOY_DIR/build/<�
 
 - 服务端打包成不依赖原生模块的单个 JS 文件，前端是静态文件，所以开发机是 arm64、服务器是 x86_64 也没关系。
 - 镜像按提交号打 tag，旧镜像都保留；当前容器和上一版容器（已停止）各留一个。
-- 同一个部署目录的部署、回滚和每日备份共用 `$DEPLOY_DIR/.deploy.lock` 这把锁（flock）串行执行。
+- 同一个部署目录的部署、回滚和每日备份共用 `$DEPLOY_DIR/.deploy.lock` 这把锁（flock）串行执行。上传也在锁里：先删掉服务器上同一提交的旧构建目录再解包，免得上次留下的文件被带进镜像，也不会删掉另一次还在进行的部署正在用的目录。
 
 服务器上的目录：
 
@@ -208,6 +208,39 @@ ssh ubuntu@server.example.com \
 - 换回来的容器 30 秒内没通过健康检查时，脚本撤销这次回滚。
 - 要回到更早的版本：在开发机上 `git checkout <提交号>`，再执行 `bash deploy/deploy.sh`（该提交里要有部署脚本）。服务器上已有这个提交的镜像时，构建几乎不花时间。
 - 回滚只换代码，不动数据库。如果新版本做过数据库迁移，回滚到迁移前的版本时要用迁移前的快照恢复数据库，见上面的「数据库迁移」。
+
+## Service Worker：更新、回滚与应急
+
+网站带一个 Service Worker（`/sw.js`），让添加到主屏幕的应用启动更快、断网时也能打开并显示离线状态。它只缓存应用外壳（入口 HTML）和带哈希的静态资源，接口返回的数据一律不缓存。
+
+**更新怎么生效。** 打开页面时总是先请求服务器（网络优先，不设超时），部署之后下一次打开拿到的就是新版本；只有断网或服务器返回 502、503、504 时才用缓存的外壳。应用一直开着时，回到前台（最多每分钟一次）、恢复联网、在前台每 30 分钟各检查一次更新，发现新版本就在顶栏下方提示「有新版本」，点「刷新」即可。部署后旧页面再去取已经不存在的页面代码时，页面会自动重新加载（30 秒内最多一次）。
+
+缓存相关的响应头都由应用自己发，反向代理不用另外配置，也不要给这些路径加更长的缓存：
+
+| 路径 | `Cache-Control` |
+|---|---|
+| `/sw.js`、`/manifest.webmanifest`、入口 HTML（所有页面路由） | `no-cache` |
+| `/assets/*`（文件名带哈希） | `public, max-age=31536000, immutable`；文件不存在时返回 404 |
+| 其他静态文件（图标等） | `public, max-age=86400` |
+
+**回滚到不带 Service Worker 的版本。** 带 Service Worker 的版本在入口 HTML 的响应上加 `X-Briefing-Sw: 1`。服务器换回不带 Service Worker 的旧版本后，设备下一次打开时照样先请求服务器、拿到旧版本；Service Worker 发现响应里没有这个头，就删掉自己的缓存并注销。应用一直开着的设备在下一次检查更新时发现同样的情况，注销后提示刷新。服务器上不用做额外操作。
+
+**应急：让所有设备停用 Service Worker。** 用 `PWA=off` 构建并部署：
+
+```bash
+PWA=off bash deploy/deploy.sh    # 构建时不生成 dist/web/sw.js，入口 HTML 里不写构建号
+```
+
+这样的版本里 `/sw.js` 是一个「自毁」脚本：设备检查更新时装上它，它删掉缓存、注销自己，并让开着的页面重新加载，之后就是普通网页。问题解决后正常构建再部署，设备打开时会重新安装 Service Worker。
+
+排查时看这几样：
+
+```bash
+curl -sI https://briefing.example.com/ | grep -i -e cache-control -e x-briefing-sw   # 入口 HTML：no-cache，带 Service Worker 的版本有 x-briefing-sw: 1
+curl -sI https://briefing.example.com/sw.js | grep -i -e content-type -e cache-control
+```
+
+在浏览器开发者工具的 Application 面板里看 Service Workers 和 Cache Storage（缓存名是 `ab-shell-<构建号>`）；页面的构建号在入口 HTML 的 `<meta name="ab-build">` 里，Service Worker 只有和页面是同一次构建时才会静默接管。
 
 ## 从快照恢复
 

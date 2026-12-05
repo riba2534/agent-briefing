@@ -3,6 +3,7 @@
  */
 import { validateAnswers } from '../../shared/briefing/answers';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type ReviewAnswers } from '../../shared/briefing/types';
+import { DRAFT_KEY_PREFIX } from '../../shared/pwa';
 import type { PageDetailResponse, ReviewDTO } from '../../shared/web-api';
 
 export interface LocalDraft {
@@ -26,16 +27,7 @@ export interface LocalDraft {
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export function draftStorageKey(pageId: string, version: number): string {
-  return `agent-briefing:draft:${pageId}:v${version}`;
-}
-
-/** 浏览器禁用存储（隐私模式等）时返回 null。 */
-export function browserStorage(): StorageLike | null {
-  try {
-    return typeof window !== 'undefined' ? window.localStorage : null;
-  } catch {
-    return null;
-  }
+  return `${DRAFT_KEY_PREFIX}${pageId}:v${version}`;
 }
 
 export function readLocalDraft(storage: StorageLike | null, pageId: string, version: number): LocalDraft | null {
@@ -87,6 +79,38 @@ export function writeLocalDraft(storage: StorageLike | null, pageId: string, ver
   } catch {
     /* 存储满了或被禁用：只能依赖服务端草稿 */
   }
+}
+
+/** 本机某一版的草稿。 */
+export interface VersionedLocalDraft {
+  version: number;
+  draft: LocalDraft;
+}
+
+/** 读出这个页面 versions 里各版本的本机草稿（没有的跳过）。 */
+export function readLocalDrafts(storage: StorageLike | null, pageId: string, versions: number[]): VersionedLocalDraft[] {
+  const out: VersionedLocalDraft[] = [];
+  for (const version of versions) {
+    const draft = readLocalDraft(storage, pageId, version);
+    if (draft) out.push({ version, draft });
+  }
+  return out;
+}
+
+/**
+ * 断网时在旧版本上填的、还没同步的本机草稿（离开页面后、联网前 Agent 发了新版本）：当前版本既没有本机草稿、
+ * 服务端也没有批阅时，用它按题目预填，不然离线填的内容就丢了。older 是更早版本的本机草稿。
+ * 取版本最新的一份没同步、有内容的草稿；服务端的 previousReview 来自更晚的版本时，以服务端为准（返回 null）。
+ * previousReview 和草稿是同一版时用本机的：没同步说明本机在服务端那份之后还改过。
+ */
+export function olderUnsyncedDraft(older: VersionedLocalDraft[], previousReview: PageDetailResponse['previousReview']): VersionedLocalDraft | null {
+  let best: VersionedLocalDraft | null = null;
+  for (const o of older) {
+    const filled = Object.keys(o.draft.answers).length > 0 || o.draft.comment.trim() !== '';
+    if (!o.draft.synced && filled && (!best || o.version > best.version)) best = o;
+  }
+  if (!best || (previousReview && previousReview.version > best.version)) return null;
+  return best;
 }
 
 export function clearLocalDraft(storage: StorageLike | null, pageId: string, version: number): void {
@@ -174,8 +198,8 @@ export interface InitialDraft {
   comment: string;
   carried: string[];
   carriedFrom: number | null;
-  /** 草稿来自哪里：服务端、本机缓存、上一版答案预填、空白。 */
-  source: 'server' | 'local' | 'previous' | 'empty';
+  /** 草稿来自哪里：服务端、本机缓存、本机旧版本没同步的草稿（carriedFrom 是哪一版）、上一版答案预填、空白。 */
+  source: 'server' | 'local' | 'older-local' | 'previous' | 'empty';
   /** 本机缓存比服务端新：载入后要马上同步到服务端。 */
   needsSync: boolean;
 }
@@ -185,6 +209,8 @@ export interface InitialDraftInput {
   review: ReviewDTO | null;
   previousReview: PageDetailResponse['previousReview'];
   local: LocalDraft | null;
+  /** 本机旧版本没同步的草稿（见 olderUnsyncedDraft）。 */
+  olderLocal?: VersionedLocalDraft | null;
   /** 当前版本、批阅未提交时才能编辑；只读时只看服务端的数据。 */
   editable: boolean;
   /** 浏览器当前时间（毫秒），测试时传入；默认 Date.now()。只和本机草稿的 savedAt（同样是浏览器时钟）比较。 */
@@ -220,10 +246,12 @@ function time(iso: string | null | undefined): number {
  * 2. 本机有还没同步的修改，且服务端还没有批阅、或 preferLocalDraft() 成立（服务端没被别处改过，
  *    或本机 12 小时内改过）：用本机的，并同步到服务端。不拿浏览器时钟和服务端时钟比较。
  * 3. 服务端有草稿：用服务端的。
- * 4. 都没有：用 previousReview 按题目 id 预填，标「沿用上一版」。
+ * 4. 都没有，本机有旧版本没同步的草稿（olderLocal，已经和 previousReview 比过新旧）：用它按题目 id 预填，
+ *    标「沿用上一版」，并同步到服务端（调用方把它存成这一版的本机草稿，删掉旧版本那份）。
+ * 5. 都没有：用 previousReview 按题目 id 预填，标「沿用上一版」。
  */
 export function initialDraft(input: InitialDraftInput): InitialDraft {
-  const { decisions, review, previousReview, local, editable, now = Date.now() } = input;
+  const { decisions, review, previousReview, local, olderLocal = null, editable, now = Date.now() } = input;
   if (!editable) {
     return {
       answers: sanitizeAnswers(decisions, review?.answers ?? {}),
@@ -256,6 +284,17 @@ export function initialDraft(input: InitialDraftInput): InitialDraft {
       carriedFrom: carried.length ? local!.carriedFrom : null,
       source: 'server',
       needsSync: false,
+    };
+  }
+  if (olderLocal) {
+    const answers = sanitizeAnswers(decisions, olderLocal.draft.answers);
+    return {
+      answers,
+      comment: olderLocal.draft.comment,
+      carried: Object.keys(answers),
+      carriedFrom: olderLocal.version,
+      source: 'older-local',
+      needsSync: true,
     };
   }
   if (previousReview) {

@@ -1,0 +1,81 @@
+{
+  "id": "/",
+  "name": "Agent Briefing",
+  "short_name": "Briefing",
+  "description": "Agent 用网页向你汇报，你在页面上拍板。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#E8F2FF",
+  "theme_color": "#E8F2FF",
+  "categories": [
+    "productivity",
+    "business"
+  ],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "下一份待批阅",
+      "short_name": "待批阅",
+      "description": "打开最近更新的一份待批阅",
+      "url": "/next",
+      "icons": [
+        {
+          "src": "/icons/shortcut-next-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/screenshots/narrow-overview.png",
+      "sizes": "585x1266",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "手机上的批阅视图：这是什么事、Agent 推荐什么、要你决定哪几件"
+    },
+    {
+      "src": "/screenshots/narrow-decision.png",
+      "sizes": "585x1266",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "手机上逐题作答，每题标出 Agent 的推荐"
+    },
+    {
+      "src": "/screenshots/wide-review.png",
+      "sizes": "1440x900",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "批阅视图：选择题标出推荐和理由，右侧是对原文写的批注"
+    }
+  ]
+}

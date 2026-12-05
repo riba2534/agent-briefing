@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
 export interface ModalProps {
   title: ReactNode;
@@ -12,8 +12,19 @@ export interface ModalProps {
 
 const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
+/** 弹窗宽度写进 CSS 变量 --modal-w：电脑上按它限宽，手机上（底部面板）由样式改成撑满。 */
+export function modalStyle(width: number): CSSProperties {
+  return { '--modal-w': `${width}px` } as CSSProperties;
+}
+
+/** 点遮罩关弹窗的时机：鼠标按下就关（和以前一样）；手指、触控笔等这次点按结束（click）再关，免得弹窗先消失、后续的 click 落到下面的页面上。 */
+export function maskClosesOnPress(pointerType: string): boolean {
+  return pointerType === 'mouse';
+}
+
 /**
- * 居中弹窗：Esc 和点遮罩关闭；打开时把焦点放进弹窗，焦点只在弹窗内循环，关闭后焦点回到打开前的位置。
+ * 弹窗：电脑上居中，手机上（≤760，见 base.css）是从底部出现的面板。Esc 和点遮罩关闭；
+ * 打开时把焦点放进弹窗，焦点只在弹窗内循环，关闭后焦点回到打开前的位置。
  */
 export function Modal({ title, onClose, children, footer, width = 520 }: ModalProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -21,6 +32,8 @@ export function Modal({ title, onClose, children, footer, width = 520 }: ModalPr
   // onClose 放进 ref：调用方每次渲染传入新函数时，不重新挂监听、不抢走输入框的焦点
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  /** 这次按下是不是落在遮罩上（而不是弹窗里按下、拖到外面松开） */
+  const maskDown = useRef(false);
   // 打开弹窗的元素：在渲染时记下（弹窗里的输入框 autoFocus 之前）；它已不在页面上时（从上一个弹窗接着打开），用挂载时的焦点
   const [renderOpener] = useState(() => (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null));
   useEffect(() => {
@@ -75,8 +88,18 @@ export function Modal({ title, onClose, children, footer, width = 520 }: ModalPr
     };
   }, [renderOpener]);
   return (
-    <div className="modal-mask" onMouseDown={(e) => e.target === e.currentTarget && onCloseRef.current()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={ref} style={{ width }}>
+    <div
+      className="modal-mask"
+      onPointerDown={(e) => {
+        maskDown.current = e.target === e.currentTarget;
+        if (maskDown.current && maskClosesOnPress(e.pointerType)) onCloseRef.current();
+      }}
+      onClick={(e) => {
+        if (maskDown.current && e.target === e.currentTarget) onCloseRef.current();
+        maskDown.current = false;
+      }}
+    >
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={ref} style={modalStyle(width)}>
         <h3 className="modal-title" id={titleId}>
           {title}
         </h3>

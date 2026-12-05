@@ -93,19 +93,22 @@
   --ease:cubic-bezier(.22, .8, .24, 1);
   --t-fast:150ms; --t-mid:220ms; --t-slow:320ms;
 
-  /* 版面 */
+  /* 版面：--topbar-h 是顶栏自身的高度；独立窗口里内容延伸到状态栏下，顶栏再加上顶部安全区，
+     粘顶、贴在顶栏下方的元素用 --topbar-total（顶栏连同安全区的实际高度） */
   --topbar-h:56px;
+  --topbar-total:calc(var(--topbar-h) + env(safe-area-inset-top, 0px));
 }
 
 /* ---------- 基础 ---------- */
 *,*::before,*::after{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%;color-scheme:light}
+/* manipulation：去掉双击缩放（点按不再等 300ms），保留双指缩放 */
+html{-webkit-text-size-adjust:100%;color-scheme:light;touch-action:manipulation}
 html,body{margin:0;padding:0}
 body{
   font-family:var(--font);font-size:var(--fs-base);line-height:var(--lh-ui);color:var(--ink);
   /* 背板：细颗粒（透明度已烘进图片）叠在纵向渐变上 */
   background:url(../assets/grain.png) 0 0 / 64px 64px, linear-gradient(180deg, var(--backboard) 0, var(--backboard-2) 1400px) no-repeat, var(--backboard-2);
-  min-height:100vh;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+  min-height:100vh;min-height:100dvh;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
 }
 h1,h2,h3,h4{color:var(--ink);font-weight:600}
 a{color:var(--accent-ink);text-decoration:none}
@@ -114,9 +117,10 @@ input,textarea,select{font:inherit;color:inherit}
 ::selection{background:var(--accent-ring)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 kbd{display:inline-block;min-width:1.6em;padding:0 .4em;border-radius:5px;background:var(--fill);color:var(--ink-2);font-family:var(--font);font-size:.8em;font-weight:560;line-height:1.55;text-align:center;letter-spacing:.02em}
-/* 按钮里的键帽：不加底色，像「再看看 Esc」；触屏没有实体键，不显示 */
+/* 按钮里的键帽：不加底色，像「再看看 Esc」；触屏没有实体键，不显示（最近一次用手指操作时也不占地方） */
 .btn kbd{min-width:0;padding:0;background:none;color:var(--ink-3)}
 @media (pointer:coarse){.btn kbd{display:none}}
+html[data-input="touch"] .btn kbd{display:none}
 
 /* 文字 */
 .muted{color:var(--ink-2)}
@@ -126,11 +130,13 @@ kbd{display:inline-block;min-width:1.6em;padding:0 .4em;border-radius:5px;backgr
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .display{font-size:var(--fs-display);line-height:1.1;letter-spacing:-.02em;font-weight:600;text-wrap:balance}
 .grow{flex:1;min-width:0}
-.center-pad{min-height:calc(100vh - var(--topbar-h));display:grid;place-items:center;padding:var(--s-6);color:var(--ink-3)}
+.center-pad{min-height:calc(100vh - var(--topbar-total));min-height:calc(100dvh - var(--topbar-total));display:grid;place-items:center;padding:var(--s-6);color:var(--ink-3)}
 
 /* ---------- 顶栏与品牌 ---------- */
+/* 独立窗口里顶栏垫在状态栏（刘海、灵动岛）下面：高度加上顶部安全区，横屏时左右让开刘海 */
 .topbar{
-  position:sticky;top:0;z-index:50;height:var(--topbar-h);display:flex;align-items:center;gap:var(--s-3);padding:0 var(--s-6);
+  position:sticky;top:0;z-index:50;height:var(--topbar-total);display:flex;align-items:center;gap:var(--s-3);
+  padding:env(safe-area-inset-top, 0px) max(var(--s-6), env(safe-area-inset-right, 0px)) 0 max(var(--s-6), env(safe-area-inset-left, 0px));
   background:color-mix(in oklch, var(--backboard) 80%, transparent);
   -webkit-backdrop-filter:saturate(1.3) blur(16px);backdrop-filter:saturate(1.3) blur(16px);
   box-shadow:0 .5px 0 var(--hair);
@@ -295,24 +301,44 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .banner.reject .ico{background:var(--red-weak);color:var(--red-ink)}
 
 /* ---------- 弹窗 ---------- */
-/* 网格轨道按内容撑开时 max-width:100% 约束不住内联的 width，所以轨道用 minmax(0,1fr)，并直接按视口限宽 */
-.modal-mask{position:fixed;inset:0;z-index:90;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;padding:16px;background:var(--scrim);animation:ab-fade var(--t-mid) var(--ease) both}
-.modal{max-width:min(100%, calc(100vw - 32px));max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow:auto;background:var(--paper);border-radius:var(--r-xl);box-shadow:var(--shadow-raise);padding:24px 26px 22px;outline:none;animation:ab-pop var(--t-mid) var(--ease) both}
+/* 网格轨道按内容撑开时 max-width:100% 约束不住内联的 width，所以轨道用 minmax(0,1fr)，并直接按视口限宽。
+   宽度由 Modal 组件写进 --modal-w。软键盘打开时遮罩底部让出键盘的高度，弹窗在键盘上方的区域里居中 */
+.modal-mask{position:fixed;inset:0;z-index:90;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;padding:16px 16px calc(16px + var(--kb-inset, 0px));background:var(--scrim);animation:ab-fade var(--t-mid) var(--ease) both}
+.modal{width:var(--modal-w, 520px);max-width:min(100%, calc(100vw - 32px));max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px - var(--kb-inset, 0px));overflow:auto;overscroll-behavior:contain;background:var(--paper);border-radius:var(--r-xl);box-shadow:var(--shadow-raise);padding:24px 26px 22px;outline:none;animation:ab-pop var(--t-mid) var(--ease) both}
 .modal-title{margin:0 0 10px;font-size:19px;font-weight:600;letter-spacing:var(--tracking-tight);line-height:1.35}
 .modal-foot{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:22px;flex-wrap:wrap}
-/* 手机上底部按钮撑满一行 */
-@media (max-width:760px){.modal-foot .btn{flex:1}}
+/*
+  手机上（≤760）是从底部出现的面板：标题和底部按钮固定，中间内容自己滚动（不带动页面），按钮在拇指区撑满一行。
+  软键盘打开时整块抬到键盘上方；平时底部让开横条（安全区）。最宽 560，平板竖屏分屏时居中贴底。
+*/
+@media (max-width:760px){
+  .modal-mask{place-items:end center;padding:calc(env(safe-area-inset-top, 0px) + 12px) 0 var(--kb-inset, 0px)}
+  .modal{
+    display:flex;flex-direction:column;width:100%;max-width:560px;padding:0;overflow:hidden;border-radius:var(--r-xl) var(--r-xl) 0 0;
+    max-height:calc(100vh - 12px);max-height:calc(100dvh - env(safe-area-inset-top, 0px) - 12px - var(--kb-inset, 0px));
+    animation:ab-sheet var(--t-slow) var(--ease) both
+  }
+  .modal-title{flex:none;margin:0;padding:20px max(18px, env(safe-area-inset-right, 0px)) 8px max(18px, env(safe-area-inset-left, 0px))}
+  .modal-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:2px max(18px, env(safe-area-inset-right, 0px)) 6px max(18px, env(safe-area-inset-left, 0px))}
+  .modal-foot{flex:none;margin:0;padding:12px max(18px, env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) max(18px, env(safe-area-inset-left, 0px));box-shadow:0 -.5px 0 var(--hair)}
+  html[data-kb="open"] .modal-foot{padding-bottom:12px}
+  .modal-foot .btn{flex:1}
+  /* 面板打开时页面不跟着滚 */
+  html:has(.modal-mask){overflow:hidden}
+}
 @keyframes ab-fade{from{opacity:0}}
 @keyframes ab-pop{from{opacity:0;transform:translateY(6px) scale(.98)}}
+@keyframes ab-sheet{from{opacity:.4;transform:translateY(40px)}}
 
 /* ---------- 下拉菜单 ---------- */
 .dropdown{position:relative;display:inline-flex}
-.menu{position:absolute;top:calc(100% + 8px);left:0;z-index:70;min-width:208px;max-width:min(320px, calc(100vw - 24px));padding:6px;border-radius:14px;background:var(--paper);box-shadow:var(--shadow-raise);text-align:left;animation:ab-menu var(--t-fast) var(--ease) both;transform-origin:top left}
+/* 矮屏（手机横屏）上菜单高度不超过顶栏以下的可视区域，超出就在菜单里滚动，不带动页面 */
+.menu{position:absolute;top:calc(100% + 8px);left:0;z-index:70;min-width:208px;max-width:min(320px, calc(100vw - 24px));max-height:calc(100dvh - var(--topbar-total) - 16px);overflow-y:auto;overscroll-behavior:contain;padding:6px;border-radius:14px;background:var(--paper);box-shadow:var(--shadow-raise);text-align:left;animation:ab-menu var(--t-fast) var(--ease) both;transform-origin:top left}
 .menu.right{left:auto;right:0;transform-origin:top right}
 @keyframes ab-menu{from{opacity:0;transform:translateY(-4px) scale(.98)}}
 .menu-head{padding:6px 10px 8px;font-size:var(--fs-xs);color:var(--ink-3);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .menu-note{padding:4px 10px 8px;font-size:var(--fs-sm)}
-.menu-scroll{max-height:280px;overflow:auto}
+.menu-scroll{max-height:280px;overflow:auto;overscroll-behavior:contain}
 .menu-item{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:7px 10px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);font-size:14px;line-height:1.4;text-align:left;text-decoration:none;cursor:pointer;transition:background var(--t-fast) var(--ease)}
 .menu-item:hover,.menu-item:focus-visible{background:var(--fill);outline:none}
 .menu-item:disabled{opacity:.45;cursor:not-allowed}
@@ -320,8 +346,38 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .menu-sep{height:.5px;background:var(--edge);margin:6px 4px}
 
 /* ---------- 轻提示 ---------- */
-.toast{position:fixed;left:50%;bottom:96px;z-index:100;max-width:calc(100vw - 32px);padding:10px 16px;border-radius:14px;background:oklch(.22 calc(var(--chroma) * .9) var(--hue) / .92);color:#fff;font-size:var(--fs-sm);font-weight:520;box-shadow:inset 0 0 0 1px rgb(255 255 255 / .1), 0 14px 32px -12px rgb(0 0 0 / .4);opacity:0;pointer-events:none;transform:translateX(-50%) translateY(10px);transition:opacity var(--t-mid) var(--ease), transform var(--t-mid) var(--ease)}
+/* 避开底部横条；软键盘打开时停在键盘上方 */
+.toast{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom, 0px));z-index:100;width:max-content;max-width:calc(100vw - 32px);padding:10px 16px;border-radius:14px;background:oklch(.22 calc(var(--chroma) * .9) var(--hue) / .92);color:#fff;font-size:var(--fs-sm);font-weight:520;box-shadow:inset 0 0 0 1px rgb(255 255 255 / .1), 0 14px 32px -12px rgb(0 0 0 / .4);opacity:0;pointer-events:none;transform:translateX(-50%) translateY(10px);transition:opacity var(--t-mid) var(--ease), transform var(--t-mid) var(--ease)}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+html[data-kb="open"] .toast{bottom:calc(var(--kb-inset, 0px) + 16px)}
+
+/* ---------- 离线提示（NetworkStatus，放在 status.css 的全站状态提示位里） ---------- */
+/* 白纸小药丸：只是告知，不拦下面的点击 */
+.app-status>.net-status{pointer-events:none}
+.net-status{display:inline-flex;align-items:center;gap:7px;max-width:100%;height:34px;padding:0 15px 0 13px;border-radius:var(--r-pill);background:var(--paper);box-shadow:var(--shadow-raise);color:var(--ink-2);font-size:var(--fs-sm);line-height:1.2;white-space:nowrap;animation:ab-menu var(--t-mid) var(--ease) both}
+.net-status b{color:var(--ink);font-weight:600}
+.net-text{overflow:hidden;text-overflow:ellipsis}
+/* 离线：空心圈；恢复：绿点 */
+.net-dot{flex:none;width:9px;height:9px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--ink-3)}
+.net-status.is-back .net-dot{background:var(--green);box-shadow:0 0 0 3px var(--green-weak)}
+
+/* ---------- 触屏：点击区域、输入框字号、点击高亮、长按菜单 ---------- */
+/* 界面控件点按时不出系统的灰色高亮（按下已有 scale 反馈） */
+.btn,.icon-btn,.link-btn,.seg>button,.seg>a,.menu-item,.logo{-webkit-tap-highlight-color:transparent}
+/* 最近一次用手指操作时：界面控件不弹长按菜单、不误选文字。正文、标题、输入框不受影响 */
+html[data-input="touch"] :is(.btn,.icon-btn,.link-btn,.seg,.menu-item,.menu-head,.topbar,.modal-title,.modal-foot){-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+/* 文字输入框至少 16px：iOS 聚焦字号更小的输入框时会自动放大页面 */
+@media (pointer:coarse){.input{font-size:16px}}
+html[data-input="touch"] .input{font-size:16px}
+html[data-input="touch"] .input:not(textarea){min-height:44px}
+/* 点击区域至少 44×44：常规按钮直接加高；小按钮、图标按钮、文字按钮外观不变，用透明的伪元素把点击区域撑到 44 */
+html[data-input="touch"] .btn:not(.sm){min-height:44px}
+html[data-input="touch"] .menu-item{min-height:44px}
+html[data-input="touch"] :is(.btn.sm,.icon-btn,.link-btn){position:relative}
+html[data-input="touch"] :is(.btn.sm,.icon-btn,.link-btn)::after{content:"";position:absolute;left:50%;top:50%;width:max(100%, 44px);height:max(100%, 44px);transform:translate(-50%, -50%)}
+/* 分段控件：槽高 44，滑块 38，伪元素补上槽的内边距（不超出槽，免得横向滚动的槽出现纵向滚动） */
+html[data-input="touch"] .seg>:is(button,a){position:relative;height:38px}
+html[data-input="touch"] .seg>:is(button,a)::after{content:"";position:absolute;inset:-3px 0}
 
 /* ---------- 少动 ---------- */
 @media (prefers-reduced-motion:reduce){

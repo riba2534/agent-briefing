@@ -3,6 +3,7 @@
  * 页面组件只通过 api() 调用 /api/web/*，不直接 fetch。
  */
 import type { ApiErrorBody } from '../shared/api-error';
+import { isNetworkError, reportNetworkFailure, reportNetworkSuccess } from './ui/network';
 
 let csrfToken: string | null = null;
 
@@ -48,14 +49,25 @@ export async function api<T>(
     headers['content-type'] = 'application/json';
     if (csrfToken) headers['x-csrf-token'] = csrfToken;
   }
-  const res = await fetch(path, {
-    method,
-    headers,
-    credentials: 'same-origin',
-    keepalive: options.keepalive,
-    body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
-  });
-  const text = await res.text();
+  let res: Response;
+  let text: string;
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      credentials: 'same-origin',
+      keepalive: options.keepalive,
+      body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+    });
+    // 响应体读完才算连上了：读到一半断网（text() 抛 TypeError）和没连上一样记为离线，
+    // 否则「在线 + 网络错误」会让 LoadError 立刻自动重试
+    text = await res.text();
+  } catch (err) {
+    // 网络层失败（离线、连不上服务器）：记为离线，恢复后各页面自动重试
+    reportNetworkFailure();
+    throw err;
+  }
+  reportNetworkSuccess();
   let json: unknown = null;
   try {
     json = text ? JSON.parse(text) : null;
@@ -76,10 +88,15 @@ export async function api<T>(
   return json as T;
 }
 
+/** 网络层失败（没连上服务器）是怎么回事：浏览器明确报告离线时说没联网，否则说连不上服务器。 */
+export function networkProblemText(browserOnline: boolean | undefined = typeof navigator === 'undefined' ? undefined : navigator.onLine): string {
+  return browserOnline === false ? '设备没有联网' : '连不上服务器，可能是网络断了';
+}
+
 /** 把任意错误转成给人看的一句话。 */
 export function errorMessage(err: unknown): string {
   if (err instanceof ApiRequestError) return err.message;
-  if (err instanceof TypeError) return '网络连接失败，请检查网络后重试';
+  if (isNetworkError(err)) return `${networkProblemText()}，联网后再试一次`;
   if (err instanceof Error) return err.message;
   return '出错了，请重试';
 }
