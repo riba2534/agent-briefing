@@ -1,0 +1,10 @@
+/*
+  全站状态提示位（AppStatus）：顶栏下方居中，从上往下排离线提示、「有新版本」提示。
+  容器不接收点击，里面的提示自己打开 pointer-events。各提示的样式由各自的文件写。
+*/
+.app-status{
+  position:fixed;z-index:95;top:calc(env(safe-area-inset-top, 0px) + var(--topbar-h) + 8px);left:50%;transform:translateX(-50%);
+  display:flex;flex-direction:column;align-items:center;gap:8px;width:max-content;max-width:calc(100vw - 24px);pointer-events:none
+}
+.app-status:empty{display:none}
+.app-status>*{pointer-events:auto}

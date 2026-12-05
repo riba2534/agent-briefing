@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AuthResponse, InviteRequestSummaryResponse, SessionResponse, UserDTO } from '../shared/web-api';
 import { api, setCsrfToken, setUnauthorizedHandler } from './api';
+import { clearLocalUserData } from './pwa/user-data';
 
 export interface SessionState {
   status: 'loading' | 'ready' | 'error';
@@ -102,6 +103,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       await api('POST', '/api/web/logout');
     } finally {
       setCsrfToken(null);
+      // 本机上属于这个用户的草稿和角标一起清掉（会话过期被动登出时不清：重新登录后草稿还要用）
+      clearLocalUserData();
       applyUser(null);
     }
   }, [applyUser]);

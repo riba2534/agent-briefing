@@ -8,6 +8,7 @@ import { Dropdown } from './Dropdown';
 import { adminHref, pendingLabel } from './admin/nav';
 import { IconCaretDown, IconCheck, IconLogout, IconSettings, IconUser } from './icons';
 import { LogoMark } from './Logo';
+import { InstallMenuItem } from '../pwa/install';
 import '../styles/app.css';
 
 export interface AppShellProps {
@@ -166,6 +167,7 @@ function UserMenu() {
               ) : null}
             </Link>
           ) : null}
+          <InstallMenuItem onDone={close} />
           <button
             type="button"
             role="menuitem"

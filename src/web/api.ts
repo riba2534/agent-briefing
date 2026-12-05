@@ -3,6 +3,7 @@
  * 页面组件只通过 api() 调用 /api/web/*，不直接 fetch。
  */
 import type { ApiErrorBody } from '../shared/api-error';
+import { reportNetworkFailure, reportNetworkSuccess } from './ui/network';
 
 let csrfToken: string | null = null;
 
@@ -48,13 +49,21 @@ export async function api<T>(
     headers['content-type'] = 'application/json';
     if (csrfToken) headers['x-csrf-token'] = csrfToken;
   }
-  const res = await fetch(path, {
-    method,
-    headers,
-    credentials: 'same-origin',
-    keepalive: options.keepalive,
-    body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
-  });
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      credentials: 'same-origin',
+      keepalive: options.keepalive,
+      body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+    });
+  } catch (err) {
+    // 网络层失败（离线、连不上服务器）：记为离线，恢复后各页面自动重试
+    reportNetworkFailure();
+    throw err;
+  }
+  reportNetworkSuccess();
   const text = await res.text();
   let json: unknown = null;
   try {

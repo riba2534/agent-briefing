@@ -14,6 +14,7 @@ const SpaceSettingsPage = lazy(() => import('./pages/SpaceSettingsPage'));
 const AccountPage = lazy(() => import('./pages/AccountPage'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 const ReviewPage = lazy(() => import('./review/ReviewPage'));
+const NextPendingPage = lazy(() => import('./pages/NextPendingPage'));
 
 function Loading() {
   return <div className="center-pad">加载中…</div>;
@@ -43,6 +44,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
  * /s/:spaceId               空间：目录树 + 页面列表（?folder=fd_… | root，?status=pending|reviewed|collected|archived）
  * /s/:spaceId/settings      空间设置（?tab=overview|keys）
  * /p/:pageId                批阅视图（?v=版本号）
+ * /next                     打开下一份待批阅（主屏幕图标长按菜单里的快捷方式）
  * /account                  用户设置（账号信息、改密码）
  * /admin                    管理后台，只有管理员（?tab=requests|invites|users）
  */
@@ -59,6 +61,7 @@ export function App() {
         <Route path="/s/:spaceId" element={<RequireAuth><SpacePage /></RequireAuth>} />
         <Route path="/s/:spaceId/settings" element={<RequireAuth><SpaceSettingsPage /></RequireAuth>} />
         <Route path="/p/:pageId" element={<RequireAuth><ReviewPage /></RequireAuth>} />
+        <Route path="/next" element={<RequireAuth><NextPendingPage /></RequireAuth>} />
         <Route path="/account" element={<RequireAuth><AccountPage /></RequireAuth>} />
         <Route path="/admin" element={<RequireAuth><AdminPage /></RequireAuth>} />
         <Route path="*" element={<NotFoundPage />} />
