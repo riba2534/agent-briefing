@@ -32,6 +32,9 @@ class FakeCaches implements ShellCacheStorage {
   async keys() {
     return [...this.stores.keys()];
   }
+  async has(name: string) {
+    return this.stores.has(name);
+  }
   async delete(name: string) {
     return this.stores.delete(name);
   }
@@ -94,6 +97,12 @@ describe('install', () => {
     }
   });
 
+  it('核对入口之后服务器换回了旧版本（找不到的资源回退成 200 的入口 HTML）：安装失败，不留缓存', async () => {
+    const t = setup((url) => (url === `${ORIGIN}/` ? html(BUILD) : url.endsWith('.css') ? html(null, false) : js()));
+    await expect(t.worker.install()).rejects.toThrow(/HTML/);
+    expect(t.caches.stores.size).toBe(0);
+  });
+
   it('入口或任何一个预缓存文件取不到：安装失败', async () => {
     const t = setup((url) => (url === `${ORIGIN}/` ? html(BUILD) : url.endsWith('.css') ? new Response('', { status: 404 }) : js()));
     await expect(t.worker.install()).rejects.toThrow(/404/);
@@ -136,6 +145,21 @@ describe('route：不接管的请求', () => {
       expect(t.worker.route(get(p), undefined, t.waitUntil), p).toBeNull();
       expect(t.worker.route(nav(p), undefined, t.waitUntil), `导航 ${p}`).toBeNull();
     }
+  });
+
+  it('旁路的导航开了 Navigation Preload：用预加载的响应（没有就请求网络），不读写缓存；非导航的旁路请求照旧不接管', async () => {
+    const t = setup(() => new Response('guide from network', { headers: { 'content-type': 'text/markdown' } }));
+    t.caches.seed(CACHE, { '/': html(BUILD) });
+    const preloaded = new Response('guide from preload', { headers: { 'content-type': 'text/markdown' } });
+    const res = await t.worker.route(nav('/agent-guide.md'), Promise.resolve(preloaded), t.waitUntil)!;
+    expect(await res.text()).toBe('guide from preload');
+    expect(t.fetch).not.toHaveBeenCalled();
+    const res2 = await t.worker.route(nav('/api/web/session'), Promise.resolve(undefined), t.waitUntil)!;
+    expect(await res2.text()).toBe('guide from network');
+    expect(t.fetch).toHaveBeenCalledTimes(1);
+    await t.settle();
+    expect(t.caches.paths(CACHE)).toEqual(['/']);
+    expect(t.worker.route(get('/agent-guide.md'), Promise.resolve(undefined), t.waitUntil)).toBeNull();
   });
 
   it('页面自己取 /（探测服务器版本）和不在清单里的 public 文件不经过缓存', () => {
@@ -251,15 +275,25 @@ describe('route：静态资源', () => {
 
   it('没命中走网络；/assets/ 下 200 的非 HTML 响应写入当前缓存', async () => {
     const t = setup(() => js('fresh'));
+    t.caches.seed(CACHE, {});
     const res = await t.worker.route(get('/assets/lazy-def.js'), undefined, t.waitUntil)!;
     expect(await res.text()).toBe('fresh');
     await t.settle();
     expect(t.caches.paths(CACHE)).toEqual(['/assets/lazy-def.js']);
   });
 
+  it('当前缓存已经被清掉（回滚后 Service Worker 被回收再启动）：照常返回，不把资源写进重新建出来的缓存', async () => {
+    const t = setup(() => js('rolled-back'));
+    const res = await t.worker.route(get('/assets/old-xyz.js'), undefined, t.waitUntil)!;
+    expect(await res.text()).toBe('rolled-back');
+    await t.settle();
+    expect(await t.caches.keys()).toEqual([]);
+  });
+
   it('404、HTML（旧服务端把找不到的文件回退成入口页）不写缓存', async () => {
     for (const r of [new Response('', { status: 404 }), html(null, false)]) {
       const t = setup(() => r);
+      t.caches.seed(CACHE, {});
       await t.worker.route(get('/assets/missing.js'), undefined, t.waitUntil);
       await t.settle();
       expect(t.caches.stores.get(CACHE)?.size ?? 0).toBe(0);
