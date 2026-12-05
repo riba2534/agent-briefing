@@ -54,7 +54,9 @@ import {
   issueDecisionId,
   markDraftSaved,
   patchAnswer,
+  olderUnsyncedDraft,
   readLocalDraft,
+  readLocalDrafts,
   sanitizeAnswers,
   writeLocalDraft,
 } from './draft';
@@ -66,7 +68,7 @@ import { Overview } from './Overview';
 import { VERDICT_LABEL } from '../../shared/review';
 import { agentPrompt, answerSummary, checkSubmit, COMMENT_MAX_CHARS } from './submit';
 import { draftSyncNote, OFFLINE_ACTION_MESSAGE, OFFLINE_ANNOTATION_MESSAGE, OFFLINE_SUBMIT_MESSAGE } from './offline';
-import { nextPicked, tappedBlock, TOUCH_ACTION_LABEL, TOUCH_SELECTION_SETTLE_MS, touchActionKind } from './touch';
+import { nextPicked, pendingHighlight, tappedBlock, TOUCH_ACTION_LABEL, TOUCH_SELECTION_SETTLE_MS, touchActionKind } from './touch';
 import { useDraftSync } from './useDraftSync';
 
 interface DraftState {
@@ -204,15 +206,17 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   /* ---------------- 草稿 ---------------- */
 
   const storage = useMemo(() => browserStorage(), []);
-  const [init] = useState(() =>
-    initialDraft({
+  const [init] = useState(() => {
+    const older = isCurrent ? readLocalDrafts(storage, pageId, data.page.versions.map((v) => v.version).filter((v) => v < version)) : [];
+    return initialDraft({
       decisions,
       review: data.review,
       previousReview: data.previousReview,
       local: readLocalDraft(storage, pageId, version),
+      olderLocal: olderUnsyncedDraft(older, data.previousReview),
       editable: isCurrent && data.review?.state !== 'submitted',
-    }),
-  );
+    });
+  });
   const [draft, setDraft] = useState<DraftState>({ answers: init.answers, comment: init.comment, carried: init.carried });
   const draftRef = useRef(draft);
   const reviewRef = useRef(review);
@@ -238,6 +242,20 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   useEffect(() => {
     if (data.review?.state === 'submitted') {
       clearLocalDraft(storage, pageId, version);
+    } else if (init.source === 'older-local' && init.carriedFrom !== null) {
+      // 旧版本没同步的草稿带到这一版：存成这一版的本机草稿、发到服务端，旧版本那份删掉，免得下次再带一遍
+      const savedAt = new Date().toISOString();
+      writeLocalDraft(storage, pageId, version, {
+        answers: init.answers,
+        comment: init.comment,
+        carried: init.carried,
+        carriedFrom: init.carriedFrom,
+        savedAt,
+        synced: false,
+        baseUpdatedAt: null,
+      });
+      clearLocalDraft(storage, pageId, init.carriedFrom);
+      schedule({ version, answers: init.answers, comment: init.comment }, savedAt);
     } else if (init.needsSync && isCurrent) {
       const local = readLocalDraft(storage, pageId, version);
       schedule({ version, answers: init.answers, comment: init.comment }, local?.savedAt ?? new Date().toISOString());
@@ -379,7 +397,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
    * range 是选区的副本：触屏上输入框聚焦后系统选区会消失，用它标出正在批注的文字。
    */
   const [sel, setSel] = useState<{ x: number; y: number; anchor: AnnotationAnchor; preview: string; via: InputModality; range: Range } | null>(null);
-  const [pop, setPop] = useState<(PopoverState & { anchor: AnnotationAnchor }) | null>(null);
+  /** 正在写的新批注；range 是触屏上选中的文字（输入框聚焦后系统选区会消失，靠它标着正在批注的文字）。 */
+  const [pop, setPop] = useState<(PopoverState & { anchor: AnnotationAnchor; range?: Range }) | null>(null);
+  // 「正在批注的文字」的高亮跟着状态走：面板关掉（保存、取消、页面变成只读）时一起消失
+  useLayoutEffect(() => setHighlight('anno-pending', pendingHighlight(pop, editable)), [pop, editable]);
   const popOpenRef = useRef(false);
   popOpenRef.current = pop !== null;
   const selRef = useRef(sel);
@@ -484,9 +505,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   const openPopFromSelection = () => {
     if (!sel) return;
     if (sel.via === 'touch') {
-      setPop({ x: 0, y: 0, sheet: true, preview: sel.preview, anchor: sel.anchor });
-      // 输入框聚焦后系统选区会消失：用高亮标着正在批注的文字
-      setHighlight('anno-pending', [sel.range]);
+      setPop({ x: 0, y: 0, sheet: true, preview: sel.preview, anchor: sel.anchor, range: sel.range });
     } else {
       const { x, y } = popGeometry(sel.x - window.scrollX, sel.y - window.scrollY + 40);
       setPop({ x, y, preview: sel.preview, anchor: sel.anchor });
@@ -565,7 +584,6 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   const closePop = () => {
     setPop(null);
     setPicked(null);
-    setHighlight('anno-pending', []);
     window.getSelection()?.removeAllRanges();
   };
 
@@ -970,9 +988,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             ) : null}
           </div>
         </div>
-        {/* 离线时单独一行说清楚：改动在本机，联网后自动同步（一直挂着，读屏才会播报内容的变化） */}
+        {/* 离线、或草稿被服务器拒绝时单独一行说清楚（一直挂着，读屏才会播报内容的变化） */}
         <div className="sync-note" role="status">
-          {syncNote?.kind === 'offline' ? syncNote.text : null}
+          {syncNote && syncNote.kind !== 'unsynced' ? syncNote.text : null}
         </div>
         {hasOpen ? (
           <button
@@ -1203,6 +1221,18 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
               <NextUp queue={queueState.queue} others={queueState.others} space={space} actionRef={nextActionRef} />
             ) : null}
 
+            {editable && init.source === 'older-local' ? (
+              <div className="banner warn older-draft">
+                <span className="ico" aria-hidden="true">
+                  <IconPencil />
+                </span>
+                <div className="grow">
+                  你在第 {init.carriedFrom} 版填的内容还没同步到服务器，Agent 就发了第 {version} 版。
+                  <div className="sub">这份草稿存在这台设备上，已按题目带到这一版（标「沿用上一版」），检查一遍再提交。</div>
+                </div>
+              </div>
+            ) : null}
+
             {editable && openPrev.length > 0 ? (
               <div className="banner info">
                 <span className="ico" aria-hidden="true">
@@ -1268,7 +1298,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             ) : null}
             <div
               ref={barRef}
-              className={`submit-bar${editable ? '' : ' ro'}${syncNote?.kind === 'offline' ? ' has-note' : ''}`}
+              className={`submit-bar${editable ? '' : ' ro'}${syncNote && syncNote.kind !== 'unsynced' ? ' has-note' : ''}`}
               role="region"
               aria-label={editable ? '提交批阅' : '批阅状态'}
             >

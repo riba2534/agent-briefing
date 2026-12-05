@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextPicked, TAP_IGNORE_SELECTOR, tappedBlock, TOUCH_ACTION_LABEL, touchActionKind, type TapTarget } from './touch';
+import { nextPicked, pendingHighlight, TAP_IGNORE_SELECTOR, tappedBlock, TOUCH_ACTION_LABEL, touchActionKind, type TapTarget } from './touch';
 
 /** 用祖先链模拟 DOM 的 closest：每一层是 [匹配的选择器, data-block]。 */
 function target(chain: Array<{ matches: string[]; block?: string }>): TapTarget {
@@ -66,5 +66,17 @@ describe('touchActionKind：底部操作条', () => {
     expect(touchActionKind({ ...base, touch: false, textSelected: true })).toBeNull();
     expect(touchActionKind({ ...base, editable: false, picked: 'b1' })).toBeNull();
     expect(touchActionKind({ ...base, writing: true, textSelected: true })).toBeNull();
+  });
+});
+
+describe('pendingHighlight：触屏上正在批注的文字', () => {
+  it('面板开着、能作答、是选中文字打开的：标出这段文字', () => {
+    expect(pendingHighlight({ range: 'r1' }, true)).toEqual(['r1']);
+  });
+
+  it('面板关掉、整段批注（没有 range）、页面变成只读时清掉', () => {
+    expect(pendingHighlight(null, true)).toEqual([]);
+    expect(pendingHighlight({}, true)).toEqual([]);
+    expect(pendingHighlight({ range: 'r1' }, false)).toEqual([]);
   });
 });

@@ -12,7 +12,11 @@ export const DRAFT_DEBOUNCE_MS = 800;
 /** keepalive 请求体的上限是 64 KiB（浏览器按页面累计），留些余量；超过时退回普通请求。 */
 export const KEEPALIVE_MAX_BYTES = 60 * 1024;
 
-export type DraftSaveStatus = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
+/**
+ * error：没存上（网络错误、5xx、限速），正在退避重试；rejected：服务端明确拒绝（4xx），不会自动重试，
+ * 内容还在本机，下一次修改时再发。
+ */
+export type DraftSaveStatus = 'idle' | 'pending' | 'saving' | 'saved' | 'error' | 'rejected';
 
 export interface DraftSyncDeps {
   /** 发出 PUT review/draft。keepalive 为 true 时请求在页面卸载后继续。 */
@@ -180,7 +184,7 @@ export class DraftSyncer {
       // 服务端明确拒绝：不重试，等下一次修改再发。内容仍在本机缓存里。
       if (isLatest) {
         this.lastRejected = true;
-        this.deps.onStatus('error');
+        this.deps.onStatus('rejected');
       }
       this.deps.onRejected(err);
       return;
