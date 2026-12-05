@@ -110,10 +110,12 @@ REMOTE_BUILD="$DEPLOY_DIR/build/$COMMIT"
 q() { printf '%q' "$1"; }
 
 log "上传到 $DEPLOY_HOST:$REMOTE_BUILD"
-# 远端命令里的参数已经在本机校验并用 %q 转义，有意在本机展开
+# 远端命令里的参数已经在本机校验并用 %q 转义，有意在本机展开。
+# 同一个提交重新部署时（例如 PWA=off 的应急构建）先清掉上次上传的目录：解包只会覆盖同名文件，
+# 上次留下、这次没有的文件（例如 dist/web/sw.js）会被带进镜像。路径是 <部署目录>/build/<40 位提交号>。
 # shellcheck disable=SC2029
 tar ${tar_flags[@]+"${tar_flags[@]}"} -C "$STAGE/bundle" -czf - . |
-  ssh "${ssh_opts[@]}" "$DEPLOY_HOST" "mkdir -p $(q "$REMOTE_BUILD") && tar -xzf - -C $(q "$REMOTE_BUILD")" ||
+  ssh "${ssh_opts[@]}" "$DEPLOY_HOST" "rm -rf -- $(q "$REMOTE_BUILD") && mkdir -p $(q "$REMOTE_BUILD") && tar -xzf - -C $(q "$REMOTE_BUILD")" ||
   die "上传失败（检查 ssh 连接、DEPLOY_DIR 是否可写）"
 
 # ---- 在服务器上构建镜像并替换容器 ----
