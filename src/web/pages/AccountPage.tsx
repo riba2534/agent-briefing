@@ -7,6 +7,7 @@ import { formatDateTime } from '../ui/format';
 import { MarkLabel } from '../ui/StatusChip';
 import type { ChangePasswordRequest } from '../../shared/web-api';
 import { AppShell, useLogout } from '../components/AppShell';
+import { Crumbs } from '../components/Crumbs';
 import { usePageTitle } from '../components/hooks';
 import { IconLogout } from '../components/icons';
 import { adminHref, pendingLabel } from '../components/admin/nav';
@@ -25,6 +26,7 @@ export default function AccountPage() {
   return (
     <AppShell>
       <div className="settings">
+        <Crumbs items={[{ to: '/', label: '全部空间' }, { label: '用户设置' }]} />
         <h1 className="settings-title">用户设置</h1>
         <p className="page-lead account-lead">账号信息和密码{user.isAdmin ? '；邀请码、申请和用户在管理后台' : ''}。</p>
         <div className="two-col">
