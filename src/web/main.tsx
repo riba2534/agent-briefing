@@ -6,7 +6,7 @@ import { ToastProvider } from './ui/toast';
 import { AppStatus } from './ui/AppStatus';
 import { startViewportObserver } from './ui/viewport';
 import { startNetworkMonitor } from './ui/network';
-import { captureInstallPrompt } from './pwa/install';
+import { captureInstallPrompt } from './pwa/install-prompt';
 import { startServiceWorker } from './pwa/register';
 import { startBadgeSync } from './pwa/badge';
 import { App } from './App';

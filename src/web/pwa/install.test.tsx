@@ -10,12 +10,10 @@ import {
   isAppleMobile,
   isHintDismissed,
   isSafari,
-  listenForInstall,
-  promptInstall,
-  resetInstallForTest,
   shouldShowHint,
   type InstallState,
 } from './install';
+import { listenForInstall, promptInstall, resetInstallForTest } from './install-prompt';
 
 const UA = {
   iphoneSafari:
