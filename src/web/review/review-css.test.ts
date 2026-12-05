@@ -39,7 +39,7 @@ describe('review.css：手机和平板', () => {
     expect(rule('html[data-input="touch"] .review-page :is(.btn, .link-btn, .code-toggle, .crumbs a)::after')).toContain('height:max(100%, 44px)');
     expect(rule('html[data-input="touch"] .review-page :is(.btn, .link-btn, .code-toggle, .crumbs a)::after')).toContain('width:max(calc(100% + 8px), 44px)');
     expect(rule('html[data-input="touch"] .review-page .btns .btn')).toBe('height:44px');
-    expect(rule('html[data-input="touch"] .review-page :is(.btn kbd, .kbd-hint, .edit-hint)')).toBe('display:none');
+    expect(rule('html[data-input="touch"] .review-page :is(.kbd-hint, .edit-hint)')).toBe('display:none');
     expect(rule('html[data-input="touch"] .review-page .blk-add:not(:focus-visible)')).toContain('pointer-events:none');
   });
 
@@ -70,7 +70,7 @@ describe('review.css：手机和平板', () => {
   });
 
   it('粘顶的侧栏和滚动定位算上顶部安全区（--topbar-total）', () => {
-    expect(rule('.review-page .r-side')).toContain('var(--topbar-total, var(--topbar-h))');
+    expect(rule('.review-page .r-side')).toContain('var(--topbar-total)');
     expect(css).not.toMatch(/scroll-margin-top:calc\(var\(--topbar-h\)/);
   });
 

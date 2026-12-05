@@ -108,7 +108,7 @@
 .review-page .doc-body{max-width:680px;margin:0 auto;font-size:16.5px;line-height:var(--lh-read);color:var(--ink);overflow-wrap:break-word}
 .review-page .doc-body>:first-child{margin-top:0}
 .review-page .doc h1,.review-page .doc h2,.review-page .doc h3,.review-page .doc h4,.review-page .doc h5,.review-page .doc h6{
-  color:var(--ink);font-weight:600;line-height:1.4;letter-spacing:var(--tracking-tight);border-radius:var(--r-xs);scroll-margin-top:calc(var(--topbar-total, var(--topbar-h)) + 20px)
+  color:var(--ink);font-weight:600;line-height:1.4;letter-spacing:var(--tracking-tight);border-radius:var(--r-xs);scroll-margin-top:calc(var(--topbar-total) + 20px)
 }
 .review-page .doc h1{font-size:26px;margin:48px 0 14px}
 .review-page .doc h2{font-size:22px;margin:48px 0 12px}
@@ -216,7 +216,7 @@
 .review-page .dec{
   --dec-indent:38px;
   position:relative;margin:30px -24px;padding:24px 24px 22px;border-radius:var(--r-xl);background:var(--wash);box-shadow:inset 0 0 0 1px var(--hair);
-  font-size:14.5px;line-height:var(--lh-ui);scroll-margin-top:calc(var(--topbar-total, var(--topbar-h)) + 24px);transition:box-shadow var(--t-mid) var(--ease)
+  font-size:14.5px;line-height:var(--lh-ui);scroll-margin-top:calc(var(--topbar-total) + 24px);transition:box-shadow var(--t-mid) var(--ease)
 }
 .review-page .dec.need{box-shadow:inset 0 0 0 1.5px var(--amber), 0 0 0 4px var(--amber-weak)}
 .review-page .dec.dec-flash{animation:rv-dec-flash 1.4s var(--ease)}
@@ -285,8 +285,8 @@
 
 /* ---------- 右侧栏：背板上的目录和批注，粘顶 ---------- */
 .review-page .r-side{
-  position:sticky;top:calc(var(--topbar-total, var(--topbar-h)) + 24px);align-self:start;display:flex;flex-direction:column;gap:28px;
-  max-height:calc(100vh - var(--topbar-total, var(--topbar-h)) - 40px);max-height:calc(100dvh - var(--topbar-total, var(--topbar-h)) - 40px);
+  position:sticky;top:calc(var(--topbar-total) + 24px);align-self:start;display:flex;flex-direction:column;gap:28px;
+  max-height:calc(100vh - var(--topbar-total) - 40px);max-height:calc(100dvh - var(--topbar-total) - 40px);
   margin:0 -6px;padding:4px 6px 28px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin
 }
 .review-page .side-h{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:0 2px;font-size:12.5px;font-weight:600;color:var(--ink-3);letter-spacing:.02em}
@@ -580,7 +580,7 @@ html[data-input="touch"] .review-page .opt .input{-webkit-touch-callout:default;
 html[data-input="touch"] .review-page :is(.doc, .anno-item){-webkit-tap-highlight-color:transparent}
 html[data-input="touch"] .review-page .doc a{-webkit-tap-highlight-color:var(--accent-ring)}
 /* 没有实体键盘：键帽和快捷键提示不占地方 */
-html[data-input="touch"] .review-page :is(.btn kbd, .kbd-hint, .edit-hint){display:none}
+html[data-input="touch"] .review-page :is(.kbd-hint, .edit-hint){display:none}
 /* 没有悬停：整段批注的按钮不出现（改成点一下段落），键盘聚焦时照旧 */
 html[data-input="touch"] .review-page .blk-add:not(:focus-visible){opacity:0;transform:scale(.88);pointer-events:none}
 
@@ -597,7 +597,7 @@ html[data-kb="open"] .review-page .dock:focus-within{bottom:calc(var(--kb-inset,
 /* 底部面板里改批注、写批注：面板停在键盘上方，高度不超过键盘以上的空间 */
 html[data-kb="open"] .review-page.sheet-on .r-side{
   bottom:var(--kb-inset, 0px);padding-bottom:16px;
-  max-height:calc(100vh - var(--kb-inset, 0px) - var(--topbar-total, var(--topbar-h)));max-height:calc(100dvh - var(--kb-inset, 0px) - var(--topbar-total, var(--topbar-h)))
+  max-height:calc(100vh - var(--kb-inset, 0px) - var(--topbar-total));max-height:calc(100dvh - var(--kb-inset, 0px) - var(--topbar-total))
 }
 html[data-kb="open"] .review-page .pop.as-sheet{padding-bottom:14px}
 /* 轻提示停在键盘上方；焦点在提交栏里时再让出提交栏，写批注的面板开着时让出面板 */
