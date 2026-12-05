@@ -24,6 +24,7 @@
   <a href="#agent-briefing-是什么">介绍</a> ·
   <a href="#功能总览">功能</a> ·
   <a href="#快速开始">快速开始</a> ·
+  <a href="#装到手机和平板">手机与平板</a> ·
   <a href="#给-agent-用">给 Agent 用</a> ·
   <a href="#工作原理">工作原理</a> ·
   <a href="#自己部署">部署</a> ·
@@ -70,6 +71,7 @@ Agent Briefing 把这一来一回改成网页：
 | **空间与目录** | 每个用户可以建多个空间，空间里用目录树组织页面；按状态（待批阅、等 Agent 取走、已被取走）查看，可以移动、归档和恢复 |
 | **API key** | 属于空间，只在新建时显示一次，库里只存哈希；显示最后使用时间，可以随时吊销；新建后给出一段「交给 Agent 的说明」 |
 | **账号** | 管理员由环境变量初始化；不开放注册，新用户凭邀请码注册，邀请码可以设次数和有效期；没有邀请码的人可以在网站上申请，管理员在后台通过或拒绝 |
+| **手机与平板** | 可以添加到 iPhone、iPad、安卓的主屏幕和电脑桌面，从图标打开是独立窗口，没有地址栏；手机上选中文字后在屏幕下方点「批注」，也可以点一下某段给整段写批注；断网时打开有明确的离线提示，联网后自动恢复；部署新版后下一次打开就是新版 |
 | **运维** | 一个 Docker 镜像，数据是一个 SQLite 文件；自带部署（健康检查不过自动回滚）、回滚和每日快照脚本 |
 
 ### 界面预览
@@ -261,6 +263,25 @@ curl -sS -X PUT "$BRIEFING_URL/api/v1/pages/node-26-upgrade" -H "Authorization: 
 
 上一版生成、还没用掉的一次性邀请链接（`/invite/…`）继续有效。
 
+## 装到手机和平板
+
+网站可以像应用一样装到主屏幕：从图标打开是独立窗口，没有浏览器的地址栏和前进后退，每个页面都有面包屑和左上角的 logo 回到上一层和首页。
+
+| 设备 | 怎么装 |
+|---|---|
+| iPhone、iPad | 用 Safari 打开网站，点「页面菜单」→「共享」（标签页布局为「底部」或「顶部」时直接点「共享」）→ 往下找「添加到主屏幕」→ 打开「作为网页 App 打开」→「添加」。空间列表页上也有一张可以关掉的提示卡，写着这几步 |
+| 安卓 | 用 Chrome 打开，点空间列表页提示卡上的「安装」，或者头像菜单里的「安装到这台设备」；也可以在 Chrome 菜单里点「添加到主屏幕」 |
+| 电脑 | Chrome、Edge：头像菜单里的「安装到这台设备」，或地址栏右侧的安装图标；Mac 上的 Safari：「文件」→「添加到程序坞」 |
+
+- **登录**：主屏幕上的应用和浏览器的存储是分开的。iOS 17.2 起添加时会带上 Safari 里的登录状态，其他情况第一次从图标打开要登录一次。之后会话保持 30 天，每次使用自动续期，不用反复登录。
+- **快捷方式**：安卓上长按图标有「下一份待批阅」，直接打开最近更新的一份待批阅（iOS 不支持图标快捷方式）。
+- **更新**：打开应用时总是先向服务器取页面，部署新版后下一次打开就是新版。应用一直开着时，回到前台或恢复联网后会检查更新，有新版本时顶栏下方提示「有新版本」，点「刷新」即可。
+- **断网**：不是离线可用，接口返回的数据不缓存。断网时打开应用能看到界面和「离线」提示，联网后自动恢复，不用手动刷新。正在写的批阅随时存在这台设备上，提交栏会显示还没同步，联网后自动同步；断网时点提交会提示你联网后再提交，已经填的内容不会丢。
+- **退出登录**：会清掉这台设备上的批阅草稿；还有没同步的草稿时先请你确认。
+- **角标**：只在不需要通知权限的平台上显示待批阅数（目前是 Windows 等电脑上装的 Chrome、Edge）。iPhone、iPad、Mac 要开通知权限才能显示角标，安卓不支持，网站不请求通知权限，所以这些设备上不显示。
+
+更新、回滚和缓存是怎么保证的，见部署手册的「[Service Worker：更新、回滚与应急](docs/deploy.md#service-worker更新回滚与应急)」。
+
 ## 给 Agent 用
 
 ### 交给 Agent 一段话
@@ -393,7 +414,8 @@ flowchart LR
 ## 安全设计
 
 - **两套鉴权分开**：Agent API（`/api/v1`）只认 `Authorization: Bearer` key，不读 cookie；网页接口只认会话 cookie（`HttpOnly`、`SameSite=Lax`，https 下带 `Secure` 和 `__Host-` 前缀），写请求还要带 CSRF token。泄露的 key 不能冒充用户提交批阅或新建 key。
-- **严格的 CSP**：`script-src 'self'`、`style-src 'self'`、`img-src 'self' data:`、`frame-ancestors 'none'`，并开启 Trusted Types。
+- **严格的 CSP**：`script-src 'self'`、`style-src 'self'`、`img-src 'self' data:`、`worker-src 'self'`、`manifest-src 'self'`、`frame-ancestors 'none'`，并开启 Trusted Types：只允许建一个名为 `ab-sw` 的策略，它只放行 `/sw.js` 一个地址，用来注册 Service Worker（`navigator.serviceWorker.register()` 只接受 Trusted Types 生成的地址）。
+- **Service Worker 不碰用户数据**：只缓存应用外壳和带哈希的静态资源；`/api/`、`/healthz` 和给 Agent 的说明直接走网络，不经过缓存。退出登录时清掉这台设备上的批阅草稿。
 - **密码**：用 argon2id 哈希（Node 内置实现），登录失败按用户名和 IP 限速。
 - **令牌只存哈希**：API key、会话令牌、申请查询链接里的令牌、上一版的邀请链接令牌在库里只存 SHA-256 哈希；key 原文只在新建时显示一次。邀请码按原文保存，方便管理员随时复制，只有管理员和对应的申请人看得到。
 - **公开入口防滥用**：注册和申请邀请码是两个不用登录就能写入的接口。注册按 IP 限速（填错邀请码 15 分钟内最多 10 次，注册每小时最多 10 次），邀请码有约 59 bit 随机性，猜不出来；扣邀请码次数是原子的，同一个码被同时使用也不会超过可用次数。申请按 IP 每小时最多 3 次（IPv6 同一个 /48 合计最多 6 次），待处理最多 50 条，带一个只有机器人才会填的隐藏字段，管理员可以随时关闭入口。申请内容只有管理员能看，按纯文本显示。
@@ -413,7 +435,7 @@ npm test            # 测试
 npm run check       # 类型检查 + 测试 + 构建
 ```
 
-`npm run build` 把前端打到 `dist/web`，服务端打成 `dist/server/main.js` 和 `dist/server/cli.js` 两个单文件，运行时不需要 `node_modules`。
+`npm run build` 把前端打到 `dist/web`（含 Service Worker `sw.js`，入口 HTML 里写构建号），服务端打成 `dist/server/main.js` 和 `dist/server/cli.js` 两个单文件，运行时不需要 `node_modules`。`PWA=off npm run build` 不生成 Service Worker，部署这样的构建会让所有设备注销已装的 Service Worker（应急用，见部署手册）。
 
 ```
 src/
@@ -422,11 +444,12 @@ src/
 └── shared/        # 两边共用：Markdown 与选择题解析、接口类型
 deploy/            # 部署、回滚、快照脚本和它们的测试
 scripts/
-└── readme-shots/  # 重新生成 README 截图和动图
+├── readme-shots/  # 重新生成 README 截图和动图
+└── pwa-assets/    # 重新生成图标、iOS 启动画面和安装界面用的截图
 docs/              # 部署手册、设计方案、第一版范围
 ```
 
-改了界面之后，用 `scripts/readme-shots/shoot.sh` 重新生成 README 里的截图，用法见 [scripts/readme-shots/README.md](scripts/readme-shots/README.md)。
+改了界面之后，用 `scripts/readme-shots/shoot.sh` 重新生成 README 里的截图，用法见 [scripts/readme-shots/README.md](scripts/readme-shots/README.md)；再跑一次 `node scripts/pwa-assets/generate.mjs`，把新截图同步到安装界面（它也生成图标和 iOS 启动画面，需要 agent-browser 和 ffmpeg）。
 
 ## 常见问题
 
