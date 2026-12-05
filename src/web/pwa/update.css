@@ -1,0 +1,18 @@
+/*
+  「有新版本」提示：AppStatus 里的药丸形白纸小条（文字 +「刷新」+ 关闭），只用设计变量。
+  触屏上按钮的视觉尺寸不变，用伪元素把点击区域扩到 44×44；两个按钮之间的间距保证扩出来的区域不重叠。
+*/
+.update-prompt{
+  display:flex;align-items:center;gap:6px;padding:4px 4px 4px 14px;border-radius:var(--r-pill);
+  background:var(--paper);box-shadow:var(--shadow-raise);color:var(--ink);
+  font-size:var(--fs-sm);font-weight:560;line-height:1.3;white-space:nowrap;
+  animation:ab-pop var(--t-mid) var(--ease) both
+}
+.update-prompt-text{margin-right:4px}
+.update-prompt .icon-btn{width:30px;height:30px}
+.update-prompt .icon-btn .svg-ico{width:14px;height:14px}
+html[data-input="touch"] .update-prompt{-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+html[data-input="touch"] .update-prompt button{position:relative}
+html[data-input="touch"] .update-prompt .btn::after{content:"";position:absolute;inset:-7px -3px}
+html[data-input="touch"] .update-prompt .icon-btn{width:34px}
+html[data-input="touch"] .update-prompt .icon-btn::after{content:"";position:absolute;inset:-7px -7px -7px -3px}
