@@ -10,13 +10,14 @@
  *   浏览器对返回 HTML 的 sw.js 只会更新失败、不会注销，所以只能由这里发现：照常返回这个页面，同时清缓存、注销自己。
  */
 import { swBypasses, type SwBuildReply, type SwRequest } from '../../shared/pwa';
-import { deleteShellCaches, isRollbackResponse, readBuildMeta, shellCacheName } from './shell';
+import { deleteShellCaches, isHtmlResponse, isRollbackResponse, readBuildMeta, shellCacheName } from './shell';
 
 /** 用到的 Cache Storage 能力（浏览器的 caches 直接满足）。 */
 export interface ShellCacheStorage {
   open(name: string): Promise<{ put(request: RequestInfo | URL, response: Response): Promise<void> }>;
   /** 只读查找，不会像 open 那样顺手建出一个空缓存。 */
   match(request: RequestInfo | URL, options: { cacheName: string }): Promise<Response | undefined>;
+  has(name: string): Promise<boolean>;
   keys(): Promise<string[]>;
   delete(name: string): Promise<boolean>;
 }
@@ -44,7 +45,7 @@ export function createShellWorker(deps: WorkerDeps) {
   const entryUrl = new URL('/', deps.origin).href;
   // 入口 / 只给导航用；页面自己 fetch('/')（探测服务器版本）必须走网络
   const cacheFirstPaths = new Set(deps.precache.filter((p) => p !== '/'));
-  // 发现回滚之后不再往缓存里写东西，免得刚删掉的缓存又被建出来
+  // 发现回滚之后不再从缓存里取东西。只在内存里：Service Worker 被回收再启动后就没了，写缓存前另外看缓存还在不在
   let retired = false;
 
   async function cachedShell(): Promise<Response | undefined> {
@@ -80,15 +81,14 @@ export function createShellWorker(deps: WorkerDeps) {
     if (hit) return hit;
     const res = await deps.fetch(request);
     // 只缓存带哈希的资源的完整响应；HTML（旧服务端对找不到的文件回退成 index.html）不能当脚本缓存
-    const isHtml = (res.headers.get('content-type') ?? '').includes('text/html');
-    if (!retired && url.pathname.startsWith('/assets/') && res.status === 200 && !isHtml) {
+    if (!retired && url.pathname.startsWith('/assets/') && res.status === 200 && !isHtmlResponse(res)) {
       const copy = res.clone();
-      waitUntil(
-        deps.caches
-          .open(cacheName)
-          .then((c) => c.put(request, copy))
-          .catch(() => undefined),
-      );
+      // 缓存已经不在了（回滚后被清掉，Service Worker 被回收再启动后 retired 又是 false）就不写，
+      // 不然会把回滚版本的资源写进重新建出来的缓存
+      const save = async () => {
+        if (await deps.caches.has(cacheName)) await (await deps.caches.open(cacheName)).put(request, copy);
+      };
+      waitUntil(save().catch(() => undefined));
     }
     return res;
   }
@@ -96,7 +96,7 @@ export function createShellWorker(deps: WorkerDeps) {
   return {
     /**
      * 安装：先绕过 HTTP 缓存取入口 HTML，核对构建号和自己一致（不一致说明服务器已经是别的版本，装上就会拿旧外壳顶替新版本），
-     * 再取预缓存清单里的其他文件；任何一个失败都让安装失败，浏览器下次检查更新时重来。
+     * 再取预缓存清单里的其他文件；任何一个失败（或返回的是 HTML）都让安装失败，浏览器下次检查更新时重来。
      */
     async install(): Promise<void> {
       const entry = await deps.fetch(entryUrl, { cache: 'reload' });
@@ -108,6 +108,8 @@ export function createShellWorker(deps: WorkerDeps) {
           const url = new URL(p, deps.origin).href;
           const res = await deps.fetch(url);
           if (!res.ok) throw new Error(`预缓存 ${p} 返回 ${res.status}`);
+          // 核对入口之后服务器可能又换了版本：旧服务端对找不到的文件返回 200 的入口 HTML，不能当成脚本、样式缓存
+          if (isHtmlResponse(res)) throw new Error(`预缓存 ${p} 返回的是 HTML`);
           return [url, res] as const;
         }),
       );
@@ -124,7 +126,7 @@ export function createShellWorker(deps: WorkerDeps) {
     },
 
     /**
-     * 返回要交给 respondWith 的响应；返回 null 表示不接管，浏览器直接走网络。
+     * 返回要交给 respondWith 的响应；返回 null 表示不接管，浏览器直接走网络（旁路的导航用掉预加载的响应，见下）。
      * waitUntil 用来让写缓存、注销这些收尾工作在响应返回后继续做完。
      */
     route(
@@ -134,7 +136,12 @@ export function createShellWorker(deps: WorkerDeps) {
     ): Promise<Response> | null {
       if (request.method !== 'GET') return null;
       const url = new URL(request.url);
-      if (url.origin !== deps.origin || swBypasses(url.pathname)) return null;
+      if (url.origin !== deps.origin || swBypasses(url.pathname)) {
+        // 不接管的导航（例如在应用里打开 /agent-guide.md）：开了 Navigation Preload 时浏览器已经发出了请求，
+        // 用掉它的响应（不读写缓存），不然浏览器会丢掉它再发一次。其他旁路请求照旧不接管
+        if (request.mode === 'navigate' && preload) return preload.then((r) => r ?? deps.fetch(request));
+        return null;
+      }
       let handled: Promise<Response>;
       if (request.mode === 'navigate') handled = navigate(request, preload, waitUntil);
       else if (url.pathname.startsWith('/assets/') || cacheFirstPaths.has(url.pathname)) handled = cacheFirst(request, url, waitUntil);

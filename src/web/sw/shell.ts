@@ -28,12 +28,16 @@ export function readBuildMeta(html: string): string | null {
   return BUILD_META_RE.exec(html)?.[1] ?? null;
 }
 
+/** 响应是不是 HTML。 */
+export function isHtmlResponse(res: Pick<Response, 'headers'>): boolean {
+  return (res.headers.get('content-type') ?? '').toLowerCase().includes('text/html');
+}
+
 /**
  * 服务器是不是已经回滚到了没有 Service Worker 的版本：入口 HTML 正常返回（200、text/html），却没有 X-Briefing-Sw。
  * 5xx、重定向、网络错误都不算：那是服务器暂时不可用，不能因此注销。
  */
 export function isRollbackResponse(res: Pick<Response, 'status' | 'headers'>): boolean {
-  if (res.status !== 200) return false;
-  if (!(res.headers.get('content-type') ?? '').toLowerCase().includes('text/html')) return false;
+  if (res.status !== 200 || !isHtmlResponse(res)) return false;
   return res.headers.get(SW_MARKER_HEADER) !== SW_MARKER_VALUE;
 }
