@@ -4,6 +4,7 @@ import { ANNOTATION_BODY_MAX, ANNOTATION_KIND_LABEL } from '../../shared/review'
 import type { AnnotationDTO } from '../../shared/web-api';
 import { IconSparkle } from '../components/icons';
 import { StatusMark } from '../ui/StatusChip';
+import { useInputModality } from '../ui/viewport';
 
 /** 批注类型标签（base 的 .chip 变体）：评论=中性，要修改=橙（和「要求修改」同色），提问=描边。 */
 const KIND_CLASS: Record<AnnotationKind, string> = { comment: 'chip kind', change_request: 'chip revise kind', question: 'chip outline kind' };
@@ -23,17 +24,22 @@ function KindSeg({ value, onChange }: { value: AnnotationKind; onChange: (k: Ann
   );
 }
 
-/** 批注编辑区：类型 + 内容 + 取消 / 保存。Ctrl/⌘+Enter 保存，Esc 取消。 */
+/**
+ * 批注编辑区：类型 + 内容 + 取消 / 保存。Ctrl/⌘+Enter 保存，Esc 取消。
+ * focusNow：挂载时立刻把焦点放进输入框（底部面板）。iOS 只在用户点按的同一轮事件里聚焦才弹出键盘，晚一拍就不弹。
+ */
 function AnnotationEditor({
   initialKind,
   initialBody,
   saveLabel,
+  focusNow = false,
   onSave,
   onCancel,
 }: {
   initialKind: AnnotationKind;
   initialBody: string;
   saveLabel: string;
+  focusNow?: boolean;
   onSave: (kind: AnnotationKind, body: string) => Promise<boolean>;
   onCancel: () => void;
 }) {
@@ -42,9 +48,10 @@ function AnnotationEditor({
   const [saving, setSaving] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
+    if (focusNow) return;
     const t = window.setTimeout(() => ref.current?.focus(), 30);
     return () => window.clearTimeout(t);
-  }, []);
+  }, [focusNow]);
   const save = async () => {
     const text = body.trim();
     if (!text) {
@@ -74,6 +81,7 @@ function AnnotationEditor({
         placeholder="写下你的意见"
         value={body}
         maxLength={ANNOTATION_BODY_MAX}
+        autoFocus={focusNow}
         onChange={(e) => setBody(e.target.value)}
       />
       <div className="edit-acts">
@@ -97,9 +105,14 @@ export interface PopoverState {
   y: number;
   /** 气泡顶部显示的引文。 */
   preview: string;
+  /** 从屏幕底部出现的面板（触屏），x、y 不用；否则是按文档坐标定位在选区旁的气泡（鼠标）。 */
+  sheet?: boolean;
 }
 
-/** 新建批注的气泡（选中文字或整段按钮打开），按文档坐标绝对定位。 */
+/**
+ * 新建批注：鼠标是选区旁、按文档坐标绝对定位的气泡；触屏是贴在屏幕底部的面板，软键盘弹出时停在键盘上方
+ * （review.css 里 bottom: var(--kb-inset)），输入框在拇指够得到的地方，也不和系统的选择菜单抢位置。
+ */
 export function AnnotationPopover({
   state,
   onSave,
@@ -109,6 +122,15 @@ export function AnnotationPopover({
   onSave: (kind: AnnotationKind, body: string) => Promise<boolean>;
   onCancel: () => void;
 }) {
+  if (state.sheet) {
+    return (
+      <div className="pop as-sheet" role="dialog" aria-label="写批注">
+        <span className="sheet-grip" aria-hidden="true" />
+        <div className="qt">{state.preview}</div>
+        <AnnotationEditor initialKind="comment" initialBody="" saveLabel="保存批注" focusNow onSave={onSave} onCancel={onCancel} />
+      </div>
+    );
+  }
   return (
     <div className="pop" style={{ left: state.x, top: state.y }} role="dialog" aria-label="写批注">
       <div className="qt">{state.preview}</div>
@@ -134,6 +156,8 @@ export function AnnotationItem({
   onDelete: (a: AnnotationDTO) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  // 触屏上点「编辑」后立刻聚焦，iOS 才会弹出键盘
+  const touch = useInputModality() === 'touch';
   if (editing && editable) {
     return (
       <div className="anno-item editing">
@@ -142,6 +166,7 @@ export function AnnotationItem({
           initialKind={a.kind}
           initialBody={a.body}
           saveLabel="保存"
+          focusNow={touch}
           onSave={async (kind, body) => {
             const ok = await onUpdate(a, kind, body);
             if (ok) setEditing(false);

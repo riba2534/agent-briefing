@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReviewDTO, SaveDraftRequest } from '../../shared/web-api';
 import { api } from '../api';
+import { useReconnect } from '../ui/network';
 import { DraftSyncer, type DraftSaveStatus } from './draft-sync';
 
 export interface DraftSyncOptions {
@@ -41,6 +42,8 @@ export function useDraftSync(options: DraftSyncOptions): DraftSync {
   useEffect(() => {
     syncer.setDeps(deps);
   });
+  // 断网期间没存上的改动：一联网就重发，不等退避计时
+  useReconnect(() => syncer.retryNow());
 
   useEffect(() => {
     const generation = syncer.start();
