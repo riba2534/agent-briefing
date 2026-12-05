@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONTENT_SECURITY_POLICY, RETIRE_SW_SCRIPT } from './app';
 import { makeTestContext } from './test/helpers';
+import { SW_TRUSTED_TYPES_POLICY } from '../web/pwa/register';
 
 const INDEX = '<!doctype html><html><head><meta name="ab-build" content="0123456789abcdef"></head><body></body></html>';
 const SW = '"use strict";(()=>{/* sw */})();';
@@ -155,24 +156,28 @@ describe('静态文件', () => {
 });
 
 describe('CSP 与接口缓存', () => {
-  it('CSP 显式允许同源的 worker 和 manifest，其余不变', () => {
-    const directives = CONTENT_SECURITY_POLICY.split('; ');
-    expect(directives).toContain("worker-src 'self'");
-    expect(directives).toContain("manifest-src 'self'");
-    expect(directives.filter((d) => !d.startsWith('worker-src') && !d.startsWith('manifest-src'))).toEqual([
-      "default-src 'self'",
-      "script-src 'self'",
-      "style-src 'self'",
-      "img-src 'self' data:",
-      "font-src 'self'",
-      "connect-src 'self'",
-      "object-src 'none'",
-      "base-uri 'none'",
-      "form-action 'self'",
-      "frame-ancestors 'none'",
-      "require-trusted-types-for 'script'",
-      "trusted-types 'none'",
-    ]);
+  it('完整的 CSP：同源的 worker 和 manifest；Trusted Types 只允许注册 Service Worker 用的 ab-sw 策略', () => {
+    expect(CONTENT_SECURITY_POLICY).toBe(
+      [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "img-src 'self' data:",
+        "font-src 'self'",
+        "connect-src 'self'",
+        "worker-src 'self'",
+        "manifest-src 'self'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+        "require-trusted-types-for 'script'",
+        'trusted-types ab-sw',
+      ].join('; '),
+    );
+    // 策略名和页面里建的一致；不允许重复建、没有 default 策略、没有内联和外部来源
+    expect(CONTENT_SECURITY_POLICY.split('; ')).toContain(`trusted-types ${SW_TRUSTED_TYPES_POLICY}`);
+    expect(CONTENT_SECURITY_POLICY).not.toMatch(/allow-duplicates|trusted-types[^;]*default|unsafe-|https?:|\*/);
   });
 
   it('页面、sw.js 都带 CSP；/api/ 照旧 no-store', async () => {

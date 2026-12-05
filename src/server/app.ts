@@ -21,7 +21,11 @@ import { agentApiRoutes } from './routes/agent-api';
 import { docsRoutes } from './routes/docs';
 import { CACHE_PREFIX, MANIFEST_URL, SW_MARKER_HEADER, SW_MARKER_VALUE, SW_URL } from '../shared/pwa';
 
-/** 网页的内容安全策略：不允许内联脚本和样式表、不加载外部资源、开启 Trusted Types。 */
+/**
+ * 网页的内容安全策略：不允许内联脚本和样式表、不加载外部资源、开启 Trusted Types。
+ * Trusted Types 只允许建一个策略 ab-sw（src/web/pwa/register.ts 的 SW_TRUSTED_TYPES_POLICY）：
+ * navigator.serviceWorker.register() 只收 TrustedScriptURL，这个策略只放行 /sw.js 一个地址。
+ */
 export const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self'",
@@ -36,7 +40,7 @@ export const CONTENT_SECURITY_POLICY = [
   "form-action 'self'",
   "frame-ancestors 'none'",
   "require-trusted-types-for 'script'",
-  "trusted-types 'none'",
+  "trusted-types ab-sw",
 ].join('; ');
 
 /**
