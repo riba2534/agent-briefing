@@ -433,7 +433,7 @@ curl -sS -X POST $B/api/v1/pages/db-daily-backup/archive $H
 
 ### 5.3 手机
 
-宽度 ≤1080px 时右侧栏收起；≤760px 时目录树收进左上角抽屉，页面列表变卡片；批阅视图单列，提交栏固定在底部（三个按钮各占一格、总评单独一行），批注收进右下角「批注 n」浮动按钮，点开是底部面板。见 `screenshot-mobile-review.png`、`screenshot-mobile-space.png`。
+宽度 ≤1080px 时右侧栏收起；≤760px 时目录树收进左上角抽屉，页面列表变卡片；批阅视图单列，提交栏固定在底部（第一行进度、「批注 n」「总评」「下一题」，第二行三个结论各占一格；总评点开才出现输入框），「批注 n」点开是底部面板。见 `screenshot-mobile-review.png`、`screenshot-mobile-space.png`。
 
 ### 5.4 浅色设计基调
 

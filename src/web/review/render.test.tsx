@@ -149,7 +149,13 @@ describe('渲染 fixtures/example.md', () => {
   });
 
   it('底部提交栏', () => {
-    expect(html).toMatch(/必答 <b>0<\/b>\/<b>2<\/b> · 批注 <b>0<\/b>/);
+    expect(html).toMatch(/必答 <b>0<\/b>\/<b>2<\/b><span class="pt-anno"> · 批注 <b>0<\/b><\/span>/);
+    // 「批注 N」和「总评」都在提交栏里，不另外浮在提交栏上方
+    const bar = html.slice(html.indexOf('class="submit-bar'), html.indexOf('</div></div></div><aside'));
+    expect(bar).toMatch(/<button type="button" class="btn sm fill anno-btn" aria-expanded="false"><svg[^>]*>.*?<\/svg><span>批注 <b>0<\/b><\/span><\/button>/);
+    expect(bar).toMatch(/<button type="button" class="btn sm fill comment-toggle" aria-expanded="false" aria-controls="review-comment" aria-label="总评">总评<\/button>/);
+    expect(bar).toContain('id="review-comment"');
+    expect(html).not.toContain('class="fab"');
     expect(html).toContain('同意并提交');
     expect(html).toMatch(/<input[^>]*aria-label="总评"[^>]*maxLength="10000"|<input[^>]*maxLength="10000"[^>]*aria-label="总评"/);
     expect(html).toContain('要求修改');
