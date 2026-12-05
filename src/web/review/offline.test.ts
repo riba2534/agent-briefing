@@ -20,6 +20,14 @@ describe('draftSyncNote：提交栏里草稿的同步状态', () => {
     expect(draftSyncNote('saved', false)).toBeNull();
   });
 
+  it('服务端明确拒绝（不会自动重试）：在线、离线都单独一行说清楚，不说「自动重试」「联网后自动同步」', () => {
+    for (const online of [true, false]) {
+      const note = draftSyncNote('rejected', online);
+      expect(note).toEqual({ kind: 'rejected', text: '服务器没有接受这份草稿，内容还在本机；再改一处会重新保存' });
+      expect(JSON.stringify(note)).not.toMatch(/自动/);
+    }
+  });
+
   it('在线时只有保存失败（服务器出错、限速）才标「未同步」', () => {
     expect(draftSyncNote('error', true)).toMatchObject({ kind: 'unsynced', text: '未同步' });
     for (const status of ['idle', 'pending', 'saving', 'saved'] as const) expect(draftSyncNote(status, true)).toBeNull();

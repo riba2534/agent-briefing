@@ -81,4 +81,9 @@ describe('review.css：手机和平板', () => {
     expect(css).not.toMatch(/max-width:(760|1080)px/);
     expect(view).toContain("const SHEET_LAYOUT_QUERY = '(max-width: 999px)';");
   });
+
+  it('「正在批注的文字」的高亮只由面板状态和能否作答决定（关面板、页面变成只读时一起清掉），别处不直接设置', () => {
+    expect(view).toContain("useLayoutEffect(() => setHighlight('anno-pending', pendingHighlight(pop, editable)), [pop, editable]);");
+    expect(view.match(/setHighlight\('anno-pending', \[[^\]]/g)).toBeNull();
+  });
 });

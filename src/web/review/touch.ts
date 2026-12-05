@@ -52,3 +52,11 @@ export function touchActionKind(state: {
   if (state.textSelected) return 'text';
   return state.picked !== null ? 'block' : null;
 }
+
+/**
+ * 触屏上写批注时「正在批注的文字」的高亮（输入框聚焦后系统选区会消失）：面板开着、页面还能作答、
+ * 是选中文字打开的（有 range）才标；面板关掉或页面变成只读（例如别处提交了）时清掉。
+ */
+export function pendingHighlight<R>(pop: { range?: R } | null, editable: boolean): R[] {
+  return editable && pop?.range ? [pop.range] : [];
+}

@@ -187,6 +187,24 @@ describe('DraftSyncer', () => {
     expect(calls[2]!.body).toEqual(body('b'));
   });
 
+  it('状态：服务端拒绝（4xx）是 rejected（不会自动重试）；网络错误是 error（退避重试）；再改一处会重新保存', async () => {
+    const statuses: DraftSaveStatus[] = [];
+    const { syncer, calls } = setup((s) => statuses.push(s));
+    syncer.schedule(body('a'), 'S1');
+    await vi.advanceTimersByTimeAsync(DRAFT_DEBOUNCE_MS);
+    calls[0]!.reject(new ApiRequestError(422, null, 'invalid'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toBe('rejected');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toHaveLength(1);
+    syncer.schedule(body('ab'), 'S2');
+    await vi.advanceTimersByTimeAsync(DRAFT_DEBOUNCE_MS);
+    expect(calls).toHaveLength(2);
+    calls[1]!.reject(new TypeError('Failed to fetch'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toBe('error');
+  });
+
   it('断网时退避重试；恢复联网时 retryNow 立刻重发，不等退避计时，退避从头算', async () => {
     const statuses: DraftSaveStatus[] = [];
     const { syncer, calls, saved } = setup((s) => statuses.push(s));
