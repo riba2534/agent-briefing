@@ -35,13 +35,13 @@ export function clearScrollTop(rect: { top: number; bottom: number }, scrollY: n
   return Math.abs(target - scrollY) < 1 ? null : Math.max(0, target);
 }
 
-/** 提交栏贴底时挡住的高度：提交栏的高度加上它离屏幕底边的距离。提交栏没有悬浮（例如页面被放大）时为 0。 */
+/** 提交栏贴底时挡住的高度：提交栏的高度加上它离屏幕底边的距离。提交栏没有悬浮（例如页面被放大）或让开了时为 0。 */
 export function dockClearance(): number {
   const dock = document.querySelector<HTMLElement>('.review-page .dock');
   const bar = dock?.querySelector<HTMLElement>('.submit-bar');
   if (!dock || !bar) return 0;
   const cs = getComputedStyle(dock);
-  if (cs.position !== 'sticky' && cs.position !== 'fixed') return 0;
+  if ((cs.position !== 'sticky' && cs.position !== 'fixed') || cs.visibility === 'hidden') return 0;
   return bar.getBoundingClientRect().height + (Number.parseFloat(cs.bottom) || 0);
 }
 

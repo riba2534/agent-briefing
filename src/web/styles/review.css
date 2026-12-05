@@ -460,7 +460,6 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
   /* 进度占剩下的地方，太窄时文字截断，不把按钮挤到下一行 */
   .review-page .progress{flex:1 1 0;min-width:0;overflow:hidden}
   .review-page .progress-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
-  .review-page .pt-anno{display:none}
   .review-page .comment-toggle{display:inline-flex}
   .review-page .submit-bar .comment{display:none;flex:1 1 auto}
   .review-page .submit-bar.comment-open :is(.progress, .next-btn, .anno-btn){display:none}
@@ -472,7 +471,9 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
   .review-page .review-wrap{grid-template-columns:minmax(0,1fr)}
   .review-page .r-side{display:none}
   .review-page .doc{padding:48px 48px 56px}
+  /* 没有右侧栏：批注数显示在「批注 N」按钮上，进度里不再重复 */
   .review-page .anno-btn{display:inline-flex}
+  .review-page .pt-anno{display:none}
   /* 遮罩上拖动不带着后面的页面滚 */
   .review-page.sheet-on .sheet-mask{display:block;position:fixed;inset:0;z-index:79;background:var(--scrim);touch-action:none;animation:ab-fade var(--t-mid) var(--ease) both}
   .review-page.sheet-on .r-side{
@@ -559,6 +560,8 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
   html:has(.review-page .dock){scroll-padding-bottom:calc(var(--dock-h, 112px) + 12px)}
   body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 112px) + 12px)}
 }
+/* 提交栏让开了或回到了文档流里（页面被放大）：不用再给它留地方 */
+html[data-zoom="in"]:has(.review-page .dock),html:has(.review-page .dock:is(.writing, .away)){scroll-padding-bottom:0}
 
 /* ---------- 触屏（html[data-input="touch"]：最近一次是手指操作，不按宽度判断） ---------- */
 /* 输入框至少 16px：iOS 聚焦时不会自动放大页面 */

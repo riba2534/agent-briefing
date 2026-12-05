@@ -83,6 +83,14 @@ describe('review.css：手机和平板', () => {
     expect(rule('body:has(.review-page .dock) .toast')).toContain('var(--dock-h, 64px)');
     expect(css).not.toMatch(/\.toast\{bottom:calc\(\d+px/);
     expect(css).not.toMatch(/scroll-margin-bottom/);
+    // 提交栏让开了或回到了文档流里，就不再给它留地方
+    expect(rule('html[data-zoom="in"]:has(.review-page .dock),html:has(.review-page .dock:is(.writing, .away))')).toBe('scroll-padding-bottom:0');
+  });
+
+  it('进度里的批注数只在单栏（≤999，「批注 N」按钮出现）时收起，两栏的平板横屏照常显示', () => {
+    const one = css.slice(css.indexOf('@media (max-width:999px){'));
+    expect(one.slice(0, one.indexOf('\n}'))).toContain('.review-page .pt-anno{display:none}');
+    expect(css.split('.review-page .pt-anno{display:none}')).toHaveLength(2);
   });
 
   it('电脑上总评框一直在；1180 以下收成「总评」按钮，点开后换掉进度和入口的位置（提交栏还是一行，三个结论按钮不动）', () => {

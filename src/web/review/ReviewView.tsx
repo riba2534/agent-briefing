@@ -410,6 +410,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   const [picked, setPicked] = useState<string | null>(null);
   /** 焦点在正文里的输入框（题目的填空、备注、「其他」）里：触屏上提交栏让开，接了外接键盘、不弹软键盘时也一样。 */
   const [typingInDoc, setTypingInDoc] = useState(false);
+  useEffect(() => {
+    // 输入框被移除时（页面变成只读、重新加载）浏览器不一定发 blur，按当前焦点重新算一次
+    const active = document.activeElement;
+    setTypingInDoc(editable && !!active && !!docRef.current?.contains(active) && isTypingTarget(active));
+  }, [editable, blocks]);
   const touch = useInputModality() === 'touch';
 
   const checkSelection = useCallback(() => {
@@ -724,6 +729,22 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
    * 展开时总评框占掉进度、「下一题」「批注」的位置，三个结论按钮不动；离开总评框就收回去。
    */
   const [commentOpen, setCommentOpen] = useState(false);
+  useEffect(() => {
+    if (!commentOpen) return;
+    // 切到别的应用时总评框失焦但不收（见 onBlur）；回来时焦点没回到总评框里就收起
+    const onBack = () => {
+      if (document.visibilityState !== 'visible') return;
+      window.setTimeout(() => {
+        if (document.activeElement !== commentRef.current) setCommentOpen(false);
+      }, 0);
+    };
+    window.addEventListener('focus', onBack);
+    document.addEventListener('visibilitychange', onBack);
+    return () => {
+      window.removeEventListener('focus', onBack);
+      document.removeEventListener('visibilitychange', onBack);
+    };
+  }, [commentOpen]);
   const openComment = () => {
     // 同步渲染出输入框再聚焦：还在这次点按里，手机才会弹出键盘
     flushSync(() => setCommentOpen(true));
@@ -857,9 +878,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     else goSubmit();
   };
 
-  /** 上一题：文档顺序里的前一题；焦点在提交栏时回到最后一题。 */
+  /** 上一题：文档顺序里的前一题；焦点在提交栏（总评、三个结论）时回到最后一题。 */
   const goPrev = () => {
-    const inBar = !!barRef.current?.contains(document.activeElement);
+    const active = document.activeElement;
+    // 「批注」「总评」按钮也在提交栏里，但焦点在它们上面（例如收起批注面板后）不算「在提交栏」
+    const inBar = !!active && !!barRef.current?.contains(active) && !active.closest('.anno-btn, .comment-toggle');
     const cur = inBar ? null : currentDecision();
     let target = inBar ? (decisions[decisions.length - 1] ?? null) : null;
     if (cur) {
@@ -1341,7 +1364,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             </div>
           </article>
 
-          <div className={`dock${actKind ? ' has-act' : ''}${pop?.sheet ? ' writing' : ''}${touch && typingInDoc ? ' away' : ''}`}>
+          <div className={`dock${actKind ? ' has-act' : ''}${pop?.sheet ? ' writing' : ''}${touch && editable && typingInDoc ? ' away' : ''}`}>
             {actKind ? (
               // 触屏上选好文字或点选段落后，在拇指够得到的屏幕下方给出入口，提交栏先让开（见 touch.ts）
               <button
