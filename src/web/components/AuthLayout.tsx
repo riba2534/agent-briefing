@@ -1,4 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import { useReconnect } from '../ui/network';
 import { LogoMark } from './Logo';
 import '../styles/app.css';
 
@@ -39,14 +41,21 @@ export function AuthLayout({ title, lead, children, focusTitle = false }: AuthLa
   );
 }
 
-/** 公开页的出错页：标题 + 一句话 + 重试按钮。 */
+/**
+ * 公开页的出错页：标题 + 一句话 + 重试按钮，旁边留一个去登录的出口（独立窗口里没有地址栏和后退）。
+ * 断网导致的失败在联网后自动重试。
+ */
 export function AuthRetry({ title, lead, onRetry }: { title: ReactNode; lead: ReactNode; onRetry: () => void }) {
+  useReconnect(onRetry);
   return (
     <AuthLayout title={title} lead={lead}>
       <div className="auth-acts">
         <button type="button" className="btn primary lg" onClick={onRetry}>
           重试
         </button>
+        <Link to="/login" className="btn lg">
+          去登录
+        </Link>
       </div>
     </AuthLayout>
   );

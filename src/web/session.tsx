@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { AuthResponse, InviteRequestSummaryResponse, SessionResponse, UserDTO } from '../shared/web-api';
 import { api, setCsrfToken, setUnauthorizedHandler } from './api';
 import { clearLocalUserData } from './pwa/user-data';
+import { useReconnect } from './ui/network';
 
 export interface SessionState {
   status: 'loading' | 'ready' | 'error';
@@ -79,6 +80,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setStatus('error');
     }
   }, [applyUser, setInviteRequestsOpen]);
+
+  // 会话没拉下来（断网时打开应用）：联网后自动再拉一次，独立窗口里没有刷新按钮
+  useReconnect(() => {
+    if (status === 'error') void refresh();
+  });
 
   useEffect(() => {
     void refresh();

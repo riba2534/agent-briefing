@@ -116,7 +116,7 @@ describe('registerFailure', () => {
       message: '密码太短',
     });
     expect(registerFailure(apiErr(500, 'internal', '服务器出错了'), false)).toEqual({ kind: 'message', message: '服务器出错了' });
-    expect(registerFailure(new TypeError('Failed to fetch'), false)).toEqual({ kind: 'message', message: '网络连接失败，请检查网络后重试' });
+    expect(registerFailure(new TypeError('Failed to fetch'), false)).toEqual({ kind: 'message', message: '连不上服务器，可能是网络断了，联网后再试一次' });
   });
 });
 

@@ -181,6 +181,16 @@ export function IconAlert(p: IconProps) {
   );
 }
 
+/** 离线：信号弧线 + 一道斜线 */
+export function IconOffline(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M1.8 6.1a8.8 8.8 0 0 1 3.3-1.9M8.9 4a8.8 8.8 0 0 1 5.3 2.1M4.2 8.6a5.4 5.4 0 0 1 1.9-1.1M10.9 7.9a5.4 5.4 0 0 1 .9.7M6.5 11a2.1 2.1 0 0 1 3 0" />
+      <path d="m2.6 2.6 10.8 10.8" />
+    </Svg>
+  );
+}
+
 /** 找不到：放大镜 */
 export function IconSearch(p: IconProps) {
   return (

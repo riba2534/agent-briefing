@@ -70,7 +70,7 @@ describe('applyFailure', () => {
   it('字段错误落到对应字段，其余显示在表单底部', () => {
     expect(applyFailure(apiErr(400, 'invalid_request', '理由太长', { field: 'reason' }))).toEqual({ kind: 'field', field: 'reason', message: '理由太长' });
     expect(applyFailure(apiErr(400, 'invalid_request', '请求不对', { field: 'website' }))).toEqual({ kind: 'message', message: '请求不对' });
-    expect(applyFailure(new TypeError('Failed to fetch'))).toEqual({ kind: 'message', message: '网络连接失败，请检查网络后重试' });
+    expect(applyFailure(new TypeError('Failed to fetch'))).toEqual({ kind: 'message', message: '连不上服务器，可能是网络断了，联网后再试一次' });
   });
 });
 
