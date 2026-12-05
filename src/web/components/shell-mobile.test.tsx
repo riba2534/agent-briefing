@@ -26,10 +26,10 @@ vi.mock('../session', () => ({ useSession: () => mocks.session }));
 vi.mock('../ui/network', async (orig) => ({ ...(await orig<typeof import('../ui/network')>()), useOnline: () => mocks.online }));
 
 const { errorMessage, networkProblemText } = await import('../api');
-const { LoadError, shouldAutoRetry } = await import('./StateViews');
+const { AUTO_RETRY_GAP_MS, autoRetryDelay, LoadError, shouldAutoRetry } = await import('./StateViews');
 const { AuthRetry } = await import('./AuthLayout');
 const { Crumbs } = await import('./Crumbs');
-const { AppShell, askBeforeLogout, logoutDraftWarning } = await import('./AppShell');
+const { AppShell, askBeforeLogout, LOGOUT_OFFLINE_TEXT, logoutDraftWarning, runLogout } = await import('./AppShell');
 const { SessionUnavailable, PageLoadFailed, PageErrorBoundary } = await import('../App');
 const AdminPage = (await import('../pages/AdminPage')).default;
 
@@ -79,6 +79,14 @@ describe('LoadError', () => {
     expect(html).toContain('没能加载出来');
     expect(html).toContain('请求失败（HTTP 502）');
     expect(html).not.toContain('现在离线');
+  });
+
+  it('同一份数据两次自动重试之间至少隔 AUTO_RETRY_GAP_MS，不会连续不停地重试', () => {
+    expect(AUTO_RETRY_GAP_MS).toBeGreaterThanOrEqual(1000);
+    expect(autoRetryDelay(undefined, 10_000)).toBe(0);
+    expect(autoRetryDelay(10_000, 10_000)).toBe(AUTO_RETRY_GAP_MS);
+    expect(autoRetryDelay(10_000, 10_000 + 1000)).toBe(AUTO_RETRY_GAP_MS - 1000);
+    expect(autoRetryDelay(10_000, 10_000 + AUTO_RETRY_GAP_MS + 5)).toBe(0);
   });
 
   it('网络错误且已经在线时自动重试；服务器错误、仍离线时不自动重试', () => {
@@ -157,9 +165,9 @@ describe('退出登录前确认', () => {
     expect(render(<AppShell>内容</AppShell>)).not.toContain('仍然退出');
   });
 
-  it('有没同步的草稿时先弹确认，说明退出会删掉它们', () => {
-    expect(logoutDraftWarning(2)).toContain('2 份批阅草稿没有同步到服务器');
-    expect(logoutDraftWarning(2)).toContain('删掉');
+  it('有没同步的草稿时先弹确认，只陈述退出会删掉它们，不给做不到的建议', () => {
+    expect(logoutDraftWarning(2)).toBe('这台设备上还有 2 份批阅草稿没同步到服务器，退出登录后会删掉，删掉后找不回来。');
+    expect(logoutDraftWarning(2)).not.toMatch(/建议|打开这些|同步完/);
     expect(askBeforeLogout(2)).toBe(true);
     mocks.session.user = admin;
     const html = render(<AppShell>内容</AppShell>);
@@ -167,5 +175,26 @@ describe('退出登录前确认', () => {
     expect(html).toContain('2 份批阅草稿');
     expect(html).toContain('仍然退出');
     expect(html.indexOf('取消')).toBeLessThan(html.indexOf('仍然退出'));
+  });
+
+  it('退出请求没联网：不跳转、确认框留着，给出「没联网，退出不了」', async () => {
+    askBeforeLogout(2);
+    const done = vi.fn();
+    await expect(runLogout(() => Promise.reject(new TypeError('Failed to fetch')), done)).rejects.toThrow(LOGOUT_OFFLINE_TEXT);
+    expect(LOGOUT_OFFLINE_TEXT).toBe('没联网，退出不了，联网后再试');
+    expect(done).not.toHaveBeenCalled();
+    mocks.session.user = admin;
+    const html = render(<AppShell>内容</AppShell>);
+    expect(html).toContain('仍然退出');
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>处理中/);
+  });
+
+  it('退出成功（或服务器说会话已失效）：关掉确认框、回登录页', async () => {
+    askBeforeLogout(2);
+    const done = vi.fn();
+    await runLogout(() => Promise.resolve(), done);
+    expect(done).toHaveBeenCalledOnce();
+    mocks.session.user = admin;
+    expect(render(<AppShell>内容</AppShell>)).not.toContain('仍然退出');
   });
 });

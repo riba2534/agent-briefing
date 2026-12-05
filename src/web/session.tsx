@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { AuthResponse, InviteRequestSummaryResponse, SessionResponse, UserDTO } from '../shared/web-api';
 import { api, setCsrfToken, setUnauthorizedHandler } from './api';
 import { clearLocalUserData } from './pwa/user-data';
-import { useReconnect } from './ui/network';
+import { isNetworkError, useReconnect } from './ui/network';
 
 export interface SessionState {
   status: 'loading' | 'ready' | 'error';
@@ -19,10 +19,25 @@ export interface SessionState {
   refresh: () => Promise<void>;
   /** 登录、注册成功后调用。 */
   setAuth: (auth: AuthResponse) => void;
+  /** 退出登录（见 performLogout）：没连上服务器时抛出网络错误，会话和本机数据都不动。 */
   logout: () => Promise<void>;
 }
 
 const SessionContext = createContext<SessionState | null>(null);
+
+/**
+ * 退出登录：先请服务器注销会话，再清本机（CSRF、草稿、角标、当前用户）。
+ * 请求没连上服务器（网络层失败）时什么都不动、把错误抛给调用方：会话 cookie 是 HttpOnly，前端删不掉，
+ * 这时清了本机草稿，下次打开应用还是原账号登录，草稿却没了。服务器回了 HTTP 错误（例如会话已失效的 401）时照旧在本机退出。
+ */
+export async function performLogout(post: () => Promise<unknown>, clearLocal: () => void): Promise<void> {
+  try {
+    await post();
+  } catch (err) {
+    if (isNetworkError(err)) throw err;
+  }
+  clearLocal();
+}
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<SessionState['status']>('loading');
@@ -104,16 +119,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [applyUser],
   );
 
-  const logout = useCallback(async () => {
-    try {
-      await api('POST', '/api/web/logout');
-    } finally {
-      setCsrfToken(null);
-      // 本机上属于这个用户的草稿和角标一起清掉（会话过期被动登出时不清：重新登录后草稿还要用）
-      clearLocalUserData();
-      applyUser(null);
-    }
-  }, [applyUser]);
+  const logout = useCallback(
+    () =>
+      performLogout(
+        () => api('POST', '/api/web/logout'),
+        () => {
+          setCsrfToken(null);
+          // 本机上属于这个用户的草稿和角标一起清掉（会话过期被动登出时不清：重新登录后草稿还要用）
+          clearLocalUserData();
+          applyUser(null);
+        },
+      ),
+    [applyUser],
+  );
 
   const value = useMemo(
     () => ({
