@@ -19,6 +19,7 @@ import { webSpaceRoutes } from './routes/web-spaces';
 import { webPageRoutes } from './routes/web-pages';
 import { agentApiRoutes } from './routes/agent-api';
 import { docsRoutes } from './routes/docs';
+import { CACHE_PREFIX, MANIFEST_URL, SW_MARKER_HEADER, SW_MARKER_VALUE, SW_URL } from '../shared/pwa';
 
 /** 网页的内容安全策略：不允许内联脚本和样式表、不加载外部资源、开启 Trusted Types。 */
 export const CONTENT_SECURITY_POLICY = [
@@ -28,6 +29,8 @@ export const CONTENT_SECURITY_POLICY = [
   "img-src 'self' data:",
   "font-src 'self'",
   "connect-src 'self'",
+  "worker-src 'self'",
+  "manifest-src 'self'",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",
@@ -35,6 +38,25 @@ export const CONTENT_SECURITY_POLICY = [
   "require-trusted-types-for 'script'",
   "trusted-types 'none'",
 ].join('; ');
+
+/**
+ * dist 里没有 sw.js（PWA=off 的应急构建、以后不再带 Service Worker 的版本）时，/sw.js 发这个「自毁」脚本。
+ * 装过 Service Worker 的设备检查更新时拿到它：安装即接管，删掉应用外壳缓存、注销自己，再让开着的页面重新导航，
+ * 之后的请求都直接走网络。没有 fetch 处理函数，接管期间的请求也直接走网络。
+ * 只重新导航受它控制的页面：第一次安装（这台设备本来没有 Service Worker）时不接管任何页面，不会反复刷新。
+ */
+export const RETIRE_SW_SCRIPT = `// Agent Briefing：这个版本不带 Service Worker，注销已安装的
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => k.startsWith(${JSON.stringify(CACHE_PREFIX)})).map((k) => caches.delete(k)));
+    await self.registration.unregister();
+    const windows = await self.clients.matchAll({ type: 'window' });
+    await Promise.all(windows.map((w) => w.navigate(w.url).catch(() => null)));
+  })());
+});
+`;
 
 /** 网页接口单个请求体的上限：要容得下最大的批阅草稿（每题填空和备注各 4000 字），同时挡住无界的请求体。 */
 export const WEB_BODY_MAX_BYTES = 4 * 1024 * 1024;
@@ -135,23 +157,57 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     return c.json({ error: item, errors: [item] }, 404);
   });
 
-  // 前端静态文件与 SPA 回退
+  // 前端静态文件与 SPA 回退。Service Worker 脚本、Manifest 和入口 HTML 都是 no-cache（每次向服务器确认），
+  // 部署之后浏览器才能马上发现新版本；带哈希的资源长期缓存；public 里其他不带哈希的文件缓存一天。
   const webDir = deps.config.webDistDir;
   const indexFile = path.join(webDir, 'index.html');
+  const swFile = path.join(webDir, 'sw.js');
+  const readText = (file: string): string | null => {
+    try {
+      return fs.readFileSync(file, 'utf8');
+    } catch {
+      return null;
+    }
+  };
+
+  // 前端没构建时也发自毁脚本：这台服务器上没有 Service Worker
+  app.get(SW_URL, (c) =>
+    c.body(readText(swFile) ?? RETIRE_SW_SCRIPT, 200, {
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'Cache-Control': 'no-cache',
+    }),
+  );
+
   if (fs.existsSync(indexFile)) {
     const root = path.relative(process.cwd(), webDir) || '.';
-    app.use(
-      '/assets/*',
-      serveStatic({
-        root,
-        onFound: (_p, c) => {
-          c.header('Cache-Control', 'public, max-age=31536000, immutable');
-        },
-      }),
-    );
-    app.use('/favicon.svg', serveStatic({ root }));
+    app.get(MANIFEST_URL, (c) => {
+      const manifest = readText(path.join(webDir, MANIFEST_URL.slice(1)));
+      if (!manifest) return c.text('Not Found', 404);
+      return c.body(manifest, 200, { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache' });
+    });
+    // 缓存头在交给 serveStatic 之前就设好：它的 onFound 在响应建好之后才调用，那时再设的头在标准的 Response 上不生效。
+    // 找不到文件时 serveStatic 交给后面的处理，后面都会重新设 Cache-Control。
+    const assets = serveStatic({ root });
+    app.get('/assets/*', (c, next) => {
+      c.header('Cache-Control', 'public, max-age=31536000, immutable');
+      return assets(c, next);
+    });
+    // 带哈希的资源找不到时不能回退成入口 HTML：浏览器和 Service Worker 会把 HTML 当成脚本或样式
+    app.get('/assets/*', (c) => {
+      c.header('Cache-Control', 'no-store');
+      return c.text('Not Found', 404);
+    });
+    // public 里的文件（favicon、图标、截图等）。只找像文件名的路径；/index.html 走下面的 SPA 回退（no-cache）
+    const publicFiles = serveStatic({ root });
+    app.get('*', (c, next) => {
+      if (!/\/[^/]+\.[^/]+$/.test(c.req.path) || c.req.path === '/index.html') return next();
+      c.header('Cache-Control', 'public, max-age=86400');
+      return publicFiles(c, next);
+    });
     app.get('*', (c) => {
       c.header('Cache-Control', 'no-cache');
+      // 告诉 Service Worker 这个版本带 Service Worker；回滚到不带的版本后没有这个头，Service Worker 据此注销自己
+      if (fs.existsSync(swFile)) c.header(SW_MARKER_HEADER, SW_MARKER_VALUE);
       return c.html(fs.readFileSync(indexFile, 'utf8'));
     });
   } else {
