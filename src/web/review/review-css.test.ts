@@ -47,7 +47,7 @@ describe('review.css：手机和平板', () => {
     const m = css.match(/html\[data-input="touch"\] \.review-page :is\(([^)]*)\)\{\s*-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none\s*\}/);
     expect(m).not.toBeNull();
     const controls = m![1]!.split(',').map((s) => s.trim());
-    expect(controls).toEqual(expect.arrayContaining(['.btn', '.todo', '.opt', '.fab', '.touch-act']));
+    expect(controls).toEqual(expect.arrayContaining(['.btn', '.todo', '.opt', '.touch-act']));
     for (const content of ['.doc', '.doc-body', '.qt', '.anno-item', '.input', '.reason', '.body']) expect(controls).not.toContain(content);
     expect(rule('html[data-input="touch"] .review-page .opt .input')).toContain('user-select:text');
   });
@@ -58,6 +58,40 @@ describe('review.css：手机和平板', () => {
     expect(rule('.review-page .pop.as-sheet')).toContain('bottom:var(--kb-inset, 0px)');
     expect(rule('html[data-kb="open"] .review-page.sheet-on .r-side')).toContain('bottom:var(--kb-inset, 0px)');
     expect(rule('html[data-kb="open"] body:has(.review-page .dock) .toast')).toContain('var(--kb-inset, 0px)');
+  });
+
+  it('软键盘打开后滚动页面时提交栏不在「让开」「出现」之间跳：让开只看 data-kb，位置跟 --kb-inset', () => {
+    // data-kb 只在键盘高度够时设置（见 viewport.ts 的 keyboardState），这里只确认提交栏的显示不依赖 --kb-inset 的大小
+    expect(css).not.toMatch(/--kb-inset[^;]*\)\s*\{[^}]*visibility/);
+    expect(rule('html[data-kb="open"] .review-page .touch-act')).toBe('visibility:hidden');
+  });
+
+  it('提交栏之外没有别的东西叠在它上方：「批注 N」放进提交栏，选字入口替换提交栏（提交栏让开），不再往上叠一截', () => {
+    expect(css).not.toMatch(/bottom:calc\(100% \+/);
+    expect(css).not.toContain('.fab');
+    expect(rule('.review-page .touch-act')).toContain('top:50%');
+    expect(rule('.review-page .dock.has-act .submit-bar')).toBe('visibility:hidden');
+  });
+
+  it('写批注的面板开着、触屏上在题目里打字时提交栏让开；页面被双指放大时提交栏回到文档流里', () => {
+    expect(rule('.review-page .dock:is(.writing, .away)')).toBe('visibility:hidden');
+    expect(rule('html[data-zoom="in"] .review-page .dock')).toBe('position:relative;bottom:auto');
+  });
+
+  it('跳转、Tab 聚焦和轻提示按提交栏的实际高度（--dock-h）让位，不写死各档的像素', () => {
+    expect(rule('html:has(.review-page .dock)')).toContain('scroll-padding-bottom:calc(var(--dock-h, 64px)');
+    expect(rule('body:has(.review-page .dock) .toast')).toContain('var(--dock-h, 64px)');
+    expect(css).not.toMatch(/\.toast\{bottom:calc\(\d+px/);
+    expect(css).not.toMatch(/scroll-margin-bottom/);
+  });
+
+  it('电脑上总评框一直在；1180 以下收成「总评」按钮，点开后换掉进度和入口的位置（提交栏还是一行，三个结论按钮不动）', () => {
+    expect(rule('.review-page :is(.anno-btn, .comment-toggle)')).toContain('display:none');
+    const narrow = css.slice(css.indexOf('@media (max-width:1180px){'));
+    expect(narrow).toMatch(/\.review-page \.submit-bar \.comment\{display:none/);
+    expect(narrow).toContain('.review-page .submit-bar.comment-open :is(.progress, .next-btn, .anno-btn){display:none}');
+    expect(narrow).toContain('.review-page .submit-bar.comment-open .comment{display:block}');
+    expect(css).not.toMatch(/@media \(min-width:641px\) and \(max-width:1180px\)\{[^@]*flex-wrap:wrap/);
   });
 
   it('贴边的元素避开安全区：提交栏、写批注的面板、页面左右（横屏刘海）', () => {

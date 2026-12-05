@@ -1,13 +1,15 @@
 /*
   批阅视图（/p/:pageId）。规则都挂在 .review-page 下，避免和其他页面的同名类冲突；颜色只用 base.css 的设计变量。
   版面：页头 › 提示条 › 概要色板（主角）› 白纸正文（选择题嵌在里面）› 悬浮提交栏；右侧是背板上的目录和批注。
+  提交栏贴底悬浮，正文从它后面滚过，所以它要尽量矮：平板一行，手机两行；「批注 N」和「总评」收进提交栏，不另外叠在上面。
+  选中文字、点选段落、写批注、在题目里打字、软键盘打开时提交栏让开；页面被双指放大时提交栏回到页面末尾。
   配色规则：Agent 的声音（推荐、回复）= 强调色 + ✦；需要你处理 = 琥珀点；批注 = 荧光笔黄。
 
   宽度分档（按 iPad 各机型竖屏、横屏、分屏的常见宽度实测定的，和全站的 760 / 1080 不同）：
-  ≥1181 电脑：两栏，右侧栏 288，提交栏一行（1280 以上的观感保持原样）。
-  1000–1180 平板横屏、iPad Pro 竖屏（1024、1032、1133、1180）：两栏，右侧栏收窄到 256，提交栏两行。
-  641–999 平板竖屏、iPad Pro 横屏分屏 ½、⅔（678、744、820、834、981）：一栏，批注和目录收进底部面板，提交栏两行悬浮。
-  ≤640 手机、平板分屏 ⅓ 和 ½（320–600）：一栏，提交栏贴底占满宽度，三行。
+  ≥1181 电脑：两栏，右侧栏 288，提交栏一行、总评框一直在（1280 以上的观感保持原样）。
+  1000–1180 平板横屏、iPad Pro 竖屏（1024、1032、1133、1180）：两栏，右侧栏收窄到 256，提交栏一行，总评点开再填。
+  641–999 平板竖屏、iPad Pro 横屏分屏 ½、⅔（678、744、820、834、981）：一栏，批注和目录收进底部面板（提交栏里的「批注」按钮打开），提交栏一行悬浮。
+  ≤640 手机、平板分屏 ⅓ 和 ½（320–600）：一栏，提交栏贴底占满宽度，两行：进度和入口 / 三个结论。
   触屏另有一组规则（html[data-input="touch"]，按最近一次指针操作，不按宽度）：控件至少 44px、输入框 16px、不显示键帽；
   软键盘打开时（html[data-kb="open"]）提交栏让开或贴在键盘上方。
 */
@@ -194,8 +196,8 @@
 }
 .review-page .blk:hover>.blk-add,.review-page .blk-add:focus-visible{opacity:1;transform:none}
 .review-page .blk-add:hover{color:var(--ink);box-shadow:0 0 0 .5px var(--edge-2), 0 4px 12px var(--hair)}
-/* 整段批注、选中文字的「批注」浮钮、右下角「批注 N」里的铅笔 */
-.review-page :is(.blk-add, .sel-btn, .fab) .svg-ico{width:14px;height:14px}
+/* 整段批注、选中文字的「批注」浮钮、提交栏里「批注 N」的铅笔 */
+.review-page :is(.blk-add, .sel-btn, .anno-btn) .svg-ico{width:14px;height:14px}
 /* 有整段批注的块：左侧荧光笔细条 */
 .review-page .blk.anno-block::before{content:"";position:absolute;top:5px;bottom:5px;left:-18px;width:3px;border-radius:2px;background:var(--highlight-line)}
 /* 触屏上点选、准备写整段批注的块：淡荧光笔底，左右各出 10px（和跳回原文时的闪烁同一个形状） */
@@ -298,7 +300,7 @@
 }
 .review-page .toc a:hover{background:var(--fill);color:var(--ink);box-shadow:inset 2px 0 0 var(--ink)}
 .review-page .side-empty{padding:2px 2px 0;font-size:13px;line-height:1.65;color:var(--ink-3)}
-.review-page .sheet-head,.review-page .sheet-mask,.review-page .fab{display:none}
+.review-page .sheet-head,.review-page .sheet-mask{display:none}
 /* 底部面板顶上的小横条（批注与目录面板、触屏上写批注的面板） */
 .review-page .sheet-grip{position:absolute;top:8px;left:50%;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--edge-2)}
 
@@ -356,18 +358,18 @@
 .review-page .pop .qt{max-height:3.2em;margin-bottom:12px;padding-left:10px;box-shadow:inset 2px 0 0 var(--highlight-line);color:var(--ink-2);font-size:13px;line-height:1.55;overflow:hidden;overflow-wrap:anywhere}
 @keyframes rv-rise{from{opacity:0;transform:translateY(4px) scale(.96)}}
 
-/* ---------- 触屏上的批注入口：提交栏上方的操作条、贴底的写批注面板（见 touch.ts） ---------- */
+/* ---------- 触屏上的批注入口：替换提交栏的操作条、贴底的写批注面板（见 touch.ts） ---------- */
+/* 选好文字或点选段落后，提交栏让开，操作条出现在提交栏原来的位置（不叠在提交栏上方，不多挡一截正文） */
 .review-page .touch-act{
-  position:absolute;left:50%;bottom:calc(100% + 12px);z-index:1;display:inline-flex;align-items:center;gap:8px;height:44px;max-width:calc(100% - 24px);
+  position:absolute;left:50%;top:50%;z-index:1;display:inline-flex;align-items:center;gap:8px;height:44px;max-width:calc(100% - 24px);
   padding:0 20px 0 16px;border:0;border-radius:var(--r-pill);background:var(--ink);color:var(--paper);font-size:15px;font-weight:560;white-space:nowrap;
-  transform:translateX(-50%);box-shadow:inset 0 1px 0 color-mix(in oklch, var(--paper) 16%, transparent), 0 10px 24px -10px var(--ink);
+  transform:translate(-50%, -50%);box-shadow:inset 0 1px 0 color-mix(in oklch, var(--paper) 16%, transparent), 0 10px 24px -10px var(--ink);
   animation:rv-act-in var(--t-fast) var(--ease) both
 }
-.review-page .touch-act:active{transform:translateX(-50%) scale(.97)}
+.review-page .touch-act:active{transform:translate(-50%, -50%) scale(.97)}
 .review-page .touch-act .svg-ico{width:15px;height:15px}
-@keyframes rv-act-in{from{opacity:0;transform:translateX(-50%) translateY(6px)}}
-/* 操作条出现时右下角的「批注 N」让位，免得在手机上挤在一起 */
-.review-page .dock.has-act .fab{visibility:hidden}
+@keyframes rv-act-in{from{opacity:0;transform:translate(-50%, -50%) translateY(6px)}}
+.review-page .dock.has-act .submit-bar{visibility:hidden}
 /* 写批注的底部面板：软键盘弹出时停在键盘上方；平板上居中，最宽 600 */
 .review-page .pop.as-sheet{
   position:fixed;top:auto;bottom:var(--kb-inset, 0px);left:max(0px, calc(50% - 300px));right:max(0px, calc(50% - 300px));z-index:85;width:auto;max-width:none;
@@ -379,10 +381,23 @@
 
 /* ---------- 底部提交栏：悬浮的 dock ---------- */
 .review-page .dock{position:sticky;bottom:calc(16px + env(safe-area-inset-bottom));z-index:40;margin-top:20px}
+/* 写批注的面板开着、触屏上在题目里打字时：提交栏让开（软键盘打开时的规则见文件末尾） */
+.review-page .dock:is(.writing, .away){visibility:hidden}
+/* 页面被双指放大（html[data-zoom="in"]）：悬浮的提交栏会被放大、跟着页面一起移动，改回文档流里，停在正文末尾 */
+html[data-zoom="in"] .review-page .dock{position:relative;bottom:auto}
+/* 跳转、键盘 Tab、浏览器滚到焦点处时，把提交栏挡住的高度让出来（--dock-h 是提交栏的高度，ReviewView 量出来写到 <html> 上） */
+html:has(.review-page .dock){scroll-padding-bottom:calc(var(--dock-h, 64px) + 28px + env(safe-area-inset-bottom))}
 .review-page .submit-bar{display:flex;align-items:center;gap:14px;min-height:60px;padding:10px 10px 10px 16px;border-radius:var(--r-xl);background:var(--paper-fade);box-shadow:var(--shadow-raise)}
 .review-page .progress{display:flex;flex:none;align-items:center;gap:10px;font-size:13px;color:var(--ink-2);white-space:nowrap}
 .review-page .progress b{color:var(--ink);font-weight:650;font-variant-numeric:tabular-nums}
 .review-page .progress .unsaved{color:var(--orange-ink)}
+/* 「批注 N」（窄屏打开批注与目录面板）和「总评」（放不下总评框时点开再填）：电脑上不显示，按宽度打开 */
+.review-page :is(.anno-btn, .comment-toggle){display:none;flex:none;height:34px;padding:0 13px}
+.review-page .anno-btn b{font-weight:650;font-variant-numeric:tabular-nums}
+/* 总评已经写了内容但收着：右上角一个墨色小点 */
+.review-page .comment-toggle.filled{position:relative}
+.review-page .comment-toggle.filled::before{content:"";position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--ink)}
+.review-page .comment-toggle .svg-ico{width:13px;height:13px}
 /* 离线时单独一行：改动在本机，联网后自动同步（元素一直在，空的时候不占地方） */
 .review-page .sync-note{order:-1;flex-basis:100%;display:flex;align-items:center;gap:9px;padding:2px 4px 0;font-size:13px;font-weight:560;line-height:1.5;color:var(--orange-ink)}
 .review-page .sync-note::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--orange);box-shadow:0 0 0 3px var(--orange-weak)}
@@ -421,8 +436,8 @@
 /* 键盘快捷键提示：触屏上不显示 */
 @media (pointer:coarse){.review-page .kbd-hint{display:none}}
 
-/* 轻提示避开 dock（算上底部横条的安全区；软键盘打开时的位置见文件末尾） */
-body:has(.review-page .dock) .toast{bottom:calc(104px + env(safe-area-inset-bottom))}
+/* 轻提示放在提交栏上方（--dock-h 是提交栏的高度；软键盘打开时的位置见文件末尾） */
+body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env(safe-area-inset-bottom))}
 
 /* ---------- 确认提交弹窗（说明文字用 app.css 的 .dialog-text） ---------- */
 .review-page .recap{margin:var(--s-4) 0 0;border-top:1px solid var(--hair)}
@@ -439,14 +454,17 @@ body:has(.review-page .dock) .toast{bottom:calc(104px + env(safe-area-inset-bott
   .review-page .doc{padding:44px 40px 52px}
 }
 
-/* ---------- 641–1180：一行放不下提交栏，分两行：进度和「下一题」/ 总评和三个结论 ---------- */
-@media (min-width:641px) and (max-width:1180px){
-  .review-page .submit-bar{flex-wrap:wrap;gap:10px 12px;padding:10px 10px 10px 16px}
-  /* 第一行只放进度和「下一题」，总评一定换到第二行 */
-  .review-page .progress{flex:1 1 calc(100% - 160px)}
-  .review-page .submit-bar .comment{order:3;flex:1 1 220px}
-  .review-page .btns{order:4}
-  body:has(.review-page .dock) .toast{bottom:calc(150px + env(safe-area-inset-bottom))}
+/* ---------- ≤1180：一行放不下总评框，收成「总评」按钮，点开后总评框换掉进度和入口的位置，三个结论按钮不动 ---------- */
+@media (max-width:1180px){
+  .review-page .submit-bar{gap:10px}
+  /* 进度占剩下的地方，太窄时文字截断，不把按钮挤到下一行 */
+  .review-page .progress{flex:1 1 0;min-width:0;overflow:hidden}
+  .review-page .progress-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .review-page .pt-anno{display:none}
+  .review-page .comment-toggle{display:inline-flex}
+  .review-page .submit-bar .comment{display:none;flex:1 1 auto}
+  .review-page .submit-bar.comment-open :is(.progress, .next-btn, .anno-btn){display:none}
+  .review-page .submit-bar.comment-open .comment{display:block}
 }
 
 /* ---------- ≤999：一栏，右侧栏收进右下角浮动按钮 + 底部面板 ---------- */
@@ -454,13 +472,7 @@ body:has(.review-page .dock) .toast{bottom:calc(104px + env(safe-area-inset-bott
   .review-page .review-wrap{grid-template-columns:minmax(0,1fr)}
   .review-page .r-side{display:none}
   .review-page .doc{padding:48px 48px 56px}
-  .review-page .fab{
-    position:absolute;right:14px;bottom:calc(100% + 12px);display:inline-flex;align-items:center;gap:7px;height:42px;padding:0 17px 0 14px;border:0;border-radius:var(--r-pill);
-    background:var(--paper);color:var(--ink);font-size:14px;font-weight:560;box-shadow:var(--shadow-raise);transition:transform var(--t-fast) var(--ease)
-  }
-  .review-page .fab:active{transform:scale(.97)}
-  .review-page .fab b{font-weight:650;font-variant-numeric:tabular-nums}
-  .review-page.sheet-on .fab{visibility:hidden}
+  .review-page .anno-btn{display:inline-flex}
   /* 遮罩上拖动不带着后面的页面滚 */
   .review-page.sheet-on .sheet-mask{display:block;position:fixed;inset:0;z-index:79;background:var(--scrim);touch-action:none;animation:ab-fade var(--t-mid) var(--ease) both}
   .review-page.sheet-on .r-side{
@@ -472,20 +484,12 @@ body:has(.review-page .dock) .toast{bottom:calc(104px + env(safe-area-inset-bott
   .review-page .sheet-title{font-size:15px;font-weight:600;color:var(--ink)}
   .review-page.sheet-on .outline-sec{order:9}
   .review-page.sheet-on .anno-item.old{background:var(--sheen)}
-  /* 跳到题目时把题目放在提交栏和浮动按钮以上的区域中间 */
-  .review-page .dec{scroll-margin-bottom:120px}
-  /* 轻提示放到浮动按钮上方 */
-  body:has(.review-page .dock) .toast{bottom:calc(196px + env(safe-area-inset-bottom))}
 }
 @keyframes rv-sheet-in{from{transform:translateY(100%)}}
 
-/* 横屏的手机（矮）：提交栏放回一行，给正文多留地方（放在 ≤999 后面，覆盖那里的轻提示位置） */
+/* 横屏的手机（矮）：提交栏离底边近一点，给正文多留地方 */
 @media (min-width:641px) and (max-width:1180px) and (max-height:500px){
   .review-page .dock{bottom:calc(8px + env(safe-area-inset-bottom))}
-  .review-page .submit-bar{flex-wrap:nowrap}
-  .review-page .progress{flex:none}
-  .review-page .submit-bar .comment{flex:1 1 auto}
-  body:has(.review-page .dock) .toast{bottom:calc(150px + env(safe-area-inset-bottom))}
 }
 
 /* ---------- ≤640：手机、平板分屏的窄窗口，单列；dock 贴底占满宽度 ---------- */
@@ -532,26 +536,28 @@ body:has(.review-page .dock) .toast{bottom:calc(104px + env(safe-area-inset-bott
   .review-page .dn-btn .dn-q{flex:1;max-width:none;text-align:left}
   .review-page .dock{bottom:0;margin:20px -14px 0}
   .review-page .submit-bar{flex-wrap:wrap;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-radius:var(--r-xl) var(--r-xl) 0 0}
-  .review-page .progress{flex:1;gap:8px;padding:0 4px}
+  /* 第一行：进度、批注、总评、下一题；第二行：三个结论 */
+  .review-page .progress{gap:8px;padding:0 4px}
   .review-page .ring{width:20px;height:20px}
-  .review-page .submit-bar .comment{order:3;flex-basis:100%}
+  .review-page :is(.anno-btn, .comment-toggle, .next-btn){padding:0 12px}
+  .review-page .anno-btn{order:1}
+  .review-page .comment-toggle{order:2}
+  .review-page .next-btn{order:3}
+  .review-page .submit-bar .comment{order:2}
   .review-page .btns{order:4;flex-basis:100%;display:grid;grid-template-columns:repeat(3, minmax(0,1fr))}
   .review-page .btns .btn{padding:0 6px}
   .review-page .done-bar{flex-wrap:wrap;row-gap:10px}
   .review-page .done-bar .grow{flex-basis:calc(100% - 120px)}
-  .review-page .done-acts{flex-basis:100%;justify-content:flex-end}
+  .review-page .done-bar .anno-btn{order:5}
+  .review-page .done-acts{order:6;flex:1 1 0;justify-content:flex-end}
   .review-page .done-acts .btn{flex:1;padding:0 8px}
   .review-page .done-acts.has-next .lbl-long{display:none}
   .review-page .done-acts.has-next .lbl-short{display:inline}
   .review-page .ro-tag{display:none}
-  .review-page .fab{right:16px}
   .review-page .rc-row{grid-template-columns:minmax(0,1fr);gap:3px}
-  .review-page .dec{scroll-margin-bottom:180px}
-  body:has(.review-page .dock) .toast{bottom:calc(200px + env(safe-area-inset-bottom))}
-  body:has(.review-page .submit-bar.ro) .toast{bottom:calc(172px + env(safe-area-inset-bottom))}
-  /* 触屏上提交栏的控件更高 */
-  html[data-input="touch"] body:has(.review-page .dock) .toast{bottom:calc(236px + env(safe-area-inset-bottom))}
-  html[data-input="touch"] body:has(.review-page .submit-bar.ro) .toast{bottom:calc(184px + env(safe-area-inset-bottom))}
+  /* 提交栏贴着屏幕底边，底部横条的安全区算在提交栏里面 */
+  html:has(.review-page .dock){scroll-padding-bottom:calc(var(--dock-h, 112px) + 12px)}
+  body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 112px) + 12px)}
 }
 
 /* ---------- 触屏（html[data-input="touch"]：最近一次是手指操作，不按宽度判断） ---------- */
@@ -560,10 +566,10 @@ html[data-input="touch"] .review-page :is(.submit-bar .comment, .opts textarea.i
 /* 触控目标至少 44px：拇指常用的直接做大，小按钮和文字按钮用透明的伪元素把点击区域扩到 44px */
 html[data-input="touch"] .review-page .submit-bar .comment{height:44px;min-height:44px}
 html[data-input="touch"] .review-page .btns .btn{height:44px}
-html[data-input="touch"] .review-page .next-btn{height:40px;padding:0 16px}
+html[data-input="touch"] .review-page :is(.next-btn, .anno-btn, .comment-toggle){height:40px;padding:0 16px}
+@media (max-width:640px){html[data-input="touch"] .review-page :is(.next-btn, .anno-btn, .comment-toggle){padding:0 12px}}
 html[data-input="touch"] .review-page .done-acts .btn{height:40px}
 html[data-input="touch"] .review-page .ver{height:44px;padding-left:16px;font-size:16px}
-html[data-input="touch"] .review-page .fab{height:44px}
 html[data-input="touch"] .review-page .kind-seg>button{height:44px}
 html[data-input="touch"] .review-page .edit-acts .btn{height:40px;padding:0 16px}
 html[data-input="touch"] .review-page .toc a{padding:12px}
@@ -572,7 +578,7 @@ html[data-input="touch"] .review-page :is(.btn, .link-btn, .code-toggle, .crumbs
   content:"";position:absolute;top:50%;left:50%;width:max(calc(100% + 8px), 44px);height:max(100%, 44px);transform:translate(-50%, -50%)
 }
 /* 界面控件：去掉点击高亮和长按菜单，不误选文字；正文、引文、批注内容和输入框照常可选 */
-html[data-input="touch"] .review-page :is(.btn, .link-btn, .todo, .opt, .fab, .touch-act, .code-toggle, .toc a, .sheet-head, .progress, .done-bar .status, .kind-seg, .dec-top .num, .dec-tags, .q-pos, .crumbs){
+html[data-input="touch"] .review-page :is(.btn, .link-btn, .todo, .opt, .touch-act, .code-toggle, .toc a, .sheet-head, .progress, .done-bar .status, .kind-seg, .dec-top .num, .dec-tags, .q-pos, .crumbs){
   -webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none
 }
 html[data-input="touch"] .review-page .opt .input{-webkit-touch-callout:default;-webkit-user-select:text;user-select:text}
@@ -585,9 +591,9 @@ html[data-input="touch"] .review-page :is(.kbd-hint, .edit-hint){display:none}
 html[data-input="touch"] .review-page .blk-add:not(:focus-visible){opacity:0;transform:scale(.88);pointer-events:none}
 
 /* ---------- 软键盘打开（html[data-kb="open"]；--kb-inset 是键盘挡住的高度） ---------- */
-/* 焦点不在提交栏里（题目填空、备注、批注）：提交栏、浮动按钮和操作条让开，不盖住正在输入的框 */
+/* 焦点不在提交栏里（题目填空、备注、批注）：提交栏和操作条让开，不盖住正在输入的框 */
 html[data-kb="open"] .review-page .dock:not(:focus-within){visibility:hidden}
-html[data-kb="open"] .review-page :is(.fab, .touch-act){visibility:hidden}
+html[data-kb="open"] .review-page .touch-act{visibility:hidden}
 /* 焦点在总评框里：提交栏贴在键盘上方 */
 html[data-kb="open"] .review-page .dock:focus-within{bottom:calc(var(--kb-inset, 0px) + 8px)}
 @media (max-width:640px){
@@ -602,5 +608,5 @@ html[data-kb="open"] .review-page.sheet-on .r-side{
 html[data-kb="open"] .review-page .pop.as-sheet{padding-bottom:14px}
 /* 轻提示停在键盘上方；焦点在提交栏里时再让出提交栏，写批注的面板开着时让出面板 */
 html[data-kb="open"] body:has(.review-page .dock) .toast{bottom:calc(var(--kb-inset, 0px) + 16px)}
-html[data-kb="open"] body:has(.review-page .dock:focus-within) .toast{bottom:calc(var(--kb-inset, 0px) + 150px)}
+html[data-kb="open"] body:has(.review-page .dock:focus-within) .toast{bottom:calc(var(--kb-inset, 0px) + var(--dock-h, 64px) + 20px)}
 html body:has(.review-page .pop.as-sheet) .toast{bottom:calc(var(--kb-inset, 0px) + 300px)}

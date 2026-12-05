@@ -14,7 +14,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { countRequired, isDecisionAnswered } from '../../shared/briefing';
 import type { AnnotationAnchor, AnnotationKind, BriefingBlock, DecisionAnswer, ParsedBriefing, ReviewAnswers, Verdict } from '../../shared/briefing/types';
@@ -46,6 +46,7 @@ import { inputModality, useInputModality, type InputModality } from '../ui/viewp
 import { notifyPendingChanged } from '../pwa/badge';
 import { AnnotationItem, AnnotationPopover, PreviousAnnotationItem, type PopoverState } from './annotations';
 import { DecisionCard, type NextTarget } from './DecisionCard';
+import { dockClearance, scrollIntoClearView, useDockHeight } from './dock';
 import { blockText, highlightSupported, rangeFromOffsets, selectionOffsets, setHighlight } from './dom-text';
 import {
   answersForDraftSave,
@@ -97,14 +98,14 @@ export function atTime(iso: string | null | undefined): string {
 }
 
 /**
- * 滚到题目并闪一下。focus 为 true 时（用键盘在概要卡上跳转）把焦点放进题目的选项或输入框，可以直接作答；
+ * 滚到题目并闪一下：题目摆在顶栏和提交栏之间的区域中间（比这块区域高时顶端对齐），不会落在提交栏后面。focus 为 true 时（用键盘在概要卡上跳转）把焦点放进题目的选项或输入框，可以直接作答；
  * 为 'choice' 时（快捷键 J / K）只放进单选、多选框，填空题落在卡片上，免得接着按 J 把字母打进答案里；
  * 否则焦点落在题目卡片上，免得手机弹出键盘。
  */
 function scrollToDecision(id: string, focus: boolean | 'choice' = false) {
   const el = document.getElementById(`dec-${id}`);
   if (!el) return;
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  scrollIntoClearView(el, 'center');
   el.classList.remove('dec-flash');
   void el.offsetWidth; // 连续点同一题时重新播放动画
   el.classList.add('dec-flash');
@@ -407,6 +408,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   selRef.current = sel;
   /** 触屏上点选的段落（准备给它写整段批注），淡淡标出。 */
   const [picked, setPicked] = useState<string | null>(null);
+  /** 焦点在正文里的输入框（题目的填空、备注、「其他」）里：触屏上提交栏让开，接了外接键盘、不弹软键盘时也一样。 */
+  const [typingInDoc, setTypingInDoc] = useState(false);
   const touch = useInputModality() === 'touch';
 
   const checkSelection = useCallback(() => {
@@ -669,12 +672,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   const [flashBlock, setFlashBlock] = useState<string | null>(null);
   const flashTimer = useRef(0);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const fabRef = useRef<HTMLButtonElement>(null);
+  const annoBtnRef = useRef<HTMLButtonElement>(null);
   const sheetCloseRef = useRef<HTMLButtonElement>(null);
-  /** 收起底部面板（收起按钮、遮罩、Esc），焦点回到右下角的批注按钮。 */
+  /** 收起底部面板（收起按钮、遮罩、Esc），焦点回到提交栏里的「批注」按钮。 */
   const closeSheet = useCallback(() => {
     setSheetOpen(false);
-    window.setTimeout(() => fabRef.current?.focus({ preventScroll: true }), 0);
+    window.setTimeout(() => annoBtnRef.current?.focus({ preventScroll: true }), 0);
   }, []);
   useEffect(() => {
     if (!sheetOpen) return;
@@ -692,14 +695,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     window.clearTimeout(flashTimer.current);
     const range = rangesRef.current.get(a.id);
     if (range) {
-      const rect = range.getBoundingClientRect();
-      window.scrollTo({ top: window.scrollY + rect.top - window.innerHeight / 3, behavior: 'smooth' });
+      scrollIntoClearView(range, 'center');
       setHighlight('anno-flash', [range]);
       flashTimer.current = window.setTimeout(() => setHighlight('anno-flash', []), 1200);
       return;
     }
     const el = docRef.current?.querySelector(`[data-block="${CSS.escape(a.anchor.block)}"]`);
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (el) scrollIntoClearView(el, 'center');
     setFlashBlock(a.anchor.block);
     flashTimer.current = window.setTimeout(() => setFlashBlock(null), 1200);
   };
@@ -717,6 +719,16 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   const [confirm, setConfirm] = useState<Verdict | null>(null);
   const [busy, setBusy] = useState(false);
   const commentRef = useRef<HTMLInputElement>(null);
+  /**
+   * 总评框展开着（平板和手机上提交栏放不下一直摆着的总评框，点「总评」才换出来；电脑上总评框一直在，这个状态不起作用）。
+   * 展开时总评框占掉进度、「下一题」「批注」的位置，三个结论按钮不动；离开总评框就收回去。
+   */
+  const [commentOpen, setCommentOpen] = useState(false);
+  const openComment = () => {
+    // 同步渲染出输入框再聚焦：还在这次点按里，手机才会弹出键盘
+    flushSync(() => setCommentOpen(true));
+    commentRef.current?.focus();
+  };
 
   const startSubmit = (verdict: Verdict) => {
     const check = checkSubmit({ verdict, decisions, answers: draft.answers, comment: draft.comment, annotationCount: annotations.length });
@@ -724,7 +736,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       toast(check.message);
       if (check.code === 'required_unanswered') setNeed(new Set(check.missing));
       if (check.decisionId) scrollToDecision(check.decisionId);
-      else commentRef.current?.focus();
+      else openComment();
       return;
     }
     if (!online) {
@@ -806,6 +818,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
   /* ---------------- 题目之间：下一题、上一题、去提交 ---------------- */
 
   const barRef = useRef<HTMLDivElement>(null);
+  useDockHeight(barRef);
   const submitBtnRef = useRef<HTMLButtonElement>(null);
 
   /** 当前所在的题：最近作答、聚焦或跳到的那题还在屏幕上就用它；否则按滚动位置，取屏幕中线以上的最后一题。 */
@@ -828,11 +841,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     scrollToDecision(id, focus);
   };
 
-  /** 去提交：提交栏悬浮在底部，焦点放到「同意并提交」，提交栏闪一下。 */
+  /** 去提交：提交栏悬浮在底部，焦点放到「同意并提交」，提交栏闪一下。页面被放大时提交栏回到了页面末尾，先滚过去。 */
   const goSubmit = () => {
     const btn = submitBtnRef.current;
     if (!btn) return;
-    btn.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (dockClearance() === 0) btn.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     btn.focus({ preventScroll: true });
     flash(barRef.current, 'bar-flash', 1400);
   };
@@ -970,6 +983,15 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
 
   let bar: ReactNode;
   const syncNote = editable ? draftSyncNote(saveStatus, online) : null;
+  // 窄屏（没有右侧栏）打开批注与目录面板的按钮，放在提交栏里，不另外浮在提交栏上方挡内容
+  const annoBtn = (
+    <button type="button" ref={annoBtnRef} className="btn sm fill anno-btn" aria-expanded={sheetOpen} onClick={() => setSheetOpen(true)}>
+      <IconPencil />
+      <span>
+        批注 <b>{annotations.length + openPrev.length}</b>
+      </span>
+    </button>
+  );
   if (editable) {
     const pct = required.total === 0 ? 100 : Math.round((required.answered / required.total) * 100);
     const hasOpen = nextUnanswered(decisions, answers, null) !== null;
@@ -979,7 +1001,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
         <div className="progress">
           <ProgressRing pct={pct} />
           <div className="progress-text">
-            必答 <b>{required.answered}</b>/<b>{required.total}</b> · 批注 <b>{annotations.length}</b>
+            必答 <b>{required.answered}</b>/<b>{required.total}</b>
+            <span className="pt-anno">
+              {' '}
+              · 批注 <b>{annotations.length}</b>
+            </span>
             {syncNote?.kind === 'unsynced' ? (
               <span className="unsaved" title={syncNote.title}>
                 {' '}
@@ -1005,7 +1031,29 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             <kbd aria-hidden="true">J</kbd>
           </button>
         ) : null}
+        {annoBtn}
+        <button
+          type="button"
+          className={`btn sm fill comment-toggle${comment.trim() ? ' filled' : ''}`}
+          aria-expanded={commentOpen}
+          aria-controls="review-comment"
+          aria-label={commentOpen ? '收起总评' : comment.trim() ? '总评（已填写）' : '总评'}
+          title={!commentOpen && comment.trim() ? comment.trim() : undefined}
+          // 按下时不让总评框失焦：点「收起」由 onClick 收起
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            if (!commentOpen) {
+              openComment();
+              return;
+            }
+            setCommentOpen(false);
+            commentRef.current?.blur();
+          }}
+        >
+          {commentOpen ? <IconClose /> : '总评'}
+        </button>
         <input
+          id="review-comment"
           ref={commentRef}
           className="input comment"
           aria-label="总评"
@@ -1013,6 +1061,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
           value={comment}
           maxLength={COMMENT_MAX_CHARS}
           onChange={(e) => commit({ comment: e.target.value })}
+          onBlur={() => {
+            // 离开总评框就收回去（切到别的应用时也会失焦，那时不收）
+            if (document.hasFocus()) setCommentOpen(false);
+          }}
         />
         <div className="btns">
           <button type="button" className="btn danger" disabled={busy} onClick={() => startSubmit('reject')}>
@@ -1092,6 +1144,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       <div className="done-bar">
         {chip}
         <span className="grow">{text}</span>
+        {annoBtn}
         {actions ? <span className={`done-acts${nextPage ? ' has-next' : ''}`}>{actions}</span> : null}
       </div>
     );
@@ -1268,6 +1321,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
               // 用 Tab 或点选进到某道题里：「下一题」「上一题」从这道题算起
               const id = (e.target as Element).closest('.dec')?.id;
               if (id?.startsWith('dec-')) lastDecRef.current = id.slice(4);
+              if (isTypingTarget(e.target)) setTypingInDoc(true);
+            }}
+            onBlur={(e) => {
+              const next = e.relatedTarget;
+              if (!(next instanceof Node && docRef.current?.contains(next) && isTypingTarget(next))) setTypingInDoc(false);
             }}
           >
             <div className="doc-body">
@@ -1283,9 +1341,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             </div>
           </article>
 
-          <div className={`dock${actKind ? ' has-act' : ''}`}>
+          <div className={`dock${actKind ? ' has-act' : ''}${pop?.sheet ? ' writing' : ''}${touch && typingInDoc ? ' away' : ''}`}>
             {actKind ? (
-              // 触屏上选好文字或点选段落后，在拇指够得到的屏幕下方给出入口（见 touch.ts）
+              // 触屏上选好文字或点选段落后，在拇指够得到的屏幕下方给出入口，提交栏先让开（见 touch.ts）
               <button
                 type="button"
                 className="touch-act"
@@ -1298,18 +1356,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             ) : null}
             <div
               ref={barRef}
-              className={`submit-bar${editable ? '' : ' ro'}${syncNote && syncNote.kind !== 'unsynced' ? ' has-note' : ''}`}
+              className={`submit-bar${editable ? '' : ' ro'}${syncNote && syncNote.kind !== 'unsynced' ? ' has-note' : ''}${editable && commentOpen ? ' comment-open' : ''}`}
               role="region"
               aria-label={editable ? '提交批阅' : '批阅状态'}
             >
               {bar}
             </div>
-            <button type="button" ref={fabRef} className="fab" aria-expanded={sheetOpen} onClick={() => setSheetOpen(true)}>
-              <IconPencil />
-              <span>
-                批注 <b>{annotations.length + openPrev.length}</b>
-              </span>
-            </button>
           </div>
         </div>
 
