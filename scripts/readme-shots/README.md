@@ -29,7 +29,7 @@ OUT=/tmp/shots PORT=8791 scripts/readme-shots/shoot.sh # 换输出目录或端�
 | `api-key.png` | 空间设置里新建 key「laptop-agent」后的弹窗 | 1440×900，裁出弹窗 | key 打码，只留前缀 |
 | `mobile-top.png` | 同 `review.png` 的页面，顶部 | 390×844，1.5 倍 | 同上 |
 | `mobile-decision.png` | 同上，滚到「需要你决定」 | 同上 | 同上 |
-| `mobile-annots.png` | 同上，点开右下角「批注」 | 同上 | 同上 |
+| `mobile-annots.png` | 同上，点开提交栏里的「批注」 | 同上 | 同上 |
 | `hero.png` | `frames/hero.html`：左边是聊天汇报的示意，右边嵌入批阅视图顶部（1440×900 截图） | 1600 宽 | — |
 | `demo.gif` | `frames/demo-1.html` 到 `demo-7.html`：1、2、7 是终端画面，3–6 嵌入「升级 Node 到 26」页面的截图 | 1280×880，缩到 960 宽 | 打开页面 → 写批注 → 作答并填总评 → 确认提交 |
 
