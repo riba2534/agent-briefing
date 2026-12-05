@@ -5,12 +5,15 @@ import {
   allowOnlySwUrl,
   askBuild,
   checkForUpdate,
+  createUpdateScheduler,
   dismissUpdatePrompt,
+  handlePreloadError,
   isUpdatePromptVisible,
   PRELOAD_RELOAD_GAP_MS,
   readPageBuild,
   registerWorker,
   resetUpdatePromptForTest,
+  RETRY_DELAYS_MS,
   settleWaiting,
   shouldReloadAfterPreloadError,
   showUpdatePrompt,
@@ -20,6 +23,8 @@ import {
   type RegistrationLike,
   type ScriptUrlPolicyFactory,
   type UpdateDeps,
+  type UpdateOutcome,
+  VISIBLE_CHECK_GAP_MS,
 } from './register';
 import { UpdatePrompt } from './UpdatePrompt';
 
@@ -86,10 +91,11 @@ describe('等待中的新版本', () => {
     expect(waiting.messages).toEqual([]);
   });
 
-  it('问不出构建号时按不同版本处理（提示刷新，不贸然接管）', async () => {
+  it('问不出构建号（唤醒慢、超时）：既不提示也不接管，这次算没有结果，留到下一次检查', async () => {
     const waiting = new FakeWorker(null);
     const d = deps();
-    expect(await settleWaiting(registration({ waiting }), d)).toBe('prompted');
+    expect(await settleWaiting(registration({ waiting }), d)).toBe('failed');
+    expect(d.prompt).not.toHaveBeenCalled();
     expect(waiting.messages).toEqual([]);
   });
 
@@ -239,6 +245,42 @@ describe('页面的构建号', () => {
 });
 
 describe('懒加载失败后重新加载', () => {
+  function env(over: { online?: boolean; stored?: string | null; now?: number; throws?: boolean } = {}) {
+    const data = new Map<string, string>();
+    if (over.stored != null) data.set('agent-briefing-device:preload-reload-at', over.stored);
+    const storage = {
+      getItem: vi.fn((k: string) => {
+        if (over.throws) throw new Error('SecurityError');
+        return data.get(k) ?? null;
+      }),
+      setItem: vi.fn((k: string, v: string) => void data.set(k, v)),
+    };
+    return { now: over.now ?? 1_000_000, online: over.online ?? true, storage, reload: vi.fn() };
+  }
+
+  it('在线：重新加载并记下时间；30 秒内再出错不再刷新', () => {
+    const e = env();
+    expect(handlePreloadError(e)).toBe(true);
+    expect(e.reload).toHaveBeenCalledTimes(1);
+    expect(e.storage.setItem).toHaveBeenCalledWith('agent-briefing-device:preload-reload-at', '1000000');
+    const again = env({ stored: '990000' });
+    expect(handlePreloadError(again)).toBe(false);
+    expect(again.reload).not.toHaveBeenCalled();
+  });
+
+  it('离线：什么都不做（交给页面的错误兜底，联网后自动重新加载），也不占掉 30 秒的额度', () => {
+    const e = env({ online: false });
+    expect(handlePreloadError(e)).toBe(false);
+    expect(e.reload).not.toHaveBeenCalled();
+    expect(e.storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('存储不可用：不刷新（免得无限刷新）', () => {
+    const e = env({ throws: true });
+    expect(handlePreloadError(e)).toBe(false);
+    expect(e.reload).not.toHaveBeenCalled();
+  });
+
   it('30 秒内最多一次', () => {
     const now = 1_000_000;
     expect(shouldReloadAfterPreloadError(now, null)).toBe(true);
@@ -246,6 +288,93 @@ describe('懒加载失败后重新加载', () => {
     expect(shouldReloadAfterPreloadError(now, now - PRELOAD_RELOAD_GAP_MS)).toBe(true);
     // 系统时间被往回调过：不因此卡住
     expect(shouldReloadAfterPreloadError(now, now + 5000)).toBe(true);
+  });
+});
+
+describe('检查更新的时机与退避重试', () => {
+  function scheduler(outcomes: UpdateOutcome[], over: { online?: boolean; visible?: boolean } = {}) {
+    const state = { now: 0, online: over.online ?? true, visible: over.visible ?? true };
+    const timers: { fn: () => void; ms: number; cleared: boolean }[] = [];
+    const check = vi.fn(async () => outcomes.shift() ?? 'none');
+    const s = createUpdateScheduler({
+      check,
+      online: () => state.online,
+      visible: () => state.visible,
+      now: () => state.now,
+      setTimeout: (fn, ms) => {
+        const t = { fn, ms, cleared: false };
+        timers.push(t);
+        return t;
+      },
+      clearTimeout: (t) => void ((t as { cleared: boolean }).cleared = true),
+    });
+    const pending = () => timers.filter((t) => !t.cleared);
+    /** 让最近一个没被取消的计时器到点。 */
+    const fire = async () => {
+      const t = pending().at(-1)!;
+      t.cleared = true;
+      state.now += t.ms;
+      t.fn();
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    return { s, state, timers, pending, check, fire };
+  }
+
+  it('没有结果且在线：按 10 秒、30 秒、60 秒再查，最多三次', async () => {
+    const t = scheduler(['failed', 'failed', 'failed', 'failed', 'failed']);
+    await t.s.now();
+    for (const delay of RETRY_DELAYS_MS) {
+      expect(t.pending().map((x) => x.ms)).toEqual([delay]);
+      await t.fire();
+    }
+    expect(t.check).toHaveBeenCalledTimes(4);
+    expect(t.pending()).toEqual([]);
+  });
+
+  it('重试拿到明确结果就停；之后新的一次失败重新从 10 秒开始', async () => {
+    const t = scheduler(['failed', 'prompted', 'failed']);
+    await t.s.now();
+    await t.fire();
+    expect(t.check).toHaveBeenCalledTimes(2);
+    expect(t.pending()).toEqual([]);
+    await t.s.now();
+    expect(t.pending().map((x) => x.ms)).toEqual([RETRY_DELAYS_MS[0]]);
+  });
+
+  it('离线时失败不重试（恢复联网会再查）', async () => {
+    const t = scheduler(['failed'], { online: false });
+    await t.s.now();
+    expect(t.pending()).toEqual([]);
+  });
+
+  it('重试到点时页面在后台：不查；回到前台马上补上（不受 1 分钟节流限制）', async () => {
+    const t = scheduler(['failed', 'none']);
+    await t.s.now();
+    t.state.visible = false;
+    await t.fire();
+    expect(t.check).toHaveBeenCalledTimes(1);
+    t.state.visible = true;
+    await t.s.visible();
+    expect(t.check).toHaveBeenCalledTimes(2);
+  });
+
+  it('回到前台：距上次检查不到 1 分钟不查，超过就查', async () => {
+    const t = scheduler(['none', 'none']);
+    await t.s.now();
+    t.state.now += VISIBLE_CHECK_GAP_MS - 1;
+    await t.s.visible();
+    expect(t.check).toHaveBeenCalledTimes(1);
+    t.state.now += 1;
+    await t.s.visible();
+    expect(t.check).toHaveBeenCalledTimes(2);
+  });
+
+  it('检查本身抛错按没有结果处理，照样重试', async () => {
+    const t = scheduler([]);
+    t.check.mockImplementationOnce(async () => Promise.reject(new Error('boom')));
+    await t.s.now();
+    expect(t.pending().map((x) => x.ms)).toEqual([RETRY_DELAYS_MS[0]]);
   });
 });
 

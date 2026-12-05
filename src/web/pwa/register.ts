@@ -126,17 +126,20 @@ function untilInstalled(worker: WorkerLike): Promise<void> {
 /**
  * 看等待中的 Service Worker（有正在安装的先等它装完）：
  * 和页面同一次构建 → 页面本身已经是新版（导航网络优先拿到的），让它立即接管；不同 → 提示刷新。
+ * 问不出构建号（手机上唤醒慢的 Service Worker 会超时）→ 这次不下结论（'failed'），留到下一次检查：
+ * 贸然提示会误报，点了刷新还是同一版。
  */
 export async function settleWaiting(reg: RegistrationLike, deps: UpdateDeps): Promise<UpdateOutcome> {
   if (reg.installing) await untilInstalled(reg.installing);
   const waiting = reg.waiting;
   if (!waiting) return 'none';
   const build = await deps.askBuild(waiting);
+  if (build === null) return 'failed';
   if (build === deps.pageBuild) {
     waiting.postMessage({ type: 'ab:skip-waiting' }, []);
     return 'activated';
   }
-  deps.prompt(build ?? 'unknown');
+  deps.prompt(build);
   return 'prompted';
 }
 
@@ -175,24 +178,104 @@ export function shouldReloadAfterPreloadError(now: number, lastReloadAt: number 
   return lastReloadAt === null || now - lastReloadAt >= PRELOAD_RELOAD_GAP_MS || now < lastReloadAt;
 }
 
-function onPreloadError(): void {
-  const now = Date.now();
+export interface PreloadErrorEnv {
+  now: number;
+  online: boolean;
+  storage: Pick<Storage, 'getItem' | 'setItem'>;
+  reload(): void;
+}
+
+/**
+ * 懒加载的页面代码取不到（vite:preloadError）：在线时重新加载拿新版（通常是部署后的旧页面），返回是否重新加载了。
+ * 离线时什么都不做：没有 Service Worker 控制的页面刷新后会落到浏览器自己的离线错误页，独立窗口里出不来；
+ * 让 App.tsx 的错误兜底（PageLoadFailed，联网后自动重新加载）接手。
+ */
+export function handlePreloadError(env: PreloadErrorEnv): boolean {
+  if (!env.online) return false;
   try {
-    const last = Number(sessionStorage.getItem(PRELOAD_RELOAD_KEY));
-    if (!shouldReloadAfterPreloadError(now, last > 0 ? last : null)) return;
-    sessionStorage.setItem(PRELOAD_RELOAD_KEY, String(now));
+    const last = Number(env.storage.getItem(PRELOAD_RELOAD_KEY));
+    if (!shouldReloadAfterPreloadError(env.now, last > 0 ? last : null)) return false;
+    env.storage.setItem(PRELOAD_RELOAD_KEY, String(env.now));
   } catch {
     // 记不下时间就不自动刷新：宁可让页面显示加载失败，也不能无限刷新
+    return false;
+  }
+  env.reload();
+  return true;
+}
+
+function onPreloadError(): void {
+  let storage: Storage;
+  try {
+    storage = sessionStorage;
+  } catch {
     return;
   }
-  window.location.reload();
+  handlePreloadError({
+    now: Date.now(),
+    online: isOnline() && navigator.onLine !== false,
+    storage,
+    reload: () => window.location.reload(),
+  });
+}
+
+/* ---------- 什么时候检查 ---------- */
+
+/** 回到前台时检查更新的最小间隔；前台时定期检查的间隔。 */
+export const VISIBLE_CHECK_GAP_MS = 60_000;
+const PERIODIC_CHECK_MS = 30 * 60_000;
+/** 检查没有结果（'failed'）且在线时，隔这么久再查，最多这几次。 */
+export const RETRY_DELAYS_MS: readonly number[] = [10_000, 30_000, 60_000];
+
+export interface SchedulerEnv {
+  check(): Promise<UpdateOutcome>;
+  online(): boolean;
+  visible(): boolean;
+  now(): number;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+/**
+ * 检查更新的时机。启动、恢复联网、前台定期检查调 now()；回到前台调 visible()（距上次检查不到 1 分钟不查）。
+ * 检查没有结果且在线时，按 10 秒、30 秒、60 秒退避再查，成功或得到明确结果就停。场景：部署换容器的几秒里反向代理返回 502，
+ * Service Worker 给了缓存的旧外壳，启动时的检查也拿到 502；不重试的话要等回前台、恢复联网或 30 分钟后才再查，用户会在旧界面里停很久。
+ * 重试到点时页面在后台就不查，回到前台时马上补上。
+ */
+export function createUpdateScheduler(env: SchedulerEnv) {
+  let lastCheck = Number.NEGATIVE_INFINITY;
+  let retries = 0;
+  let timer: unknown;
+  let deferred = false;
+
+  async function run(retry: boolean): Promise<void> {
+    if (timer !== undefined) env.clearTimeout(timer);
+    timer = undefined;
+    deferred = false;
+    // 新的一次触发（不是退避重试）重新开始计数
+    if (!retry) retries = 0;
+    lastCheck = env.now();
+    const outcome = await env.check().catch((): UpdateOutcome => 'failed');
+    if (outcome !== 'failed' || !env.online() || retries >= RETRY_DELAYS_MS.length) return;
+    if (timer !== undefined) env.clearTimeout(timer);
+    timer = env.setTimeout(() => {
+      timer = undefined;
+      if (env.visible()) void run(true);
+      else deferred = true;
+    }, RETRY_DELAYS_MS[retries++]!);
+  }
+
+  return {
+    now: (): Promise<void> => run(false),
+    visible: (): Promise<void> => {
+      if (deferred) return run(true);
+      if (env.now() - lastCheck >= VISIBLE_CHECK_GAP_MS) return run(false);
+      return Promise.resolve();
+    },
+  };
 }
 
 /* ---------- 启动 ---------- */
-
-/** 回到前台时检查更新的最小间隔；前台时定期检查的间隔。 */
-const VISIBLE_CHECK_GAP_MS = 60_000;
-const PERIODIC_CHECK_MS = 30 * 60_000;
 
 /** 页面的构建号；没有（PWA=off 的构建）返回 null。 */
 export function readPageBuild(doc: Pick<Document, 'querySelector'>): string | null {
@@ -268,11 +351,14 @@ async function register(pageBuild: string): Promise<void> {
     clearCaches: clearShellCaches,
     prompt: showUpdatePrompt,
   };
-  let lastCheck = 0;
-  const check = () => {
-    lastCheck = Date.now();
-    void checkForUpdate(reg, deps);
-  };
+  const scheduler = createUpdateScheduler({
+    check: () => checkForUpdate(reg, deps),
+    online: isOnline,
+    visible: () => document.visibilityState === 'visible',
+    now: Date.now,
+    setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+    clearTimeout: (handle) => window.clearTimeout(handle as number),
+  });
 
   // 浏览器自己发现了新版本（导航后的例行检查等）：同样判断
   reg.addEventListener('updatefound', () => void settleWaiting(reg, deps));
@@ -285,15 +371,15 @@ async function register(pageBuild: string): Promise<void> {
     });
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && Date.now() - lastCheck >= VISIBLE_CHECK_GAP_MS) check();
+    if (document.visibilityState === 'visible') void scheduler.visible();
   });
   subscribeNetwork(() => {
-    if (isOnline()) check();
+    if (isOnline()) void scheduler.now();
   });
   window.setInterval(() => {
-    if (document.visibilityState === 'visible') check();
+    if (document.visibilityState === 'visible') void scheduler.now();
   }, PERIODIC_CHECK_MS);
-  check();
+  void scheduler.now();
 }
 
 let started = false;
