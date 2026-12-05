@@ -191,10 +191,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     });
     // 缓存头在交给 serveStatic 之前就设好：它的 onFound 在响应建好之后才调用，那时再设的头在标准的 Response 上不生效。
     // 找不到文件时 serveStatic 交给后面的处理，后面都会重新设 Cache-Control。
-    const assets = serveStatic({ root });
+    const staticFiles = serveStatic({ root });
     app.get('/assets/*', (c, next) => {
       c.header('Cache-Control', 'public, max-age=31536000, immutable');
-      return assets(c, next);
+      return staticFiles(c, next);
     });
     // 带哈希的资源找不到时不能回退成入口 HTML：浏览器和 Service Worker 会把 HTML 当成脚本或样式
     app.get('/assets/*', (c) => {
@@ -202,11 +202,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       return c.text('Not Found', 404);
     });
     // public 里的文件（favicon、图标、截图等）。只找像文件名的路径；/index.html 走下面的 SPA 回退（no-cache）
-    const publicFiles = serveStatic({ root });
     app.get('*', (c, next) => {
       if (!/\/[^/]+\.[^/]+$/.test(c.req.path) || c.req.path === '/index.html') return next();
       c.header('Cache-Control', 'public, max-age=86400');
-      return publicFiles(c, next);
+      return staticFiles(c, next);
     });
     app.get('*', (c) => {
       c.header('Cache-Control', 'no-cache');

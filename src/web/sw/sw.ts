@@ -1,6 +1,6 @@
 /**
  * Service Worker 入口：只做事件接线，逻辑在 worker.ts。
- * 构建插件（scripts/vite-pwa.ts）用 esbuild 把它打成 dist/web/sw.js，并注入构建号和预缓存清单。
+ * 构建插件（scripts/vite-pwa.mjs）用 esbuild 把它打成 dist/web/sw.js，并注入构建号和预缓存清单。
  *
  * 不自动 skipWaiting：开着的旧页面还要从旧缓存里取懒加载的代码。新版本装好后由页面决定什么时候接管（pwa/register.ts）。
  */

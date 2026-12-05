@@ -12,26 +12,26 @@
 import { useSyncExternalStore } from 'react';
 
 export type InputModality = 'touch' | 'mouse';
-export type DisplayMode = 'standalone' | 'browser';
+type DisplayMode = 'standalone' | 'browser';
 
 /** 可视视口比布局视口矮这么多以上，才算软键盘打开（排除浏览器工具栏伸缩带来的几十像素变化）。 */
-export const KEYBOARD_MIN_INSET = 120;
+const KEYBOARD_MIN_INSET = 120;
 
 interface ViewportState {
+  /** 软键盘挡住的高度；没打开（或挡住不到 KEYBOARD_MIN_INSET）时为 0，所以键盘是否打开就是它大于 0。 */
   kbInset: number;
-  kbOpen: boolean;
   input: InputModality;
   display: DisplayMode;
 }
 
-let state: ViewportState = { kbInset: 0, kbOpen: false, input: 'mouse', display: 'browser' };
+let state: ViewportState = { kbInset: 0, input: 'mouse', display: 'browser' };
 const listeners = new Set<() => void>();
 let started = false;
 
 function writeAttributes(): void {
   const root = document.documentElement;
   root.style.setProperty('--kb-inset', `${state.kbInset}px`);
-  if (state.kbOpen) root.setAttribute('data-kb', 'open');
+  if (state.kbInset > 0) root.setAttribute('data-kb', 'open');
   else root.removeAttribute('data-kb');
   root.setAttribute('data-input', state.input);
   root.setAttribute('data-display', state.display);
@@ -39,14 +39,14 @@ function writeAttributes(): void {
 
 function setState(patch: Partial<ViewportState>): void {
   const next = { ...state, ...patch };
-  if (next.kbInset === state.kbInset && next.kbOpen === state.kbOpen && next.input === state.input && next.display === state.display) return;
+  if (next.kbInset === state.kbInset && next.input === state.input && next.display === state.display) return;
   state = next;
   writeAttributes();
   for (const l of listeners) l();
 }
 
 /** 元素是不是会弹出软键盘的文字输入框。 */
-export function isTextEntry(el: Element | null): boolean {
+function isTextEntry(el: Element | null): boolean {
   if (!el) return false;
   if (el instanceof HTMLTextAreaElement) return !el.readOnly && !el.disabled;
   if (el instanceof HTMLInputElement) {
@@ -82,8 +82,7 @@ function measureKeyboard(): void {
         textFocused: isTextEntry(document.activeElement),
       })
     : 0;
-  const kbOpen = inset >= KEYBOARD_MIN_INSET;
-  setState({ kbInset: kbOpen ? inset : 0, kbOpen });
+  setState({ kbInset: inset >= KEYBOARD_MIN_INSET ? inset : 0 });
 }
 
 function detectDisplay(): DisplayMode {
@@ -145,19 +144,10 @@ export function isStandalone(): boolean {
   return state.display === 'standalone';
 }
 
-/** 软键盘是否打开。 */
-export function isKeyboardOpen(): boolean {
-  return state.kbOpen;
-}
-
 export function useInputModality(): InputModality {
   return useSyncExternalStore(subscribe, inputModality, () => 'mouse' as const);
 }
 
 export function useStandalone(): boolean {
   return useSyncExternalStore(subscribe, isStandalone, () => false);
-}
-
-export function useKeyboardOpen(): boolean {
-  return useSyncExternalStore(subscribe, isKeyboardOpen, () => false);
 }

@@ -1,5 +1,5 @@
 /**
- * 应用角标（待批阅数，子项 install 实现）：平台支持 navigator.setAppBadge、并且不需要通知权限时才显示；
+ * 应用角标（待批阅数）：平台支持 navigator.setAppBadge、并且不需要通知权限时才显示；
  * 从不请求通知权限。
  *
  * 能显示的只有安装后在独立窗口里打开的桌面 Chromium（Windows、ChromeOS 等）：iOS、iPadOS、macOS 上
@@ -17,13 +17,11 @@ export interface BadgeEnv {
   userAgent: string;
   /** navigator.setAppBadge 和 clearAppBadge 都在。 */
   hasBadgeApi: boolean;
-  /** 在独立窗口（安装后的应用）里。 */
-  standalone: boolean;
 }
 
-/** 这个平台能不能显示角标、又不需要通知权限。 */
+/** 这个平台能不能显示角标、又不需要通知权限。是否在独立窗口里另看（BadgeDeps.enabled）。 */
 export function badgeAllowed(env: BadgeEnv): boolean {
-  if (!env.hasBadgeApi || !env.standalone) return false;
+  if (!env.hasBadgeApi) return false;
   // Apple 的系统（含用桌面版 UA 的 iPadOS）要通知权限，安卓不支持
   return !/\b(iPhone|iPad|iPod|Macintosh|Android)\b/.test(env.userAgent);
 }
@@ -124,7 +122,7 @@ export function startBadgeSync(): void {
   const nav = navigator as BadgeNavigator;
   const hasBadgeApi = typeof nav.setAppBadge === 'function' && typeof nav.clearAppBadge === 'function';
   // 平台根本做不了的（没有这个接口、Apple 系统、安卓）连监听都不挂
-  if (!badgeAllowed({ userAgent: nav.userAgent, hasBadgeApi, standalone: true })) return;
+  if (!badgeAllowed({ userAgent: nav.userAgent, hasBadgeApi })) return;
   sync = createBadgeSync({
     enabled: () => isStandalone(),
     fetchSpaces,

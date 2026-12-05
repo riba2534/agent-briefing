@@ -12,12 +12,7 @@ const UA = {
 };
 
 describe('badgeAllowed', () => {
-  const env = (userAgent: string, over: { hasBadgeApi?: boolean; standalone?: boolean } = {}) => ({
-    userAgent,
-    hasBadgeApi: true,
-    standalone: true,
-    ...over,
-  });
+  const env = (userAgent: string, over: { hasBadgeApi?: boolean } = {}) => ({ userAgent, hasBadgeApi: true, ...over });
   it('Windows、ChromeOS 上安装后的应用：显示', () => {
     expect(badgeAllowed(env(UA.windowsChrome))).toBe(true);
     expect(badgeAllowed(env(UA.chromeOS))).toBe(true);
@@ -28,9 +23,8 @@ describe('badgeAllowed', () => {
   it('安卓不支持', () => {
     expect(badgeAllowed(env(UA.android))).toBe(false);
   });
-  it('没有接口、或不在独立窗口里：不做', () => {
+  it('没有接口：不做', () => {
     expect(badgeAllowed(env(UA.windowsChrome, { hasBadgeApi: false }))).toBe(false);
-    expect(badgeAllowed(env(UA.windowsChrome, { standalone: false }))).toBe(false);
   });
 });
 

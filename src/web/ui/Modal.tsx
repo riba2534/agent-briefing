@@ -32,9 +32,9 @@ export function Modal({ title, onClose, children, footer, width = 520 }: ModalPr
   // onClose 放进 ref：调用方每次渲染传入新函数时，不重新挂监听、不抢走输入框的焦点
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  // 打开弹窗的元素：在渲染时记下（弹窗里的输入框 autoFocus 之前）；它已不在页面上时（从上一个弹窗接着打开），用挂载时的焦点
   /** 这次按下是不是落在遮罩上（而不是弹窗里按下、拖到外面松开） */
   const maskDown = useRef(false);
+  // 打开弹窗的元素：在渲染时记下（弹窗里的输入框 autoFocus 之前）；它已不在页面上时（从上一个弹窗接着打开），用挂载时的焦点
   const [renderOpener] = useState(() => (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null));
   useEffect(() => {
     const current = document.activeElement instanceof HTMLElement && !ref.current?.contains(document.activeElement) ? document.activeElement : null;

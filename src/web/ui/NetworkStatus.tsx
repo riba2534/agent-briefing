@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useOnline } from './network';
 
 /** 刚恢复联网时「已重新联网」显示多久。 */
-export const BACK_ONLINE_MS = 2400;
+const BACK_ONLINE_MS = 2400;
 
 export type NetworkNotice = { kind: 'offline'; title: string; text: string } | { kind: 'back'; title: string; text: null };
 

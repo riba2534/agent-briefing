@@ -18,8 +18,8 @@ let probeDelay = 0;
 let started = false;
 
 /** 离线时探测服务器的间隔：从 4 秒起翻倍，最长 30 秒。 */
-export const PROBE_MIN_MS = 4000;
-export const PROBE_MAX_MS = 30000;
+const PROBE_MIN_MS = 4000;
+const PROBE_MAX_MS = 30000;
 
 function emit(): void {
   for (const l of listeners) l();
