@@ -50,6 +50,7 @@ export async function api<T>(
     if (csrfToken) headers['x-csrf-token'] = csrfToken;
   }
   let res: Response;
+  let text: string;
   try {
     res = await fetch(path, {
       method,
@@ -58,13 +59,15 @@ export async function api<T>(
       keepalive: options.keepalive,
       body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
     });
+    // 响应体读完才算连上了：读到一半断网（text() 抛 TypeError）和没连上一样记为离线，
+    // 否则「在线 + 网络错误」会让 LoadError 立刻自动重试
+    text = await res.text();
   } catch (err) {
     // 网络层失败（离线、连不上服务器）：记为离线，恢复后各页面自动重试
     reportNetworkFailure();
     throw err;
   }
   reportNetworkSuccess();
-  const text = await res.text();
   let json: unknown = null;
   try {
     json = text ? JSON.parse(text) : null;
