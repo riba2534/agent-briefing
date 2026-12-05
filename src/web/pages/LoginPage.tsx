@@ -73,7 +73,9 @@ export default function LoginPage() {
             name="username"
             autoComplete="username"
             autoCapitalize="none"
+            autoCorrect="off"
             spellCheck={false}
+            enterKeyHint="next"
             autoFocus
             value={username}
             onChange={(e) => setUsername(e.target.value)}
@@ -86,6 +88,7 @@ export default function LoginPage() {
             type="password"
             name="password"
             autoComplete="current-password"
+            enterKeyHint="go"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />

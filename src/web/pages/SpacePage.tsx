@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, errorMessage, errorStatus } from '../api';
 import { useToast } from '../ui/toast';
+import { useReconnect } from '../ui/network';
 import { checkFolderName } from '../../shared/folder-path';
 import type {
   FolderNodeDTO,
@@ -12,6 +13,7 @@ import type {
   SpaceDTO,
 } from '../../shared/web-api';
 import { AppShell } from '../components/AppShell';
+import { Crumbs } from '../components/Crumbs';
 import { ConfirmDialog, MoveDialog, TextInputDialog } from '../components/dialogs';
 import { FolderTree } from '../components/FolderTree';
 import { useApiGet, usePageTitle, type ApiResource } from '../components/hooks';
@@ -77,6 +79,10 @@ function SpaceView({ spaceId }: { spaceId: string }) {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const sideRef = useRef<HTMLElement>(null);
+  // 侧栏的目录树没加载出来（断网）时，联网后自动再拉一次；空间和列表由 LoadError 自己重试
+  useReconnect(() => {
+    if (tree.error) tree.reload();
+  });
 
   const activeFolderId = scope.kind === 'folder' ? scope.id : null;
   const folders = tree.data?.folders ?? null;
@@ -414,35 +420,23 @@ function MainPane({
 
   const counts = list.data?.counts;
 
-  // 面包屑
-  const crumbs: ReactNode[] = [
-    <Link key="space" to={spaceHref(spaceId, { kind: 'all' })}>
-      {space.name}
-    </Link>,
-  ];
+  // 面包屑：空间 / 上级目录… / 当前
+  const crumbs: { to?: string; label: string }[] = [{ to: spaceHref(spaceId, { kind: 'all' }), label: space.name }];
   let title: string;
   let summary: string | null = null;
   if (scope.kind === 'folder') {
     trail.forEach((n, i) => {
-      crumbs.push(
-        i === trail.length - 1 ? (
-          <span key={n.id}>{n.name}</span>
-        ) : (
-          <Link key={n.id} to={spaceHref(spaceId, { kind: 'folder', id: n.id })}>
-            {n.name}
-          </Link>
-        ),
-      );
+      crumbs.push(i === trail.length - 1 ? { label: n.name } : { to: spaceHref(spaceId, { kind: 'folder', id: n.id }), label: n.name });
     });
     title = folder?.name ?? '';
     if (counts && folder) summary = `${counts.all} 个页面 · ${folder.children.length} 个子目录`;
   } else if (scope.kind === 'root') {
-    crumbs.push(<span key="root">根目录</span>);
+    crumbs.push({ label: '根目录' });
     title = '根目录';
     if (counts && folders) summary = `${counts.all} 个页面 · ${folders.length} 个目录`;
   } else {
     title = viewTitle(status);
-    crumbs.push(<span key="view">{title}</span>);
+    crumbs.push({ label: title });
     if (counts) summary = `${status === 'all' ? counts.all : counts[status]} 个页面`;
   }
 
@@ -538,14 +532,7 @@ function MainPane({
 
   return (
     <>
-      <nav className="crumbs" aria-label="位置">
-        {crumbs.map((c, i) => (
-          <span key={i} className="crumb">
-            {i > 0 ? <span className="sep">/</span> : null}
-            {c}
-          </span>
-        ))}
-      </nav>
+      <Crumbs items={crumbs} />
       <div className="pane-head">
         <div className="pane-title">
           <h1>{title}</h1>
