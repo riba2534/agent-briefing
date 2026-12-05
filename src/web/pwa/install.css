@@ -1,0 +1,29 @@
+/*
+  安装入口：空间列表页的引导卡、用户设置页的「装到手机或平板」卡片、两处共用的「添加到主屏幕」步骤。
+  只用 base.css 的设计变量。头像菜单里的「安装应用」就是普通的 .menu-item，不另写样式。
+*/
+
+/* 空间列表页顶部的引导卡：白纸，左边 logo，右上角关闭 */
+.install-hint{position:relative;display:flex;align-items:flex-start;gap:var(--s-4);margin:0 0 var(--s-6);padding:var(--s-4) calc(var(--s-4) + 40px) var(--s-4) var(--s-5);border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-paper)}
+.ih-logo{flex:none;display:block;width:40px;height:40px;margin-top:2px;filter:drop-shadow(0 3px 6px color-mix(in oklch, var(--ink) 18%, transparent))}
+.ih-title{margin:0;font-size:var(--fs-md);line-height:1.45;letter-spacing:var(--tracking-tight)}
+.ih-text{margin:2px 0 0;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.6}
+.ih-acts{display:flex;flex-wrap:wrap;gap:var(--s-2);margin-top:var(--s-3)}
+/* 引导卡只在触屏上出现：关闭按钮直接给足 44×44 */
+.ih-close{position:absolute;top:6px;right:6px;width:44px;height:44px;-webkit-tap-highlight-color:transparent}
+
+/* 添加到主屏幕的步骤：墨色小圆编号 */
+.install-steps{counter-reset:install-step;display:flex;flex-direction:column;gap:var(--s-2);margin:var(--s-3) 0 0;padding:0;list-style:none;color:var(--ink);font-size:var(--fs-sm);line-height:1.6}
+.install-steps li{counter-increment:install-step;position:relative;padding-left:30px}
+.install-steps li::before{content:counter(install-step);position:absolute;top:1px;left:0;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--ink);color:var(--paper);font-size:var(--fs-xs);font-weight:650;line-height:1}
+
+/* 用户设置页：两栏卡片下面一整行 */
+.install-card{margin-top:var(--s-4)}
+.install-card .install-steps{margin-top:var(--s-4)}
+.install-ways{display:flex;flex-direction:column;gap:var(--s-1);margin:var(--s-3) 0 0;padding-left:1.2em;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.65}
+.install-host{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+
+@media (max-width:760px){
+  .install-hint{gap:var(--s-3);margin-bottom:var(--s-5);padding:var(--s-4) calc(var(--s-3) + 40px) var(--s-4) var(--s-4)}
+  .ih-logo{width:34px;height:34px}
+}

@@ -12,12 +12,13 @@ import { IconLogout } from '../components/icons';
 import { adminHref, pendingLabel } from '../components/admin/nav';
 import { PASSWORD_MIN } from '../../shared/account';
 import { validatePasswordChange, type FieldErrors, type PasswordForm } from './lib/account';
+import { InstallCard } from '../pwa/install';
 import '../styles/admin.css';
 
 /** 用户设置（/account）：账号信息、修改密码；管理员另有进入管理后台的卡片。 */
 export default function AccountPage() {
   usePageTitle('用户设置');
-  const { user, version } = useSession();
+  const { user, version, publicUrl } = useSession();
   const { busy: loggingOut, logout } = useLogout();
   if (!user) return null;
 
@@ -48,6 +49,7 @@ export default function AccountPage() {
           </div>
           <PasswordCard username={user.username} />
         </div>
+        <InstallCard publicUrl={publicUrl} />
         {user.isAdmin ? (
           <div className="admin-stack">
             <AdminEntryCard />

@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../api';
 import { Modal } from '../ui/Modal';
@@ -11,6 +11,8 @@ import { IconPlus } from '../components/icons';
 import { Loading, LoadError } from '../components/StateViews';
 import { StatusMark } from '../ui/StatusChip';
 import { SPACE_DESC_MAX, SPACE_NAME_MAX, spaceHref } from './lib/space-view';
+import { InstallHint } from '../pwa/install';
+import { reportPendingSpaces } from '../pwa/badge';
 
 /** 新建空间弹窗：名称、说明。成功后进入新空间。 */
 function NewSpaceDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (space: SpaceDTO) => void }) {
@@ -171,6 +173,10 @@ export default function SpacesPage() {
   const toast = useToast();
   const spaces = useApiGet<{ items: SpaceDTO[] }>('/api/web/spaces');
   const [creating, setCreating] = useState(false);
+  // 应用角标（只在支持的平台上显示）直接用这份列表的待批阅数
+  useEffect(() => {
+    if (spaces.data) reportPendingSpaces(spaces.data.items);
+  }, [spaces.data]);
 
   const onCreated = (space: SpaceDTO) => {
     setCreating(false);
@@ -218,6 +224,7 @@ export default function SpacesPage() {
             </button>
           ) : null}
         </header>
+        {spaces.data ? <InstallHint /> : null}
         {body}
       </div>
       {creating ? <NewSpaceDialog onClose={() => setCreating(false)} onCreated={onCreated} /> : null}
