@@ -46,7 +46,7 @@ import { inputModality, useInputModality, type InputModality } from '../ui/viewp
 import { notifyPendingChanged } from '../pwa/badge';
 import { AnnotationItem, AnnotationPopover, PreviousAnnotationItem, type PopoverState } from './annotations';
 import { DecisionCard, type NextTarget } from './DecisionCard';
-import { dockClearance, scrollIntoClearView, useDockHeight } from './dock';
+import { dockClearance, scrollIntoClearView, useDockHeight, useRevealTabFocus } from './dock';
 import { blockText, highlightSupported, rangeFromOffsets, selectionOffsets, setHighlight } from './dom-text';
 import {
   answersForDraftSave,
@@ -840,6 +840,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
 
   const barRef = useRef<HTMLDivElement>(null);
   useDockHeight(barRef);
+  useRevealTabFocus();
   const submitBtnRef = useRef<HTMLButtonElement>(null);
 
   /** 当前所在的题：最近作答、聚焦或跳到的那题还在屏幕上就用它；否则按滚动位置，取屏幕中线以上的最后一题。 */

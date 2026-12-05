@@ -77,3 +77,30 @@ export function useDockHeight(barRef: RefObject<HTMLElement | null>): void {
     };
   }, [barRef]);
 }
+
+/**
+ * 用 Tab 键把焦点移到被顶栏或提交栏挡住的控件上时，把它滚出来。Chrome 滚到焦点处时认 scroll-padding-bottom，
+ * Safari 不认，所以等浏览器自己滚完（下一帧）再看一次。只管 Tab：跳题、J/K 等程序聚焦有自己的滚动，不能被打断。
+ */
+export function useRevealTabFocus(): void {
+  useEffect(() => {
+    let tabAt = -Infinity;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') tabAt = performance.now();
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      const el = e.target;
+      if (performance.now() - tabAt > 500 || !(el instanceof HTMLElement) || !el.closest('.review-main') || el.closest('.dock')) return;
+      requestAnimationFrame(() => {
+        // 选项的单选、多选框很小，按整个选项（含说明文字）算
+        if (document.activeElement === el) scrollIntoClearView(el.closest('.opt') ?? el, 'nearest');
+      });
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('focusin', onFocusIn);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('focusin', onFocusIn);
+    };
+  }, []);
+}
