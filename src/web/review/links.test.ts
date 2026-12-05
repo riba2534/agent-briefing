@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { needsDestinationLabel, safeImage, safeLink } from './links';
+import { appPath, needsDestinationLabel, safeImage, safeLink } from './links';
 
 describe('safeLink 协议过滤', () => {
   it('放行 http、https、mailto，并给出真实去向', () => {
@@ -70,5 +70,35 @@ describe('safeLink 协议过滤', () => {
     const m = safeLink('mailto:ops@example.com?bcc=x@evil.example')!;
     expect(needsDestinationLabel('ops@example.com', m)).toBe(false);
     expect(needsDestinationLabel('联系我们', m)).toBe(true);
+  });
+});
+
+describe('appPath：正文里指向本站应用页面的链接', () => {
+  const origin = 'https://briefing.example.com';
+  it('同源的批阅页、空间页、空间列表、下一份待批阅：返回站内地址（带查询和锚点）', () => {
+    expect(appPath('https://briefing.example.com/p/pg_1', origin)).toBe('/p/pg_1');
+    expect(appPath('https://briefing.example.com/p/pg_1?v=2#h-b3', origin)).toBe('/p/pg_1?v=2#h-b3');
+    expect(appPath('https://briefing.example.com/s/sp_1/settings?tab=keys', origin)).toBe('/s/sp_1/settings?tab=keys');
+    expect(appPath('https://briefing.example.com/', origin)).toBe('/');
+    expect(appPath('https://briefing.example.com/next', origin)).toBe('/next');
+    expect(appPath('https://BRIEFING.example.com/account', origin)).toBe('/account');
+  });
+
+  it('外站、不同端口或协议、本站的接口和说明文档：null，照旧新标签页打开', () => {
+    expect(appPath('https://evil.example/p/pg_1', origin)).toBeNull();
+    expect(appPath('http://briefing.example.com/p/pg_1', origin)).toBeNull();
+    expect(appPath('https://briefing.example.com:8443/p/pg_1', origin)).toBeNull();
+    expect(appPath('https://briefing.example.com/agent-guide.md', origin)).toBeNull();
+    expect(appPath('https://briefing.example.com/api/v1/pages', origin)).toBeNull();
+    expect(appPath('https://briefing.example.com/llms.txt', origin)).toBeNull();
+    expect(appPath('https://briefing.example.com/p/', origin)).toBeNull();
+    expect(appPath('https://briefing.example.com/accounts', origin)).toBeNull();
+    expect(appPath('mailto:ops@briefing.example.com', origin)).toBeNull();
+  });
+
+  it('不知道当前来源（服务端渲染、测试）时一律 null', () => {
+    expect(appPath('https://briefing.example.com/p/pg_1', null)).toBeNull();
+    expect(appPath('https://briefing.example.com/p/pg_1', undefined)).toBeNull();
+    expect(appPath('不是地址', origin)).toBeNull();
   });
 });
