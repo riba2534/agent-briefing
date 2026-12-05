@@ -9,7 +9,7 @@ import type { Code, ListItem, Nodes, PhrasingContent, Table } from 'mdast';
 import { toString } from 'mdast-util-to-string';
 import type { AlertKind, BriefingBlock } from '../../shared/briefing/types';
 import { IconCheck, IconPencil } from '../components/icons';
-import { needsDestinationLabel, safeImage, safeLink } from './links';
+import { appPath, needsDestinationLabel, safeImage, safeLink } from './links';
 import { NO_QUOTE_ATTR } from './dom-text';
 
 /** 代码块超过这个行数默认折叠。 */
@@ -31,9 +31,14 @@ export function headingAnchorId(blockId: string): string {
 interface Ctx {
   /** 已经在链接里：里面的链接和图片不再生成 <a>。 */
   inLink: boolean;
+  /** 当前页面的来源（location.origin）：指向本站应用页面的链接在应用里打开，见 appPath。 */
+  origin: string | null;
 }
 
 const nq = { [NO_QUOTE_ATTR]: '' };
+
+/** 正文里指向本站应用页面的链接带这个属性（值为空），点击时由批阅视图在应用内跳转。 */
+export const IN_APP_ATTR = 'data-in-app';
 
 /* ---------------- 行内 ---------------- */
 
@@ -53,11 +58,19 @@ function renderLink(url: string, title: string | null | undefined, children: Nod
     );
   }
   const text = children.map((c) => toString(c)).join('');
+  // 本站的应用页面：同一个窗口里打开（批阅视图拦下点击在应用内跳转），独立窗口里不会跳出应用
+  const inApp = link.kind === 'web' ? appPath(link.href, ctx.origin) : null;
   return (
     <Fragment key={key}>
-      <a href={link.href} target="_blank" rel="noopener noreferrer" title={title ?? undefined}>
-        {inner}
-      </a>
+      {inApp ? (
+        <a href={inApp} title={title ?? undefined} {...{ [IN_APP_ATTR]: '' }}>
+          {inner}
+        </a>
+      ) : (
+        <a href={link.href} target="_blank" rel="noopener noreferrer" title={title ?? undefined}>
+          {inner}
+        </a>
+      )}
       {needsDestinationLabel(text, link) ? (
         <span className="link-domain" {...nq}>
           （{link.kind === 'mail' ? `邮件：${link.display}` : link.display}）
@@ -292,11 +305,14 @@ interface BlockProps {
   /** 这一段有整段批注（淡黄底）。 */
   annotated: boolean;
   flash: boolean;
+  /** 触屏上点了这一段，准备给它写整段批注（淡淡标出）。 */
+  picked: boolean;
+  origin: string | null;
   onAnnotate?: (block: BriefingBlock, el: HTMLElement) => void;
 }
 
-const MarkdownBlock = memo(function MarkdownBlock({ block, annotatable, annotated, flash, onAnnotate }: BlockProps) {
-  const ctx: Ctx = { inLink: false };
+const MarkdownBlock = memo(function MarkdownBlock({ block, annotatable, annotated, flash, picked, origin, onAnnotate }: BlockProps) {
+  const ctx: Ctx = { inLink: false, origin };
   const node = block.node;
   if (node.type === 'definition' || node.type === 'html' || node.type === 'yaml') return null;
   if (node.type === 'heading') {
@@ -310,6 +326,7 @@ const MarkdownBlock = memo(function MarkdownBlock({ block, annotatable, annotate
   const cls = ['blk'];
   if (annotated) cls.push('anno-block');
   if (flash) cls.push('flash');
+  if (picked) cls.push('blk-picked');
   return (
     <div className={cls.join(' ')} data-block={block.id}>
       {renderBlockNode(node, ctx, block.alert)}
@@ -339,10 +356,19 @@ export interface BriefingDocumentProps {
   annotatedBlocks?: ReadonlySet<string>;
   /** 正在闪烁高亮的块 id。 */
   flashBlock?: string | null;
+  /** 触屏上点选、准备写整段批注的块 id。 */
+  pickedBlock?: string | null;
+  /** 当前页面的来源（location.origin），用来认出指向本站应用页面的链接；不传时所有链接都在新标签页打开。 */
+  origin?: string | null;
+}
+
+/** 能写整段批注的顶层块：选择题、标题、分割线和不显示的块（链接定义、原始 HTML、front matter）以外的块。 */
+export function isAnnotatableBlock(block: BriefingBlock): boolean {
+  return !block.decisionId && !['heading', 'thematicBreak', 'definition', 'html', 'yaml'].includes(block.node.type);
 }
 
 /** 正文：逐个顶层块渲染，每个块的 DOM 上带 data-block。 */
-export function BriefingDocument({ blocks, renderDecision, onBlockAnnotate, annotatedBlocks, flashBlock }: BriefingDocumentProps) {
+export function BriefingDocument({ blocks, renderDecision, onBlockAnnotate, annotatedBlocks, flashBlock, pickedBlock, origin = null }: BriefingDocumentProps) {
   return (
     <>
       {blocks.map((b) => {
@@ -357,9 +383,11 @@ export function BriefingDocument({ blocks, renderDecision, onBlockAnnotate, anno
           <MarkdownBlock
             key={b.id}
             block={b}
-            annotatable={!!onBlockAnnotate && b.node.type !== 'heading'}
+            annotatable={!!onBlockAnnotate && isAnnotatableBlock(b)}
             annotated={annotatedBlocks?.has(b.id) ?? false}
             flash={flashBlock === b.id}
+            picked={pickedBlock === b.id}
+            origin={origin}
             onAnnotate={onBlockAnnotate}
           />
         );

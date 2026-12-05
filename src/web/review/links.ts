@@ -49,6 +49,26 @@ export function safeImage(raw: string | null | undefined): SafeLink | null {
   return link && link.kind === 'web' ? link : null;
 }
 
+/** 应用里的页面（见 App.tsx 的路由表）：空间列表、空间、批阅视图、下一份待批阅、账号、管理后台。 */
+const APP_ROUTE = /^\/(?:$|[ps]\/[^/]|next$|account$|admin$)/;
+
+/**
+ * 指向本站应用页面的链接在应用里打开时用的站内地址（路径 + 查询 + 锚点）；外站、本站的接口和说明文档
+ * （/api/、/agent-guide.md 等）返回 null，照旧在新标签页打开。
+ * origin 是当前页面的来源（location.origin）：独立窗口里新开窗口会跳出应用、丢掉登录态，站内链接要留在应用里。
+ */
+export function appPath(href: string, origin: string | null | undefined): string | null {
+  if (!origin) return null;
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return null;
+  }
+  if (url.origin !== origin || !APP_ROUTE.test(url.pathname)) return null;
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 /**
  * 链接旁边要不要显示真实去向：除非链接文字恰好就是主机名（邮件是收件地址），否则一律显示。
  * 文字看起来像网址也要显示，因为它可以和真实地址不一样。

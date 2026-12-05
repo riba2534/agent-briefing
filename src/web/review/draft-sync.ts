@@ -119,6 +119,16 @@ export class DraftSyncer {
     if (this.pending) void this.send(true);
   }
 
+  /**
+   * 恢复联网时调用：有没保存的内容就马上发出（有请求在途时等它结束），不等退避计时（断网时退避可能已经涨到 30 秒），
+   * 退避从头算。没有待发内容时什么都不做。
+   */
+  retryNow(): void {
+    if (this.stopped || !this.pending) return;
+    this.retryDelay = 0;
+    void this.send(false);
+  }
+
   /** 丢弃还没发出的内容（提交成功后、发现版本冲突后）。 */
   cancel(): void {
     this.clearTimers();

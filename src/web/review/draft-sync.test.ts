@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewDTO, SaveDraftRequest } from '../../shared/web-api';
 import { ApiRequestError } from '../api';
-import { DRAFT_DEBOUNCE_MS, DraftSyncer, fitsKeepalive, KEEPALIVE_MAX_BYTES } from './draft-sync';
+import { DRAFT_DEBOUNCE_MS, DraftSyncer, fitsKeepalive, KEEPALIVE_MAX_BYTES, type DraftSaveStatus } from './draft-sync';
 
 const review = (updatedAt: string): ReviewDTO => ({
   id: 'rv_1',
@@ -25,7 +25,7 @@ interface Call {
   reject: (e: unknown) => void;
 }
 
-function setup() {
+function setup(onStatus: (status: DraftSaveStatus) => void = () => {}) {
   const calls: Call[] = [];
   const saved: string[] = [];
   const rejected: unknown[] = [];
@@ -36,7 +36,7 @@ function setup() {
       }),
     onSaved: (_r, savedAt) => saved.push(savedAt),
     onRejected: (e) => rejected.push(e),
-    onStatus: () => {},
+    onStatus,
   });
   syncer.start();
   return { syncer, calls, saved, rejected };
@@ -185,6 +185,48 @@ describe('DraftSyncer', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(calls).toHaveLength(3);
     expect(calls[2]!.body).toEqual(body('b'));
+  });
+
+  it('断网时退避重试；恢复联网时 retryNow 立刻重发，不等退避计时，退避从头算', async () => {
+    const statuses: DraftSaveStatus[] = [];
+    const { syncer, calls, saved } = setup((s) => statuses.push(s));
+    syncer.schedule(body('offline'), 'S1');
+    await vi.advanceTimersByTimeAsync(DRAFT_DEBOUNCE_MS);
+    calls[0]!.reject(new TypeError('Failed to fetch'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    calls[1]!.reject(new TypeError('Failed to fetch'));
+    // 第二次失败后要等 10 秒才重试
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(calls).toHaveLength(2);
+    expect(statuses.at(-1)).toBe('error');
+    syncer.retryNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toMatchObject({ body: body('offline'), keepalive: false });
+    calls[2]!.reject(new TypeError('Failed to fetch'));
+    // 退避从头算：5 秒后就重试
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(calls).toHaveLength(4);
+    calls[3]!.resolve(review('2026-12-04T10:00:00Z'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saved).toEqual(['S1']);
+    expect(statuses.at(-1)).toBe('saved');
+  });
+
+  it('retryNow：没有待发内容时不发请求；有请求在途时等它结束再发', async () => {
+    const { syncer, calls } = setup();
+    syncer.retryNow();
+    expect(calls).toHaveLength(0);
+    syncer.schedule(body('a'), 'S1');
+    await vi.advanceTimersByTimeAsync(DRAFT_DEBOUNCE_MS);
+    syncer.schedule(body('b'), 'S2');
+    syncer.retryNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(1);
+    calls[0]!.resolve(review('2026-12-04T10:00:00Z'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.body).toEqual(body('b'));
   });
 
   it('stop 之后不再发；旧代次的 stop 不影响新的挂载', async () => {
