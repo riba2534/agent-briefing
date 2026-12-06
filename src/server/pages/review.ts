@@ -9,6 +9,7 @@ import { newId } from '../lib/ids';
 import { unansweredRequired, validateAnswers } from '../../shared/briefing';
 import type { Decision, ReviewAnswers, Verdict } from '../../shared/briefing/types';
 import type { ReviewDTO, ReviewMutationResponse } from '../../shared/web-api';
+import { moveCarriedAnnotations } from './carry';
 import { getPage, getPageVersion, getReview, parseSource } from './common';
 import { loadPageListItem, toReviewDTO } from './dto';
 
@@ -111,9 +112,15 @@ export function submitReview(
     const page = getPage(db, pageId)!;
     assertCurrentVersion(page, input.version);
     assertNotSubmitted(getReview(db, page.id, input.version));
+    // 归档后 Agent 被告知不要再等（见 agent-api 的 archived）：提交了也没人来取，要先恢复
+    if (page.archived_at) {
+      throw conflict('page_archived', '页面已归档，恢复后才能提交批阅', { hint: '点页面上的「恢复」，或者在列表里恢复这个页面' });
+    }
     checkComment(input.comment);
     const decisions = decisionsOf(deps, page, input.version);
     checkAnswers(decisions, input.answers, false);
+    // 更早版本上没随批阅提交过的批注跟着这一版提交（下面「要求修改至少一条批注」也算上它们）；提交不成功时随事务撤回
+    moveCarriedAnnotations(deps, page);
 
     const hasComment = input.comment.trim().length > 0;
     if (input.verdict === 'approve') {

@@ -321,10 +321,10 @@ describe('批阅状态', () => {
     expect(html).not.toContain('同意并提交');
   });
 
-  it('新版本按上一版答案预填并标「沿用上一版」，提示上一版批注', () => {
+  it('新版本按上一版答案预填并标「沿用第 1 版」，提示上一版批注', () => {
     const html = renderView(
       detail({
-        previousReview: { version: 1, answers: { storage: { selected: ['nas'], other: null, text: null, note: null }, gone: { selected: ['x'], other: null, text: null, note: null } } },
+        previousReview: { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: { selected: ['nas'], other: null, text: null, note: null }, gone: { selected: ['x'], other: null, text: null, note: null } } },
         previousAnnotations: [
           {
             id: 'an_1',
@@ -337,14 +337,18 @@ describe('批阅状态', () => {
             agentReplyVersion: 2,
             createdAt: '2026-12-03T03:00:00Z',
             updatedAt: '2026-12-03T03:00:00Z',
+            fromVersion: 1,
+            placement: null,
+            submitted: true,
           },
         ],
       }),
     );
-    expect(html).toContain('沿用上一版');
+    expect(html).toContain('<span class="chip outline carried">沿用第 1 版</span>');
     expect(html).toContain('答案沿用第 1 版');
     expect(html).toContain('你选：家里的 NAS');
-    expect(html).toContain('上一版的批注');
+    expect(html).toContain('上一版的批注 · 已发给 Agent <span class="n">1</span>');
+    expect(html).not.toContain('上一版没发出的批注');
     expect(html).toContain('Agent 回复');
     expect(html).toContain('标为已解决');
     expect(html).toContain('<b>1 条批注</b>');
@@ -573,4 +577,16 @@ describe('手机和平板', () => {
     expect(html).toContain('选中正文里的文字，点「批注」写下意见');
     expect(html).not.toContain('touch-act');
   });
+
+  it('已归档的待批阅页面：只读，横幅和提交栏都给「恢复」，没有提交按钮', () => {
+    const base = detail();
+    const html = renderView(detail({ page: { ...base.page, status: 'archived' } }));
+    expect(html).toContain('这个页面已归档。');
+    expect(html).toContain('恢复后才能批阅');
+    expect(html).toContain('Agent 也不会再等结果');
+    expect(html.match(/>恢复</g)).toHaveLength(2);
+    expect(html).not.toContain('同意并提交');
+    expect(html).not.toContain('全部按推荐');
+  });
 });
+

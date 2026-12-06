@@ -8,8 +8,9 @@ import type { AnnotationRow, PageRow, PageVersionRow, ReviewRow } from '../auth/
 import { folderPath } from '../folders';
 import { unauthorized } from '../lib/errors';
 import { parseBriefing } from '../../shared/briefing';
+import { validCarriedFrom } from '../../shared/briefing/answers';
 import type { AnnotationAnchor, ParsedBriefing, ReviewAnswers } from '../../shared/briefing/types';
-import type { PageStatusDTO } from '../../shared/web-api';
+import type { AnnotationPlacement, PageStatusDTO } from '../../shared/web-api';
 
 /**
  * 重新确认 key 仍然有效（没被吊销、空间所有者没被停用，条件同 requireApiKey）。
@@ -64,11 +65,12 @@ export function pageSummary(deps: AppDeps, page: PageRow) {
   };
 }
 
-/** 归档页面；已归档的不动。 */
+/** 归档页面；已归档的不动。归档后不会再有结果，唤醒挂着的 review?wait=，让它们立即返回 archived。 */
 export function archivePage(deps: AppDeps, page: PageRow): void {
   if (page.archived_at) return;
   const now = deps.now().toISOString();
   deps.db.run('UPDATE pages SET archived_at = ?, updated_at = ? WHERE id = ? AND space_id = ?', now, now, page.id, page.space_id);
+  deps.events.emitReviewChanged(page.id);
 }
 
 export function getPageVersion(db: Db, pageId: string, version: number): PageVersionRow | undefined {
@@ -103,14 +105,61 @@ export function parseAnswersJson(json: string): ReviewAnswers {
   return {};
 }
 
-export function parseAnchorJson(json: string): AnnotationAnchor {
+/**
+ * 从没随批阅提交的旧版本带过来的批注，在 anchor JSON 里多记的 carried：
+ * 原本写在第几版、哪个块、哪一节（第一次搬时记下，之后再搬不变），以及在现在所属版本里的定位方式。
+ * 只给网页用，给 Agent 的结果里只出现 from_version。
+ */
+export interface CarriedInfo {
+  fromVersion: number;
+  fromBlock: string;
+  fromSection: string | null;
+  placement: AnnotationPlacement;
+}
+
+const PLACEMENTS: readonly AnnotationPlacement[] = ['quote', 'block', 'section', 'page'];
+
+function parseCarried(v: unknown): CarriedInfo | null {
+  if (!v || typeof v !== 'object') return null;
+  const c = v as Partial<Record<keyof CarriedInfo, unknown>>;
+  const fromVersion = validCarriedFrom(c.fromVersion);
+  if (fromVersion === null) return null;
+  if (typeof c.fromBlock !== 'string') return null;
+  if (c.fromSection !== null && typeof c.fromSection !== 'string') return null;
+  if (!PLACEMENTS.includes(c.placement as AnnotationPlacement)) return null;
+  return { fromVersion, fromBlock: c.fromBlock, fromSection: c.fromSection, placement: c.placement as AnnotationPlacement };
+}
+
+/** 解析批注行的 anchor 列：锚点本身（不含 carried）和带过来的信息（没有或损坏为 null）。 */
+export function parseStoredAnchor(json: string): { anchor: AnnotationAnchor; carried: CarriedInfo | null } {
   try {
-    const v = JSON.parse(json) as AnnotationAnchor;
-    if (v && typeof v === 'object' && (v.type === 'text' || v.type === 'block')) return v;
+    const v = JSON.parse(json) as (AnnotationAnchor & { carried?: unknown }) | null;
+    if (v && typeof v === 'object' && (v.type === 'text' || v.type === 'block')) {
+      const { carried, ...anchor } = v;
+      const block = typeof anchor.block === 'string' ? anchor.block : '';
+      const section = typeof anchor.section === 'string' ? anchor.section : null;
+      const q = anchor.type === 'text' ? (anchor as { quote?: unknown }).quote : undefined;
+      const quote =
+        q && typeof q === 'object' && typeof (q as { exact?: unknown }).exact === 'string'
+          ? {
+              exact: (q as { exact: string }).exact,
+              prefix: typeof (q as { prefix?: unknown }).prefix === 'string' ? (q as { prefix: string }).prefix : '',
+              suffix: typeof (q as { suffix?: unknown }).suffix === 'string' ? (q as { suffix: string }).suffix : '',
+            }
+          : null;
+      // 文字批注的 quote 损坏时按整段批注处理，不让详情和结果 500
+      const clean: AnnotationAnchor = quote ? { type: 'text', block, section, quote } : { type: 'block', block, section };
+      return { anchor: clean, carried: parseCarried(carried) };
+    }
   } catch {
     /* 落到下面的兜底 */
   }
-  return { type: 'block', block: '', section: null };
+  return { anchor: { type: 'block', block: '', section: null }, carried: null };
+}
+
+/** 写回 anchor 列：锚点加上 carried。 */
+export function storedAnchorJson(anchor: AnnotationAnchor, carried: CarriedInfo): string {
+  return JSON.stringify({ ...anchor, carried });
 }
 
 /** 查询参数里的正整数；没传返回 undefined，不合法返回 null。 */

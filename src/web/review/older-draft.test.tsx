@@ -72,15 +72,13 @@ function render(data: PageDetailResponse): string {
 const offline = (over: Partial<LocalDraft> = {}): LocalDraft => ({
   answers: { storage: { selected: ['s3'], other: null, text: null, note: null } },
   comment: '离线写的总评',
-  carried: [],
-  carriedFrom: null,
   savedAt: '2026-12-04T03:00:00.000Z',
   synced: false,
   baseUpdatedAt: '2026-12-03T03:00:00.000Z',
   ...over,
 });
 
-const nasOnV1: PageDetailResponse['previousReview'] = { version: 1, answers: { storage: { selected: ['nas'], other: null, text: null, note: null } } };
+const nasOnV1: PageDetailResponse['previousReview'] = { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: { selected: ['nas'], other: null, text: null, note: null } } };
 
 describe('断网时在旧版本填的草稿', () => {
   beforeEach(() => store.clear());
@@ -90,11 +88,12 @@ describe('断网时在旧版本填的草稿', () => {
     const html = render(detail(nasOnV1));
     expect(html).toContain('你选：对象存储（S3 兼容）');
     expect(html).not.toContain('你选：家里的 NAS');
-    expect(html).toContain('沿用上一版');
+    expect(html).toContain('<span class="chip outline carried">沿用第 1 版</span>');
     expect(html).toContain('答案沿用第 1 版');
     expect(html).toContain('value="离线写的总评"');
     expect(html).toContain('<div class="banner warn older-draft">');
     expect(html).toContain('你在第 1 版填的内容还没同步到服务器，Agent 就发了第 2 版。');
+    expect(html).toContain('已按题目带到这一版（标「沿用第 1 版」）');
   });
 
   it('旧版本的草稿已经同步过：照旧用服务端上一版的批阅预填，没有提示', () => {

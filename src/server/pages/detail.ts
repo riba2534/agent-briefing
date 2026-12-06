@@ -1,13 +1,14 @@
 /**
- * 网页的页面详情（PageDetailResponse）：版本列表、正在查看的版本、批阅、批注、
- * 上一版的批注和上一版的答案。
+ * 网页的页面详情（PageDetailResponse）：版本列表、正在查看的版本、批阅、批注（含从更早版本带过来的，见 carry.ts）、
+ * 上一版的批注和上一版的批阅。
  */
 import type { AppDeps } from '../context';
 import type { AnnotationRow, FolderRow, PageRow, PageVersionRow, ReviewRow, SpaceRow } from '../auth/rows';
 import { notFound } from '../lib/errors';
-import type { PageDetailResponse } from '../../shared/web-api';
-import { getPageVersion, getReview, listAnnotations, parseAnswersJson } from './common';
-import { loadPageListItem, toAnnotationDTO, toReviewDTO } from './dto';
+import type { AnnotationDTO, PageDetailResponse, PreviousReviewDTO } from '../../shared/web-api';
+import { pageCarry, type PageCarry } from './carry';
+import { getPageVersion, getReview, listAnnotations, parseAnswersJson, parseStoredAnchor } from './common';
+import { loadPageListItem, toReviewDTO } from './dto';
 
 function breadcrumbs(deps: AppDeps, folderId: string | null): { id: string; name: string }[] {
   const out: { id: string; name: string }[] = [];
@@ -19,6 +20,29 @@ function breadcrumbs(deps: AppDeps, folderId: string | null): { id: string; name
     id = f.parent_id;
   }
   return out;
+}
+
+/** 按写的先后（created_at，再按 id）。 */
+function byCreated(rows: AnnotationRow[]): AnnotationRow[] {
+  return [...rows].sort((a, b) => (a.created_at === b.created_at ? (a.id < b.id ? -1 : 1) : a.created_at < b.created_at ? -1 : 1));
+}
+
+/** 比 versionNo 早、最近一个有批阅记录的版本：答案、那一版没提交时的总评、各题的推荐和选项名。 */
+function previousReviewOf(deps: AppDeps, page: PageRow, versionNo: number, carry: PageCarry): PreviousReviewDTO | null {
+  const prev = deps.db.get<ReviewRow>(
+    'SELECT * FROM reviews WHERE page_id = ? AND version < ? ORDER BY version DESC LIMIT 1',
+    page.id,
+    versionNo,
+  );
+  if (!prev) return null;
+  const decisions: PreviousReviewDTO['decisions'] = Object.fromEntries(
+    (carry.parsed(prev.version)?.decisions ?? []).map((d) => [
+      d.id,
+      { recommended: [...d.recommended], options: Object.fromEntries(d.options.map((o) => [o.id, o.label])) },
+    ]),
+  );
+  const submitted = prev.state === 'submitted';
+  return { version: prev.version, answers: parseAnswersJson(prev.answers), comment: submitted ? '' : prev.comment, submitted, decisions };
 }
 
 export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: number | undefined): PageDetailResponse {
@@ -34,22 +58,22 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
     page.id,
   );
   const review = getReview(db, page.id, versionNo);
-  const annotations = listAnnotations(db, page.id, versionNo);
-  const previousAnnotations = isCurrent
-    ? db.all<AnnotationRow>(
-        `SELECT * FROM annotations WHERE page_id = ? AND version < ? AND status = 'open' ORDER BY version, created_at, id`,
-        page.id,
-        versionNo,
-      )
-    : [];
-  let previousReview: PageDetailResponse['previousReview'] = null;
-  if (isCurrent && !review) {
-    const prev = db.get<ReviewRow>(
-      'SELECT * FROM reviews WHERE page_id = ? AND version < ? ORDER BY version DESC LIMIT 1',
-      page.id,
-      versionNo,
-    );
-    if (prev) previousReview = { version: prev.version, answers: parseAnswersJson(prev.answers) };
+  const carry = pageCarry(deps, page);
+  let annotations: AnnotationDTO[];
+  let previousAnnotations: AnnotationDTO[] = [];
+  let previousReview: PreviousReviewDTO | null = null;
+  if (isCurrent) {
+    // 这一版的批注，加上从更早版本带进来、还没搬的（这一版的批阅已提交时没有）；更早版本其余 open 的放「上一版的批注」
+    const earlier = carry.earlierOpenRows();
+    annotations = byCreated([...listAnnotations(db, page.id, versionNo), ...earlier.carried]).map((r) => carry.dto(r));
+    previousAnnotations = earlier.others.map((r) => carry.dto(r));
+    previousReview = previousReviewOf(deps, page, versionNo, carry);
+  } else {
+    // 旧版本：写在这一版的，加上原本写在这一版、后来搬到更新版本的（按原来的位置显示）
+    const movedAway = db
+      .all<AnnotationRow>('SELECT * FROM annotations WHERE page_id = ? AND version > ?', page.id, versionNo)
+      .filter((r) => parseStoredAnchor(r.anchor).carried?.fromVersion === versionNo);
+    annotations = byCreated([...listAnnotations(db, page.id, versionNo), ...movedAway]).map((r) => carry.dto(r, versionNo));
   }
 
   return {
@@ -68,8 +92,8 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
       isCurrent,
     },
     review: review ? toReviewDTO(review) : null,
-    annotations: annotations.map(toAnnotationDTO),
-    previousAnnotations: previousAnnotations.map(toAnnotationDTO),
+    annotations,
+    previousAnnotations,
     previousReview,
   };
 }

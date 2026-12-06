@@ -1,7 +1,7 @@
 import type { Blockquote, Code, Definition, Image, Link, Nodes, Parents, RootContent } from 'mdast';
 import { toString } from 'mdast-util-to-string';
 import { isDecisionCode } from './decision';
-import type { AlertKind } from './types';
+import type { AlertKind, BriefingBlock } from './types';
 
 export interface SanitizeReport {
   /** 被删除的原始 HTML 所在行（去重、升序）。 */
@@ -103,4 +103,14 @@ export function extractAlert(node: Blockquote): AlertKind | undefined {
   }
   if (paragraph.children.length === 0) node.children.shift();
   return m[1]!.toLowerCase() as AlertKind;
+}
+
+const NOT_ANNOTATABLE_TYPES: ReadonlySet<string> = new Set(['heading', 'thematicBreak', 'definition', 'html', 'yaml']);
+
+/**
+ * 能写整段批注的顶层块：选择题、标题、分割线和不显示的块（链接定义、原始 HTML、front matter）以外的块。
+ * 网页据此给块加批注入口，服务端把整段批注带到新版本时也只找这些块。
+ */
+export function isAnnotatableBlock(block: BriefingBlock): boolean {
+  return !block.decisionId && !NOT_ANNOTATABLE_TYPES.has(block.node.type);
 }
