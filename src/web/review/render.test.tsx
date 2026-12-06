@@ -19,14 +19,14 @@ const mocks = vi.hoisted(() => ({
     logout: async () => {},
   },
   /** 批阅视图里的待批阅队列（真实实现在 effect 里请求接口，服务端渲染时不会执行）。 */
-  queue: { queue: null, others: [], fresh: false, reload: () => {} } as QueueState,
+  queue: { queue: null, others: [], fresh: false, reload: () => {}, adopt: () => {} } as QueueState,
 }));
 vi.mock('../session', () => ({ useSession: () => mocks.session }));
 vi.mock('./PageQueue', async (importOriginal) => ({ ...(await importOriginal<typeof import('./PageQueue')>()), useReviewQueue: () => mocks.queue }));
 
 const { BriefingDocument } = await import('./markdown');
 const { ReviewView } = await import('./ReviewView');
-const { NextUp, QueueNav } = await import('./PageQueue');
+const { AdvanceNotice, NextUp, QueueNav } = await import('./PageQueue');
 const { AnnotationPopover } = await import('./annotations');
 
 const example = readFileSync(fileURLToPath(new URL('../../shared/briefing/fixtures/example.md', import.meta.url)), 'utf8');
@@ -466,7 +466,7 @@ describe('待批阅队列：上一份、下一份', () => {
 
   it('批阅视图里：页头显示位置；提交后提示条和提交栏都有「下一份」', () => {
     const queue = { total: 3, position: 1, prev: null, next: { id: 'pg_2', title: '第二份方案' } };
-    mocks.queue = { queue, others: [], fresh: true, reload: () => {} };
+    mocks.queue = { queue, others: [], fresh: true, reload: () => {}, adopt: () => {} };
     try {
       const pending = renderView(detail());
       expect(pending).toContain('待批阅 <b>1</b>/3');
@@ -497,8 +497,42 @@ describe('待批阅队列：上一份、下一份', () => {
       const stale = renderView(detail({ review: null, page: { ...detail().page, status: 'reviewed' } }));
       expect(stale).not.toContain('next-up');
     } finally {
-      mocks.queue = { queue: null, others: [], fresh: false, reload: () => {} };
+      mocks.queue = { queue: null, others: [], fresh: false, reload: () => {}, adopt: () => {} };
     }
+  });
+
+  it('提交后自动进入下一份：页头下面提示上一份的标题和结论，「返回查看」回到上一份；标题按纯文本显示', () => {
+    for (const [verdict, label] of [
+      ['approve', '同意'],
+      ['revise', '要求修改'],
+      ['reject', '否决'],
+    ] as const) {
+      const html = wrapped(<AdvanceNotice from={{ id: 'pg_a', title: evilTitle, verdict }} msgId="adv-msg" onDismiss={() => {}} />);
+      expect(html).toContain('<div class="advanced"><div class="adv-inner"><section class="banner ok adv" aria-label="上一份已提交">');
+      expect(html).toContain('<div class="grow" id="adv-msg">已提交「<b class="adv-title">&lt;script&gt;alert(1)&lt;/script&gt;&lt;b&gt;下一份方案&lt;/b&gt;</b>」，结论 ');
+      expect(html).toContain(`<span class="verdict v-${verdict}">`);
+      expect(html).toContain(`${label}</span>`);
+      expect(html).toContain('<span class="sr-only">。现在打开的是下一份待批阅。</span>');
+      expect(html).toMatch(/<a class="btn sm" aria-label="返回查看上一份：&lt;script&gt;[^"]*" href="\/p\/pg_a"[^>]*>返回查看<\/a>/);
+      expect(html).not.toContain('<b>下一份方案');
+      expectInert(html);
+    }
+    expect(wrapped(<AdvanceNotice from={{ id: 'pg_a', title: '', verdict: 'approve' }} msgId="m" onDismiss={() => {}} />)).toContain('已提交「<b class="adv-title">（无标题）</b>」');
+  });
+
+  it('批阅视图里：从上一份自动进来时提示在页头和其他提示条之间，标题的说明指向它；平时没有', () => {
+    const parsed = parseBriefing(example);
+    const html = wrap(
+      <ReviewView data={detail()} parsed={parsed} onReload={() => {}} onGoVersion={() => {}} advancedFrom={{ id: 'pg_0', title: '迁移日志', verdict: 'revise' }} />,
+    );
+    const id = /<h1 tabindex="-1" aria-describedby="([^"]+)">/.exec(html)?.[1];
+    expect(id).toBeTruthy();
+    expect(html).toContain(`<div class="grow" id="${id}">已提交「<b class="adv-title">迁移日志</b>」`);
+    expect(html.indexOf('</header>')).toBeLessThan(html.indexOf('class="advanced"'));
+    expect(html.indexOf('class="advanced"')).toBeLessThan(html.indexOf('class="r-banners"'));
+    const plain = renderView(detail());
+    expect(plain).toContain('<h1 tabindex="-1">');
+    expect(plain).not.toContain('class="advanced"');
   });
 });
 
