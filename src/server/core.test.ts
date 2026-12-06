@@ -135,7 +135,9 @@ describe('API key 鉴权', () => {
     const code = async (h: Record<string, string>) => ((await (await app.request('/v1/me', { headers: h })).json()) as { code: string }).code;
     expect(await code({})).toBe('missing_key');
     expect(await code({ authorization: 'Bearer abk_nope' })).toBe('invalid_key');
-    expect(await code({ authorization: `Bearer ${key.secret.slice(0, -1)}x` })).toBe('invalid_key');
+    // 换掉最后一位造一个无效 key：换成和原来不同的字符，原 key 最后一位是 x 时不能再换成 x
+    const tampered = key.secret.slice(0, -1) + (key.secret.endsWith('x') ? 'y' : 'x');
+    expect(await code({ authorization: `Bearer ${tampered}` })).toBe('invalid_key');
     const ok = await app.request('/v1/me', { headers: { authorization: `Bearer ${key.secret}` } });
     expect(ok.status).toBe(200);
     expect(((await ok.json()) as { spaceId: string }).spaceId).toBe(sp.id);
