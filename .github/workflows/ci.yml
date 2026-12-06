@@ -32,6 +32,50 @@ jobs:
           shellcheck -x deploy/*.sh deploy/test/run-tests.sh deploy/test/fake-bin/*
           bash deploy/test/run-tests.sh
 
+  e2e:
+    # 批阅页的浏览器检查（e2e/，说明见 README「开发与测试」）：每种引擎一个任务，跑机主实际用的 7 个尺寸
+    name: 浏览器检查（${{ matrix.browser }}）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit, firefox]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Playwright 版本
+        id: pw
+        run: echo "version=$(node -p 'require("./node_modules/@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: 缓存浏览器
+        id: browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-${{ matrix.browser }}
+      - name: 安装浏览器
+        if: steps.browsers.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: 安装浏览器的系统依赖
+        if: steps.browsers.outputs.cache-hit == 'true'
+        run: npx playwright install-deps ${{ matrix.browser }}
+      - run: npm run build
+      - name: 浏览器检查
+        run: npx playwright test --project='${{ matrix.browser }}-*'
+      - name: 留下截图、trace 和报告
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-${{ matrix.browser }}
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 14
+
   docker:
     name: Docker 镜像
     runs-on: ubuntu-latest

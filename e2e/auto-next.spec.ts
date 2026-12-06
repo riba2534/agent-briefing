@@ -193,7 +193,9 @@ test('连着批完一个空间：同意（电脑上全程键盘）→ 返回查�
     await answer(page, touch, '甲');
     await submit(page, touch, '同意并提交');
     await page.locator('section[aria-label="待批阅都批完了"]').waitFor({ timeout: 8000 });
-    await page.waitForTimeout(900);
+    // 回到顶部是平滑滚动，机器忙时要更久：等滚动停下再量
+    await page.waitForTimeout(300);
+    await page.evaluate(() => window.__ab.settle());
     const done = await page.evaluate(() => {
       const sec = document.querySelector('section[aria-label="待批阅都批完了"]');
       return {
