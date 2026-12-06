@@ -29,12 +29,11 @@ FROM spaces s`;
 
 /**
  * 各空间待处理（未归档、pending）的页面里当前版本是汇报的有多少。类型不在库里（见 pages/page-type.ts），
- * 取出这些页面当前版本的哈希逐个查。where 限定空间范围（条件里只有一个参数）。
+ * 取出这些页面逐个查（按 (页面, 版本) 缓存）。where 限定空间范围（条件里只有一个参数）。
  */
 function pendingReportCounts(db: Db, where: string, param: string): Map<string, number> {
-  const rows = db.all<{ space_id: string; id: string; current_version: number; content_hash: string }>(
-    `SELECT p.space_id, p.id, p.current_version, v.content_hash
-     FROM pages p JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
+  const rows = db.all<{ space_id: string; id: string; current_version: number }>(
+    `SELECT p.space_id, p.id, p.current_version FROM pages p
      WHERE ${where} AND p.archived_at IS NULL AND p.status = 'pending'`,
     param,
   );

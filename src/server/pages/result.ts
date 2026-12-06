@@ -299,7 +299,7 @@ export function buildReviewResult(
   review: ReviewRow,
 ): { review: ResultReview; markdown: string; next: string } {
   const version = getPageVersion(deps.db, page.id, review.version);
-  const type = version ? pageTypeOfVersion(version) : 'plan';
+  const type = version ? pageTypeOfVersion(deps.db, version) : 'plan';
   const decisions = version && type === 'plan' ? parseSource(deps, version.source_md).decisions : [];
   const answers = parseAnswersJson(review.answers);
   const built = listAnnotations(deps.db, page.id, review.version).map(buildAnnotation);

@@ -48,7 +48,7 @@ export const WEB_LIST_LIMIT = 500;
 
 /**
  * folder：undefined 为整个空间，null 为空间根下直接放的页面，字符串为某个目录下直接放的页面。
- * 类型不在库里（见 page-type.ts），所以先取出范围内每个页面的状态和当前版本的哈希，在这里算
+ * 类型不在库里（见 page-type.ts），所以先取出范围内每个页面的状态和当前版本号，在这里算
  * counts（同一个 type 范围内各状态的数量）和 typeCounts（同一个 status 范围内方案和汇报各多少），再按筛选取列表项。
  */
 export function listPagesForWeb(
@@ -66,10 +66,8 @@ export function listPagesForWeb(
     params.push(folder);
   }
   const where = conds.join(' AND ');
-  const scope = db.all<{ id: string; status: PageRow['status']; archived_at: string | null; current_version: number; content_hash: string | null }>(
-    `SELECT p.id, p.status, p.archived_at, p.current_version, v.content_hash
-     FROM pages p LEFT JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
-     WHERE ${where}`,
+  const scope = db.all<{ id: string; status: PageRow['status']; archived_at: string | null; current_version: number }>(
+    `SELECT p.id, p.status, p.archived_at, p.current_version FROM pages p WHERE ${where}`,
     ...params,
   );
   const counts = { all: 0, pending: 0, reviewed: 0, collected: 0, archived: 0 };
@@ -94,14 +92,11 @@ export function listPagesForWeb(
   }
   // 按类型筛选时，把这次算出的页面 id 交给 SQL，排序和条数上限照旧在 SQL 里做
   const typeCond = type === 'all' ? '' : ' AND p.id IN (SELECT value FROM json_each(?))';
-  const rows =
-    type !== 'all' && matched.length === 0
-      ? []
-      : db.all<PageListRow>(
-          `${PAGE_LIST_SELECT} WHERE ${where} AND ${statusCondition(status)}${typeCond} ORDER BY p.updated_at DESC, p.id DESC LIMIT ${WEB_LIST_LIMIT}`,
-          ...params,
-          ...(type === 'all' ? [] : [JSON.stringify(matched)]),
-        );
+  const rows = db.all<PageListRow>(
+    `${PAGE_LIST_SELECT} WHERE ${where} AND ${statusCondition(status)}${typeCond} ORDER BY p.updated_at DESC, p.id DESC LIMIT ${WEB_LIST_LIMIT}`,
+    ...params,
+    ...(type === 'all' ? [] : [JSON.stringify(matched)]),
+  );
   return {
     items: rows.map((r) => toPageListItem(db, r, types.get(r.id))),
     counts,
@@ -137,9 +132,6 @@ export function decodeCursor(raw: string): { c: string; i: string } | null {
   return null;
 }
 
-/** 按类型筛选时每次从库里多读的行数下限：不符合类型的行在内存里跳过，读够 limit + 1 条符合的为止。 */
-const TYPE_SCAN_BATCH = 100;
-
 export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQuery) {
   const { db } = deps;
   const conds = ['p.space_id = ?'];
@@ -170,32 +162,27 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
     }
   }
   conds.push(statusCondition(q.status));
+  if (q.cursor) {
+    conds.push('(p.created_at < ? OR (p.created_at = ? AND p.id < ?))');
+    params.push(q.cursor.c, q.cursor.c, q.cursor.i);
+  }
+  const where = conds.join(' AND ');
   // 按创建时间倒序：排序键不随取走、发版、归档变化，游标翻页不会漏项
-  const fetch = (after: { c: string; i: string } | null, limit: number): PageListRow[] =>
-    db.all<PageListRow>(
-      `${PAGE_LIST_SELECT} WHERE ${[...conds, ...(after ? ['(p.created_at < ? OR (p.created_at = ? AND p.id < ?))'] : [])].join(' AND ')}
-       ORDER BY p.created_at DESC, p.id DESC LIMIT ${limit}`,
-      ...params,
-      ...(after ? [after.c, after.c, after.i] : []),
-    );
-  const typeOf = (r: PageListRow): PageType => currentPageType(db, r);
+  const order = 'ORDER BY p.created_at DESC, p.id DESC';
   let rows: PageListRow[] = [];
   if (missingFolder) {
     /* 目录不存在：空列表 */
-  } else if (q.type === 'all') rows = fetch(q.cursor, q.limit + 1);
+  } else if (q.type === 'all') rows = db.all<PageListRow>(`${PAGE_LIST_SELECT} WHERE ${where} ${order} LIMIT ${q.limit + 1}`, ...params);
   else {
-    // 类型不在库里：一批批往后读，在内存里筛，凑够 limit + 1 条（多的一条只用来判断还有没有下一页）
-    const batch = Math.max(q.limit + 1, TYPE_SCAN_BATCH);
-    let after = q.cursor;
-    for (;;) {
-      const chunk = fetch(after, batch);
-      for (const r of chunk) {
-        if (typeOf(r) === q.type) rows.push(r);
-        if (rows.length > q.limit) break;
-      }
-      const last = chunk[chunk.length - 1];
-      if (rows.length > q.limit || chunk.length < batch || !last) break;
-      after = { c: last.created_at, i: last.id };
+    // 类型不在库里：先只扫 pages 表（不连大字段所在的 page_versions），在内存里按类型挑出 limit + 1 条
+    // （多的一条只用来判断还有没有下一页），再一次取出这些行的完整数据
+    const ids: string[] = [];
+    for (const r of db.all<{ id: string; current_version: number }>(`SELECT p.id, p.current_version FROM pages p WHERE ${where} ${order}`, ...params)) {
+      if (currentPageType(db, r) === q.type) ids.push(r.id);
+      if (ids.length > q.limit) break;
+    }
+    if (ids.length > 0) {
+      rows = db.all<PageListRow>(`${PAGE_LIST_SELECT} WHERE p.id IN (SELECT value FROM json_each(?)) ${order}`, JSON.stringify(ids));
     }
   }
   const hasMore = rows.length > q.limit;
@@ -204,7 +191,7 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
     id: r.id,
     slug: r.slug,
     title: r.title,
-    ...reportTypeField(typeOf(r)),
+    ...reportTypeField(q.type === 'all' ? currentPageType(db, r) : q.type),
     path: r.folder_path ?? '/',
     status: effectiveStatus(r),
     version: r.current_version,

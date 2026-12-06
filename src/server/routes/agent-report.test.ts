@@ -7,7 +7,6 @@ import { ApiError } from '../lib/errors';
 import { MARKDOWN_NOTICE } from '../pages/result';
 import { preparePublish } from '../pages/publish';
 import { pageTypeCacheForTest } from '../pages/page-type';
-import { sha256Hex } from '../lib/ids';
 import { parseBriefing } from '../../shared/briefing';
 import {
   EXAMPLE_MD,
@@ -145,14 +144,14 @@ describe('发汇报', () => {
     expect(e.item).toMatchObject({ code: 'invalid_front_matter', field: 'type', line: 2, hint: 'type 单独写一行：type: report' });
   });
 
-  it('类型按内容哈希缓存：发布时放进缓存，缓存清空后从原文重新算', async () => {
+  it('类型按 (页面, 版本) 缓存：发布时放进缓存，缓存清空后从原文重新算', async () => {
     const { t, alice } = await setup();
-    await publish(t, alice.key.secret, REPORT_MD);
-    expect(pageTypeCacheForTest.has(sha256Hex(REPORT_MD))).toBe(true);
-    pageTypeCacheForTest.clear();
+    const { page } = await publish(t, alice.key.secret, REPORT_MD);
+    expect(pageTypeCacheForTest.has(t.deps.db, page.id, 1)).toBe(true);
+    pageTypeCacheForTest.clear(t.deps.db);
     const status = await get(t, alice, `/api/v1/pages/${REF}`);
     expect(status.body.page.type).toBe('report');
-    expect(pageTypeCacheForTest.has(sha256Hex(REPORT_MD))).toBe(true);
+    expect(pageTypeCacheForTest.has(t.deps.db, page.id, 1)).toBe(true);
   });
 });
 
@@ -476,7 +475,7 @@ describe('GET /api/v1/pages：type 字段和 ?type= 筛选', () => {
     ]);
 
     // 缓存清空后（例如服务重启）结果一样
-    pageTypeCacheForTest.clear();
+    pageTypeCacheForTest.clear(t.deps.db);
     expect(await pages('type=report&limit=2')).toEqual([
       ['report-6', 'report-5'],
       ['report-3', 'report-1'],

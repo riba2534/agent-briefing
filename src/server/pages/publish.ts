@@ -98,7 +98,6 @@ export function preparePublish(deps: AppDeps, input: PublishInput): PreparedPubl
       docs: guideUrl(deps, 'report'),
     });
   }
-  rememberPageType(contentHash, fm.type);
 
   const rawPath = input.pathOverride ?? fm.path;
   const pathSpecified = rawPath !== null && rawPath !== undefined && rawPath.trim() !== '';
@@ -324,6 +323,7 @@ export function createPage(
 }
 
 function insertVersion(db: Db, pageId: string, version: number, prep: PreparedPublish, key: ApiKeyContext, now: string): void {
+  rememberPageType(db, pageId, version, prep.type);
   db.run(
     `INSERT INTO page_versions (page_id, version, source_md, content_hash, title, summary, decision_count, required_count, key_id, key_name, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

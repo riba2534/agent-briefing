@@ -151,6 +151,18 @@ export function pageTypeOf(source: string): PageType {
   return entry && entry.value.kind === 'scalar' && entry.value.text.trim() === 'report' ? 'report' : 'plan';
 }
 
+/**
+ * 只看原文开头一段（head）判断类型。complete 为 true 表示 head 就是整份原文。
+ * head 里没有读到完整的 front matter（开头是 --- 但结束的 --- 不在 head 里，或者正好截在结束行上）时返回 null，调用方再读整份。
+ */
+export function pageTypeOfHead(head: string, complete: boolean): PageType | null {
+  if (complete) return pageTypeOf(head);
+  const m = FRONT_MATTER_RE.exec(head);
+  if (!m) return /^---[ \t]*\r?\n/.test(head) ? null : 'plan';
+  // 匹配到 head 末尾（结束行后面没有换行）时，原文里这一行可能还没完，不能下结论
+  return m[0].endsWith('\n') ? pageTypeOf(head) : null;
+}
+
 /** 文件开头的 front matter（和 remark-frontmatter 的规则一致：第一行就是 ---，到单独一行 --- 结束）。 */
 const FRONT_MATTER_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 

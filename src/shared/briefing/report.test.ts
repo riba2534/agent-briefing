@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseBriefing } from './parse';
-import { pageTypeOf } from './front-matter';
+import { pageTypeOf, pageTypeOfHead } from './front-matter';
 
 const report = (fm: string, body = '## 做了什么\n- 改了代码\n\n## 结果\n全部通过。\n\n## 下一步\n没有。\n') => `---\n${fm}\n---\n\n${body}`;
 
@@ -89,4 +89,15 @@ describe('pageTypeOf：只读类型，和完整解析一致', () => {
   it.each(cases.map((c, i) => [i, c]))('第 %i 个', (_, source) => {
     expect(pageTypeOf(source)).toBe(parseBriefing(source).frontMatter?.type ?? 'plan');
   });
+});
+
+describe('pageTypeOfHead：只看开头一段', () => {
+  const full = '---\ntitle: a\nsummary: b\ntype: report\n---\n\n## 做了什么\n';
+  it('整份原文：直接算', () => expect(pageTypeOfHead(full, true)).toBe('report'));
+  it('开头一段里有完整的 front matter：能下结论', () => expect(pageTypeOfHead(full.slice(0, 42), false)).toBe('report'));
+  it('结束的 --- 不在这一段里、或正好截在结束行上：返回 null，要读整份', () => {
+    expect(pageTypeOfHead(full.slice(0, 20), false)).toBeNull();
+    expect(pageTypeOfHead(full.slice(0, full.indexOf('\n---\n') + 4), false)).toBeNull();
+  });
+  it('开头不是 ---：没有 front matter，按方案', () => expect(pageTypeOfHead('# 标题\ntype: report\n', false)).toBe('plan'));
 });
