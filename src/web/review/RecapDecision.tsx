@@ -1,0 +1,34 @@
+import type { Decision, DecisionAnswer } from '../../shared/briefing/types';
+import { followsRecommendation, type DecisionCarry } from './carry';
+import { answerSummary, optionLabels } from './submit';
+
+export interface RecapDecisionProps {
+  decision: Decision;
+  /** 第几题（从 1 开始）。 */
+  index: number;
+  answer: DecisionAnswer | undefined;
+  carry: DecisionCarry | null;
+}
+
+/** 确认提交弹窗里一道题的那一行：答案；没采纳推荐的标出来（推荐已改的沿用题再写明沿用第几版）；备注。 */
+export function RecapDecision({ decision: d, index, answer: a, carry: c }: RecapDecisionProps) {
+  const text = answerSummary(d, a);
+  const unrec = followsRecommendation(d, a) === false;
+  return (
+    <div className="rc-row">
+      <dt>
+        <span className="rc-n">{index}</span>
+        {d.question}
+      </dt>
+      <dd>
+        {text ?? <span className="faint">未作答</span>}
+        {unrec ? (
+          <span className="rnote rc-unrec">
+            未采纳推荐（推荐：{optionLabels(d, d.recommended)}）{c?.recChanged && c.from !== null ? ` · 沿用第 ${c.from} 版` : ''}
+          </span>
+        ) : null}
+        {a?.note ? <span className="rnote">备注：{a.note}</span> : null}
+      </dd>
+    </div>
+  );
+}

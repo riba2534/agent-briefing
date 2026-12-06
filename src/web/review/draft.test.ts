@@ -3,15 +3,18 @@ import type { Decision, DecisionAnswer } from '../../shared/briefing/types';
 import type { ReviewDTO } from '../../shared/web-api';
 import {
   answersForDraftSave,
+  carryAnswers,
   clearLocalDraft,
   draftStorageKey,
   initialDraft,
   markDraftSaved,
+  normalizeAnswer,
   olderUnsyncedDraft,
   patchAnswer,
   readLocalDraft,
   readLocalDrafts,
   sanitizeAnswers,
+  sameAnswer,
   serverChangedSince,
   writeLocalDraft,
   type LocalDraft,
@@ -70,8 +73,6 @@ function local(over: Partial<LocalDraft> = {}): LocalDraft {
   return {
     answers: { storage: ans(['b']) },
     comment: '本机总评',
-    carried: [],
-    carriedFrom: null,
     savedAt: '2026-12-04T10:05:00.000Z',
     synced: false,
     baseUpdatedAt: '2026-12-04T10:00:00.000Z',
@@ -172,7 +173,7 @@ describe('initialDraft', () => {
     expect(r.needsSync).toBe(true);
   });
 
-  it('都没有：按上一版答案预填，标沿用；上一版里已经不存在的题不预填', () => {
+  it('都没有：按上一版答案预填，答案标 carriedFrom；上一版里已经不存在的题不预填', () => {
     const r = initialDraft({
       ...base,
       review: null,
@@ -180,31 +181,60 @@ describe('initialDraft', () => {
       previousReview: { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: ans(['a']), gone: ans(['x']), notify: ans(['zz']) } },
     });
     expect(r.source).toBe('previous');
-    expect(r.answers).toEqual({ storage: ans(['a']) });
-    expect(r.carried).toEqual(['storage']);
-    expect(r.carriedFrom).toBe(1);
+    expect(r.answers).toEqual({ storage: ans(['a'], { carriedFrom: 1 }) });
+    expect(r.fromVersion).toBe(1);
     expect(r.comment).toBe('');
     expect(r.needsSync).toBe(false);
   });
 
-  it('本机草稿优先于上一版答案（例如 409 后带过来的答案）', () => {
+  it('上一版的答案本来就是沿用的：保留最早那一版（链式沿用）', () => {
     const r = initialDraft({
       ...base,
       review: null,
-      local: local({ carried: ['storage', 'gone'], carriedFrom: 2 }),
-      previousReview: { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: ans(['a']) } },
+      local: null,
+      previousReview: { comment: '', submitted: true, decisions: {}, version: 3, answers: { storage: ans(['a'], { carriedFrom: 1 }), notify: ans(['b']) } },
     });
-    expect(r.answers).toEqual({ storage: ans(['b']) });
-    expect(r.carried).toEqual(['storage']);
-    expect(r.carriedFrom).toBe(2);
+    expect(r.answers).toEqual({ storage: ans(['a'], { carriedFrom: 1 }), notify: ans(['b'], { carriedFrom: 3 }) });
   });
 
-  it('服务端草稿和本机记的沿用标记：答案没改过才继续显示', () => {
-    const same = initialDraft({ ...base, review: review(), local: local({ answers: { storage: ans(['a']) }, carried: ['storage'], carriedFrom: 1, synced: true }) });
-    expect(same.carried).toEqual(['storage']);
-    expect(same.carriedFrom).toBe(1);
-    const changed = initialDraft({ ...base, review: review(), local: local({ answers: { storage: ans(['c']) }, carried: ['storage'], carriedFrom: 1, synced: true }) });
-    expect(changed.carried).toEqual([]);
+  it('上一版没随批阅提交的总评带进这一版的草稿；只有总评、没有答案也算预填', () => {
+    const draftOnly = { submitted: false, decisions: {}, version: 1 };
+    const r = initialDraft({ ...base, review: null, local: null, previousReview: { ...draftOnly, comment: '还没想好', answers: { storage: ans(['a']) } } });
+    expect(r.comment).toBe('还没想好');
+    expect(r.source).toBe('previous');
+    const commentOnly = initialDraft({ ...base, review: null, local: null, previousReview: { ...draftOnly, comment: '只写了总评', answers: {} } });
+    expect(commentOnly).toMatchObject({ answers: {}, comment: '只写了总评', source: 'previous', fromVersion: 1 });
+    const nothing = initialDraft({ ...base, review: null, local: null, previousReview: { ...draftOnly, comment: '', answers: {} } });
+    expect(nothing).toMatchObject({ comment: '', source: 'empty', fromVersion: null });
+  });
+
+  it('本机草稿优先于上一版答案（例如 409 后带过来的答案）；答案里的沿用标记照旧', () => {
+    const r = initialDraft({
+      ...base,
+      review: null,
+      local: local({ answers: { storage: ans(['b'], { carriedFrom: 2 }), notify: ans(['a']) } }),
+      previousReview: { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: ans(['a']) } },
+    });
+    expect(r.answers).toEqual({ storage: ans(['b'], { carriedFrom: 2 }), notify: ans(['a']) });
+    expect(r.fromVersion).toBeNull();
+  });
+
+  it('换一台设备打开：本机没有草稿，服务端草稿里的 carriedFrom 照样读出', () => {
+    const r = initialDraft({ ...base, review: review({ answers: { storage: ans(['a'], { carriedFrom: 1 }), notify: ans(['b']) } }), local: null });
+    expect(r.source).toBe('server');
+    expect(r.answers).toEqual({ storage: ans(['a'], { carriedFrom: 1 }), notify: ans(['b']) });
+  });
+
+  it('服务端草稿没带 carriedFrom、本机（旧格式）记着沿用：答案没改过才继续标沿用', () => {
+    const legacy = (answers: LocalDraft['answers']) => ({ ...local({ answers, synced: true }), carried: ['storage'], carriedFrom: 1 });
+    const store = new Map<string, string>();
+    const s: StorageLike = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) };
+    store.set(draftStorageKey('pg_1', 2), JSON.stringify(legacy({ storage: ans(['a']) })));
+    const same = initialDraft({ ...base, review: review(), local: readLocalDraft(s, 'pg_1', 2) });
+    expect(same.answers).toEqual({ storage: ans(['a'], { carriedFrom: 1 }) });
+    store.set(draftStorageKey('pg_1', 2), JSON.stringify(legacy({ storage: ans(['c']) })));
+    const changed = initialDraft({ ...base, review: review(), local: readLocalDraft(s, 'pg_1', 2) });
+    expect(changed.answers).toEqual({ storage: ans(['a']) });
   });
 
   it('只读（已提交或旧版本）：只用服务端数据，忽略本机', () => {
@@ -212,9 +242,9 @@ describe('initialDraft', () => {
     expect(r.source).toBe('server');
     expect(r.answers).toEqual({ storage: ans(['a']) });
     expect(r.needsSync).toBe(false);
-    const empty = initialDraft({ ...base, editable: false, review: null, local: local(), previousReview: { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: ans(['a']) } } });
+    const empty = initialDraft({ ...base, editable: false, review: null, local: local(), previousReview: { comment: '没提交的总评', submitted: false, decisions: {}, version: 1, answers: { storage: ans(['a']) } } });
     expect(empty.answers).toEqual({});
-    expect(empty.carried).toEqual([]);
+    expect(empty.comment).toBe('');
   });
 });
 
@@ -300,6 +330,66 @@ describe('answersForDraftSave', () => {
   });
 });
 
+describe('沿用标记 carriedFrom', () => {
+  const single = decisions[0]!;
+
+  it('normalizeAnswer / sanitizeAnswers：保留合法的（正整数），丢掉非法的；整理后没内容的题照样去掉', () => {
+    expect(normalizeAnswer(single, ans(['a'], { carriedFrom: 3 }))).toEqual(ans(['a'], { carriedFrom: 3 }));
+    for (const bad of [0, -1, 1.5, '2', null, Number.NaN, Infinity]) {
+      expect(normalizeAnswer(single, { ...ans(['a']), carriedFrom: bad })).toEqual(ans(['a']));
+    }
+    expect(normalizeAnswer(single, ans(['zz'], { carriedFrom: 1 }))).toBeNull();
+    expect(normalizeAnswer(decisions[2]!, { selected: [], other: null, text: '内容', note: null, carriedFrom: 2 })).toEqual({ selected: [], other: null, text: '内容', note: null, carriedFrom: 2 });
+    expect(sanitizeAnswers(decisions, { storage: ans(['a'], { carriedFrom: 1 }), notify: { ...ans(['b']), carriedFrom: 'x' } })).toEqual({
+      storage: ans(['a'], { carriedFrom: 1 }),
+      notify: ans(['b']),
+    });
+  });
+
+  it('patchAnswer：用户改了这道题（选项、备注都算），去掉沿用标记', () => {
+    expect(patchAnswer(single, ans(['a'], { carriedFrom: 1 }), { selected: ['b'] })).toEqual(ans(['b']));
+    expect(patchAnswer(single, ans(['a'], { carriedFrom: 1 }), { note: '补一句' })).toEqual(ans(['a'], { note: '补一句' }));
+    expect(patchAnswer(single, ans(['a'], { carriedFrom: 1 }), { selected: [] })).toBeNull();
+  });
+
+  it('carryAnswers：没带的补上版本号，带了的保留更早的；sameAnswer 只比内容', () => {
+    expect(carryAnswers({ storage: ans(['a']), notify: ans(['b'], { carriedFrom: 1 }) }, 3)).toEqual({
+      storage: ans(['a'], { carriedFrom: 3 }),
+      notify: ans(['b'], { carriedFrom: 1 }),
+    });
+    expect(sameAnswer(ans(['a'], { carriedFrom: 1 }), ans(['a']))).toBe(true);
+  });
+
+  it('readLocalDraft：旧格式（carried / carriedFrom 另记）读出时并进答案，答案里已经带了的不覆盖', () => {
+    const store = new Map<string, string>();
+    const s: StorageLike = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) };
+    const old = {
+      answers: { storage: ans(['a']), notify: ans(['b'], { carriedFrom: 1 }), extra: { selected: [], other: null, text: 'x', note: null } },
+      comment: '',
+      carried: ['storage', 'notify', 'missing', 7],
+      carriedFrom: 2,
+      savedAt: 'S',
+      synced: true,
+      baseUpdatedAt: null,
+    };
+    store.set(draftStorageKey('pg_1', 3), JSON.stringify(old));
+    expect(readLocalDraft(s, 'pg_1', 3)).toEqual({
+      answers: { storage: ans(['a'], { carriedFrom: 2 }), notify: ans(['b'], { carriedFrom: 1 }), extra: { selected: [], other: null, text: 'x', note: null } },
+      comment: '',
+      savedAt: 'S',
+      synced: true,
+      baseUpdatedAt: null,
+    });
+    // 旧格式里没记版本号：不补
+    store.set(draftStorageKey('pg_1', 3), JSON.stringify({ ...old, carriedFrom: null }));
+    expect(readLocalDraft(s, 'pg_1', 3)?.answers.storage).toEqual(ans(['a']));
+    // 新格式：写进去的就是答案里的 carriedFrom
+    writeLocalDraft(s, 'pg_1', 4, local({ answers: { storage: ans(['a'], { carriedFrom: 1 }) } }));
+    expect(JSON.parse(store.get(draftStorageKey('pg_1', 4))!)).not.toHaveProperty('carried');
+    expect(readLocalDraft(s, 'pg_1', 4)?.answers).toEqual({ storage: ans(['a'], { carriedFrom: 1 }) });
+  });
+});
+
 describe('patchAnswer', () => {
   const single = decisions[0]!;
   const text = decisions[2]!;
@@ -345,14 +435,13 @@ describe('断网时在旧版本填的草稿：联网前 Agent 发了新版本', 
       review: null,
       previousReview: { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: ans(['a']) } },
       local: null,
-      olderLocal: { version: 1, draft: offline() },
+      olderLocal: { version: 2, draft: offline({ answers: { storage: ans(['b']), notify: ans(['a'], { carriedFrom: 1 }), gone: ans(['x']) } }) },
       editable: true,
     });
     expect(r).toEqual({
-      answers: { storage: ans(['b']) },
+      answers: { storage: ans(['b'], { carriedFrom: 2 }), notify: ans(['a'], { carriedFrom: 1 }) },
       comment: '离线写的总评',
-      carried: ['storage'],
-      carriedFrom: 1,
+      fromVersion: 2,
       source: 'older-local',
       needsSync: true,
     });
