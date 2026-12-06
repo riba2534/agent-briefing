@@ -64,7 +64,7 @@ import {
 } from './draft';
 import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR, isAnnotatableBlock } from './markdown';
 import { isTypingTarget, nextUnanswered, previousDecision } from './navigation';
-import { findNextReview, within, type SubmittedPage } from './advance';
+import { findNextReview, within, type QueueData, type SubmittedPage } from './advance';
 import { AdvanceNotice, cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
 import { buildQuote, locateQuote } from './quote';
 import { Overview } from './Overview';
@@ -787,7 +787,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     setConfirm(verdict);
   };
 
-  /** 提交成功、正在找下一份：确认弹窗留着，按钮写「已提交，正在打开下一份…」。 */
+  /** 提交成功、正在找下一份：确认弹窗留着，按钮写「已提交，正在找下一份…」。 */
   const [advancing, setAdvancing] = useState(false);
 
   const doSubmit = async () => {
@@ -827,13 +827,23 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       ? await within(findNextReview((path) => api('GET', path), data.page.space.id, { id: pageId, updatedAt: data.page.updatedAt }), ADVANCE_TIMEOUT_MS)
       : null;
     if (!aliveRef.current) return;
-    if (found?.kind === 'next' && onAdvance?.({ id: pageId, title, verdict: submittedVerdict }, found.detail)) return;
-    // 留在本页（这个空间批完了，或者下一份没取到）：回到顶部看「批完了」或「下一份」，焦点放到它的主操作上
+    if (found?.kind === 'next' && onAdvance?.({ id: pageId, title, verdict: submittedVerdict }, found.detail)) {
+      // 正常情况下马上换页、这个组件随之卸载；换页被打断（例如同时按了后退）时别让确认弹窗一直卡着
+      window.setTimeout(() => {
+        if (aliveRef.current) stayAfterSubmit(null);
+      }, 2000);
+      return;
+    }
+    stayAfterSubmit(found?.kind === 'stay' ? found.data : null);
+  };
+
+  /** 提交后留在本页（这个空间批完了，或者下一份没取到）：回到顶部看「批完了」或「下一份」，焦点放到它的主操作上。 */
+  const stayAfterSubmit = (data: QueueData | null) => {
     setAdvancing(false);
     setBusy(false);
     setConfirm(null);
     setFocusNextUp(true);
-    if (found?.kind === 'stay' && found.data) queueState.adopt(found.data);
+    if (data) queueState.adopt(data);
     else queueState.reload();
     window.scrollTo({ top: 0, behavior: 'smooth' });
     toast('已提交批阅');
@@ -1037,8 +1047,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     }
   }
 
-  /** 批完之后的下一份待批阅（队列是最新的才显示，免得提交后先闪一下旧的）。 */
-  const nextPage = submitted && isCurrent && !conflict && queueState.fresh ? (queueState.queue?.next ?? null) : null;
+  /** 批完之后的下一份待批阅（队列是最新的才显示，免得提交后先闪一下旧的；正在找下一份时也不显示）。 */
+  const nextPage = submitted && isCurrent && !conflict && !advancing && queueState.fresh ? (queueState.queue?.next ?? null) : null;
 
   let bar: ReactNode;
   const syncNote = editable ? draftSyncNote(saveStatus, online) : null;
@@ -1331,7 +1341,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
             {stateBanner}
 
-            {submitted && isCurrent && !conflict && queueState.fresh && queueState.queue ? (
+            {submitted && isCurrent && !conflict && !advancing && queueState.fresh && queueState.queue ? (
               <NextUp queue={queueState.queue} others={queueState.others} space={space} actionRef={nextActionRef} />
             ) : null}
 
@@ -1515,7 +1525,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
             <>
               <CancelButton label="再看看" aria-label="再看看" aria-keyshortcuts="Escape" disabled={busy} onClick={() => setConfirm(null)} />
               <button type="button" className="btn primary" disabled={busy} onClick={() => void doSubmit()}>
-                {advancing ? '已提交，正在打开下一份…' : busy ? '提交中…' : '确认提交'}
+                {advancing ? '已提交，正在找下一份…' : busy ? '提交中…' : '确认提交'}
               </button>
             </>
           }

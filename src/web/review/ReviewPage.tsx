@@ -54,8 +54,6 @@ export default function ReviewPage() {
   const handoff = useRef<{ detail: PageDetailResponse; from: SubmittedPage } | null>(null);
   /** 这一份是提交上一份后自动进来的：页头下面提示上一份已提交。换页、刷新、切版本后不再显示。 */
   const [advancedFrom, setAdvancedFrom] = useState<SubmittedPage | null>(null);
-  const pageIdRef = useRef(pageId);
-  pageIdRef.current = pageId;
 
   // 换到另一份页面（例如点了「下一份」）时从页面顶部开始。在绘制前做，新页面不会先在旧的滚动位置闪一下。
   useLayoutEffect(() => {
@@ -97,10 +95,16 @@ export default function ReviewPage() {
   });
   const advance = useCallback(
     (from: SubmittedPage, next: PageDetailResponse) => {
-      // 找下一份的这段时间里已经离开了刚提交的那一份（例如按了后退）：不再跳
-      if (from.id !== pageIdRef.current) return false;
-      handoff.current = { detail: next, from };
+      // 找下一份的这段时间里已经离开了刚提交的那一份（例如按了后退）：不再跳。
+      // 看地址栏而不是渲染出来的 pageId：后退的那次路由更新可能还没渲染。
+      if (window.location.pathname !== pageHref(from.id)) return false;
+      const entry = { detail: next, from };
+      handoff.current = entry;
       navigate(pageHref(next.page.id), { state: FROM_QUEUE });
+      // 换页被打断（例如同时按了后退）没用上：过一会儿丢掉，之后再打开那一份时照常请求
+      window.setTimeout(() => {
+        if (handoff.current === entry) handoff.current = null;
+      }, 3000);
       return true;
     },
     [navigate],

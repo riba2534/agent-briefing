@@ -62,7 +62,7 @@ export const MAX_SKIPPED = 5;
 
 /**
  * 提交成功后找下一份：顺序和「下一份」一致（按提交前在待批阅列表里的位置往后找，到底了绕回第一份）。
- * 下一份 404（已删除或没有权限）或者已经不是待批阅（已归档、已被批阅）：跳过，重新拉队列再找。
+ * 下一份 404（已删除或没有权限）、已经不是待批阅（已归档、已被批阅）或者已经挪到别的空间：跳过，重新拉队列再找。
  * 断网、服务出错时不跳过（那一份可能还能打开），留在本页。
  */
 export async function findNextReview(get: Get, spaceId: string, anchor: QueueAnchor): Promise<AdvanceResult> {
@@ -84,7 +84,7 @@ export async function findNextReview(get: Get, spaceId: string, anchor: QueueAnc
       skipped.add(next.id);
       continue;
     }
-    if (detail.page.status === 'pending' && detail.version.isCurrent) return { kind: 'next', detail };
+    if (detail.page.status === 'pending' && detail.version.isCurrent && detail.page.space.id === spaceId) return { kind: 'next', detail };
     skipped.add(next.id);
   }
 }

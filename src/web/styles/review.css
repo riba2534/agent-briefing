@@ -437,7 +437,8 @@ html:has(.review-page .dock){scroll-padding-bottom:calc(var(--dock-h, 64px) + 28
 .review-page .advanced{display:grid;grid-template-rows:1fr;margin:0 0 22px;transition:grid-template-rows .28s var(--ease), margin-bottom .28s var(--ease), opacity .2s var(--ease)}
 .review-page .advanced:has(+ .r-banners:not(:empty)){margin-bottom:10px}
 .review-page .advanced>.adv-inner{min-height:0}
-.review-page .advanced.leaving{grid-template-rows:0fr;margin-bottom:0;opacity:0}
+.review-page .advanced.leaving{grid-template-rows:0fr;opacity:0}
+.review-page .advanced.leaving,.review-page .advanced.leaving:has(+ .r-banners:not(:empty)){margin-bottom:0}
 .review-page .advanced.leaving>.adv-inner{overflow:hidden}
 .review-page .banner.adv{align-items:center}
 .review-page .adv .adv-title{overflow-wrap:anywhere}

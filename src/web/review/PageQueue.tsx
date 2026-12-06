@@ -42,19 +42,26 @@ export function useReviewQueue(spaceId: string, anchor: QueueAnchor): QueueState
   const [data, setData] = useState<{ tick: number; queue: ReviewQueue | null; others: OtherSpace[] } | null>(null);
   const tickRef = useRef(tick);
   tickRef.current = tick;
+  /** 每次加载和 adopt 都换一代：adopt 之后，还没回来的那次加载回来了也不再覆盖。 */
+  const genRef = useRef(0);
   const { id, updatedAt } = anchor;
   useEffect(() => {
     let alive = true;
+    const gen = ++genRef.current;
+    const current = () => alive && genRef.current === gen;
     loadQueue(getJson, spaceId, { id, updatedAt }).then(
-      ({ queue, others }) => alive && setData({ tick, queue, others }),
-      () => alive && setData({ tick, queue: null, others: [] }),
+      ({ queue, others }) => current() && setData({ tick, queue, others }),
+      () => current() && setData({ tick, queue: null, others: [] }),
     );
     return () => {
       alive = false;
     };
   }, [spaceId, id, updatedAt, tick]);
   const reload = useCallback(() => setTick((t) => t + 1), []);
-  const adopt = useCallback((d: QueueData) => setData({ tick: tickRef.current, queue: d.queue, others: d.others }), []);
+  const adopt = useCallback((d: QueueData) => {
+    genRef.current++;
+    setData({ tick: tickRef.current, queue: d.queue, others: d.others });
+  }, []);
   return { queue: data?.queue ?? null, others: data?.others ?? [], fresh: data?.tick === tick, reload, adopt };
 }
 
@@ -204,7 +211,7 @@ export const ADVANCE_NOTICE_MS = 10_000;
 /** 收起动画的时长，和 review.css 里 .advanced 的过渡一致。 */
 const LEAVE_MS = 280;
 
-/** 移除 remove 掉的元素后，让它后面的内容留在屏幕上原来的位置（元素在屏幕上方时用，正在看的内容不跳）。 */
+/** 移除 remove 掉的元素后，让它后面的内容留在屏幕上原来的位置（元素被顶栏挡住或在屏幕上方时用，正在看的内容不跳）。 */
 function keepingScroll(el: HTMLElement, remove: () => void): void {
   let anchor = el.nextElementSibling;
   while (anchor && anchor.getClientRects().length === 0) anchor = anchor.nextElementSibling;
@@ -237,7 +244,9 @@ export function AdvanceNotice({ from, msgId, onDismiss }: AdvanceNoticeProps) {
     let leaveTimer: number | undefined;
     const leave = () => {
       const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-      if (el.getBoundingClientRect().bottom <= 0) {
+      // 有一部分被顶栏挡住（往下滚过了）：正在看的是它下面的内容，直接移除并补回滚动位置，不播收起动画
+      const topbar = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0;
+      if (el.getBoundingClientRect().top < topbar - 0.5) {
         keepingScroll(el, () => flushSync(() => onDismissRef.current()));
       } else if (reduce) {
         onDismissRef.current();
@@ -283,7 +292,7 @@ export function AdvanceNotice({ from, msgId, onDismiss }: AdvanceNoticeProps) {
             <span className="sr-only">。现在打开的是下一份待批阅。</span>
           </div>
           <div className="acts">
-            <Link className="btn sm" to={pageHref(from.id)} aria-label={`返回查看上一份：${title}`}>
+            <Link className="btn sm" to={pageHref(from.id)} state={FROM_QUEUE} aria-label={`返回查看上一份：${title}`}>
               返回查看
             </Link>
           </div>

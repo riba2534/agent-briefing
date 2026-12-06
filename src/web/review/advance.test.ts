@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageDetailResponse, PageListItemDTO, PageListResponse, PageStatusDTO, SpaceDTO } from '../../shared/web-api';
 import { ApiRequestError } from '../api';
@@ -11,17 +13,17 @@ function space(id: string, name: string, pending: number): SpaceDTO {
   return { id, name, description: '', createdAt: '', updatedAt: '', counts: { pages: pending, pending, reviewed: 0, archived: 0, folders: 0, keys: 0 } };
 }
 
-function detail(id: string, status: PageStatusDTO, isCurrent = true): PageDetailResponse {
+function detail(id: string, status: PageStatusDTO, spaceId = 'sp_1'): PageDetailResponse {
   return {
     page: {
       ...item(id, '2026-12-04T00:00:00.000Z'),
       status,
-      space: { id: 'sp_1', name: '个人基础设施' },
+      space: { id: spaceId, name: '个人基础设施' },
       breadcrumbs: [],
       versions: [],
       currentVersion: 1,
     },
-    version: { version: 1, source: '', keyName: null, createdAt: '', isCurrent },
+    version: { version: 1, source: '', keyName: null, createdAt: '', isCurrent: true },
     review: null,
     annotations: [],
     previousAnnotations: [],
@@ -29,7 +31,7 @@ function detail(id: string, status: PageStatusDTO, isCurrent = true): PageDetail
   };
 }
 
-type Detail = PageStatusDTO | 'missing' | 'offline' | 'error';
+type Detail = PageStatusDTO | 'missing' | 'offline' | 'error' | 'moved';
 
 /**
  * 假的网页接口：空间 sp_1 的待批阅列表（按更新时间倒序，和接口一样）、空间列表、页面详情。
@@ -55,6 +57,7 @@ function fakeServer(opts: { pending: PageListItemDTO[]; details?: Record<string,
       }
       if (d === 'offline') throw new TypeError('Failed to fetch');
       if (d === 'error') throw new ApiRequestError(500, null, '服务器出错');
+      if (d === 'moved') return detail(id, 'pending', 'sp_9') as T;
       return detail(id, d) as T;
     }
     throw new Error(`没有模拟的接口：${path}`);
@@ -94,6 +97,10 @@ describe('findNextReview：提交后找下一份能打开的待批阅', () => {
     const collected = fakeServer({ pending: after4, details: { pg_3: 'collected' } });
     const r2 = await findNextReview(collected.get, 'sp_1', submitted);
     expect(r2.kind === 'next' && r2.detail.page.id).toBe('pg_2');
+    // 拉完列表后被挪到别的空间：不跨空间跳过去
+    const moved = fakeServer({ pending: after4, details: { pg_3: 'moved' } });
+    const r3 = await findNextReview(moved.get, 'sp_1', submitted);
+    expect(r3.kind === 'next' && r3.detail.page.id).toBe('pg_2');
   });
 
   it('都打不开：留在本页，按「这个空间批完了」显示，带上别的空间的待批阅', async () => {
@@ -198,5 +205,25 @@ describe('pausableTimer：「上一份已提交」提示的停留时间', () => 
     timer.resume('hover');
     vi.advanceTimersByTime(20_000);
     expect(onExpire).not.toHaveBeenCalled();
+  });
+});
+
+describe('review.css：「上一份已提交」的提示', () => {
+  const css = readFileSync(fileURLToPath(new URL('../styles/review.css', import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{}]*\.advanced[^{}]*)\{([^{}]*)\}/g)].map(([, sel, body]) => ({ sel: sel!.trim(), body: body! }));
+
+  it('在正文流里：不用固定、粘性、绝对定位，不会像底部浮层那样盖住正文和选项', () => {
+    expect(rules.length).toBeGreaterThan(0);
+    for (const r of rules) expect(r.body).not.toMatch(/position:\s*(fixed|sticky|absolute)/);
+  });
+
+  it('收起时高度、下边距都过渡到 0（下面还有别的提示条时也一样），移除那一刻不再跳', () => {
+    const base = rules.find((r) => r.sel === '.review-page .advanced')!;
+    expect(base.body).toContain('grid-template-rows:1fr');
+    expect(base.body).toMatch(/transition:[^;]*grid-template-rows[^;]*margin-bottom/);
+    expect(rules.find((r) => r.sel === '.review-page .advanced.leaving')!.body).toContain('grid-template-rows:0fr');
+    const zero = rules.find((r) => r.sel.includes('.review-page .advanced.leaving:has(+ .r-banners:not(:empty))'))!;
+    expect(zero.sel).toContain('.review-page .advanced.leaving,');
+    expect(zero.body).toBe('margin-bottom:0');
   });
 });
