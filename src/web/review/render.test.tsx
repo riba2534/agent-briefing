@@ -324,7 +324,7 @@ describe('批阅状态', () => {
   it('新版本按上一版答案预填并标「沿用上一版」，提示上一版批注', () => {
     const html = renderView(
       detail({
-        previousReview: { version: 1, answers: { storage: { selected: ['nas'], other: null, text: null, note: null }, gone: { selected: ['x'], other: null, text: null, note: null } } },
+        previousReview: { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: { selected: ['nas'], other: null, text: null, note: null }, gone: { selected: ['x'], other: null, text: null, note: null } } },
         previousAnnotations: [
           {
             id: 'an_1',
@@ -337,6 +337,9 @@ describe('批阅状态', () => {
             agentReplyVersion: 2,
             createdAt: '2026-12-03T03:00:00Z',
             updatedAt: '2026-12-03T03:00:00Z',
+            fromVersion: 1,
+            placement: null,
+            submitted: true,
           },
         ],
       }),

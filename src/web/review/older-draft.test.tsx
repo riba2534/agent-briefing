@@ -80,7 +80,7 @@ const offline = (over: Partial<LocalDraft> = {}): LocalDraft => ({
   ...over,
 });
 
-const nasOnV1: PageDetailResponse['previousReview'] = { version: 1, answers: { storage: { selected: ['nas'], other: null, text: null, note: null } } };
+const nasOnV1: PageDetailResponse['previousReview'] = { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: { selected: ['nas'], other: null, text: null, note: null } } };
 
 describe('断网时在旧版本填的草稿', () => {
   beforeEach(() => store.clear());

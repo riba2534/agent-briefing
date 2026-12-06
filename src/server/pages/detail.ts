@@ -49,7 +49,8 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
       page.id,
       versionNo,
     );
-    if (prev) previousReview = { version: prev.version, answers: parseAnswersJson(prev.answers) };
+    // 过渡实现：子项 C 补上 comment / decisions，并在当前版本已有批阅时也返回
+    if (prev) previousReview = { version: prev.version, answers: parseAnswersJson(prev.answers), comment: '', submitted: prev.state === 'submitted', decisions: {} };
   }
 
   return {

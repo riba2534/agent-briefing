@@ -177,7 +177,7 @@ describe('initialDraft', () => {
       ...base,
       review: null,
       local: null,
-      previousReview: { version: 1, answers: { storage: ans(['a']), gone: ans(['x']), notify: ans(['zz']) } },
+      previousReview: { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: ans(['a']), gone: ans(['x']), notify: ans(['zz']) } },
     });
     expect(r.source).toBe('previous');
     expect(r.answers).toEqual({ storage: ans(['a']) });
@@ -192,7 +192,7 @@ describe('initialDraft', () => {
       ...base,
       review: null,
       local: local({ carried: ['storage', 'gone'], carriedFrom: 2 }),
-      previousReview: { version: 1, answers: { storage: ans(['a']) } },
+      previousReview: { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: ans(['a']) } },
     });
     expect(r.answers).toEqual({ storage: ans(['b']) });
     expect(r.carried).toEqual(['storage']);
@@ -212,7 +212,7 @@ describe('initialDraft', () => {
     expect(r.source).toBe('server');
     expect(r.answers).toEqual({ storage: ans(['a']) });
     expect(r.needsSync).toBe(false);
-    const empty = initialDraft({ ...base, editable: false, review: null, local: local(), previousReview: { version: 1, answers: { storage: ans(['a']) } } });
+    const empty = initialDraft({ ...base, editable: false, review: null, local: local(), previousReview: { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: ans(['a']) } } });
     expect(empty.answers).toEqual({});
     expect(empty.carried).toEqual([]);
   });
@@ -333,17 +333,17 @@ describe('断网时在旧版本填的草稿：联网前 Agent 发了新版本', 
 
   it('olderUnsyncedDraft：服务端的上一版批阅来自更晚的版本时以服务端为准；同一版时用本机没同步的', () => {
     const v1 = { version: 1, draft: offline() };
-    expect(olderUnsyncedDraft([v1], { version: 2, answers: { storage: ans(['a']) } })).toBeNull();
-    expect(olderUnsyncedDraft([v1], { version: 1, answers: { storage: ans(['a']) } })).toBe(v1);
+    expect(olderUnsyncedDraft([v1], { comment: '', submitted: true, decisions: {}, version: 2, answers: { storage: ans(['a']) } })).toBeNull();
+    expect(olderUnsyncedDraft([v1], { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: ans(['a']) } })).toBe(v1);
     const v2 = { version: 2, draft: offline() };
-    expect(olderUnsyncedDraft([v2], { version: 1, answers: { storage: ans(['a']) } })).toBe(v2);
+    expect(olderUnsyncedDraft([v2], { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: ans(['a']) } })).toBe(v2);
   });
 
   it('initialDraft：新版本没有本机草稿、服务端也没有批阅时，用旧版本没同步的草稿按题目预填，标沿用并需要同步', () => {
     const r = initialDraft({
       decisions,
       review: null,
-      previousReview: { version: 1, answers: { storage: ans(['a']) } },
+      previousReview: { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: ans(['a']) } },
       local: null,
       olderLocal: { version: 1, draft: offline() },
       editable: true,

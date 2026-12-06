@@ -69,5 +69,9 @@ export function toAnnotationDTO(row: AnnotationRow): AnnotationDTO {
     agentReplyVersion: row.agent_reply_version,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    // 过渡实现：子项 C 按批阅状态和带过来的信息填
+    fromVersion: row.version,
+    placement: null,
+    submitted: false,
   };
 }
