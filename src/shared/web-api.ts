@@ -434,10 +434,10 @@ export interface PreviousReviewDTO {
   /** 那一版的批阅提交了没有。 */
   submitted: boolean;
   /**
-   * 那一版各题的推荐和选项名，键是题目 id：用来判断推荐有没有变（「推荐已改为 …」），
-   * 以及说明沿用的选项在这一版已经不存在。options 的键是选项 id，值是选项名。
+   * 那一版各题的题干、推荐和选项名，键是题目 id：用来判断题目有没有换（题干或所选选项的文字变了就不沿用答案）、
+   * 推荐有没有变（「推荐已改为 …」），以及说明沿用的选项在这一版已经不存在。options 的键是选项 id，值是选项名。
    */
-  decisions: Record<string, { recommended: string[]; options: Record<string, string> }>;
+  decisions: Record<string, { question: string; recommended: string[]; options: Record<string, string> }>;
 }
 
 /** PUT /api/web/pages/:pageId/review/draft：自动保存草稿。只能保存当前版本、未提交的批阅。 */

@@ -27,7 +27,7 @@ function byCreated(rows: AnnotationRow[]): AnnotationRow[] {
   return [...rows].sort((a, b) => (a.created_at === b.created_at ? (a.id < b.id ? -1 : 1) : a.created_at < b.created_at ? -1 : 1));
 }
 
-/** 比 versionNo 早、最近一个有批阅记录的版本：答案、那一版没提交时的总评、各题的推荐和选项名。 */
+/** 比 versionNo 早、最近一个有批阅记录的版本：答案、那一版没提交时的总评、各题的题干、推荐和选项名。 */
 function previousReviewOf(deps: AppDeps, page: PageRow, versionNo: number, carry: PageCarry): PreviousReviewDTO | null {
   const prev = deps.db.get<ReviewRow>(
     'SELECT * FROM reviews WHERE page_id = ? AND version < ? ORDER BY version DESC LIMIT 1',
@@ -38,7 +38,7 @@ function previousReviewOf(deps: AppDeps, page: PageRow, versionNo: number, carry
   const decisions: PreviousReviewDTO['decisions'] = Object.fromEntries(
     (carry.parsed(prev.version)?.decisions ?? []).map((d) => [
       d.id,
-      { recommended: [...d.recommended], options: Object.fromEntries(d.options.map((o) => [o.id, o.label])) },
+      { question: d.question, recommended: [...d.recommended], options: Object.fromEntries(d.options.map((o) => [o.id, o.label])) },
     ]),
   );
   const submitted = prev.state === 'submitted';

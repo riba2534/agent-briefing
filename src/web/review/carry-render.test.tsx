@@ -81,9 +81,9 @@ function previous(storageRec: string[], over: Partial<PreviousReviewDTO> = {}): 
     // storage 当时按推荐选了 NAS；retention 当时有意没按推荐；notify 按推荐
     answers: { storage: pick(['nas']), retention: pick(['o1']), notify: pick(['o1']) },
     decisions: {
-      storage: { recommended: storageRec, options: storageNames },
-      retention: { recommended: ['o2'], options: dayNames },
-      notify: { recommended: ['o1'], options: notifyNames },
+      storage: { question: '备份存到哪里？', recommended: storageRec, options: storageNames },
+      retention: { question: '备份保留多久？', recommended: ['o2'], options: dayNames },
+      notify: { question: '备份失败时怎么通知你？', recommended: ['o1'], options: notifyNames },
     },
     ...over,
   };
@@ -195,8 +195,8 @@ describe('上一版选的选项这一版已经没有了', () => {
         previousReview: previous(['s3'], {
           answers: { storage: pick(['tape']), notify: pick(['o1', 'sms']) },
           decisions: {
-            storage: { recommended: ['s3'], options: { ...storageNames, tape: '磁带' } },
-            notify: { recommended: ['o1'], options: { ...notifyNames, sms: '发短信' } },
+            storage: { question: '备份存到哪里？', recommended: ['s3'], options: { ...storageNames, tape: '磁带' } },
+            notify: { question: '备份失败时怎么通知你？', recommended: ['o1'], options: { ...notifyNames, sms: '发短信' } },
           },
         }),
       }),
@@ -212,6 +212,60 @@ describe('上一版选的选项这一版已经没有了', () => {
     expect(notify).toContain('沿用第 1 版');
     expect(row(html, 3)).toContain('你选：发邮件');
     expect(row(html, 3)).not.toContain('todo-flag');
+  });
+});
+
+describe('题目换了、id 没变', () => {
+  // 第 1 版的 storage 问的是另一件事（题干不同），当时选了 s3；retention 题干、选项都没变
+  const changedStorage = (over: Partial<PreviousReviewDTO> = {}) =>
+    previous(['s3'], {
+      answers: { storage: pick(['s3']), retention: pick(['o1']) },
+      decisions: {
+        storage: { question: '日志存到哪里？', recommended: ['s3'], options: storageNames },
+        retention: { question: '备份保留多久？', recommended: ['o2'], options: dayNames },
+      },
+      ...over,
+    });
+  const tip = '这道题和第 1 版不同，上一版选的是「对象存储（S3 兼容）」';
+  const flag = '题目和第 1 版不同，上一版选的是「对象存储（S3 兼容）」';
+
+  it('上一版的答案不预填：题目卡片和概要卡都说明和第 1 版不同、上一版选的是什么，按没答显示；没变的题照常沿用', () => {
+    const html = render(detail({ previousReview: changedStorage() }));
+    const storage = card(html, 'storage');
+    expect(storage).toContain(`<div class="gone-tip changed-tip"><span class="mark needs" aria-hidden="true"></span>${tip}</div>`);
+    expect(storage).not.toContain('checked=""');
+    expect(storage).not.toContain('沿用第');
+    const row1 = row(html, 1);
+    expect(row1).toContain(`<span class="todo-flag" aria-hidden="true">${flag}</span>`);
+    expect(row1).toContain(`第 1 题，必答，未答，${flag}：`);
+    expect(row1).toMatch(/<span class="ans rec">.*推荐 对象存储（S3 兼容）/);
+    expect(row(html, 2)).toContain('你选：7 天');
+    expect(row(html, 2)).toContain('沿用第 1 版');
+    expect(html).toContain('需要你决定 · 必答 1/2');
+  });
+
+  it('服务端草稿里早先沿用进来的答案（带 carriedFrom）：再次打开时同样按没答处理；这一版亲手选的不动', () => {
+    const review: ReviewDTO = {
+      id: 'rv_2',
+      version: 2,
+      state: 'draft',
+      verdict: null,
+      comment: '',
+      answers: { storage: pick(['s3'], { carriedFrom: 1 }), retention: pick(['o3']) },
+      updatedAt: '2026-12-04T03:00:00Z',
+      submittedAt: null,
+      collectedAt: null,
+      collectedByKeyName: null,
+    };
+    const html = render(detail({ review, previousReview: changedStorage() }));
+    expect(card(html, 'storage')).toContain(tip);
+    expect(row(html, 1)).toContain('未答');
+    expect(row(html, 2)).toContain('你选：90 天');
+    expect(row(html, 2)).not.toContain('沿用');
+    // 这一版亲手选了 storage：照样显示，不再说明
+    const mine = render(detail({ review: { ...review, answers: { storage: pick(['nas']) } }, previousReview: changedStorage() }));
+    expect(row(mine, 1)).toContain('你选：家里的 NAS');
+    expect(mine).not.toContain('和第 1 版不同');
   });
 });
 

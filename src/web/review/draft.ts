@@ -1,10 +1,10 @@
 /**
- * 批阅草稿：本机缓存（localStorage）、与服务端草稿合并、按上一版答案预填。都是纯函数。
+ * 批阅草稿：本机缓存（localStorage）、与服务端草稿合并、按上一版答案预填（题目换了的不沿用）。都是纯函数。
  */
 import { answerOf, validateAnswers, validCarriedFrom } from '../../shared/briefing/answers';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type ReviewAnswers } from '../../shared/briefing/types';
 import { DRAFT_KEY_PREFIX } from '../../shared/pwa';
-import type { PageDetailResponse, ReviewDTO } from '../../shared/web-api';
+import type { PageDetailResponse, PreviousReviewDTO, ReviewDTO } from '../../shared/web-api';
 
 export interface LocalDraft {
   /** 沿用的题目在答案里带 carriedFrom（旧格式另记在 carried / carriedFrom 两个字段里，读取时并进答案，见 readLocalDraft）。 */
@@ -132,6 +132,92 @@ export function isEmptyAnswer(a: DecisionAnswer): boolean {
   return a.selected.length === 0 && !a.other && !a.text && !a.note;
 }
 
+/** 比较题干、选项文字前先整理：去掉首尾空白，连续空白合成一个空格。 */
+export function normText(s: string): string {
+  return s.trim().replace(/\s+/g, ' ');
+}
+
+/** 上一版这道题的题干、推荐和选项名；拿不到时为 undefined。 */
+export function prevDecisionOf(prev: PreviousReviewDTO | null, id: string): PreviousReviewDTO['decisions'][string] | undefined {
+  const all = prev?.decisions;
+  return all && Object.hasOwn(all, id) ? all[id] : undefined;
+}
+
+/**
+ * 答案 a 和这一版的题目对不上（题目换了、只是 id 没变）：上一版这道题的题干，或 a 所选的任一选项的文字，和这一版不同。
+ * 文字比较前都经过 normText。所选选项这一版已经没有了的不在这里算（另有说明，见 carry.ts 的 goneChoice）；
+ * 这一版有、上一版没有的选项算不同；「其他」不比。选项的补充说明、推荐理由、推荐项变了都不算。
+ * 拿不到上一版这道题的题干（没有 previousReview、上一版没有这道题、旧服务端没给 question）时按对得上处理。
+ */
+export function carryMismatch(d: Decision, a: DecisionAnswer, prev: PreviousReviewDTO | null): boolean {
+  const before = prevDecisionOf(prev, d.id);
+  if (!before || typeof before.question !== 'string') return false;
+  if (normText(before.question) !== normText(d.question)) return true;
+  if (d.type === 'text') return false;
+  const names: Record<string, unknown> = isObject(before.options) ? before.options : {};
+  return (Array.isArray(a.selected) ? a.selected : []).some((id) => {
+    const now = id === OTHER_OPTION_ID ? undefined : d.options.find((o) => o.id === id);
+    if (!now) return false;
+    const was = Object.hasOwn(names, id) ? names[id] : undefined;
+    return typeof was !== 'string' || normText(was) !== normText(now.label);
+  });
+}
+
+/** 和上一版对不上、没有沿用的一道题，上一版答的是什么（界面上写「这道题和第 N 版不同，上一版选的是「X」」）。 */
+export interface ChangedCarry {
+  /** 和第几版的题目比的（previousReview 的版本）。 */
+  version: number;
+  /** choice：上一版选的选项（items 是选项名，用上一版的名字；「其他」写成「其他：…」）；text：上一版填的内容（items 只有一项）。 */
+  kind: 'choice' | 'text';
+  items: string[];
+}
+
+/** 答案 a 和这一版对不上时（见 carryMismatch），说明它答的是什么；对得上、或它什么都没答（只有备注）时为 null。 */
+export function changedCarry(d: Decision, a: DecisionAnswer | undefined, prev: PreviousReviewDTO | null): ChangedCarry | null {
+  if (!prev || !isObject(a) || !carryMismatch(d, a, prev)) return null;
+  const names: Record<string, unknown> = prevDecisionOf(prev, d.id)?.options ?? {};
+  const items: string[] = [];
+  for (const id of Array.isArray(a.selected) ? a.selected : []) {
+    if (typeof id !== 'string') continue;
+    if (id === OTHER_OPTION_ID) {
+      const other = typeof a.other === 'string' ? a.other.trim() : '';
+      if (other) items.push(`其他：${other}`);
+      continue;
+    }
+    const was = Object.hasOwn(names, id) ? names[id] : undefined;
+    items.push(typeof was === 'string' && was !== '' ? was : (d.options.find((o) => o.id === id)?.label ?? id));
+  }
+  if (items.length > 0) return { version: prev.version, kind: 'choice', items };
+  const text = typeof a.text === 'string' ? a.text.trim() : '';
+  return text ? { version: prev.version, kind: 'text', items: [text] } : null;
+}
+
+/**
+ * 去掉沿用过来（带 carriedFrom）、但和上一版对不上的答案（见 carryMismatch），这道题按没答处理。
+ * 预填时和每次载入草稿时都做：服务端草稿里早先沿用进来的也一样。这一版亲手改过的（没有 carriedFrom）不动。
+ * 沿用自比 previousReview 还新的版本的（本机没同步的旧草稿，那一版没有批阅记录）拿不到那一版的题目，不比。
+ * 去掉的题里，备注和上一版的不一样（是在这一版写的）时只留下备注。changed：去掉的题上一版答的是什么，键是题目 id。
+ */
+export function dropChangedCarries(
+  decisions: Decision[],
+  answers: ReviewAnswers,
+  prev: PreviousReviewDTO | null,
+): { answers: ReviewAnswers; changed: Record<string, ChangedCarry> } {
+  const out: ReviewAnswers = { ...answers };
+  const changed: Record<string, ChangedCarry> = {};
+  for (const d of decisions) {
+    const a = answerOf(answers, d.id);
+    const from = validCarriedFrom(a?.carriedFrom);
+    if (!a || !prev || from === null || from > prev.version || !carryMismatch(d, a, prev)) continue;
+    const c = changedCarry(d, a, prev);
+    if (c) changed[d.id] = c;
+    const noteBefore = answerOf(prev.answers ?? {}, d.id)?.note ?? null;
+    if (a.note && a.note !== noteBefore) out[d.id] = { selected: [], other: null, text: null, note: a.note };
+    else delete out[d.id];
+  }
+  return { answers: out, changed };
+}
+
 /** 给没带 carriedFrom 的答案补上 version：链式沿用时保留最早那一版。 */
 export function carryAnswers(answers: ReviewAnswers, version: number): ReviewAnswers {
   const out: ReviewAnswers = {};
@@ -217,6 +303,8 @@ export interface InitialDraft {
   source: 'server' | 'local' | 'older-local' | 'previous' | 'empty';
   /** 本机缓存比服务端新：载入后要马上同步到服务端。 */
   needsSync: boolean;
+  /** 沿用过来、但和上一版对不上而去掉的题，上一版答的是什么（见 dropChangedCarries），键是题目 id。 */
+  changed: Record<string, ChangedCarry>;
 }
 
 export interface InitialDraftInput {
@@ -265,6 +353,7 @@ function time(iso: string | null | undefined): number {
  *    答案标 carriedFrom（「沿用第 N 版」），并同步到服务端（调用方把它存成这一版的本机草稿，删掉旧版本那份）。
  * 5. 都没有：用 previousReview 按题目 id 预填答案（标 carriedFrom），总评用那一版没随批阅提交的总评。
  * 预填时答案本身已经带 carriedFrom 的保留它（链式沿用记最早那一版），否则记成预填来源的版本号。
+ * 2–5 都去掉带 carriedFrom、但和上一版对不上的答案（题目换了、id 没变，见 dropChangedCarries）。
  */
 export function initialDraft(input: InitialDraftInput): InitialDraft {
   const { decisions, review, previousReview, local, olderLocal = null, editable, now = Date.now() } = input;
@@ -275,10 +364,12 @@ export function initialDraft(input: InitialDraftInput): InitialDraft {
       fromVersion: null,
       source: review ? 'server' : 'empty',
       needsSync: false,
+      changed: {},
     };
   }
+  const keep = (answers: ReviewAnswers) => dropChangedCarries(decisions, answers, previousReview);
   if (local && (!review || preferLocalDraft(local, review, now))) {
-    return { answers: sanitizeAnswers(decisions, local.answers), comment: local.comment, fromVersion: null, source: 'local', needsSync: true };
+    return { ...keep(sanitizeAnswers(decisions, local.answers)), comment: local.comment, fromVersion: null, source: 'local', needsSync: true };
   }
   if (review) {
     const answers = sanitizeAnswers(decisions, review.answers);
@@ -288,11 +379,11 @@ export function initialDraft(input: InitialDraftInput): InitialDraft {
       const from = validCarriedFrom(mine?.carriedFrom);
       if (a.carriedFrom == null && from !== null && sameAnswer(a, mine)) answers[id] = { ...a, carriedFrom: from };
     }
-    return { answers, comment: review.comment, fromVersion: null, source: 'server', needsSync: false };
+    return { ...keep(answers), comment: review.comment, fromVersion: null, source: 'server', needsSync: false };
   }
   if (olderLocal) {
     return {
-      answers: carryAnswers(sanitizeAnswers(decisions, olderLocal.draft.answers), olderLocal.version),
+      ...keep(carryAnswers(sanitizeAnswers(decisions, olderLocal.draft.answers), olderLocal.version)),
       comment: olderLocal.draft.comment,
       fromVersion: olderLocal.version,
       source: 'older-local',
@@ -300,13 +391,13 @@ export function initialDraft(input: InitialDraftInput): InitialDraft {
     };
   }
   if (previousReview) {
-    const answers = carryAnswers(sanitizeAnswers(decisions, previousReview.answers), previousReview.version);
+    const { answers, changed } = keep(carryAnswers(sanitizeAnswers(decisions, previousReview.answers), previousReview.version));
     // 服务端只在那一版没随批阅提交时给总评
     const comment = previousReview.comment ?? '';
     const filled = Object.keys(answers).length > 0 || comment !== '';
-    return { answers, comment, fromVersion: filled ? previousReview.version : null, source: filled ? 'previous' : 'empty', needsSync: false };
+    return { answers, comment, fromVersion: filled ? previousReview.version : null, source: filled ? 'previous' : 'empty', needsSync: false, changed };
   }
-  return { answers: {}, comment: '', fromVersion: null, source: 'empty', needsSync: false };
+  return { answers: {}, comment: '', fromVersion: null, source: 'empty', needsSync: false, changed: {} };
 }
 
 /** 校验问题的 field（answers.<题目id>）对应的题目 id；不是某道题的问题返回 null。 */

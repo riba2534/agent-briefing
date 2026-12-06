@@ -394,7 +394,7 @@ describe('批注跟到新版本', () => {
 });
 
 describe('previousReview', () => {
-  it('当前版本已有批阅时也返回；那一版已提交时 comment 为空；decisions 带推荐和选项名；查看旧版本时为 null', async () => {
+  it('当前版本已有批阅时也返回；那一版已提交时 comment 为空；decisions 带题干、推荐和选项名；查看旧版本时为 null', async () => {
     const { t, alice } = await setup();
     const { page } = await publish(t, alice.key.secret);
     await submit(t, alice.auth, page.id, { version: 1, verdict: 'revise', answers: RECOMMENDED_ANSWERS, comment: '已经发给 Agent 的总评' });
@@ -409,17 +409,19 @@ describe('previousReview', () => {
       comment: '',
       submitted: true,
       decisions: {
-        storage: { recommended: ['s3'], options: { s3: '对象存储（S3 兼容）', nas: '家里的 NAS', disk: '服务器上另一块盘' } },
-        retention: { recommended: ['o2'], options: { o1: '7 天', o2: '30 天', o3: '90 天' } },
-        notify: { recommended: ['o1'], options: { o1: '发邮件', o2: '在这个空间建一个待批阅页面', o3: '不用通知，我每周自己看日志' } },
-        extra: { recommended: [], options: {} },
+        storage: { question: '备份存到哪里？', recommended: ['s3'], options: { s3: '对象存储（S3 兼容）', nas: '家里的 NAS', disk: '服务器上另一块盘' } },
+        retention: { question: '备份保留多久？', recommended: ['o2'], options: { o1: '7 天', o2: '30 天', o3: '90 天' } },
+        notify: { question: '备份失败时怎么通知你？', recommended: ['o1'], options: { o1: '发邮件', o2: '在这个空间建一个待批阅页面', o3: '不用通知，我每周自己看日志' } },
+        extra: { question: '还有其他要一起备份的文件吗？', recommended: [], options: {} },
       },
     });
     expect((await detail(t, alice, page.id, 1)).previousReview).toBeNull();
 
-    // 那一版没提交（草稿）时带上总评
-    await putVersion(t, alice, page.id, revised(EXAMPLE_MD, 'v3'));
-    expect((await detail(t, alice, page.id)).previousReview).toMatchObject({ version: 2, comment: 'v2 的草稿', submitted: false });
+    // 那一版没提交（草稿）时带上总评；题干是那一版的（第 3 版换了题干，这里仍是第 2 版的）
+    await putVersion(t, alice, page.id, revised(EXAMPLE_MD, 'v3').replace('question: 备份存到哪里？', 'question: 日志存到哪里？'));
+    const d3 = await detail(t, alice, page.id);
+    expect(d3.previousReview).toMatchObject({ version: 2, comment: 'v2 的草稿', submitted: false, decisions: { storage: { question: '备份存到哪里？' } } });
+    expect(parseBriefing(d3.version.source).decisions.find((x) => x.id === 'storage')?.question).toBe('日志存到哪里？');
   });
 });
 

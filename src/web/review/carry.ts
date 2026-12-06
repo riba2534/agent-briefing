@@ -1,11 +1,11 @@
 /**
- * 沿用上一版答案的题：沿用第几版、推荐是不是改了、上一版选的选项这一版还在不在，以及「全部按推荐」改哪些题。都是纯函数。
- * 上一版的推荐和选项名来自服务端的 previousReview，每次现算，换设备也一样。
+ * 沿用上一版答案的题：沿用第几版、推荐是不是改了、上一版选的选项这一版还在不在、题目是不是换了，以及「全部按推荐」改哪些题。都是纯函数。
+ * 上一版的题干、推荐和选项名来自服务端的 previousReview，每次现算，换设备也一样。
  */
 import { answerOf, followsRecommendation, isDecisionAnswered, sameSet, validCarriedFrom } from '../../shared/briefing/answers';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type ReviewAnswers } from '../../shared/briefing/types';
 import type { PreviousReviewDTO } from '../../shared/web-api';
-import { normalizeAnswer, patchAnswer } from './draft';
+import { changedCarry, normalizeAnswer, patchAnswer, prevDecisionOf, type ChangedCarry } from './draft';
 
 /** 上一版选的、这一版已经没有了的选项（或不再允许的「其他」）。 */
 export interface GoneChoice {
@@ -24,18 +24,14 @@ export interface DecisionCarry {
   recChanged: boolean;
   /** 要说明的「上一版选的选项已经没有了」；不用说明时为 null。 */
   gone: GoneChoice | null;
+  /** 要说明的「这道题和第 N 版不同，上一版选的是 …」（见 changedChoice）；不用说明时为 null。 */
+  changed: ChangedCarry | null;
 }
 
 /** 键是题目 id。 */
 export type CarryMap = Readonly<Record<string, DecisionCarry>>;
 
-const NONE: DecisionCarry = { from: null, recChanged: false, gone: null };
-
-/** 上一版这道题的推荐和选项名；拿不到时为 undefined。 */
-function previousDecision(prev: PreviousReviewDTO | null, id: string): PreviousReviewDTO['decisions'][string] | undefined {
-  const all = prev?.decisions;
-  return all && Object.hasOwn(all, id) ? all[id] : undefined;
-}
+const NONE: DecisionCarry = { from: null, recChanged: false, gone: null, changed: null };
 
 /**
  * 这道题的推荐相对上一版变了没有。上一版里没有这道题时按变了处理；拿不到上一版（previousReview 为 null，
@@ -43,7 +39,7 @@ function previousDecision(prev: PreviousReviewDTO | null, id: string): PreviousR
  */
 export function recommendationChanged(d: Decision, prev: PreviousReviewDTO | null): boolean {
   if (!prev) return false;
-  const before = previousDecision(prev, d.id);
+  const before = prevDecisionOf(prev, d.id);
   return !before || !Array.isArray(before.recommended) || !sameSet(before.recommended, d.recommended);
 }
 
@@ -65,7 +61,7 @@ export function goneChoice(d: Decision, a: DecisionAnswer | undefined, prev: Pre
   if (!prev || d.type === 'text' || !Object.hasOwn(prev.answers, d.id)) return null;
   const before = prev.answers[d.id];
   if (!before || !Array.isArray(before.selected)) return null;
-  const names = previousDecision(prev, d.id)?.options ?? {};
+  const names = prevDecisionOf(prev, d.id)?.options ?? {};
   const labels: string[] = [];
   for (const id of before.selected) {
     if (typeof id !== 'string') continue;
@@ -84,18 +80,34 @@ export function goneChoice(d: Decision, a: DecisionAnswer | undefined, prev: Pre
   return validCarriedFrom(a?.carriedFrom) !== null ? { version, labels, whole } : null;
 }
 
-/** 一道题的沿用情况。 */
-export function decisionCarry(d: Decision, a: DecisionAnswer | undefined, prev: PreviousReviewDTO | null): DecisionCarry {
-  const from = validCarriedFrom(a?.carriedFrom);
-  const recChanged = isRecChanged(d, a, prev);
-  const gone = goneChoice(d, a, prev);
-  return from === null && !recChanged && !gone ? NONE : { from, recChanged, gone };
+/**
+ * 题目换了（题干或上一版所选选项的文字变了，见 carryMismatch），上一版的答案没有沿用、现在也还没答时，说明上一版答的是什么：
+ * 先看上一版的答案（previousReview.answers），没有时用载入时去掉的那份（dropped，见 dropChangedCarries）。答了之后不再说明。
+ */
+export function changedChoice(d: Decision, a: DecisionAnswer | undefined, prev: PreviousReviewDTO | null, dropped?: ChangedCarry): ChangedCarry | null {
+  if (!prev || isDecisionAnswered(d, a)) return null;
+  return changedCarry(d, answerOf(prev.answers ?? {}, d.id), prev) ?? dropped ?? null;
 }
 
-/** 每道题的沿用情况。 */
-export function carryByDecision(decisions: Decision[], answers: ReviewAnswers, prev: PreviousReviewDTO | null): CarryMap {
+/** 一道题的沿用情况。dropped：载入时因为对不上而去掉的这道题的答案（见 dropChangedCarries）。 */
+export function decisionCarry(d: Decision, a: DecisionAnswer | undefined, prev: PreviousReviewDTO | null, dropped?: ChangedCarry): DecisionCarry {
+  const from = validCarriedFrom(a?.carriedFrom);
+  const recChanged = isRecChanged(d, a, prev);
+  const changed = changedChoice(d, a, prev, dropped);
+  // 题目换了时只说「和第 N 版不同」，不再说哪个选项没有了
+  const gone = changed ? null : goneChoice(d, a, prev);
+  return from === null && !recChanged && !gone && !changed ? NONE : { from, recChanged, gone, changed };
+}
+
+/** 每道题的沿用情况。dropped：载入时因为和上一版对不上而去掉的答案（InitialDraft.changed）。 */
+export function carryByDecision(
+  decisions: Decision[],
+  answers: ReviewAnswers,
+  prev: PreviousReviewDTO | null,
+  dropped: Readonly<Record<string, ChangedCarry>> = {},
+): CarryMap {
   const out: Record<string, DecisionCarry> = {};
-  for (const d of decisions) out[d.id] = decisionCarry(d, answerOf(answers, d.id), prev);
+  for (const d of decisions) out[d.id] = decisionCarry(d, answerOf(answers, d.id), prev, Object.hasOwn(dropped, d.id) ? dropped[d.id] : undefined);
   return out;
 }
 
@@ -132,4 +144,19 @@ export function appliedRecommendedMessage(touched: number, changed: number): str
 /** 「第 N 版选的「X」这一版已经没有了，需要重新选 / 已去掉」。 */
 export function goneText(g: GoneChoice): string {
   return `第 ${g.version} 版选的${g.labels.map((l) => `「${l}」`).join('')}这一版已经没有了，${g.whole ? '需要重新选' : '已去掉'}`;
+}
+
+/** 题目卡片上的说明，每项最多显示的字数（填空题填的内容、「其他」写的内容可能很长）。 */
+const CHANGED_ITEM_MAX = 40;
+/** 概要卡上的短说明，每项最多显示的字数（和「你选：…」一样）。 */
+const CHANGED_ITEM_MAX_SHORT = 18;
+
+/**
+ * 题目卡片：「这道题和第 N 版不同，上一版选的是「X」」（填空题「上一版填的是「…」」）；
+ * short（概要卡）：「题目和第 N 版不同，上一版选的是「X」」，每项截得更短。
+ */
+export function changedText(c: ChangedCarry, short = false): string {
+  const max = short ? CHANGED_ITEM_MAX_SHORT : CHANGED_ITEM_MAX;
+  const items = c.items.map((s) => `「${s.length > max ? `${s.slice(0, max)}…` : s}」`).join('');
+  return `${short ? '题目' : '这道题'}和第 ${c.version} 版不同，上一版${c.kind === 'text' ? '填' : '选'}的是${items}`;
 }
