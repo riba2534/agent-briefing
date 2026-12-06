@@ -1,28 +1,26 @@
 /**
- * 批阅视图里的「待批阅队列」：页头的上一份、下一份和位置，提交后的「下一份待批阅」。
+ * 批阅视图里的「待批阅队列」：页头的上一份、下一份和位置；提交后自动进入下一份时「上一份已提交」的提示；
+ * 留在本页时（这个空间批完了、下一份没取到）的「批完了」或「下一份待批阅」。
  * 只用现有的网页接口：空间的待批阅列表（顺序和「待批阅」列表一致）、空间列表（别的空间的待批阅数）。
  * 页面标题、空间名都按纯文本显示。
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { Link } from 'react-router';
-import type { PageListResponse, SpaceDTO } from '../../shared/web-api';
 import { api } from '../api';
 import { IconCaretRight, IconCheck } from '../components/icons';
-import { pageHref, pageListPath, spaceHref } from '../pages/lib/space-view';
-import { StatusMark } from '../ui/StatusChip';
-import { buildQueue, otherPendingSpaces, type QueueAnchor, type QueueEntry, type ReviewQueue } from './navigation';
+import { pageHref, spaceHref } from '../pages/lib/space-view';
+import { StatusMark, VerdictChip } from '../ui/StatusChip';
+import { loadQueue, pausableTimer, type OtherSpace, type QueueData, type SubmittedPage } from './advance';
+import type { QueueAnchor, QueueEntry, ReviewQueue } from './navigation';
+
+export type { OtherSpace };
 
 /** 从队列跳到另一份时带上这个 state：新页面打开后把焦点放到标题上，读屏从标题开始读。 */
 export const FROM_QUEUE = { fromQueue: true } as const;
 
 export function cameFromQueue(state: unknown): boolean {
   return typeof state === 'object' && state !== null && (state as { fromQueue?: unknown }).fromQueue === true;
-}
-
-export interface OtherSpace {
-  id: string;
-  name: string;
-  pending: number;
 }
 
 export interface QueueState {
@@ -32,35 +30,32 @@ export interface QueueState {
   /** 数据对应最近一次加载（提交后重新加载完成之前为 false）。 */
   fresh: boolean;
   reload: () => void;
+  /** 用别处刚拉到的队列（提交后找下一份时拉的）当作最新数据，不再请求一次。 */
+  adopt: (data: QueueData) => void;
 }
+
+const getJson = <T,>(path: string) => api<T>('GET', path);
 
 /** 加载当前页所在空间的待批阅队列。拿不到时不显示导航，不影响批阅本身。 */
 export function useReviewQueue(spaceId: string, anchor: QueueAnchor): QueueState {
   const [tick, setTick] = useState(0);
   const [data, setData] = useState<{ tick: number; queue: ReviewQueue | null; others: OtherSpace[] } | null>(null);
+  const tickRef = useRef(tick);
+  tickRef.current = tick;
   const { id, updatedAt } = anchor;
   useEffect(() => {
     let alive = true;
-    void (async () => {
-      try {
-        const list = await api<PageListResponse>('GET', pageListPath(spaceId, { kind: 'all' }, 'pending'));
-        const queue = buildQueue(list, { id, updatedAt });
-        let others: OtherSpace[] = [];
-        if (!queue.next) {
-          const spaces = await api<{ items: SpaceDTO[] }>('GET', '/api/web/spaces').catch(() => null);
-          others = spaces ? otherPendingSpaces(spaces.items, spaceId) : [];
-        }
-        if (alive) setData({ tick, queue, others });
-      } catch {
-        if (alive) setData({ tick, queue: null, others: [] });
-      }
-    })();
+    loadQueue(getJson, spaceId, { id, updatedAt }).then(
+      ({ queue, others }) => alive && setData({ tick, queue, others }),
+      () => alive && setData({ tick, queue: null, others: [] }),
+    );
     return () => {
       alive = false;
     };
   }, [spaceId, id, updatedAt, tick]);
   const reload = useCallback(() => setTick((t) => t + 1), []);
-  return { queue: data?.queue ?? null, others: data?.others ?? [], fresh: data?.tick === tick, reload };
+  const adopt = useCallback((d: QueueData) => setData({ tick: tickRef.current, queue: d.queue, others: d.others }), []);
+  return { queue: data?.queue ?? null, others: data?.others ?? [], fresh: data?.tick === tick, reload, adopt };
 }
 
 function QueueLink({ dir, entry }: { dir: 'prev' | 'next'; entry: QueueEntry | null }) {
@@ -202,4 +197,98 @@ export function useFocusWhenFresh(
     (ref.current ?? fallback.current)?.focus({ preventScroll: true });
     doneRef.current();
   }, [want, fresh, ref, fallback]);
+}
+
+/** 进入下一份之后，「上一份已提交」的提示停留多久（悬停、聚焦在提示里、页面在后台时不计时）。 */
+export const ADVANCE_NOTICE_MS = 10_000;
+/** 收起动画的时长，和 review.css 里 .advanced 的过渡一致。 */
+const LEAVE_MS = 280;
+
+/** 移除 remove 掉的元素后，让它后面的内容留在屏幕上原来的位置（元素在屏幕上方时用，正在看的内容不跳）。 */
+function keepingScroll(el: HTMLElement, remove: () => void): void {
+  let anchor = el.nextElementSibling;
+  while (anchor && anchor.getClientRects().length === 0) anchor = anchor.nextElementSibling;
+  const before = anchor?.getBoundingClientRect().top;
+  remove();
+  if (!anchor?.isConnected || before === undefined) return;
+  const delta = anchor.getBoundingClientRect().top - before;
+  if (delta !== 0) window.scrollBy(0, delta);
+}
+
+export interface AdvanceNoticeProps {
+  from: SubmittedPage;
+  /** 提示文字的 id：新页面的标题用 aria-describedby 指向它，焦点落到标题上时读屏接着读「已提交…」。 */
+  msgId: string;
+  onDismiss: () => void;
+}
+
+/**
+ * 提交后自动进入下一份时，新页面页头下面的一条提示：上一份的标题和结论，「返回查看」回到上一份（提交后的状态和操作都还在）。
+ * 在正文流里，不浮在内容上；到时间自己收起，已经滚出屏幕时直接移除并补回滚动位置。标题按纯文本显示。
+ */
+export function AdvanceNotice({ from, msgId, onDismiss }: AdvanceNoticeProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [leaving, setLeaving] = useState(false);
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let leaveTimer: number | undefined;
+    const leave = () => {
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+      if (el.getBoundingClientRect().bottom <= 0) {
+        keepingScroll(el, () => flushSync(() => onDismissRef.current()));
+      } else if (reduce) {
+        onDismissRef.current();
+      } else {
+        setLeaving(true);
+        leaveTimer = window.setTimeout(() => onDismissRef.current(), LEAVE_MS);
+      }
+    };
+    const timer = pausableTimer(ADVANCE_NOTICE_MS, leave);
+    const onEnter = (e: PointerEvent) => e.pointerType === 'mouse' && timer.pause('hover');
+    const onLeave = () => timer.resume('hover');
+    const onFocusIn = () => timer.pause('focus');
+    const onFocusOut = (e: FocusEvent) => {
+      if (!(e.relatedTarget instanceof Node && el.contains(e.relatedTarget))) timer.resume('focus');
+    };
+    const onVisibility = () => (document.hidden ? timer.pause('hidden') : timer.resume('hidden'));
+    onVisibility();
+    el.addEventListener('pointerenter', onEnter);
+    el.addEventListener('pointerleave', onLeave);
+    el.addEventListener('focusin', onFocusIn);
+    el.addEventListener('focusout', onFocusOut);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      timer.cancel();
+      window.clearTimeout(leaveTimer);
+      el.removeEventListener('pointerenter', onEnter);
+      el.removeEventListener('pointerleave', onLeave);
+      el.removeEventListener('focusin', onFocusIn);
+      el.removeEventListener('focusout', onFocusOut);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+  const title = from.title || '（无标题）';
+  return (
+    <div ref={ref} className={`advanced${leaving ? ' leaving' : ''}`}>
+      <div className="adv-inner">
+        <section className="banner ok adv" aria-label="上一份已提交">
+          <span className="ico" aria-hidden="true">
+            <IconCheck />
+          </span>
+          <div className="grow" id={msgId}>
+            已提交「<b className="adv-title">{title}</b>」，结论 <VerdictChip verdict={from.verdict} />
+            <span className="sr-only">。现在打开的是下一份待批阅。</span>
+          </div>
+          <div className="acts">
+            <Link className="btn sm" to={pageHref(from.id)} aria-label={`返回查看上一份：${title}`}>
+              返回查看
+            </Link>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
 }

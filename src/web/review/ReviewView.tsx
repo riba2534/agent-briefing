@@ -6,6 +6,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -63,7 +64,8 @@ import {
 } from './draft';
 import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR, isAnnotatableBlock } from './markdown';
 import { isTypingTarget, nextUnanswered, previousDecision } from './navigation';
-import { cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
+import { findNextReview, within, type SubmittedPage } from './advance';
+import { AdvanceNotice, cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
 import { buildQuote, locateQuote } from './quote';
 import { Overview } from './Overview';
 import { VERDICT_LABEL } from '../../shared/review';
@@ -86,7 +88,16 @@ export interface ReviewViewProps {
   onReload: () => void;
   /** 切换到某个版本；null 表示最新版。 */
   onGoVersion: (version: number | null) => void;
+  /** 提交成功后进入同一空间的下一份待批阅（详情已经取回）；返回 false 表示没有切过去。没传时提交后留在本页。 */
+  onAdvance?: (from: SubmittedPage, next: PageDetailResponse) => boolean;
+  /** 刚从上一份自动进入这一份：上一份的标题和结论，显示在页头下面。 */
+  advancedFrom?: SubmittedPage | null;
+  /** 那条提示到时间收起了。 */
+  onAdvancedDismiss?: () => void;
 }
+
+/** 提交后找下一份最多等多久；超过了就留在本页，给「下一份」的入口。 */
+const ADVANCE_TIMEOUT_MS = 4000;
 
 /** 接在主语后面的时间短语：「刚刚」「 5 分钟前」「在今天 10:58 」「在 11-20 」。 */
 export function atTime(iso: string | null | undefined): string {
@@ -162,7 +173,7 @@ function blockPopContent(block: BriefingBlock): { preview: string; anchor: Annot
   return { preview: `整段：${blockSnippet(block)}`, anchor: { type: 'block', block: block.id, section: block.section } };
 }
 
-export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewProps) {
+export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, advancedFrom = null, onAdvancedDismiss }: ReviewViewProps) {
   const toast = useToast();
   const { publicUrl } = useSession();
   const pageId = data.page.id;
@@ -190,6 +201,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     if (!queueState.queue) queueState.reload();
   });
   const h1Ref = useRef<HTMLHeadingElement>(null);
+  const advancedMsgId = useId();
   const nextActionRef = useRef<HTMLAnchorElement>(null);
   const [focusNextUp, setFocusNextUp] = useState(false);
   useFocusWhenFresh(focusNextUp, queueState.fresh, nextActionRef, h1Ref, () => setFocusNextUp(false));
@@ -202,6 +214,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     h1Ref.current?.focus({ preventScroll: true });
     navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
     // 只在挂载时执行一次
+  }, []);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
   }, []);
 
   /* ---------------- 草稿 ---------------- */
@@ -768,9 +787,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
     setConfirm(verdict);
   };
 
+  /** 提交成功、正在找下一份：确认弹窗留着，按钮写「已提交，正在打开下一份…」。 */
+  const [advancing, setAdvancing] = useState(false);
+
   const doSubmit = async () => {
     if (!confirm) return;
     setBusy(true);
+    let submittedVerdict: Verdict;
     try {
       await flush();
       const d = draftRef.current;
@@ -782,15 +805,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
       setPageStatus(res.page.status);
       clearLocalDraft(storage, pageId, version);
       setNeed(new Set());
-      setConfirm(null);
-      // 回到顶部看「下一份待批阅」：等最新的队列回来后焦点放到「打开下一份」上
-      setFocusNextUp(true);
-      queueState.reload();
       notifyPendingChanged();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      toast('已提交批阅');
+      submittedVerdict = res.review.verdict ?? confirm;
     } catch (err) {
       setConfirm(null);
+      setBusy(false);
       if (errorCode(err) === 'required_unanswered') {
         const id = issueDecisionId(errorField(err));
         if (id) {
@@ -799,9 +818,25 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
         }
       }
       handleWriteError(err, OFFLINE_SUBMIT_MESSAGE);
-    } finally {
-      setBusy(false);
+      return;
     }
+    // 批完一份：直接进入同一空间的下一份（顺序和「下一份」一致，打不开的跳过）。
+    // 锚点用打开页面时的更新时间（提交会把它改成现在），和页头的队列一样。
+    setAdvancing(true);
+    const found = onAdvance
+      ? await within(findNextReview((path) => api('GET', path), data.page.space.id, { id: pageId, updatedAt: data.page.updatedAt }), ADVANCE_TIMEOUT_MS)
+      : null;
+    if (!aliveRef.current) return;
+    if (found?.kind === 'next' && onAdvance?.({ id: pageId, title, verdict: submittedVerdict }, found.detail)) return;
+    // 留在本页（这个空间批完了，或者下一份没取到）：回到顶部看「批完了」或「下一份」，焦点放到它的主操作上
+    setAdvancing(false);
+    setBusy(false);
+    setConfirm(null);
+    setFocusNextUp(true);
+    if (found?.kind === 'stay' && found.data) queueState.adopt(found.data);
+    else queueState.reload();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    toast('已提交批阅');
   };
 
   const reopen = async () => {
@@ -1206,7 +1241,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
               <QueueNav queue={queueState.queue} />
             </div>
             <div className="r-head">
-              <h1 ref={h1Ref} tabIndex={-1}>
+              <h1 ref={h1Ref} tabIndex={-1} aria-describedby={advancedFrom ? advancedMsgId : undefined}>
                 {title}
               </h1>
               <div className="r-status">
@@ -1244,6 +1279,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
               ) : null}
             </div>
           </header>
+
+          {advancedFrom ? <AdvanceNotice from={advancedFrom} msgId={advancedMsgId} onDismiss={() => onAdvancedDismiss?.()} /> : null}
 
           <div className="r-banners">
             {conflict ? (
@@ -1478,7 +1515,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion }: ReviewViewPr
             <>
               <CancelButton label="再看看" aria-label="再看看" aria-keyshortcuts="Escape" disabled={busy} onClick={() => setConfirm(null)} />
               <button type="button" className="btn primary" disabled={busy} onClick={() => void doSubmit()}>
-                {busy ? '提交中…' : '确认提交'}
+                {advancing ? '已提交，正在打开下一份…' : busy ? '提交中…' : '确认提交'}
               </button>
             </>
           }
