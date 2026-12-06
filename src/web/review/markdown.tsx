@@ -1,15 +1,20 @@
 /**
  * 把 parseBriefing() 给出的 mdast 顶层块映射成 React 元素（方案 §2.2、§4.4）。
  * 全程只生成 React 元素，不经过 innerHTML；原始 HTML 节点直接丢弃；
- * 链接只放行 http(s) / mailto，外链图片不加载，显示成「图片：alt（域名）」的链接。
+ * 链接只放行 http(s) / mailto，外链图片不加载，显示成「图片：alt（域名）」的链接；
+ * 只有解析器校验过的内联图片（image 节点的 data.inlineImage）才生成 <img>，其余 data 图片显示成「图片：alt」。
  * 引用式链接和图片已由解析器换成普通的 link / image，定义节点也已删除。
+ * 关键数字（block.metrics）渲染成数字卡片，折叠块（block.details）渲染成默认收起的 <details>。
  */
 import { createElement, Fragment, memo, useMemo, useState, type ReactNode } from 'react';
-import type { Code, ListItem, Nodes, PhrasingContent, Table } from 'mdast';
+import { createPortal } from 'react-dom';
+import type { Blockquote, Code, ListItem, Nodes, Paragraph, PhrasingContent, Table } from 'mdast';
 import { toString } from 'mdast-util-to-string';
-import { isAnnotatableBlock } from '../../shared/briefing/markdown';
-import type { AlertKind, BriefingBlock } from '../../shared/briefing/types';
-import { IconCheck, IconPencil } from '../components/icons';
+import { inlineImageOf } from '../../shared/briefing/images';
+import { isAnnotatableBlock, nestedAlertOf } from '../../shared/briefing/markdown';
+import type { AlertKind, BriefingBlock, InlineImage, MetricItem } from '../../shared/briefing/types';
+import { IconCaretRight, IconCheck, IconPencil } from '../components/icons';
+import { Modal } from '../ui/Modal';
 import { appPath, needsDestinationLabel, safeImage, safeLink } from './links';
 import { NO_QUOTE_ATTR } from './dom-text';
 
@@ -117,8 +122,11 @@ function renderInline(node: Nodes, ctx: Ctx, key: number): ReactNode {
       return <br key={key} />;
     case 'link':
       return renderLink(node.url, node.title, node.children, ctx, key);
-    case 'image':
-      return renderImage(node.url, node.alt, ctx, key);
+    case 'image': {
+      // 只有解析器校验过的内联图片才生成 <img>；链接里的图片照旧只显示标签
+      const image = ctx.inLink ? undefined : inlineImageOf(node);
+      return image ? <InlineImg key={key} image={image} alt={node.alt?.trim() ?? ''} /> : renderImage(node.url, node.alt, ctx, key);
+    }
     case 'footnoteReference':
       return (
         <sup key={key} className="fn-ref">
@@ -239,13 +247,18 @@ export function CodeBlock({ node }: { node: Code }) {
   );
 }
 
-function renderBlockNode(node: Nodes, ctx: Ctx, alert?: AlertKind): ReactNode {
+function renderBlockNode(node: Nodes, ctx: Ctx, topAlert?: AlertKind): ReactNode {
   switch (node.type) {
-    case 'paragraph':
+    case 'paragraph': {
+      const solo = soloImage(node);
+      if (solo) return <Figure image={solo.image} alt={solo.alt} />;
       return <p>{renderInlines(node.children, ctx)}</p>;
+    }
     case 'heading':
       return createElement(`h${Math.min(6, Math.max(1, node.depth))}`, null, renderInlines(node.children, ctx));
-    case 'blockquote':
+    case 'blockquote': {
+      // 顶层提示框记在块上，折叠块里的提示框记在节点上
+      const alert = topAlert ?? nestedAlertOf(node);
       if (alert) {
         return (
           <div className={`alert alert-${alert}`} role="note">
@@ -258,6 +271,7 @@ function renderBlockNode(node: Nodes, ctx: Ctx, alert?: AlertKind): ReactNode {
         );
       }
       return <blockquote>{renderFlow(node.children, ctx, false)}</blockquote>;
+    }
     case 'list': {
       const tight = !node.spread && !node.children.some((c) => c.spread);
       const isTasks = node.children.some((c) => c.checked === true || c.checked === false);
@@ -328,9 +342,13 @@ const MarkdownBlock = memo(function MarkdownBlock({ block, annotatable, annotate
   if (annotated) cls.push('anno-block');
   if (flash) cls.push('flash');
   if (picked) cls.push('blk-picked');
+  let body: ReactNode;
+  if (block.metrics) body = <Metrics items={block.metrics} />;
+  else if (block.details && node.type === 'blockquote') body = <Fold title={block.details.title} node={node} ctx={ctx} />;
+  else body = renderBlockNode(node, ctx, block.alert);
   return (
     <div className={cls.join(' ')} data-block={block.id}>
-      {renderBlockNode(node, ctx, block.alert)}
+      {body}
       {annotatable && onAnnotate ? (
         <button
           type="button"
@@ -392,11 +410,120 @@ export function BriefingDocument({ blocks, renderDecision, onBlockAnnotate, anno
   );
 }
 
-/** 块的纯文本摘要（侧栏里整段批注的引文）。 */
+/** 块的纯文本摘要（侧栏里整段批注的引文）。关键数字是「名称 数值」，折叠块以标题开头。 */
 export function blockSnippet(block: BriefingBlock | undefined, max = 60): string {
   if (!block) return '';
-  const text = toString(block.node).replace(/\s+/g, ' ').trim();
+  let text: string;
+  if (block.metrics) text = block.metrics.map((m) => `${m.label} ${m.value}`).join(' · ');
+  else if (block.details) text = `${block.details.title}：${toString(block.node)}`;
+  else text = toString(block.node);
+  text = text.replace(/\s+/g, ' ').trim();
   return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/**
+ * 把 target（元素、文字节点）外面收起的折叠块（<details>）都展开，target 自己是折叠块时也展开；有展开的返回 true。
+ * 批阅页跳到批注之前调用：文字批注传 range.startContainer，整段批注传块元素。展开后再滚动，位置才准。
+ */
+export function openDetailsFor(target: Node | null | undefined): boolean {
+  let el: Element | null | undefined = target && target.nodeType === 1 ? (target as Element) : target?.parentElement;
+  let opened = false;
+  for (el = el?.closest('details:not([open])'); el; el = el.parentElement?.closest('details:not([open])')) {
+    (el as HTMLDetailsElement).open = true;
+    opened = true;
+  }
+  return opened;
+}
+
+/* ---------------- 关键数字、折叠块、图片 ---------------- */
+
+/** 一行最多放几张数字卡片：张数少时一行放下，多时尽量每行一样多（5、6、9 张每行 3 张，其余每行 4 张）。窄屏由 CSS 再减。 */
+export function metricColumns(n: number): number {
+  if (n <= 4) return Math.max(2, n);
+  return n === 5 || n === 6 || n === 9 ? 3 : 4;
+}
+
+/** 关键数字：并排的小卡片，名称、数值、说明都是纯文本。 */
+function Metrics({ items }: { items: MetricItem[] }) {
+  return (
+    <dl className={`metrics cols-${metricColumns(items.length)}`}>
+      {items.map((m, i) => (
+        <div key={i} className="metric">
+          <dt className="m-label">{m.label}</dt>
+          <dd className="m-value">{m.value}</dd>
+          {m.detail ? <dd className="m-detail">{m.detail}</dd> : null}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** 折叠块：原生 details，默认收起。标题不进选字批注的文字（解析器已把它从节点里删掉，服务端的块文字里也没有）。 */
+function Fold({ title, node, ctx }: { title: string; node: Blockquote; ctx: Ctx }) {
+  return (
+    <details className="fold">
+      <summary {...nq}>
+        <IconCaretRight className="fold-chev" />
+        <span className="fold-title">{title}</span>
+      </summary>
+      <div className="fold-body">{renderFlow(node.children, ctx, false)}</div>
+    </details>
+  );
+}
+
+/** 段落里只有一张合格的内联图片（不算空白）时返回它，显示成带说明的 figure。 */
+function soloImage(p: Paragraph): { image: InlineImage; alt: string } | null {
+  const kids = p.children.filter((c) => !(c.type === 'text' && c.value.trim() === ''));
+  const only = kids.length === 1 ? kids[0] : undefined;
+  if (only?.type !== 'image') return null;
+  const image = inlineImageOf(only);
+  return image ? { image, alt: only.alt?.trim() ?? '' } : null;
+}
+
+function Figure({ image, alt }: { image: InlineImage; alt: string }) {
+  return (
+    <figure className="fig">
+      <InlineImg image={image} alt={alt} />
+      {alt ? (
+        <figcaption aria-hidden="true" {...nq}>
+          {alt}
+        </figcaption>
+      ) : null}
+    </figure>
+  );
+}
+
+/**
+ * 内联图片：src 用解析器重新拼的 data 地址，带宽高（不跳版面）、懒加载。点一下在弹窗里看大图。
+ * 图片包在按钮里：触屏上点图看大图，不算点选段落（见 touch.ts 的 TAP_IGNORE_SELECTOR）；没有文字节点，不影响选字批注的偏移。
+ */
+function InlineImg({ image, alt }: { image: InlineImage; alt: string }) {
+  const [zoom, setZoom] = useState(false);
+  const close = () => setZoom(false);
+  return (
+    <>
+      <button type="button" className="img-zoom" aria-label={alt ? `查看大图：${alt}` : '查看大图'} onClick={() => setZoom(true)} {...nq}>
+        <img src={image.src} alt={alt} width={image.width} height={image.height} loading="lazy" decoding="async" />
+      </button>
+      {zoom && typeof document !== 'undefined'
+        ? createPortal(
+            <Modal
+              title={alt || '图片'}
+              onClose={close}
+              width={Math.min(Math.max(image.width, 320) + 52, 1280)}
+              footer={
+                <button type="button" className="btn fill" onClick={close}>
+                  关闭
+                </button>
+              }
+            >
+              <img className="zoom-img" src={image.src} alt={alt} width={image.width} height={image.height} />
+            </Modal>,
+            document.body,
+          )
+        : null}
+    </>
+  );
 }
 
 /* ---------------- 图标（内联 SVG 元素） ---------------- */

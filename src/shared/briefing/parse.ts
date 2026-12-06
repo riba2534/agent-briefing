@@ -6,8 +6,10 @@ import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { isDecisionCode, parseDecision } from './decision';
 import { parseFrontMatter, reportMissingFrontMatter } from './front-matter';
+import { formatBytes, inlineImageStats, validateInlineImages } from './images';
 import { IssueCollector, sortIssues } from './issues';
-import { extractAlert, sanitizeBody } from './markdown';
+import { extractAlert, extractDetails, markNestedAlerts, sanitizeBody } from './markdown';
+import { isMetricsCode, parseMetrics } from './metrics';
 import {
   MAX_SOURCE_BYTES,
   type BriefingBlock,
@@ -43,9 +45,7 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
 
   const bytes = utf8ByteLength(source);
   if (bytes > MAX_SOURCE_BYTES) {
-    issues.error('too_large', `内容有 ${bytes} 字节，超过了单个版本 1 MiB 的上限`, 'format', {
-      hint: '拆成多页，或把长日志换成链接',
-    });
+    reportTooLarge(source, bytes, issues);
     return { ok: false, frontMatter: null, blocks: [], decisions: [], toc: [], errors: issues.errors, warnings: [] };
   }
 
@@ -60,6 +60,7 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
 
   const { nodes, report } = sanitizeBody(tree.children.filter((n) => n.type !== 'yaml'));
   reportHtml(report.htmlLines, issues);
+  validateInlineImages(nodes, issues);
   for (const code of report.nestedDecisions) {
     issues.error('invalid_decision', '选择题要写在顶层，不能放在列表或引用里', 'decision', {
       line: code.position?.start.line,
@@ -81,7 +82,18 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
       toc.push({ blockId: block.id, text: section });
     } else if (node.type === 'blockquote') {
       const alert = extractAlert(node);
+      const details = alert ? undefined : extractDetails(node);
       if (alert) block.alert = alert;
+      if (details) {
+        block.details = details;
+        markNestedAlerts(node);
+        if (node.children.length === 0) {
+          issues.warn('empty_details', `折叠块「${details.title}」没有内容`, 'details', {
+            line: block.line,
+            hint: '在 > [!DETAILS] 标题 下面继续用 > 开头写要折叠的内容；不需要折叠就删掉这个块',
+          });
+        }
+      }
     } else if (node.type === 'code' && isDecisionCode(node)) {
       node.lang = 'decision';
       const decision = parseDecision(node, block.id, seenIds, issues);
@@ -89,6 +101,9 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
         block.decisionId = decision.id;
         decisions.push(decision);
       }
+    } else if (node.type === 'code' && isMetricsCode(node)) {
+      const metrics = parseMetrics(node, issues);
+      if (metrics) block.metrics = metrics;
     }
     blocks.push(block);
   });
@@ -129,6 +144,26 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
     errors,
     warnings: sortIssues(issues.warnings),
   };
+}
+
+/** 超过 1 MiB：不解析，只扫一遍内联图片，图片占了地方时说清楚是哪几张、给压缩和拆页的办法。 */
+function reportTooLarge(source: string, bytes: number, issues: IssueCollector): void {
+  const lead = `内容有 ${bytes} 字节，超过了单个版本 1 MiB 的上限`;
+  const images = inlineImageStats(source);
+  if (!images.largest) {
+    issues.error('too_large', lead, 'format', { hint: '拆成多页，或把长日志换成链接' });
+    return;
+  }
+  const { line, bytes: largest } = images.largest;
+  issues.error(
+    'too_large',
+    `${lead}；其中内联图片 ${images.count} 张，合计 ${formatBytes(images.bytes)}，最大的一张在第 ${line} 行（${formatBytes(largest)}）`,
+    'images',
+    {
+      line,
+      hint: '压缩图片（转成 WebP 或 JPEG，质量 80）、缩小到宽 1600 像素以内、只裁剪出关键区域，或者换成链接；正文本身太长就拆成多页',
+    },
+  );
 }
 
 function reportHtml(lines: number[], issues: IssueCollector): void {
