@@ -58,7 +58,7 @@
 .menu-check{flex:none;display:inline-flex;width:16px;color:var(--ink)}
 .menu-check .svg-ico{width:14px;height:14px}
 .menu-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.menu-count{font-size:var(--fs-xs);color:var(--ink-3);font-variant-numeric:tabular-nums}
+.menu-count{font-size:var(--fs-xs);color:var(--ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
 
 /* 头像：圆形 fill 按钮 */
 .avatar{display:inline-grid;place-items:center;flex:none;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:var(--fill);color:var(--ink);font-size:13px;font-weight:650;cursor:pointer;transition:background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease)}
@@ -188,6 +188,8 @@
 .pane-sum{color:var(--ink-3);font-size:var(--fs-sm)}
 .pane-actions{display:flex;flex-wrap:wrap;gap:6px}
 .pane-bar{margin-bottom:var(--s-4)}
+/* 有汇报时多一个类型筛选（全部 / 方案 / 汇报）：放得下时靠右，放不下时换到下一行靠左 */
+.pane-bar.has-type{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s-2) var(--s-3)}
 .pane-foot{margin:var(--s-4) 0 0;color:var(--ink-3);font-size:var(--fs-sm);line-height:1.7}
 .pane-foot a{margin-left:6px}
 
@@ -203,6 +205,8 @@
 .row.head:hover{background:none}
 .row .title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-md);font-weight:600;line-height:1.45}
 .row .title a{color:var(--ink);border-radius:var(--r-xs)}
+/* 汇报：标题前的「汇报」小标签（标题过长省略时标签仍在） */
+.row .title .type-tag{margin-right:7px}
 .row .title a:hover{text-decoration:underline;text-decoration-color:var(--edge-2);text-underline-offset:3px}
 .row .sub{margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2);font-size:var(--fs-sm)}
 .row .sub .path{margin-right:8px;color:var(--ink-3)}

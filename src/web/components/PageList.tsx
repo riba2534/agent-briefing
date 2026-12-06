@@ -1,6 +1,6 @@
 import { Link, useNavigate } from 'react-router';
 import type { FolderNodeDTO, PageListItemDTO } from '../../shared/web-api';
-import { StatusChip } from '../ui/StatusChip';
+import { StatusChip, TypeTag } from '../ui/StatusChip';
 import { formatDateTime, formatRelative } from '../ui/format';
 import { displayPath } from '../pages/lib/folders';
 import { pageHref } from '../pages/lib/space-view';
@@ -13,6 +13,8 @@ export interface PageListProps {
   pages: PageListItemDTO[];
   /** 跨目录的视图里在摘要前显示页面所在路径 */
   showPath: boolean;
+  /** 子目录行里待处理数的叫法：只有方案时「待批阅」（默认），空间里有汇报时「待处理」 */
+  pendingWord?: string;
   folderHref: (folderId: string) => string;
   onMove: (page: PageListItemDTO) => void;
   onArchive: (page: PageListItemDTO) => void;
@@ -22,16 +24,21 @@ export interface PageListProps {
   now?: Date;
 }
 
-/** 「待你决定」一列：待批阅且有必答题时显示「n 项必答」。 */
-export function decisionText(page: Pick<PageListItemDTO, 'status' | 'requiredCount'>): string | null {
+/** 「待你决定」一列：方案待批阅且有必答题时显示「n 项必答」（琥珀色）。汇报没有必答题，为 null。 */
+export function decisionText(page: Pick<PageListItemDTO, 'status' | 'requiredCount' | 'type'>): string | null {
+  if (page.type === 'report') return null;
   return page.status === 'pending' && page.requiredCount > 0 ? `${page.requiredCount} 项必答` : null;
 }
 
+/** 汇报待阅时「待你决定」一列的说法：不用琥珀色，免得和要做决定的方案混在一起；手机上不显示（状态已经写了待阅）。 */
+export const REPORT_GLANCE_TEXT = '看一眼';
+
 /**
- * 页面列表：一张白纸表格，行之间极细分隔线，悬停变亮；≤760px 每行折成两行（标题摘要 / 状态与时间）。
+ * 页面列表：一张白纸表格，行之间极细分隔线，悬停变亮；≤960px 每行折成两行（标题摘要 / 状态与时间）。
+ * 汇报在标题前有「汇报」小标签，状态写待阅 / 已阅；方案的样子不变。type 缺失（旧服务端）按方案。
  * Agent 给的标题、摘要、路径都按纯文本显示。
  */
-export function PageList({ folders, pages, showPath, folderHref, onMove, onArchive, onRestore, busyId, now }: PageListProps) {
+export function PageList({ folders, pages, showPath, pendingWord = '待批阅', folderHref, onMove, onArchive, onRestore, busyId, now }: PageListProps) {
   const navigate = useNavigate();
   return (
     <div className="list" role="table" aria-label="页面列表">
@@ -78,7 +85,7 @@ export function PageList({ folders, pages, showPath, folderHref, onMove, onArchi
               <div className="sub">{sub}</div>
             </div>
             <div className={`c-dec meta${f.pendingCount > 0 ? ' hot' : ''}`} role="cell">
-              {f.pendingCount > 0 ? `${f.pendingCount} 个待批阅` : '—'}
+              {f.pendingCount > 0 ? `${f.pendingCount} 个${pendingWord}` : '—'}
             </div>
             <div className="c-ver meta" role="cell">—</div>
             <div className="c-src meta" role="cell">—</div>
@@ -90,14 +97,16 @@ export function PageList({ folders, pages, showPath, folderHref, onMove, onArchi
       {pages.map((p) => {
         const href = pageHref(p.id);
         const dec = decisionText(p);
+        const glance = p.type === 'report' && p.status === 'pending';
         const archived = p.status === 'archived';
         return (
           <div key={p.id} className={`row${archived ? ' is-archived' : ''}`} role="row" onClick={() => navigate(href)}>
             <div className="c-status" role="cell">
-              <StatusChip status={p.status} />
+              <StatusChip status={p.status} type={p.type} />
             </div>
             <div className="c-title" role="cell">
               <div className="title">
+                <TypeTag type={p.type} />
                 <Link to={href} onClick={(e) => e.stopPropagation()}>
                   {p.title || '（无标题）'}
                 </Link>
@@ -108,7 +117,7 @@ export function PageList({ folders, pages, showPath, folderHref, onMove, onArchi
               </div>
             </div>
             <div className={`c-dec meta${dec ? ' hot' : ''}`} role="cell">
-              {dec ?? '—'}
+              {dec ?? (glance ? REPORT_GLANCE_TEXT : '—')}
             </div>
             <div className="c-ver meta" role="cell">
               v{p.version}

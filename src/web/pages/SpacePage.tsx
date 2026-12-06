@@ -10,6 +10,7 @@ import type {
   PageListItemDTO,
   PageListResponse,
   PageResponse,
+  PageTypeFilter,
   SpaceDTO,
 } from '../../shared/web-api';
 import { AppShell } from '../components/AppShell';
@@ -40,9 +41,15 @@ import {
   pageListPath,
   parseScope,
   parseStatus,
+  parseType,
+  pendingSummary,
+  pendingWord,
+  reportsInView,
   spaceHref,
   spaceSettingsHref,
   statusTabs,
+  statusWording,
+  typeTabs,
   viewTitle,
   type FolderScope,
   type StatusFilter,
@@ -55,7 +62,7 @@ type Dialog =
   | { kind: 'deleteFolder'; folder: FolderNodeDTO }
   | { kind: 'movePage'; page: PageListItemDTO };
 
-/** 空间（/s/:spaceId）：左侧视图和目录树，右侧按状态分标签的页面列表。 */
+/** 空间（/s/:spaceId）：左侧视图和目录树，右侧按状态分标签（有汇报时还能按类型筛选）的页面列表。 */
 export default function SpacePage() {
   const { spaceId = '' } = useParams();
   // 换空间时整体重建，展开状态、弹窗等都从头开始
@@ -68,11 +75,18 @@ function SpaceView({ spaceId }: { spaceId: string }) {
   const toast = useToast();
   const scope = parseScope(params.get('folder'));
   const status = parseStatus(params.get('status'));
+  const type = parseType(params.get('type'));
   const enc = encodeURIComponent(spaceId);
 
   const space = useApiGet<{ space: SpaceDTO }>(`/api/web/spaces/${enc}`);
   const tree = useApiGet<FolderTreeResponse>(`/api/web/spaces/${enc}/folders`);
-  const list = useApiGet<PageListResponse>(pageListPath(spaceId, scope, status));
+  const list = useApiGet<PageListResponse>(pageListPath(spaceId, scope, status, type));
+
+  // 这个空间用到了汇报：显示类型筛选、待处理改用两类都通顺的说法。见过一次就一直算（换状态标签页时筛选不忽隐忽现）
+  const [reportsSeen, setReportsSeen] = useState(false);
+  const reportsNow = reportsInView(list.data, type, space.data?.space.counts.pendingReports);
+  if (reportsNow && !reportsSeen) setReportsSeen(true);
+  const hasReports = reportsSeen || reportsNow;
 
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -161,6 +175,7 @@ function SpaceView({ spaceId }: { spaceId: string }) {
   };
 
   const c = spaceData.counts;
+  const pendingTitle = pendingSummary(c);
   const inAllView = scope.kind === 'all';
   const viewOn = (s: StatusFilter) =>
     inAllView && (s === 'all' ? !['pending', 'reviewed', 'archived'].includes(status) : status === s);
@@ -189,8 +204,10 @@ function SpaceView({ spaceId }: { spaceId: string }) {
           onClick={closeDrawer}
         >
           <IconInbox className="side-ico" />
-          <span className="label">待批阅</span>
-          <span className={`count${c.pending > 0 ? ' hot' : ''}`}>{c.pending}</span>
+          <span className="label">{pendingWord(hasReports ? 'mixed' : 'plan')}</span>
+          <span className={`count${c.pending > 0 ? ' hot' : ''}`} title={pendingTitle || undefined}>
+            {c.pending}
+          </span>
         </Link>
         <Link
           to={spaceHref(spaceId, { kind: 'all' }, 'reviewed')}
@@ -218,6 +235,7 @@ function SpaceView({ spaceId }: { spaceId: string }) {
           expanded={expanded}
           onToggle={toggle}
           onNavigate={closeDrawer}
+          pendingWord={pendingWord(hasReports ? 'mixed' : 'plan')}
         />
       ) : tree.error ? (
         <div className="side-note error-text" role="alert">
@@ -273,6 +291,8 @@ function SpaceView({ spaceId }: { spaceId: string }) {
             space={spaceData}
             scope={scope}
             status={status}
+            type={type}
+            hasReports={hasReports}
             folders={folders}
             treeLoading={tree.loading}
             list={list}
@@ -374,6 +394,10 @@ interface MainPaneProps {
   space: SpaceDTO;
   scope: FolderScope;
   status: StatusFilter;
+  /** 地址里的类型筛选 */
+  type: PageTypeFilter;
+  /** 这个空间用到了汇报（显示类型筛选、用两类都通顺的说法） */
+  hasReports: boolean;
   folders: FolderNodeDTO[] | null;
   treeLoading: boolean;
   list: ApiResource<PageListResponse>;
@@ -389,6 +413,8 @@ function MainPane({
   space,
   scope,
   status,
+  type,
+  hasReports,
   folders,
   treeLoading,
   list,
@@ -419,6 +445,9 @@ function MainPane({
   }
 
   const counts = list.data?.counts;
+  const typeCounts = hasReports ? list.data?.typeCounts : undefined;
+  const viewWording = hasReports ? 'mixed' : 'plan';
+  const tabWording = statusWording(type, hasReports);
 
   // 面包屑：空间 / 上级目录… / 当前
   const crumbs: { to?: string; label: string }[] = [{ to: spaceHref(spaceId, { kind: 'all' }), label: space.name }];
@@ -435,7 +464,7 @@ function MainPane({
     title = '根目录';
     if (counts && folders) summary = `${counts.all} 个页面 · ${folders.length} 个目录`;
   } else {
-    title = viewTitle(status);
+    title = viewTitle(status, viewWording);
     crumbs.push({ label: title });
     if (counts) summary = `${status === 'all' ? counts.all : counts[status]} 个页面`;
   }
@@ -501,7 +530,7 @@ function MainPane({
           <EmptyState
             compact
             icon={status === 'pending' ? <StatusMark kind="done" /> : folder ? <IconFolder /> : <IconStack />}
-            title={emptyListText(status)}
+            title={emptyListText(status, type, tabWording)}
           >
             {folder && status === 'all' ? (
               <>
@@ -516,6 +545,7 @@ function MainPane({
           folders={subfolders}
           pages={pages}
           showPath={scope.kind === 'all'}
+          pendingWord={pendingWord(viewWording)}
           folderHref={(id) => spaceHref(spaceId, { kind: 'folder', id })}
           onMove={(page) => onDialog({ kind: 'movePage', page })}
           onArchive={onArchive}
@@ -541,21 +571,36 @@ function MainPane({
         {actions ? <div className="pane-actions">{actions}</div> : null}
       </div>
       {counts ? (
-        <div className="pane-bar">
+        <div className={`pane-bar${typeCounts ? ' has-type' : ''}`}>
           <div className="seg status-seg" role="tablist" aria-label="按状态筛选">
-            {statusTabs(counts, status).map((t) => (
+            {statusTabs(counts, status, tabWording).map((t) => (
               <Link
                 key={t.key}
                 role="tab"
                 aria-selected={t.key === status}
                 className={t.key === status ? 'on' : undefined}
-                to={spaceHref(spaceId, scope, t.key)}
+                to={spaceHref(spaceId, scope, t.key, type)}
               >
                 {t.label}
                 <span className={`n${t.key === 'pending' && t.count > 0 ? ' hot' : ''}`}>{t.count}</span>
               </Link>
             ))}
           </div>
+          {typeCounts ? (
+            <div className="seg type-seg" role="group" aria-label="按类型筛选">
+              {typeTabs(typeCounts).map((t) => (
+                <Link
+                  key={t.key}
+                  aria-current={t.key === type ? 'true' : undefined}
+                  className={t.key === type ? 'on' : undefined}
+                  to={spaceHref(spaceId, scope, status, t.key)}
+                >
+                  {t.label}
+                  <span className="n">{t.count}</span>
+                </Link>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
       {listBody}

@@ -14,13 +14,15 @@ export interface FolderTreeProps {
   onToggle: (id: string) => void;
   /** 点了任意一项之后（手机上用来关抽屉） */
   onNavigate?: () => void;
+  /** 待处理数的叫法（提示文字里）：只有方案时「待批阅」（默认），空间里有汇报时「待处理」 */
+  pendingWord?: string;
 }
 
 /**
  * 左侧目录树：根目录 + 可展开的目录。每行是圆角药丸，当前项是白纸滑块。
- * 数字优先显示待批阅数（琥珀点 + 数字，class 带 hot），否则显示页面数。
+ * 数字优先显示待处理数（方案和汇报的总数，琥珀点 + 数字，class 带 hot），否则显示页面数。
  */
-export function FolderTree({ spaceId, tree, rootPageCount, activeId, expanded, onToggle, onNavigate }: FolderTreeProps) {
+export function FolderTree({ spaceId, tree, rootPageCount, activeId, expanded, onToggle, onNavigate, pendingWord = '待批阅' }: FolderTreeProps) {
   const rows = flattenTree(tree, expanded);
   return (
     <nav className="tree" aria-label="目录">
@@ -62,7 +64,7 @@ export function FolderTree({ spaceId, tree, rootPageCount, activeId, expanded, o
               <IconFolder className="node-ico" />
               <span className="label">{node.name}</span>
               {pending > 0 ? (
-                <span className="count hot" title={`待批阅 ${pending} 个（含子目录）`}>
+                <span className="count hot" title={`${pendingWord} ${pending} 个（含子目录）`}>
                   {pending}
                 </span>
               ) : (
