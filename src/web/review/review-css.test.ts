@@ -87,8 +87,11 @@ describe('review.css：手机和平板', () => {
     expect(rule('html[data-zoom="in"]:has(.review-page .dock),html:has(.review-page .dock:is(.writing, .away))')).toBe('scroll-padding-bottom:0');
   });
 
-  it('焦点在顶栏、提交栏、右侧栏、写批注浮层里时不留让位：在总评框里打字、编辑批注时页面不跟着滚', () => {
-    expect(rule('html:has(:is(.topbar, .review-page .dock, .review-page .r-side, .review-page .pop):focus-within)')).toBe('scroll-padding-bottom:0');
+  it('在顶栏、提交栏、右侧栏、写批注浮层里打字或用键盘移动焦点时不留让位：在总评框里打字、编辑批注时页面不跟着滚', () => {
+    const sel = 'html:has(:is(.topbar, .review-page .dock, .review-page .r-side, .review-page .pop) :focus-visible)';
+    expect(rule(sel)).toBe('scroll-padding-bottom:0');
+    // 改选择器时特异性可能降到和让位规则一样，那时要靠排在它们后面才生效
+    expect(css.lastIndexOf(`${sel}{`)).toBeGreaterThan(css.lastIndexOf('html:has(.review-page .dock){scroll-padding-bottom:calc'));
   });
 
   it('进度里的批注数只在单栏（≤999，「批注 N」按钮出现）时收起，两栏的平板横屏照常显示', () => {
