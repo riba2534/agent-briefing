@@ -41,6 +41,9 @@
 .review-page .r-head h1{flex:1 1 420px;min-width:0;margin:0;font-size:32px;line-height:1.24;font-weight:600;letter-spacing:var(--tracking-tight);text-wrap:balance;overflow-wrap:anywhere}
 .review-page .r-status{flex:none;display:inline-flex;align-items:center;height:32px;margin-top:4px;padding:0 14px 0 12px;border-radius:var(--r-pill);background:var(--paper);box-shadow:var(--shadow-thumb)}
 .review-page .r-status .status{font-size:13.5px}
+/* 汇报：状态药丸里先放「汇报」小标签，左边距收窄，小标签和药丸同心 */
+.review-page .r-status:has(> .type-tag){padding-left:6px}
+.review-page .r-status .type-tag{margin-right:9px}
 .review-page .r-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:16px;font-size:13px;color:var(--ink-2)}
 .review-page .r-meta .dot{width:3px;height:3px;border-radius:50%;background:var(--ink-3)}
 .review-page .r-meta .slug{color:var(--ink-3);overflow-wrap:anywhere}
@@ -62,6 +65,7 @@
 .review-page .banner.collected .ico{background:var(--ink);color:var(--paper)}
 .review-page .banner .ver-ico{font-size:11.5px;font-weight:650;letter-spacing:-.01em}
 .review-page .banner .verdict{vertical-align:-1px}
+.review-page .banner.ack .ico{color:var(--ink)}
 .review-page .banner .said{margin-top:8px;padding-left:10px;box-shadow:inset 2px 0 0 var(--edge-2);color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* ---------- 概要卡：整页的主角，色板承载 ---------- */
@@ -114,6 +118,35 @@
 .review-page .ov-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-top:-4px}
 .review-page .ov-actions .btn .svg-ico{width:13px;height:13px}
 .review-page .ov-hint{font-size:13px;color:var(--ink-3);line-height:1.5}
+
+/* ---------- 汇报的概要卡：汇报了什么 + 结果、阶段条、相关链接、「不需要你做决定」 ---------- */
+.review-page .rp-top{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;margin-bottom:10px}
+.review-page .rp-top .ov-label{margin-bottom:0}
+/* 结果：白纸药丸，记号 + 同色文字；完成 = 绿，部分完成、受阻 = 橙，失败 = 红 */
+.review-page .rp-outcome{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 13px 0 12px;border-radius:var(--r-pill);background:var(--paper);box-shadow:var(--shadow-thumb);font-size:13.5px;font-weight:600;white-space:nowrap}
+.review-page .rp-outcome .rp-k{font-weight:500;color:var(--ink-3)}
+.review-page .rp-outcome.oc-done{color:var(--green-ink)}
+.review-page .rp-outcome:is(.oc-partial, .oc-blocked){color:var(--orange-ink)}
+.review-page .rp-outcome.oc-failed{color:var(--red-ink)}
+/* 结果记号（尺寸沿用 .mark）：部分完成 = 橙色描边、左半填满；受阻 = 橙底一道横杠（禁行） */
+.review-page .mark.oc-partial{background:linear-gradient(90deg, var(--orange) 50%, transparent 50%);box-shadow:inset 0 0 0 1.5px var(--orange)}
+.review-page .mark.oc-blocked{background:var(--orange)}
+.review-page .mark.oc-blocked::before{content:"";width:7px;height:2px;border-radius:1px;background:var(--paper)}
+/* 相关链接：色板上的半透明白行（和「需要你决定」的行同一种），文字是链接色，真实去向的域名跟在后面 */
+.review-page .rp-links{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.review-page .rp-link{
+  display:block;min-height:44px;padding:11px 16px;color:var(--accent-ink);font-size:14.5px;font-weight:560;line-height:1.5;text-decoration:none;overflow-wrap:anywhere;
+  transition:background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), transform var(--t-fast) var(--ease)
+}
+.review-page .rp-link:hover{background:color-mix(in oklch, var(--paper) 78%, transparent);box-shadow:var(--shadow-thumb)}
+.review-page .rp-link:active{transform:scale(.99)}
+.review-page .rp-link .link-domain{margin-left:2px;color:var(--ink-3);font-size:13px;font-weight:450}
+/* 不需要你做决定：白纸条 + 墨色对勾（和「已阅」同一个记号） */
+.review-page .rp-ask{display:flex;gap:12px;align-items:flex-start;padding:16px 20px 17px;border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-paper)}
+.review-page .rp-ask>.mark{width:17px;height:17px;margin-top:2px}
+.review-page .rp-ask>.mark .svg-ico{width:10px;height:10px}
+.review-page .rp-ask-title{margin-bottom:3px;font-size:14.5px;font-weight:650;color:var(--ink)}
+.review-page .rp-ask-text{font-size:14px;line-height:1.7;color:var(--ink-2);text-wrap:pretty}
 
 /* ---------- 正文：白纸长文，为长时间阅读优化 ---------- */
 .review-page .doc{position:relative;padding:52px 56px 60px;border-radius:var(--r-xl);background:var(--paper);box-shadow:var(--shadow-paper)}
@@ -447,6 +480,9 @@ html:has(.review-page .dock){scroll-padding-bottom:calc(var(--dock-h, 64px) + 28
 .review-page .done-acts .svg-ico{width:13px;height:13px}
 .review-page .lbl-short{display:none}
 .review-page .ro-tag{padding-right:8px;font-size:13px;color:var(--ink-3)}
+/* 汇报：只有一个「已阅」按钮，靠右；没有进度环，「批注」「总评」在左边 */
+.review-page .btns.ack{margin-left:auto}
+.review-page .btns.ack .btn{min-width:112px}
 /* 批完之后：下一份待批阅（琥珀点 = 需要你处理），批完了就是绿色对勾 */
 .review-page .banner.next-up{align-items:center}
 .review-page .banner.next-up:not(.ok) .ico{background:var(--amber-weak)}
@@ -534,6 +570,7 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
   .review-page .r-head h1{flex-basis:100%;font-size:25px;line-height:1.3}
   .review-page .r-status{order:-1;height:28px;margin-top:0;padding:0 12px 0 10px}
   .review-page .r-status .status{font-size:13px}
+  .review-page .r-status:has(> .type-tag){padding-left:4px}
   .review-page .r-meta{margin-top:12px;gap:8px 10px}
   .review-page .banner{flex-wrap:wrap}
   .review-page .banner .grow{flex-basis:calc(100% - 38px)}
@@ -550,6 +587,8 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
   .review-page .step{flex-direction:column;gap:6px;max-width:5.5em;font-size:12.5px;line-height:1.35;text-align:center;white-space:normal}
   .review-page .step-line{flex:1 1 auto;min-width:8px;margin:7.5px 4px 0}
   .review-page .rec-line{padding:14px 15px 15px;gap:10px}
+  .review-page .rp-ask{padding:14px 15px 15px;gap:10px}
+  .review-page .rp-link{padding:11px 13px}
   .review-page .rec-text{font-size:15px}
   .review-page .todo{grid-template-columns:14px 14px minmax(0,1fr);row-gap:3px;padding:11px 13px;align-items:start}
   .review-page .todo .mark{margin-top:3px}
@@ -582,6 +621,15 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
   .review-page .submit-bar .comment{order:2}
   .review-page .btns{order:4;flex-basis:100%;display:grid;grid-template-columns:repeat(3, minmax(0,1fr))}
   .review-page .btns .btn{padding:0 6px}
+  /* 汇报：「批注」「总评」「已阅」放得下就一行（「已阅」占满剩下的地方，用短说法），放不下时「已阅」换到第二行占满 */
+  .review-page .btns.ack{flex:1 0 auto;display:flex}
+  .review-page .btns.ack .btn{flex:1;min-width:0;padding:0 16px}
+  .review-page .btns.ack .lbl-long{display:none}
+  .review-page .btns.ack .lbl-short{display:inline}
+  /* 写总评时总评框占第一行，「已阅」单独一行，写完整的说法 */
+  .review-page .submit-bar.comment-open .btns.ack{flex-basis:100%}
+  .review-page .submit-bar.comment-open .btns.ack .lbl-long{display:inline}
+  .review-page .submit-bar.comment-open .btns.ack .lbl-short{display:none}
   .review-page .done-bar{flex-wrap:wrap;row-gap:10px}
   .review-page .done-bar .grow{flex-basis:calc(100% - 120px)}
   .review-page .done-bar .anno-btn{order:5}
