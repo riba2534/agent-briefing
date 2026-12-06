@@ -562,6 +562,10 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
 }
 /* 提交栏让开了或回到了文档流里（页面被放大）：不用再给它留地方 */
 html[data-zoom="in"]:has(.review-page .dock),html:has(.review-page .dock:is(.writing, .away)){scroll-padding-bottom:0}
+/* 焦点不在会被提交栏挡住的正文里时也不留：不随正文滚动的顶栏（和它的菜单）、提交栏、右侧栏（触屏是批注面板），以及画在提交栏
+   上面的写批注浮层。浏览器每次聚焦、每敲一个字都把光标滚进「视口减去 scroll-padding」的范围，提交栏、右侧栏本身就在让出来的
+   那一段里，页面滚了它们也不动，于是每敲一个字页面就往下滚一截 */
+html:has(:is(.topbar, .review-page .dock, .review-page .r-side, .review-page .pop):focus-within){scroll-padding-bottom:0}
 
 /* ---------- 触屏（html[data-input="touch"]：最近一次是手指操作，不按宽度判断） ---------- */
 /* 输入框至少 16px：iOS 聚焦时不会自动放大页面 */
