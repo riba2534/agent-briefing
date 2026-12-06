@@ -7,7 +7,8 @@ import { unified } from 'unified';
 import { isDecisionCode, parseDecision } from './decision';
 import { parseFrontMatter, reportMissingFrontMatter } from './front-matter';
 import { IssueCollector, sortIssues } from './issues';
-import { extractAlert, sanitizeBody } from './markdown';
+import { extractAlert, extractDetails, markNestedAlerts, sanitizeBody } from './markdown';
+import { isMetricsCode, parseMetrics } from './metrics';
 import {
   MAX_SOURCE_BYTES,
   type BriefingBlock,
@@ -81,7 +82,18 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
       toc.push({ blockId: block.id, text: section });
     } else if (node.type === 'blockquote') {
       const alert = extractAlert(node);
+      const details = alert ? undefined : extractDetails(node);
       if (alert) block.alert = alert;
+      if (details) {
+        block.details = details;
+        markNestedAlerts(node);
+        if (node.children.length === 0) {
+          issues.warn('empty_details', `折叠块「${details.title}」没有内容`, 'details', {
+            line: block.line,
+            hint: '在 > [!DETAILS] 标题 下面继续用 > 开头写要折叠的内容；不需要折叠就删掉这个块',
+          });
+        }
+      }
     } else if (node.type === 'code' && isDecisionCode(node)) {
       node.lang = 'decision';
       const decision = parseDecision(node, block.id, seenIds, issues);
@@ -89,6 +101,9 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
         block.decisionId = decision.id;
         decisions.push(decision);
       }
+    } else if (node.type === 'code' && isMetricsCode(node)) {
+      const metrics = parseMetrics(node, issues);
+      if (metrics) block.metrics = metrics;
     }
     blocks.push(block);
   });
