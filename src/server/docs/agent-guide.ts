@@ -623,7 +623,7 @@ curl -sS -X PUT ${publicUrl}/api/v1/pages/db-daily-backup -H "Authorization: Bea
 - 版本号加 1，状态回到 \`pending\`；页面原来已归档的会自动取消归档（警告 \`unarchived\`）。
 - \`annotations_carried.open\`：更早版本里用户还没标为已解决的批注数。已经随批阅交给你的，显示在新版本侧栏的「上一版的批注」里（带上你在 replies 里的回复）；用户写了但没随批阅提交过的，会带进新版本，用户提交新版本时一起交给你（结果里 \`from_version\` 小于版本号）。
 - \`replies_applied\`：front matter 的 \`replies\` 成功写回了几条（#replies）。
-- \`uncollected_review\`：更早版本里有用户已提交、你还没取走的批阅时，这里给出版本号，用 \`review?version=N\` 取。
+- \`uncollected_review\`：更早版本里有用户已提交、你还没取走的批阅时，这里给出版本号和结论（那一版是汇报时结论是 \`acknowledged\`），用 \`review?version=N\` 取。
 - front matter 的 \`path\` 和页面现在的目录不同：不会移动页面，警告 \`path_ignored\`。
 - slug 和页面现有的不同：页面原来没有 slug 且新 slug 没被占用时设上，否则警告 \`slug_ignored\`。
 - 页面不存在返回 404 \`page_not_found\`，新页面用 POST 创建。

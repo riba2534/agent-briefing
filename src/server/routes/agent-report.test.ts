@@ -328,7 +328,7 @@ describe('取汇报的结果', () => {
     // 第 2 版已阅、还没取走就发第 3 版：后缀照旧提示去取，取到的是第 2 版的已阅，带上「不是最新」的注意
     tick(t);
     const v3 = await call(agentRequest(t, alice.key.secret, 'PUT', `/api/v1/pages/${REF}`, revised(REPORT_MD, 'v3')));
-    expect(v3.body.uncollected_review).toEqual({ version: 2, verdict: 'approve', submitted_at: expect.any(String) });
+    expect(v3.body.uncollected_review).toEqual({ version: 2, verdict: 'acknowledged', submitted_at: expect.any(String) });
     expect(v3.body.next).toBe(
       `已发布第 3 版，状态回到待阅。把 url 发给用户请他再看一眼；汇报不用等结果，之后用 GET /api/v1/pages/${REF}/review 取（不带 wait）。` +
         `第 2 版还有没取走的批阅结果，可以用 GET /api/v1/pages/${REF}/review?version=2 取。`,

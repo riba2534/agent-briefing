@@ -336,7 +336,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             replies_applied: { type: 'integer' },
             uncollected_review: nullable({
               type: 'object',
-              properties: { version: { type: 'integer' }, verdict: str(), submitted_at: str() },
+              properties: { version: { type: 'integer' }, verdict: { type: 'string', enum: verdictEnum, description: verdictText }, submitted_at: str() },
             }),
             warnings: { type: 'array', items: ref('ErrorItem') },
             dry_run: { type: 'boolean' },

@@ -26,12 +26,11 @@ function cacheOf(db: Db): Map<string, PageType> {
 
 const keyOf = (pageId: string, version: number) => `${pageId}#${version}`;
 
-/** 记下某一版的类型（发布时已经核对过、或刚算出来的）。 */
+/** 记下某一版的类型（发布时已经核对过、或刚算出来的）。已有的条目直接覆盖：发布的事务回滚后，同一版本号可能再发一次。 */
 export function rememberPageType(db: Db, pageId: string, version: number, type: PageType): void {
   const cache = cacheOf(db);
   const key = keyOf(pageId, version);
-  if (cache.has(key)) return;
-  if (cache.size >= PAGE_TYPE_CACHE_MAX) {
+  if (!cache.has(key) && cache.size >= PAGE_TYPE_CACHE_MAX) {
     const oldest = cache.keys().next();
     if (!oldest.done) cache.delete(oldest.value);
   }

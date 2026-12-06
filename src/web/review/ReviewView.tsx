@@ -210,6 +210,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   /** 已归档的页面不能提交（Agent 那边被告知不要再等），恢复后才能批阅。 */
   const archived = isCurrent && pageStatus === 'archived';
   const editable = isCurrent && !submitted && !conflict && !archived;
+  const [busy, setBusy] = useState(false);
+  /**
+   * 能不能写、改批注。汇报点了「已阅」之后到跳走之前（busy）没有确认弹窗挡着，这时写的批注服务端会拒绝、页面又马上跳走，
+   * 所以先关掉批注入口。方案提交时有确认弹窗挡着，和 editable 一样。
+   */
+  const annotatable = editable && !(isReport && busy);
 
   /** 这个空间的待批阅队列（页头的上一份、下一份，提交后的「下一份」）。锚点用打开页面时的更新时间，提交后也按原来的位置找下一份。 */
   const queueState = useReviewQueue(data.page.space.id, { id: pageId, updatedAt: data.page.updatedAt });
@@ -500,7 +506,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const dismissTapRef = useRef(false);
 
   useEffect(() => {
-    if (!editable) {
+    if (!annotatable) {
       setSel(null);
       setPop(null);
       setPicked(null);
@@ -539,7 +545,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       document.removeEventListener('selectionchange', onSelChange);
       document.removeEventListener('pointerdown', onPointerDown, true);
     };
-  }, [editable, checkSelection]);
+  }, [annotatable, checkSelection]);
 
   const openPopFromSelection = () => {
     if (!sel) return;
@@ -590,7 +596,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     }
     const dismissed = dismissTapRef.current;
     dismissTapRef.current = false;
-    if (!editable || pop || dismissed || inputModality() !== 'touch') return;
+    if (!annotatable || pop || dismissed || inputModality() !== 'touch') return;
     const tapped = tappedBlock(target, isAnnotatableId);
     setPicked((cur) => nextPicked(cur, tapped));
   };
@@ -768,7 +774,6 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   /* ---------------- 提交、修改批阅、复制提示 ---------------- */
 
   const [confirm, setConfirm] = useState<Verdict | null>(null);
-  const [busy, setBusy] = useState(false);
   const commentRef = useRef<HTMLInputElement>(null);
   /**
    * 总评框展开着（平板和手机上提交栏放不下一直摆着的总评框，点「总评」才换出来；电脑上总评框一直在，这个状态不起作用）。
@@ -1646,7 +1651,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               <BriefingDocument
                 blocks={blocks}
                 renderDecision={renderDecision}
-                onBlockAnnotate={editable ? onBlockAnnotate : undefined}
+                onBlockAnnotate={annotatable ? onBlockAnnotate : undefined}
                 annotatedBlocks={annotatedBlocks}
                 flashBlock={flashBlock}
                 pickedBlock={picked}
@@ -1732,7 +1737,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                     annotation={a}
                     quote={quoteOf(a)}
                     view={annoView}
-                    editable={editable}
+                    editable={annotatable}
                     onJump={jumpToAnnotation}
                     onUpdate={updateAnnotation}
                     onDelete={(x) => void deleteAnnotation(x)}

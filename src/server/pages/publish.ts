@@ -21,7 +21,8 @@ import {
 } from '../../shared/briefing/types';
 import type { PublishInput } from './body';
 import { getPage, getPageVersion, pageRef, pageSummary, pageUrl, reportCollectHint } from './common';
-import { rememberPageType, reportTypeField } from './page-type';
+import { rememberPageType, reportTypeField, versionType } from './page-type';
+import { agentVerdict } from './result';
 import { guideUrl } from '../context';
 
 export interface DecisionSummary {
@@ -318,7 +319,6 @@ export function createPage(
 }
 
 function insertVersion(db: Db, pageId: string, version: number, prep: PreparedPublish, key: ApiKeyContext, now: string): void {
-  rememberPageType(db, pageId, version, prep.type);
   db.run(
     `INSERT INTO page_versions (page_id, version, source_md, content_hash, title, summary, decision_count, required_count, key_id, key_name, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -334,11 +334,13 @@ function insertVersion(db: Db, pageId: string, version: number, prep: PreparedPu
     key.name,
     now,
   );
+  // 先写库再记类型；事务回滚时留下的条目也没关系，下次同一版本发布成功会覆盖（rememberPageType 直接覆盖写入）
+  rememberPageType(db, pageId, version, prep.type);
 }
 
 /* ---------------- PUT /api/v1/pages/{ref} ---------------- */
 
-/** 更早版本里已提交、还没被取走的批阅（取最新的一个）。 */
+/** 更早版本里已提交、还没被取走的批阅（取最新的一个）。结论按那一版的类型给（汇报是 acknowledged）。 */
 function uncollectedReview(db: Db, pageId: string, beforeVersion: number) {
   const row = db.get<ReviewRow>(
     `SELECT * FROM reviews WHERE page_id = ? AND version < ? AND state = 'submitted' AND collected_at IS NULL
@@ -346,7 +348,7 @@ function uncollectedReview(db: Db, pageId: string, beforeVersion: number) {
     pageId,
     beforeVersion,
   );
-  return row ? { version: row.version, verdict: row.verdict, submitted_at: row.submitted_at } : null;
+  return row ? { version: row.version, verdict: agentVerdict(row.verdict, versionType(db, pageId, row.version)), submitted_at: row.submitted_at } : null;
 }
 
 function openAnnotationCount(db: Db, pageId: string, beforeVersion: number): number {

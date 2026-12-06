@@ -101,3 +101,11 @@ describe('pageTypeOfHead：只看开头一段', () => {
   });
   it('开头不是 ---：没有 front matter，按方案', () => expect(pageTypeOfHead('# 标题\ntype: report\n', false)).toBe('plan'));
 });
+
+describe('pageTypeOfHead：第一行很长', () => {
+  it('开头的 --- 后面跟着很多空白、这一段里还没换行：返回 null（要读整份），不当成没有 front matter', () => {
+    const source = `---${' '.repeat(5000)}\ntitle: a\nsummary: b\ntype: report\n---\n`;
+    expect(pageTypeOf(source)).toBe('report');
+    expect(pageTypeOfHead(source.slice(0, 4097), false)).toBeNull();
+  });
+});

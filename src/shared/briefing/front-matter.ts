@@ -159,7 +159,8 @@ export function pageTypeOf(source: string): PageType {
 export function pageTypeOfHead(head: string, complete: boolean): PageType | null {
   if (complete) return pageTypeOf(head);
   const m = FRONT_MATTER_RE.exec(head);
-  if (!m) return /^---[ \t]*\r?\n/.test(head) ? null : 'plan';
+  // 开头是 ---、但这一段里还没看到结束的 ---（包括第一行就长到这一段放不下）：要读整份
+  if (!m) return /^---[ \t]*(?:\r?\n|\r?$)/.test(head) ? null : 'plan';
   // 匹配到 head 末尾（结束行后面没有换行）时，原文里这一行可能还没完，不能下结论
   return m[0].endsWith('\n') ? pageTypeOf(head) : null;
 }
