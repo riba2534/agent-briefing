@@ -439,6 +439,41 @@ describe('内联图片：不合格的给警告 invalid_image，不显示', () =>
   });
 });
 
+describe('内联图片：解码炸弹和动图', () => {
+  it('JPEG：段标记是 00（解码器会逐字节找下一个标记）、有两个 SOF、到图像数据之前没有 SOF：都当作读不出', () => {
+    const sof = (w: number, h: number) => [0xff, 0xc0, ...u16be(11), 8, ...u16be(h), ...u16be(w), 1, 1, 0x11, 0];
+    const sos = [0xff, 0xda, ...u16be(8), 1, 1, 0, 0, 63, 0, 0x11, 0x22, 0xff, 0xd9];
+    const ok = [0xff, 0xd8, ...sof(16, 16), ...sos];
+    expect(one(`data:image/jpeg;base64,${b64(ok)}`).inline).toMatchObject({ width: 16, height: 16 });
+    // 假段：FF 00 后面跟一个「长度」，校验器把它当段跳过，后面再藏一个真的大 SOF
+    const smuggled = [0xff, 0xd8, 0xff, 0x00, 0x00, 0x06, 0xff, 0xfe, 0x00, 0x0f, ...sof(16, 16), ...sof(12000, 12000), ...sos];
+    expect(one(`data:image/jpeg;base64,${b64(smuggled)}`).errors[0]!.message).toContain('读不出宽高');
+    const twoSof = [0xff, 0xd8, ...sof(16, 16), ...sof(12000, 12000), ...sos];
+    expect(one(`data:image/jpeg;base64,${b64(twoSof)}`).errors[0]!.message).toContain('读不出宽高');
+    const reserved = [0xff, 0xd8, 0xff, 0x80, ...u16be(4), 0, 0, ...sof(16, 16), ...sos];
+    expect(one(`data:image/jpeg;base64,${b64(reserved)}`).errors[0]!.message).toContain('读不出宽高');
+  });
+
+  it('动图：APNG（IDAT 之前有 acTL）、动画 WebP（VP8X 的动画位）给警告、不显示', () => {
+    const chunk = (type: string, data: number[]) => [...u32be(data.length), ...ascii(type), ...data, 0, 0, 0, 0];
+    const apng = [...png(4, 4), ...chunk('acTL', [0, 0, 0, 2, 0, 0, 0, 0]), ...chunk('IDAT', [1, 2, 3])];
+    expect(one(`data:image/png;base64,${b64(apng)}`).errors[0]!.message).toContain('是动图');
+    const still = [...png(4, 4), ...chunk('IDAT', [1, 2, 3]), ...chunk('acTL', [0, 0, 0, 2, 0, 0, 0, 0])];
+    expect(one(`data:image/png;base64,${b64(still)}`).inline).toMatchObject({ width: 4, height: 4 });
+    const anim = webpVp8x(64, 64);
+    anim[20] = 0x12;
+    expect(one(`data:image/webp;base64,${b64(anim)}`).errors[0]!.message).toContain('是动图');
+    expect(one(`data:image/webp;base64,${b64(webpVp8x(64, 64))}`).inline).toMatchObject({ width: 64, height: 64 });
+  });
+
+  it('一页里的内联图片加起来最多约 6700 万像素：放不下的给警告、不显示', () => {
+    const big = `![大](data:image/png;base64,${b64(png(4096, 4096))})`;
+    const r = parse(Array.from({ length: 5 }, () => big).join('\n\n'));
+    expect(images(r).map((i) => !!inlineImageOf(i))).toEqual([true, true, true, true, false]);
+    expect(problems(r, 'invalid_image')).toMatchObject([{ message: expect.stringContaining('加起来不能超过约 6700 万像素') }]);
+  });
+});
+
 describe('超过 1 MiB：too_large 带内联图片的统计', () => {
   it('写明张数、合计大小、最大的一张在第几行（line 指向它），hint 给压缩、缩小、裁剪、换链接、拆页；不带 base64', () => {
     const big = `data:image/png;base64,${'QUJD'.repeat(200_000)}`;

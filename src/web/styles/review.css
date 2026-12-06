@@ -183,6 +183,9 @@
 .review-page .doc a{color:var(--accent-ink);text-decoration:underline;text-decoration-color:var(--accent-ring);text-decoration-thickness:1.5px;text-underline-offset:3px;transition:text-decoration-color var(--t-fast) var(--ease)}
 .review-page .doc a:hover{text-decoration-color:currentColor}
 .review-page .doc .link-domain{margin-left:2px;color:var(--ink-3);font-size:.8em;text-decoration:none}
+/* 链接文字和后面标出的真实域名各自隔离双向文本：文字里没闭合的 RLO 等控制字符不能把域名倒过来显示（正文链接和汇报的相关链接） */
+.review-page :is(.doc a, .doc .link-plain, .rp-link-text){unicode-bidi:isolate}
+.review-page .link-domain{unicode-bidi:isolate;direction:ltr}
 .review-page .doc .img-link{display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:var(--r-pill);background:var(--fill);color:var(--accent-ink);font-size:.9em;line-height:1.75;text-decoration:none}
 .review-page .doc .img-link.plain{color:var(--ink-2)}
 .review-page .doc .fn-ref{font-size:.72em;color:var(--ink-3)}

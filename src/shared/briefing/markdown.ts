@@ -109,6 +109,8 @@ export function extractAlert(node: Blockquote): AlertKind | undefined {
 export const DETAILS_DEFAULT_TITLE = '详情';
 
 const DETAILS_RE = /^\[!details\][ \t]*/i;
+/** 折叠块标题最多收多少个字（再长的部分不进标题，也不留在内容里）。 */
+const DETAILS_TITLE_MAX = 200;
 
 /**
  * 折叠块：引用的第一段以 [!DETAILS] 开头（不区分大小写），同一行后面的文字是标题（纯文本，去首尾空白，没写用「详情」）。
@@ -124,31 +126,37 @@ export function extractDetails(node: Blockquote): { title: string } | undefined 
   if (!m) return undefined;
 
   first.value = first.value.slice(m[0].length);
+  // 按下标往后走、最后一次删掉标题占的节点（逐个 shift 在行内节点很多时是 O(n²)）；标题最多收 DETAILS_TITLE_MAX 个字
   let title = '';
   const kids = paragraph.children;
-  while (kids.length > 0) {
-    const child = kids[0]!;
+  const add = (text: string) => {
+    if (title.length < DETAILS_TITLE_MAX) title += text.slice(0, DETAILS_TITLE_MAX - title.length);
+  };
+  let k = 0;
+  while (k < kids.length) {
+    const child = kids[k]!;
     if (child.type === 'break') {
-      kids.shift();
+      k++;
       break;
     }
     if (child.type === 'text') {
       const nl = child.value.indexOf('\n');
       if (nl < 0) {
-        title += child.value;
-        kids.shift();
+        add(child.value);
+        k++;
         continue;
       }
-      title += child.value.slice(0, nl);
+      add(child.value.slice(0, nl));
       child.value = child.value.slice(nl + 1);
-      if (child.value === '') kids.shift();
+      if (child.value === '') k++;
       break;
     }
     const text = toString(child);
     if (text.includes('\n')) break;
-    title += text;
-    kids.shift();
+    add(text);
+    k++;
   }
+  kids.splice(0, k);
   if (kids.length === 0) node.children.shift();
   return { title: title.replace(/\s+/g, ' ').trim() || DETAILS_DEFAULT_TITLE };
 }
