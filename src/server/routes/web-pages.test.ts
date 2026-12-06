@@ -124,12 +124,15 @@ describe('GET /api/web/pages/:pageId', () => {
       agentReplyVersion: 2,
       anchor: { type: 'text', block, section: '背景', quote: { exact: '目前没有任何备份' } },
     });
-    expect(d2.previousReview).toEqual({ version: 1, answers: { ...RECOMMENDED_ANSWERS, notify: answer(['o2']) } });
+    expect(d2.previousAnnotations[0]).toMatchObject({ fromVersion: 1, placement: null, submitted: true });
+    expect(d2.annotations).toEqual([]);
+    // 第 1 版已提交：总评已经发给 Agent，不再预填
+    expect(d2.previousReview).toMatchObject({ version: 1, answers: { ...RECOMMENDED_ANSWERS, notify: answer(['o2']) }, comment: '', submitted: true });
 
-    // 当前版本开始批阅后不再给 previousReview
+    // 当前版本开始批阅后照样给 previousReview
     await webRequest(t, alice.auth, 'PUT', `/api/web/pages/${pageId}/review/draft`, { version: 2, answers: {}, comment: '' });
     const d3 = (await call(webRequest(t, alice.auth, 'GET', `/api/web/pages/${pageId}`))).body as PageDetailResponse;
-    expect(d3.previousReview).toBeNull();
+    expect(d3.previousReview).toMatchObject({ version: 1, submitted: true });
     expect(d3.review).toMatchObject({ version: 2, state: 'draft' });
 
     // 看旧版本：只读数据，没有上一版的东西
@@ -309,8 +312,9 @@ describe('批注', () => {
     // 修改批阅后又可以改
     await webRequest(t, alice.auth, 'POST', `/api/web/pages/${page.id}/review/reopen`, { version: 1 });
     expect((await call(webRequest(t, alice.auth, 'PATCH', `/api/web/annotations/${id}`, { body: 'z' }))).status).toBe(200);
+    await submit(t, alice.auth, page.id, { version: 1, verdict: 'revise' });
 
-    // 发布新版本后旧版本的批注只读，但可以标为已解决 / 取消
+    // 发布新版本后，已随批阅提交的旧版本批注只读，但可以标为已解决 / 取消（没提交过的会带进新版本，见「带到新版本」）
     await agentRequest(t, alice.key.secret, 'PUT', '/api/v1/pages/db-daily-backup', revised(EXAMPLE_MD, 'v2'));
     const oldPatch = await call(webRequest(t, alice.auth, 'PATCH', `/api/web/annotations/${id}`, { body: 'w' }));
     expect(oldPatch.status).toBe(409);

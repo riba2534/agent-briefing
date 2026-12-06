@@ -28,6 +28,8 @@ const answerSchema = z.object({
   other: z.string().max(20_000).nullable().default(null),
   text: z.string().max(20_000).nullable().default(null),
   note: z.string().max(20_000).nullable().default(null),
+  // 沿用第几版（只给界面用，不出现在给 Agent 的结果里）；zod 会剥掉没声明的键，要显式写上才存得下来
+  carriedFrom: z.number().int().min(1).max(1_000_000_000).nullable().optional(),
 });
 const answersSchema = z
   .record(z.string().max(200), answerSchema)

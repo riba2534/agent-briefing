@@ -54,7 +54,7 @@ export interface ValidateAnswersOptions {
 /**
  * 校验答案的结构是否合法（不检查必答题是否答完）：
  * 引用了不存在的题或选项、single 选了多个、multi 超出 min/max、没开 allow_other 却选了其他、
- * text 题带了 selected、字段超长（note/other/text 各 4000 字）等。返回全部问题，field 写 answers.<题目id>。
+ * text 题带了 selected、字段超长（note/other/text 各 4000 字）、carriedFrom 不是正整数等。返回全部问题，field 写 answers.<题目id>。
  * answers 来自请求体，运行时类型也一并检查。
  */
 export function validateAnswers(
@@ -84,6 +84,11 @@ export function validateAnswers(
       continue;
     }
     const a = answer as Partial<Record<keyof DecisionAnswer, unknown>>;
+
+    const carriedFrom = a.carriedFrom;
+    if (carriedFrom !== undefined && carriedFrom !== null && !(Number.isInteger(carriedFrom) && (carriedFrom as number) >= 1)) {
+      add(`选择题 ${key} 的 carriedFrom 要是正整数或 null`);
+    }
 
     for (const name of ['other', 'text', 'note'] as const) {
       const v = a[name];
