@@ -168,7 +168,7 @@ export function pageTypeOfHead(head: string, complete: boolean): PageType | null
 /** 文件开头的 front matter（和 remark-frontmatter 的规则一致：第一行就是 ---，到单独一行 --- 结束）。 */
 const FRONT_MATTER_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
-/** 只能取几个固定值之一的字段（type、outcome）：没写为 null，写错报错带行号和可选值。 */
+/** 只能取几个固定值之一的字段（outcome）：没写为 null，写错报错带行号和可选值。 */
 function readEnum<T extends string>(entry: YEntry | undefined, field: string, allowed: readonly T[], hint: string, issues: IssueCollector): T | null {
   if (!entry || isEmptyValue(entry.value)) return null;
   const text = scalarString(entry.value)?.trim();
@@ -181,8 +181,17 @@ function readEnum<T extends string>(entry: YEntry | undefined, field: string, al
   return null;
 }
 
+/** type 写了不认识的值只给警告、按方案处理：以前 type 是「不认识的字段」，已经写了别的值的 Agent 不能因此发布失败。 */
 function readType(entry: YEntry | undefined, issues: IssueCollector): PageType {
-  return readEnum(entry, 'type', ['plan', 'report'] as const, TYPE_HINT, issues) ?? 'plan';
+  if (!entry || isEmptyValue(entry.value)) return 'plan';
+  const text = scalarString(entry.value)?.trim();
+  if (text === 'report' || text === 'plan') return text;
+  issues.warn('ignored_field', text ? `type「${text}」不认识，按方案处理` : 'type 要写成一个单词，按方案处理', 'report', {
+    line: entry.value.line,
+    field: 'type',
+    hint: TYPE_HINT,
+  });
+  return 'plan';
 }
 
 function readOutcome(entry: YEntry | undefined, issues: IssueCollector): ReportOutcome | null {

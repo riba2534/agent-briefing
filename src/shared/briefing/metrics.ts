@@ -26,12 +26,16 @@ type Fail = (message: string, line: number, field?: string, hint?: string) => vo
 
 /**
  * 解析一个顶层的 ```metrics 块。简写是 YAML map（名称: 数值，保持书写顺序），完整写法是列表，每项 { label, value, detail }。
- * 数值保留 YAML 标量的原文（0.50 不会变成 0.5）。有任何错误时返回 null（错误已记入 issues），渲染端按普通代码块显示。
+ * 数值保留 YAML 标量的原文（0.50 不会变成 0.5）。写得不对时返回 null，渲染端按普通代码块显示：
+ * 问题只记成警告、不拒收（以前 ```metrics 只是普通代码块，已经在用它放别的内容的 Agent 不能因此发布失败）。
  */
 export function parseMetrics(code: Code, issues: IssueCollector): MetricItem[] | null {
   const fenceLine = code.position?.start.line ?? 1;
-  const errorsBefore = issues.errors.length;
-  const fail: Fail = (message, line, field, hint) => issues.error('invalid_metrics', message, 'metrics', { line, field, hint });
+  let failed = false;
+  const fail: Fail = (message, line, field, hint) => {
+    failed = true;
+    issues.warn('invalid_metrics', `${message}，按普通代码块显示`, 'metrics', { line, field, hint });
+  };
 
   const parsed = parseYaml(code.value, fenceLine + 1);
   if (!parsed.ok) {
@@ -107,7 +111,7 @@ export function parseMetrics(code: Code, issues: IssueCollector): MetricItem[] |
   } else if (count > METRICS_MAX) {
     fail(`关键数字最多 ${METRICS_MAX} 项，现在有 ${count} 项`, lines[METRICS_MAX]!, undefined, '只留最关键的几项，其余写进正文或表格');
   }
-  return issues.errors.length > errorsBefore ? null : items;
+  return failed ? null : items;
 }
 
 /** 数值：一个非空的标量，保留原文写法。 */

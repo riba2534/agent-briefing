@@ -91,7 +91,7 @@ curl -sS -X POST ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_K
 
 | 字段 | 说明 |
 |---|---|
-| \`type\` | \`report\` 汇报；\`plan\` 方案（默认，可以不写）。写成别的值报 \`invalid_front_matter\` |
+| \`type\` | \`report\` 汇报；\`plan\` 方案（默认，可以不写）。写成别的值按方案处理，给警告 \`ignored_field\`：要发汇报就一字不差写 \`type: report\` |
 | \`outcome\` | 结果状态，显示在页头：\`done\` 完成 / \`partial\` 部分完成 / \`blocked\` 受阻 / \`failed\` 失败。可以不写 |
 | \`links\` | 相关链接（PR、文档、部署地址），显示在页头。最多 10 项，只接受 \`http://\`、\`https://\` 开头的完整地址；每项写一个地址，或 \`{ label, url }\`（label 最多 60 字，不写时显示域名） |
 
@@ -447,7 +447,7 @@ required: false
 - 数值按你写的原文显示：\`0.50\` 不会变成 \`0.5\`。
 - 值里有 \`#\` 或冒号时用引号包起来，例如 \`关联: "PR #42"\`；不加引号时 \`#\` 后面会被当成注释。
 - 只在顶层生效：写在列表、引用、折叠块里的 metrics 代码块按普通代码块显示，不报错。
-- 写错（例如不是合法的 YAML、超过 12 项、某一项太长）报 \`invalid_metrics\`，带行号、\`field\` 和改法。
+- 写错（例如不是合法的 YAML、超过 12 项、某一项太长）时不拒收：这一块按普通代码块显示，给警告 \`invalid_metrics\`（带行号、\`field\` 和改法），按 hint 改完再发一版。
 
 ### 折叠块 {#details}
 
@@ -500,7 +500,7 @@ ls -l shot.webp                                                            # 看
 awk 'FNR==NR { img = img $0; next } $0 == "{{IMG}}" { print img; next } { print }' img.md report.md > report.tmp && mv report.tmp report.md
 \`\`\`
 
-发布时检查每一张图，不合格报 \`invalid_image\`（带行号；错误信息里只写类型、大小、宽高，不带图片数据），按 hint 改：
+发布时检查每一张图。不合格的不拒收，但这张图不显示，只显示成「图片：说明」，并给警告 \`invalid_image\`（带行号；信息里只写类型、大小、宽高，不带图片数据）。发布后看一眼 \`warnings\`，按 hint 改：
 
 - 类型只能是 png、jpeg、webp：SVG 转成 png；GIF 换成一张 png 截图。
 - 内容要能按 base64 解开，文件头要和声明的类型一致：例如声明的是 \`image/png\`、内容其实是 JPEG，会报错，hint 里给出正确的 data 前缀。
@@ -822,8 +822,6 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 | 400 | \`invalid_markdown\` / \`invalid_front_matter\` / \`missing_field\` | front matter 或正文写错了：按 line 和 hint 改，见 #format、#front-matter；\`type\`、\`outcome\`、\`links\` 见 #report |
 | 400 | \`invalid_decision\` | 选择题写错了：见 #decision |
 | 400 | \`decision_in_report\` | 汇报里放了选择题：需要用户拍板就发成方案（去掉 \`type: report\`），否则把题目改写成正文，见 #report |
-| 400 | \`invalid_metrics\` | 关键数字代码块写错了：见 #metrics |
-| 400 | \`invalid_image\` | 内联图片不合格（类型、base64、文件头、宽高）：见 #images |
 | 400 | \`invalid_request\` / \`invalid_json\` | 参数或 JSON 请求体不合法：看 field 和 hint |
 | 401 | \`missing_key\` / \`invalid_key\` / \`key_revoked\` | key 的问题，见 #auth |
 | 403 | \`cross_site_denied\` | 浏览器跨站请求被拒，请在服务端或命令行里调用 |
@@ -837,6 +835,8 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 | 429 | \`too_many_waits\` | 同时挂的 wait 超过 5 个：等已有的请求返回 |
 
 更多常见问题：
+
+- 警告 \`invalid_metrics\`、\`invalid_image\`：页面照常发布，但写错的关键数字按普通代码块显示、不合格的图片只显示成「图片：说明」。按 hint 改完再发一版（#metrics、#images）。
 
 - 返回的 \`warnings\` 不影响发布，但建议按 hint 改掉，例如缺少推荐章节、未知的 front matter 字段。
 - 用户说已经批完，但 \`review\` 还是 pending：确认用的是同一个页面（slug 或 id）和当前版本；如果用户点了「修改批阅」，要等他重新提交。

@@ -119,12 +119,13 @@ describe('发汇报', () => {
     expect((await get(t, alice, '/api/v1/pages')).body.items).toEqual([]);
   });
 
-  it('type 写错：400 invalid_front_matter（field type、行号）', async () => {
+  it('type 写了不认识的值：照常发布成方案，给警告（field type、行号、hint 写可选值）', async () => {
     const { t, alice } = await setup();
     const r = await call(agentRequest(t, alice.key.secret, 'POST', '/api/v1/pages', REPORT_MD.replace('type: report', 'type: summary')));
-    expect(r.status).toBe(400);
-    expect(r.body.error).toMatchObject({ code: 'invalid_front_matter', field: 'type', line: 2 });
-    expect(r.body.error.hint).toContain('report');
+    expect(r.status).toBe(201);
+    expect(r.body.page).not.toHaveProperty('type');
+    expect(r.body.warnings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'ignored_field', field: 'type', line: 2 })]));
+    expect(r.body.warnings.find((w: { field?: string }) => w.field === 'type').hint).toContain('report');
   });
 
   it('只读 type 和完整解析的结果对不上时拒绝发布：400 invalid_front_matter', async () => {

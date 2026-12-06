@@ -4,6 +4,8 @@
  * 只设一个条数上限，满了丢掉最早放进去的。
  * 列表、计数只需要 pages 表上的 (id, current_version) 就能查类型，不用为了类型去连 page_versions：
  * source_md 可能有 1 MiB（内联图片），排在它后面的列要沿着溢出页读。
+ * 带选择题的版本一律按方案：新程序不接受带选择题的汇报，只有上线前旧程序存下的、front matter 里恰好写了 type: report 的方案
+ * 会这样，它们照旧当方案（答案和结论不丢）。前端用同一条规则（src/web/review/ReviewView.tsx 的 pageType）。
  */
 import type { Db } from '../db/db';
 import { pageTypeOf, pageTypeOfHead } from '../../shared/briefing/front-matter';
@@ -41,14 +43,14 @@ export function rememberPageType(db: Db, pageId: string, version: number, type: 
 export function versionType(db: Db, pageId: string, version: number): PageType {
   const hit = cacheOf(db).get(keyOf(pageId, version));
   if (hit) return hit;
-  const head = db.get<{ head: string }>(
-    'SELECT substr(source_md, 1, ?) AS head FROM page_versions WHERE page_id = ? AND version = ?',
+  const head = db.get<{ head: string; decision_count: number }>(
+    'SELECT substr(source_md, 1, ?) AS head, decision_count FROM page_versions WHERE page_id = ? AND version = ?',
     PAGE_TYPE_HEAD_CHARS + 1,
     pageId,
     version,
   );
   if (!head) return 'plan';
-  let type = pageTypeOfHead(head.head, head.head.length <= PAGE_TYPE_HEAD_CHARS);
+  let type = head.decision_count > 0 ? 'plan' : pageTypeOfHead(head.head, head.head.length <= PAGE_TYPE_HEAD_CHARS);
   if (type === null) {
     const full = db.get<{ source_md: string }>('SELECT source_md FROM page_versions WHERE page_id = ? AND version = ?', pageId, version);
     type = full ? pageTypeOf(full.source_md) : 'plan';
@@ -58,10 +60,10 @@ export function versionType(db: Db, pageId: string, version: number): PageType {
 }
 
 /** 已经读出整行（带原文）的某一版。 */
-export function pageTypeOfVersion(db: Db, row: { page_id: string; version: number; source_md: string }): PageType {
+export function pageTypeOfVersion(db: Db, row: { page_id: string; version: number; source_md: string; decision_count: number }): PageType {
   const hit = cacheOf(db).get(keyOf(row.page_id, row.version));
   if (hit) return hit;
-  const type = pageTypeOf(row.source_md);
+  const type = row.decision_count > 0 ? 'plan' : pageTypeOf(row.source_md);
   rememberPageType(db, row.page_id, row.version, type);
   return type;
 }

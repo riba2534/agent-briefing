@@ -195,7 +195,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const { decisions, blocks } = parsed;
   const title = parsed.frontMatter?.title || data.page.title;
   /** 看的这一版的类型：汇报（看完点「已阅」）或方案。同一页面不同版本可以不同。 */
-  const pageType: PageType = parsed.frontMatter?.type === 'report' ? 'report' : 'plan';
+  // 带选择题的一律按方案（和服务端 page-type.ts 同一条规则）：上线前旧程序存下的、front matter 里恰好写了 type: report 的方案照旧当方案
+  const pageType: PageType = parsed.frontMatter?.type === 'report' && parsed.decisions.length === 0 ? 'report' : 'plan';
   const isReport = pageType === 'report';
   const blockById = useMemo(() => new Map(blocks.map((b) => [b.id, b])), [blocks]);
   const decisionIndex = useMemo(() => new Map(decisions.map((d, i) => [d.id, i])), [decisions]);

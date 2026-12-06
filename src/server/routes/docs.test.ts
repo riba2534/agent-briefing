@@ -146,8 +146,9 @@ describe('说明文档', () => {
     // 错误表里有三个新错误码，并指向对应小节
     const errors = sectionOf(text, 'errors');
     expect(errors).toMatch(/\| 400 \| `decision_in_report` \|.*#report/);
-    expect(errors).toMatch(/\| 400 \| `invalid_metrics` \|.*#metrics/);
-    expect(errors).toMatch(/\| 400 \| `invalid_image` \|.*#images/);
+    // 关键数字写错、图片不合格不拒收，只给警告（以前它们是普通代码块和「图片：说明」，已经这样写的 Agent 不能因此发布失败）
+    expect(errors).not.toMatch(/\| 400 \| `invalid_(metrics|image)` \|/);
+    expect(errors).toMatch(/警告 `invalid_metrics`、`invalid_image`：页面照常发布/);
     // front matter 字段表和列表参数
     const fm = sectionOf(text, 'front-matter');
     for (const f of ['type', 'outcome', 'links']) expect(fm).toContain(`| \`${f}\` |`);

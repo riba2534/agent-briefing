@@ -32,10 +32,12 @@ describe('汇报的 front matter', () => {
     });
   });
 
-  it('不写 type 是方案；type 写错报错带行号', () => {
+  it('不写 type 是方案；type 写了不认识的值也按方案，只给警告（以前 type 是不认识的字段，不能因此发布失败）', () => {
     expect(parseBriefing(report('title: a\nsummary: b')).frontMatter?.type).toBe('plan');
     const r = parseBriefing(report('title: a\nsummary: b\ntype: summary'));
-    expect(r.errors).toMatchObject([{ code: 'invalid_front_matter', field: 'type', line: 4 }]);
+    expect(r.errors).toEqual([]);
+    expect(r.frontMatter?.type).toBe('plan');
+    expect(r.warnings.filter((w) => w.field === 'type')).toMatchObject([{ code: 'ignored_field', field: 'type', line: 4 }]);
   });
 
   it('outcome 不认识、links 写错时报错', () => {

@@ -26,6 +26,14 @@ function lineOf(body: string, needle: string): number {
 }
 
 const last = (r: ParsedBriefing): BriefingBlock => r.blocks.at(-1)!;
+
+/** 关键数字、内联图片写错只给警告（不拒收）：取出这一类警告，去掉统一加在 message 后面的「按普通代码块显示」「这张图不显示」说明。 */
+function problems(r: ParsedBriefing, code: 'invalid_metrics' | 'invalid_image'): BriefingIssue[] {
+  return r.warnings
+    .filter((w) => w.code === code)
+    .map((w) => ({ ...w, message: w.message.replace(/，按普通代码块显示$/, '').replace(/；这张图不显示，只显示成「图片：说明」$/, '') }));
+}
+const mp = (r: ParsedBriefing) => problems(r, 'invalid_metrics');
 const codes = (issues: BriefingIssue[]) => issues.map((i) => i.code);
 
 function walk(node: Nodes, visit: (n: Nodes) => void): void {
@@ -79,55 +87,55 @@ describe('关键数字 ```metrics', () => {
     ]);
   });
 
-  it('YAML 写错：invalid_metrics，行号是整份文件的行号，带 docs #metrics，不设 block.metrics', () => {
+  it('YAML 写错：警告 invalid_metrics（不拒收），行号是整份文件的行号，带 docs #metrics，不设 block.metrics', () => {
     const body = ['```metrics', '改动文件: 42', '测试: a: b', '```'].join('\n');
     const r = parse(body);
-    expect(r.ok).toBe(false);
-    expect(r.errors).toMatchObject([{ code: 'invalid_metrics', line: lineOf(body, '测试: a: b'), docs: `${DOCS}#metrics` }]);
-    expect(r.errors[0]!.hint).toContain('名称: 数值');
+    expect(r.ok).toBe(true);
+    expect(mp(r)).toMatchObject([{ code: 'invalid_metrics', line: lineOf(body, '测试: a: b'), docs: `${DOCS}#metrics` }]);
+    expect(mp(r)[0]!.hint).toContain('名称: 数值');
     expect(last(r).metrics).toBeUndefined();
     expect(last(r).node).toMatchObject({ type: 'code', lang: 'metrics' });
   });
 
-  it('空的、写成一段文字、写成标量列表都报错', () => {
+  it('空的、写成一段文字、写成标量列表都给警告', () => {
     const empty = parse('```metrics\n```');
-    expect(empty.errors).toMatchObject([{ code: 'invalid_metrics', message: expect.stringContaining('是空的') }]);
+    expect(mp(empty)).toMatchObject([{ code: 'invalid_metrics', message: expect.stringContaining('是空的') }]);
     const text = parse('```metrics\n改动了 42 个文件\n```');
-    expect(text.errors).toMatchObject([{ code: 'invalid_metrics', message: expect.stringContaining('名称: 数值') }]);
+    expect(mp(text)).toMatchObject([{ code: 'invalid_metrics', message: expect.stringContaining('名称: 数值') }]);
     const list = parse('```metrics\n- 42\n- { label: a, value: 1 }\n```');
-    expect(list.errors).toMatchObject([{ code: 'invalid_metrics', message: '关键数字第 1 项要写成 { label, value, detail }' }]);
-    expect(parse('```metrics\n[]\n```').errors).toMatchObject([{ code: 'invalid_metrics', message: expect.stringContaining('是空的') }]);
+    expect(mp(list)).toMatchObject([{ code: 'invalid_metrics', message: '关键数字第 1 项要写成 { label, value, detail }' }]);
+    expect(mp(parse('```metrics\n[]\n```'))).toMatchObject([{ code: 'invalid_metrics', message: expect.stringContaining('是空的') }]);
   });
 
   it('缺数值、数值写成列表、值里的 # 被当成注释：field=value，指向那一行', () => {
     const body = ['```metrics', '测试:', '耗时: [1, 2]', '问题: #12', '```'].join('\n');
     const r = parse(body);
-    expect(r.errors.map((e) => [e.field, e.line, e.message])).toEqual([
+    expect(mp(r).map((e) => [e.field, e.line, e.message])).toEqual([
       ['value', lineOf(body, '测试:'), '「测试」缺少数值'],
       ['value', lineOf(body, '耗时:'), '「耗时」的数值要写成一行文字'],
       ['value', lineOf(body, '问题:'), '「问题」缺少数值'],
     ]);
-    expect(r.errors[2]!.hint).toContain('#');
+    expect(mp(r)[2]!.hint).toContain('#');
   });
 
   it('长度：label ≤ 30、value ≤ 30、detail ≤ 60 字（按字符数）', () => {
     const ok = parse(`\`\`\`metrics\n- { label: ${'名'.repeat(30)}, value: ${'值'.repeat(30)}, detail: ${'说'.repeat(60)} }\n\`\`\``);
-    expect(ok.errors).toEqual([]);
+    expect(mp(ok)).toEqual([]);
     const body = `\`\`\`metrics\n- { label: ${'名'.repeat(31)}, value: ${'值'.repeat(31)}, detail: ${'说'.repeat(61)} }\n\`\`\``;
     const r = parse(body);
-    expect(r.errors.map((e) => [e.field, e.message])).toEqual([
+    expect(mp(r).map((e) => [e.field, e.message])).toEqual([
       ['label', '关键数字第 1 项的 label 有 31 个字，超过了 30 字'],
       ['value', '关键数字第 1 项的数值有 31 个字，超过了 30 字'],
       ['detail', '关键数字第 1 项的 detail 有 61 个字，超过了 60 字'],
     ]);
     const short = parse(`\`\`\`metrics\n${'名'.repeat(31)}: 1\n\`\`\``);
-    expect(short.errors).toMatchObject([{ field: 'label', message: expect.stringContaining('…」的名称有 31 个字') }]);
+    expect(mp(short)).toMatchObject([{ field: 'label', message: expect.stringContaining('…」的名称有 31 个字') }]);
   });
 
   it('单行纯文本：换行和控制字符报错', () => {
     const body = ['```metrics', '说明: |', '  第一行', '  第二行', '"响\\a铃": 1', '```'].join('\n');
     const r = parse(body);
-    expect(r.errors.map((e) => [e.field, e.message])).toEqual([
+    expect(mp(r).map((e) => [e.field, e.message])).toEqual([
       ['value', '「说明」的数值含有不允许的字符 U+000A（换行）'],
       ['label', '「响 铃」的名称含有不允许的字符 U+0007（控制字符）'],
     ]);
@@ -137,18 +145,18 @@ describe('关键数字 ```metrics', () => {
     const items = Array.from({ length: 13 }, (_, i) => `指标${i + 1}: ${i}`);
     const body = ['```metrics', ...items, '```'].join('\n');
     const r = parse(body);
-    expect(r.errors).toMatchObject([{ code: 'invalid_metrics', message: '关键数字最多 12 项，现在有 13 项', line: lineOf(body, '指标13:') }]);
-    expect(parse(['```metrics', ...items.slice(0, 12), '```'].join('\n')).errors).toEqual([]);
+    expect(mp(r)).toMatchObject([{ code: 'invalid_metrics', message: '关键数字最多 12 项，现在有 13 项', line: lineOf(body, '指标13:') }]);
+    expect(mp(parse(['```metrics', ...items.slice(0, 12), '```'].join('\n')))).toEqual([]);
   });
 
   it('完整写法：缺 label、缺 value，未知字段只警告；同一块里的错误一次列出', () => {
     const body = ['```metrics', '- { value: 1 }', '- { label: b }', '- { label: c, value: 3, unit: 个 }', '```'].join('\n');
     const r = parse(body);
-    expect(r.errors.map((e) => [e.field, e.message])).toEqual([
+    expect(mp(r).map((e) => [e.field, e.message])).toEqual([
       ['label', '关键数字第 1 项缺少 label'],
       ['value', '关键数字第 2 项缺少 value'],
     ]);
-    expect(r.warnings).toMatchObject([{ code: 'unknown_field', field: 'unit', line: lineOf(body, 'unit'), docs: `${DOCS}#metrics` }]);
+    expect(r.warnings.filter((w) => w.code === 'unknown_field')).toMatchObject([{ code: 'unknown_field', field: 'unit', line: lineOf(body, 'unit'), docs: `${DOCS}#metrics` }]);
     expect(last(r).metrics).toBeUndefined();
   });
 
@@ -273,7 +281,7 @@ const REAL_JPEG =
 function one(url: string, alt = '截图') {
   const r = parse(`![${alt}](${url})`);
   const img = images(r)[0]!;
-  return { r, img, inline: inlineImageOf(img), errors: r.errors };
+  return { r, img, inline: inlineImageOf(img), errors: problems(r, 'invalid_image') };
 }
 
 describe('内联图片：合格的', () => {
@@ -340,7 +348,8 @@ describe('内联图片：合格的', () => {
       ['h', true],
       ['i', true],
     ]);
-    expect(r.errors.map((e) => [e.code, e.line])).toEqual([
+    expect(r.errors).toEqual([]);
+    expect(problems(r, 'invalid_image').map((e) => [e.code, e.line])).toEqual([
       ['invalid_image', lineOf(body, '- ![a]')],
       ['invalid_image', lineOf(body, '| ![c]')],
       ['invalid_image', lineOf(body, '> ![f]')],
@@ -355,7 +364,7 @@ describe('内联图片：合格的', () => {
   });
 });
 
-describe('内联图片：不合格的报 invalid_image', () => {
+describe('内联图片：不合格的给警告 invalid_image，不显示', () => {
   /** 一眼能认出来的数据：错误信息里不能出现它。 */
   const MARK = 'QkFTRTY0TUFSS0VS';
 
@@ -364,6 +373,7 @@ describe('内联图片：不合格的报 invalid_image', () => {
     expect(inline).toBeUndefined();
     expect(errors).toHaveLength(1);
     const e = errors[0]!;
+    expect(one(url).r.errors).toEqual([]);
     expect(e).toMatchObject({ code: 'invalid_image', line: lineOf(`![截图](${url})`, '![截图]'), docs: `${DOCS}#images` });
     expect(`${e.message}${e.hint}`).not.toContain(MARK);
     const comma = url.indexOf(',');

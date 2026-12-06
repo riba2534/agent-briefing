@@ -54,7 +54,8 @@ export function inlineImageOf(node: Image): InlineImage | undefined {
 function checkImage(node: Image, issues: IssueCollector): void {
   const line = node.position?.start.line;
   const where = line === undefined ? '内联图片' : `第 ${line} 行的内联图片`;
-  const fail = (message: string, hint: string) => issues.error('invalid_image', message, 'images', { line, hint });
+  // 只记警告、不拒收：以前 data 图片一律显示成「图片：说明」，已经这样写的 Agent 不能因此发布失败；不合格的照旧显示成说明文字
+  const fail = (message: string, hint: string) => issues.warn('invalid_image', `${message}；这张图不显示，只显示成「图片：说明」`, 'images', { line, hint });
 
   const url = node.url.trim();
   const comma = url.indexOf(',');

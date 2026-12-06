@@ -348,6 +348,14 @@ describe('提交后：自动进入下一份时的提示', () => {
 });
 
 describe('方案不受影响', () => {
+  it('上线前旧程序存下的「front matter 写了 type: report、又带选择题」的页面照旧按方案显示', () => {
+    const legacy = planSource.replace('title:', 'type: report\ntitle:');
+    const html = wrap(<ReviewView data={detail({}, legacy)} parsed={parseBriefing(legacy)} onReload={() => {}} onGoVersion={() => {}} />);
+    expect(html).not.toContain('type-tag');
+    expect(overview(html)).toContain('需要你决定');
+    expect(bar(html)).toContain('同意并提交');
+  });
+
   it('方案的页头没有「汇报」，提交栏照旧三个结论、进度环和必答', () => {
     const html = wrap(
       <ReviewView

@@ -44,3 +44,16 @@ describe('页面类型缓存', () => {
     expect(pageTypeCacheForTest.has(db, 'pg_newest', 1)).toBe(true);
   });
 });
+
+describe('上线前旧程序存下的「type: report + 选择题」', () => {
+  it('带选择题的版本一律按方案：结论和答案照旧', async () => {
+    const { t, alice } = await setup();
+    const db = t.deps.db;
+    const plan = await publish(t, alice.key.secret, EXAMPLE_MD);
+    // 旧程序把 type 当成不认识的字段，允许带选择题：模拟库里已有这样一版
+    db.run("UPDATE page_versions SET source_md = replace(source_md, 'title:', 'type: report\ntitle:') WHERE page_id = ?", plan.page.id);
+    pageTypeCacheForTest.clear(db);
+    expect(db.get<{ source_md: string }>('SELECT source_md FROM page_versions WHERE page_id = ?', plan.page.id)!.source_md).toContain('type: report');
+    expect(versionType(db, plan.page.id, 1)).toBe('plan');
+  });
+});

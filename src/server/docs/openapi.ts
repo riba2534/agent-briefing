@@ -54,8 +54,8 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
   const errorCodes = [400, 401, 404, 409, 413, 415, 429];
   const errorText: Record<number, string> = {
     400:
-      '请求或 Markdown 不合法（errors 一次列出全部问题），例如 invalid_front_matter、invalid_decision、decision_in_report（汇报里放了选择题）、' +
-      'invalid_metrics（关键数字块写错）、invalid_image（内联图片不合格）、invalid_request',
+      '请求或 Markdown 不合法（errors 一次列出全部问题），例如 invalid_front_matter、invalid_decision、decision_in_report（汇报里放了选择题）、invalid_request。' +
+      '关键数字块写错（invalid_metrics）、内联图片不合格（invalid_image）不拒收，只出现在成功响应的 warnings 里',
     401: '缺少 key（missing_key）、key 无效（invalid_key）或已吊销（key_revoked）',
     404: '页面或版本不存在（page_not_found / version_not_found）；不属于这个 key 所在空间的页面也是 404',
     409: 'slug_taken 或 idempotency_conflict',
@@ -252,7 +252,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           type: 'object',
           required: ['code', 'message'],
           properties: {
-            code: str('错误码，例如 invalid_decision、decision_in_report、invalid_metrics、invalid_image、page_not_found'),
+            code: str('错误码或警告码，例如 invalid_decision、decision_in_report、page_not_found；警告有 invalid_metrics、invalid_image、ignored_field、unknown_field'),
             message: str(),
             line: { type: 'integer', description: 'Markdown 里的行号（从 1 开始）' },
             field: str('出错的字段'),
