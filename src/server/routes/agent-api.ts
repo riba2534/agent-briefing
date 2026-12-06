@@ -223,7 +223,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
       throw new ApiError(429, 'too_many_waits', `这个 key 已经有 ${waiters.maxPerKey} 个请求在等待批阅结果`, {
         hint: '等已有的请求返回后再发起新的等待；同一个页面只需要一个等待',
         docs: guideUrl(deps, 'review'),
-        headers: { 'Retry-After': String(wait) },
+        headers: { 'Retry-After': String(holdSeconds) },
       });
     }
     const started = Date.now();

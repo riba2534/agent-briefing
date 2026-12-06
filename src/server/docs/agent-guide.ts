@@ -408,7 +408,7 @@ curl -sS "${publicUrl}/api/v1/pages/db-daily-backup/review?wait=50" -H "Authoriz
  "next":"用户要求修改：按 annotations 和 comment 改完后，用 PUT /api/v1/pages/db-daily-backup 发布第 3 版，并在 front matter 的 replies 里逐条回复批注（annotation 写批注 id）。"}
 \`\`\`
 
-页面已归档、没有可取的结果（立即返回 200，不会等满 wait）：
+页面已归档、没有可取的结果（等待中被归档时立即返回；请求时就已归档的最多挂 5 秒，\`waited_seconds\` 是实际等了几秒）：
 
 \`\`\`json
 {"status":"archived","version":2,"review":null,"waited_seconds":0,"archived_at":"2026-12-04T03:10:00.000Z",
