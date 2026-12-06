@@ -1,5 +1,5 @@
 /**
- * 网页上的批阅：保存草稿、提交（三种结论各自的规则）、修改批阅。状态机见 CONTRACT.md 第 2 节。
+ * 网页上的批阅：保存草稿、提交（三种结论各自的规则；汇报一律按已阅存）、修改批阅。状态机见 CONTRACT.md 第 2 节。
  * 调用方先用 access.ts 确认页面属于当前用户。
  */
 import type { AppDeps } from '../context';
@@ -12,6 +12,7 @@ import type { ReviewDTO, ReviewMutationResponse } from '../../shared/web-api';
 import { moveCarriedAnnotations } from './carry';
 import { getPage, getPageVersion, getReview, parseSource } from './common';
 import { loadPageListItem, toReviewDTO } from './dto';
+import { versionType } from './page-type';
 
 export const COMMENT_MAX_CHARS = 10_000;
 
@@ -117,14 +118,21 @@ export function submitReview(
       throw conflict('page_archived', '页面已归档，恢复后才能提交批阅', { hint: '点页面上的「恢复」，或者在列表里恢复这个页面' });
     }
     checkComment(input.comment);
-    const decisions = decisionsOf(deps, page, input.version);
-    checkAnswers(decisions, input.answers, false);
+    // 汇报只有「已阅」：不管前端传的是什么结论（缓存的旧前端可能传 revise / reject）都按 approve 存，
+    // 没有选择题，也不要求批注或总评；给 Agent 时换成 acknowledged（见 result.ts 的 agentVerdict）
+    const report = versionType(db, page.id, input.version) === 'report';
+    const verdict: Verdict = report ? 'approve' : input.verdict;
+    const answers: ReviewAnswers = report ? {} : input.answers;
+    const decisions = report ? [] : decisionsOf(deps, page, input.version);
+    if (!report) checkAnswers(decisions, answers, false);
     // 更早版本上没随批阅提交过的批注跟着这一版提交（下面「要求修改至少一条批注」也算上它们）；提交不成功时随事务撤回
     moveCarriedAnnotations(deps, page);
 
     const hasComment = input.comment.trim().length > 0;
-    if (input.verdict === 'approve') {
-      const missing = unansweredRequired(decisions, input.answers);
+    if (report) {
+      /* 已阅：没有要检查的 */
+    } else if (verdict === 'approve') {
+      const missing = unansweredRequired(decisions, answers);
       if (missing.length > 0) {
         const errors = missing.map((d) => ({
           code: 'required_unanswered',
@@ -136,7 +144,7 @@ export function submitReview(
           errors,
         });
       }
-    } else if (input.verdict === 'reject') {
+    } else if (verdict === 'reject') {
       if (!hasComment) {
         throw badRequest('comment_required', '否决时请在总评里写明原因', { field: 'comment' });
       }
@@ -151,8 +159,8 @@ export function submitReview(
     const now = deps.now().toISOString();
     const row = upsertReview(deps, page, input.version, {
       state: 'submitted',
-      verdict: input.verdict,
-      answers: JSON.stringify(input.answers),
+      verdict,
+      answers: JSON.stringify(answers),
       comment: input.comment,
       submitted_at: now,
     });

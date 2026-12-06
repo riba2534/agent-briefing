@@ -3,25 +3,28 @@
  */
 import type { Db } from '../db/db';
 import type { AnnotationRow, PageRow, ReviewRow } from '../auth/rows';
-import type { AnnotationAnchor } from '../../shared/briefing/types';
+import type { AnnotationAnchor, PageType } from '../../shared/briefing/types';
 import type { AnnotationDTO, AnnotationPlacement, PageListItemDTO, ReviewDTO } from '../../shared/web-api';
 import { effectiveStatus, parseAnswersJson, parseStoredAnchor } from './common';
+import { currentPageType } from './page-type';
 
-/** 页面行加上所在目录路径、当前版本的必答数和来源 key。 */
+/** 页面行加上所在目录路径、当前版本的必答数、来源 key 和内容哈希（用来查类型，见 page-type.ts）。 */
 export interface PageListRow extends PageRow {
   folder_path: string | null;
   required_count: number;
   key_name: string | null;
+  content_hash: string;
 }
 
 /** 列表查询的 SELECT 部分；调用方在后面接 WHERE / ORDER BY。 */
 export const PAGE_LIST_SELECT = `
-SELECT p.*, f.path AS folder_path, v.required_count AS required_count, v.key_name AS key_name
+SELECT p.*, f.path AS folder_path, v.required_count AS required_count, v.key_name AS key_name, v.content_hash AS content_hash
 FROM pages p
 LEFT JOIN folders f ON f.id = p.folder_id
 JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version`;
 
-export function toPageListItem(row: PageListRow): PageListItemDTO {
+/** type 不传时按行里当前版本的内容哈希查。 */
+export function toPageListItem(db: Db, row: PageListRow, type: PageType = currentPageType(db, row)): PageListItemDTO {
   return {
     id: row.id,
     slug: row.slug,
@@ -34,13 +37,14 @@ export function toPageListItem(row: PageListRow): PageListItemDTO {
     requiredCount: row.required_count,
     keyName: row.key_name,
     updatedAt: row.updated_at,
+    type,
   };
 }
 
 export function loadPageListItem(db: Db, pageId: string): PageListItemDTO {
   const row = db.get<PageListRow>(`${PAGE_LIST_SELECT} WHERE p.id = ?`, pageId);
   if (!row) throw new Error(`页面 ${pageId} 不存在`);
-  return toPageListItem(row);
+  return toPageListItem(db, row);
 }
 
 export function toReviewDTO(row: ReviewRow): ReviewDTO {
