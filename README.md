@@ -433,6 +433,8 @@ ADMIN_USERNAME=admin ADMIN_PASSWORD=dev-password npm run dev:server   # 后端�
 npm run dev:web     # 前端，http://localhost:5173，接口转发到 8787
 npm test            # 测试
 npm run check       # 类型检查 + 测试 + 构建
+npx playwright install --with-deps chromium webkit firefox   # 第一次跑浏览器检查前装浏览器
+npm run e2e         # 构建后跑浏览器检查（三种引擎 × 7 个尺寸）
 ```
 
 `npm run build` 把前端打到 `dist/web`（含 Service Worker `sw.js`，入口 HTML 里写构建号），服务端打成 `dist/server/main.js` 和 `dist/server/cli.js` 两个单文件，运行时不需要 `node_modules`。`PWA=off npm run build` 不生成 Service Worker，部署这样的构建会让所有设备注销已装的 Service Worker（应急用，见部署手册）。
@@ -442,12 +444,41 @@ src/
 ├── server/        # Hono 服务端：Agent API、网页接口、说明文档、SQLite
 ├── web/           # React 前端：空间、页面列表、批阅视图
 └── shared/        # 两边共用：Markdown 与选择题解析、接口类型
+e2e/               # 浏览器检查（Playwright）：批阅页的遮挡、跳转落点、输入时页面不动、提交后进入下一份
 deploy/            # 部署、回滚、快照脚本和它们的测试
 scripts/
 ├── readme-shots/  # 重新生成 README 截图和动图
 └── pwa-assets/    # 重新生成图标、iOS 启动画面和安装界面用的截图
 docs/              # 部署手册、设计方案、第一版范围
 ```
+
+### 浏览器检查
+
+`e2e/` 下是用 [Playwright Test](https://playwright.dev/docs/intro) 写的浏览器检查，CI 在每个 PR 和主干上都跑：Chromium、Firefox 在 Linux 上，WebKit 在 macOS 上（Linux 版 WebKit 用 CPU 画阴影，这个页面滚动时每秒只有几帧），每种引擎分 3 片并行；失败时截图、trace 和报告留在任务的 Artifacts 里。本机 `npm run e2e` 一条命令跑完：先构建，再用生产构建在 127.0.0.1 的空闲端口上起服务，数据放在临时目录，通过网页接口和 Agent API 灌数据，不连线上，也不需要外网。
+
+每个检查在机主实际用的 7 个尺寸上跑：手机 390×844、iPad mini 竖屏 744×1133、平板竖屏 820×1180、iPad Pro 竖屏 1024×1366、平板横屏 1180×820、电脑 1440×900、机主的电脑窗口 2050×1100。前 5 个开触摸模拟，打开页面后先点一下空白处，让站点进入触屏输入方式（`html[data-input="touch"]`）。
+
+| 文件 | 检查什么 |
+|---|---|
+| `review-layout.spec.ts` | 悬浮元素（顶栏、提交栏、轻提示……凡是 fixed、sticky 的都算）合计挡住的高度不超过门槛；每段正文、每个选项都能滑到提交栏之外；每个可点的控件中心点没被盖住；没有横向溢出；确认弹窗整个在视口内 |
+| `review-jump.spec.ts` | 点概要卡、提交栏「下一题」、J/K、点批注、键盘 Tab 到被挡住的选项之后，目标落在顶栏和提交栏之间 |
+| `review-typing.spec.ts` | 正文、提交栏、侧栏、写批注浮层里的每个输入框：点进去、打字、Tab 进出，页面不动；总评框里各种输入方式；弹窗、顶栏菜单 |
+| `review-touch.spec.ts` | 触屏：选字、写批注面板、在题目里打字、模拟软键盘和工具栏伸缩时提交栏让开或贴在键盘上方；双指放大后提交栏回到文档流 |
+| `auto-next.spec.ts` | 提交后自动进入下一份：提示、焦点、返回查看、不该跳的情况、跳过打不开的、提示的停留时间 |
+
+常用：
+
+```bash
+npx playwright test --project='chromium-*'          # 只跑一种引擎（已经 npm run build 过）
+npx playwright test --project=webkit-phone e2e/review-typing.spec.ts
+npx playwright test -g '总评框'                      # 按标题筛
+E2E_BUILD=/path/to/dist npx playwright test         # 拿另一份构建跑（例如旧提交），不重新构建
+npx playwright show-report                          # 看上一次的报告；失败的检查带截图和 trace
+```
+
+加一条新的检查：在 `e2e/` 下对应的文件里加一个 `test(...)`，或者新建 `*.spec.ts`，从 `./support/test` 引入 `test`、`expect`。每个测试用 `longPage()` 或 `space.publish(markdown)` 在自己的空间里发页面（测试之间并行跑，不共享数据），用 `openReview(page, touch, id)` 打开批阅页。`window.__ab`（`e2e/support/in-page.ts`）量悬浮元素挡住了哪里：`cover()`、`reveal(el)`、`card(id)`、`unobscured(el)`。只在某些尺寸上有意义的检查用 `test.skip(touch, '原因')` 或按 `size` 跳过，并写明原因。写之前先看 `e2e/support/test.ts` 开头的三条注意事项（页面要可见、量滚动时按坐标点、CSP 拦注入的样式），都是踩过的坑。
+
+**规矩：改到批阅页、提交栏、软键盘、断点（媒体查询里的宽度）时，要补对应的浏览器检查**，写成「不该挡的没挡、不该动的没动」这样的通用判定，不要只针对这一次的 bug；PR 里写明新增了哪些检查、在哪些尺寸和引擎上跑过。悬浮元素的遮挡门槛（`review-layout.spec.ts` 的 `MAX_COVER`）需要调高时，在 PR 里写明量到的新值和原因。
 
 改了界面之后，用 `scripts/readme-shots/shoot.sh` 重新生成 README 里的截图，用法见 [scripts/readme-shots/README.md](scripts/readme-shots/README.md)；再跑一次 `node scripts/pwa-assets/generate.mjs`，把新截图同步到安装界面（它也生成图标和 iOS 启动画面，需要 agent-browser 和 ffmpeg）。
 

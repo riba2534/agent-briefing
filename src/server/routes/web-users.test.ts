@@ -21,6 +21,7 @@ import {
   RECOMMENDED_ANSWERS,
   revised,
   submit,
+  waitForWaiters,
   withSlug,
   withoutSlug,
   type Actor,
@@ -201,7 +202,7 @@ describe('删除用户', () => {
 
     // alice 的 Agent 正挂着 wait：删除后等到超时，返回 401 而不是 pending
     const waiting = call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/alice-page/review?wait=1'));
-    await new Promise((r) => setTimeout(r, 50));
+    await waitForWaiters(t, a.pageId);
 
     const del = await deleteUser(t, root, alice.user.id, '  alice  ');
     expect(del.status, JSON.stringify(del.body)).toBe(200);

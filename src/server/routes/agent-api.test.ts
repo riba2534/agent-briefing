@@ -13,6 +13,7 @@ import {
   revised,
   setup,
   submit,
+  waitForWaiters,
   webRequest,
   withSlug,
   withoutSlug,
@@ -447,7 +448,7 @@ describe('GET /api/v1/pages/{ref} 与 review', () => {
     const created = await publish(t, alice.key.secret);
     const started = Date.now();
     const waiting = call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/db-daily-backup/review?wait=20'));
-    await new Promise((r) => setTimeout(r, 100));
+    await waitForWaiters(t, created.page.id);
     const sub = await submit(t, alice.auth, created.page.id, { version: 1, verdict: 'approve', answers: RECOMMENDED_ANSWERS });
     expect(sub.status).toBe(200);
     const r = await waiting;
@@ -463,7 +464,7 @@ describe('GET /api/v1/pages/{ref} 与 review', () => {
     const { t, alice } = await setup();
     const created = await publish(t, alice.key.secret);
     const waiting = call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/db-daily-backup/review?wait=20&version=1'));
-    await new Promise((r) => setTimeout(r, 50));
+    await waitForWaiters(t, created.page.id);
     await webRequest(t, alice.auth, 'PUT', `/api/web/pages/${created.page.id}/review/draft`, { version: 1, answers: {}, comment: '' });
     await agentRequest(t, alice.key.secret, 'PUT', '/api/v1/pages/db-daily-backup', revised(EXAMPLE_MD, 'v2'));
     const r = await waiting;
@@ -525,7 +526,7 @@ describe('GET /api/v1/pages/{ref} 与 review', () => {
     const headers = { authorization: `Bearer ${alice.key.secret}` };
     const controllers = Array.from({ length: 5 }, () => new AbortController());
     const waits = controllers.map((ctl) => t.app.request(new Request(url, { headers, signal: ctl.signal })));
-    await new Promise((r) => setTimeout(r, 50));
+    await waitForWaiters(t, created.page.id, 5);
     const sixth = await call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/db-daily-backup/review?wait=20'));
     expect(sixth.status).toBe(429);
     expect(sixth.body.error.code).toBe('too_many_waits');
@@ -541,7 +542,7 @@ describe('GET /api/v1/pages/{ref} 与 review', () => {
 
     // 名额已释放：再挂 5 个都能进入等待，提交后全部拿到结果
     const again = Array.from({ length: 5 }, () => call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/db-daily-backup/review?wait=20&peek=true')));
-    await new Promise((r) => setTimeout(r, 50));
+    await waitForWaiters(t, created.page.id, 5);
     await submit(t, alice.auth, created.page.id, { version: 1, verdict: 'approve', answers: RECOMMENDED_ANSWERS });
     for (const r of await Promise.all(again)) expect(r.body.status).toBe('reviewed');
     expect(emitter.listenerCount(`review:${created.page.id}`)).toBe(0);
@@ -603,7 +604,7 @@ describe('key 在请求进行中被吊销', () => {
     const { t, alice } = await setup();
     const created = await publish(t, alice.key.secret);
     const waiting = call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/db-daily-backup/review?wait=20'));
-    await new Promise((r) => setTimeout(r, 50));
+    await waitForWaiters(t, created.page.id);
     t.deps.db.run('UPDATE api_keys SET revoked_at = ? WHERE id = ?', t.deps.now().toISOString(), alice.key.id);
     const sub = await submit(t, alice.auth, created.page.id, { version: 1, verdict: 'approve', answers: RECOMMENDED_ANSWERS });
     expect(sub.status).toBe(200);
@@ -617,9 +618,9 @@ describe('key 在请求进行中被吊销', () => {
 
   it('wait 期间被吊销或所有者被停用：超时后也返回 401', async () => {
     const { t, alice } = await setup();
-    await publish(t, alice.key.secret);
+    const created = await publish(t, alice.key.secret);
     const waiting = call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/db-daily-backup/review?wait=1'));
-    await new Promise((r) => setTimeout(r, 50));
+    await waitForWaiters(t, created.page.id);
     t.deps.db.run('UPDATE users SET disabled_at = ? WHERE id = ?', t.deps.now().toISOString(), alice.user.id);
     const r = await waiting;
     expect(r.status).toBe(401);
