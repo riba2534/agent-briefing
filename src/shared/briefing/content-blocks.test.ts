@@ -1,10 +1,12 @@
 /**
- * 正文内容块：关键数字（```metrics）、折叠块（> [!DETAILS] 标题）的解析和校验。
+ * 正文内容块：关键数字（```metrics）、折叠块（> [!DETAILS] 标题）、内联图片（data 地址）的解析和校验。
  */
+import type { Image, Nodes } from 'mdast';
 import { toString } from 'mdast-util-to-string';
 import { describe, expect, it } from 'vitest';
+import { formatBytes, inlineImageOf, inlineImageStats } from './images';
 import { parseBriefing } from './parse';
-import type { BriefingBlock, BriefingIssue, ParsedBriefing } from './types';
+import { MAX_SOURCE_BYTES, type BriefingBlock, type BriefingIssue, type ParsedBriefing } from './types';
 
 const DOCS = 'https://briefing.example.com/agent-guide.md';
 const FM = '---\ntitle: 标题\nsummary: 摘要\n---\n';
@@ -25,6 +27,17 @@ function lineOf(body: string, needle: string): number {
 
 const last = (r: ParsedBriefing): BriefingBlock => r.blocks.at(-1)!;
 const codes = (issues: BriefingIssue[]) => issues.map((i) => i.code);
+
+function walk(node: Nodes, visit: (n: Nodes) => void): void {
+  visit(node);
+  if ('children' in node) for (const c of node.children) walk(c, visit);
+}
+
+function images(r: ParsedBriefing): Image[] {
+  const out: Image[] = [];
+  for (const b of r.blocks) walk(b.node, (n) => n.type === 'image' && out.push(n));
+  return out;
+}
 
 /* ---------------- 关键数字 ---------------- */
 
@@ -225,9 +238,235 @@ describe('折叠块 > [!DETAILS] 标题', () => {
   });
 });
 
+/* ---------------- 内联图片 ---------------- */
+
+const b64 = (bytes: number[]) => Buffer.from(bytes).toString('base64');
+const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
+const u16be = (n: number) => [(n >> 8) & 255, n & 255];
+const u32be = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+const u16le = (n: number) => [n & 255, (n >> 8) & 255];
+const u24le = (n: number) => [n & 255, (n >> 8) & 255, (n >> 16) & 255];
+const u32le = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+
+/** 最小的 PNG 文件头：签名 + IHDR（不校验 CRC）。 */
+const png = (w: number, h: number) => [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...u32be(13), ...ascii('IHDR'), ...u32be(w), ...u32be(h), 8, 6, 0, 0, 0, 0, 0, 0, 0];
+/** 最小的 JPEG：SOI、可选的前置段、SOFn、SOS、EOI。 */
+const jpeg = (w: number, h: number, opts: { sof?: number; before?: number[] } = {}) => [
+  0xff, 0xd8, ...(opts.before ?? []),
+  0xff, opts.sof ?? 0xc0, ...u16be(17), 8, ...u16be(h), ...u16be(w), 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1,
+  0xff, 0xda, ...u16be(12), 3, 1, 0, 2, 0x11, 3, 0x11, 0, 0x3f, 0,
+  0xff, 0xd9,
+];
+const app1 = (n: number) => [0xff, 0xe1, ...u16be(n + 2), ...Array<number>(n).fill(0x41)];
+const dht = [0xff, 0xc4, ...u16be(5), 0, 0, 0];
+const webpVp8 = (w: number, h: number) => [...ascii('RIFF'), ...u32le(22), ...ascii('WEBP'), ...ascii('VP8 '), ...u32le(10), 0x10, 0x02, 0x00, 0x9d, 0x01, 0x2a, ...u16le(w), ...u16le(h)];
+const webpVp8l = (w: number, h: number) => [...ascii('RIFF'), ...u32le(17), ...ascii('WEBP'), ...ascii('VP8L'), ...u32le(5), 0x2f, ...u32le(((w - 1) | ((h - 1) << 14)) >>> 0)];
+const webpVp8x = (w: number, h: number) => [...ascii('RIFF'), ...u32le(22), ...ascii('WEBP'), ...ascii('VP8X'), ...u32le(10), 0x10, 0, 0, 0, ...u24le(w - 1), ...u24le(h - 1)];
+
+/** 真实的 1×1 图片（PNG、有损 WebP，以及 macOS sips 转出来的带 Exif、Photoshop 段的 JPEG）。 */
+const REAL_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const REAL_WEBP = 'UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=';
+const REAL_JPEG =
+  '/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAAAaADAAQAAAABAAAAAQAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgAAQABAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICAwICAwUDAwMFBgUFBQUGCAYGBgYGCAoICAgICAgKCgoKCgoKCgwMDAwMDA4ODg4ODw8PDw8PDw8PD//bAEMBAgICBAQEBwQEBxALCQsQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEP/dAAQAAf/aAAwDAQACEQMRAD8A7iiiiv8AQA+XP//Z';
+
+/** 解析一张图，返回它的 inlineImage 和错误。 */
+function one(url: string, alt = '截图') {
+  const r = parse(`![${alt}](${url})`);
+  const img = images(r)[0]!;
+  return { r, img, inline: inlineImageOf(img), errors: r.errors };
+}
+
+describe('内联图片：合格的', () => {
+  it.each([
+    ['真实 PNG', `data:image/png;base64,${REAL_PNG}`, 'image/png', 1, 1],
+    ['真实 WebP（VP8）', `data:image/webp;base64,${REAL_WEBP}`, 'image/webp', 1, 1],
+    ['真实 JPEG（带 Exif 段）', `data:image/jpeg;base64,${REAL_JPEG}`, 'image/jpeg', 1, 1],
+    ['PNG 800×600', `data:image/png;base64,${b64(png(800, 600))}`, 'image/png', 800, 600],
+    ['JPEG：两个大的 APP1 段、DHT、填充的 FF 之后才是 SOF0', `data:image/jpeg;base64,${b64(jpeg(1600, 900, { before: [...app1(60000), ...app1(30000), 0xff, ...dht] }))}`, 'image/jpeg', 1600, 900],
+    ['JPEG 渐进式（SOF2）', `data:image/jpeg;base64,${b64(jpeg(640, 480, { sof: 0xc2 }))}`, 'image/jpeg', 640, 480],
+    ['image/jpg 当作 jpeg', `data:image/jpg;base64,${b64(jpeg(10, 20))}`, 'image/jpeg', 10, 20],
+    ['WebP VP8', `data:image/webp;base64,${b64(webpVp8(1200, 800))}`, 'image/webp', 1200, 800],
+    ['WebP VP8L', `data:image/webp;base64,${b64(webpVp8l(5000, 3000))}`, 'image/webp', 5000, 3000],
+    ['WebP VP8X', `data:image/webp;base64,${b64(webpVp8x(4000, 3000))}`, 'image/webp', 4000, 3000],
+  ])('%s', (_, url, mime, width, height) => {
+    const { errors, inline } = one(url);
+    expect(errors).toEqual([]);
+    expect(inline).toMatchObject({ mime, width, height });
+    expect(inline!.src).toBe(`data:${mime};base64,${url.slice(url.indexOf(',') + 1)}`);
+    expect(inline!.bytes).toBe(Buffer.from(url.slice(url.indexOf(',') + 1), 'base64').length);
+  });
+
+  it('src 用校验过的类型和 base64 重新拼：类型小写、去掉多余参数和空白、补齐 =', () => {
+    const padded = b64([...png(3, 4), 0]);
+    expect(padded.endsWith('==')).toBe(true);
+    const data = padded.replace(/=+$/, '');
+    const { errors, inline } = one(`<DATA:Image/PNG;name=a.png;BASE64,${data.slice(0, 10)} ${data.slice(10)}>`);
+    expect(errors).toEqual([]);
+    expect(inline!.src).toBe(`data:image/png;base64,${padded}`);
+  });
+
+  it('列表、表格、引用、脚注、链接里的图片和引用式图片都校验', () => {
+    const ok = `data:image/png;base64,${b64(png(2, 2))}`;
+    const bad = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+    const body = [
+      `- ![a](${ok}) 和 ![b](${bad})`,
+      '',
+      '| 列 |',
+      '|---|',
+      `| ![c](${ok}) ![d](${bad}) |`,
+      '',
+      `> ![e](${ok})`,
+      `> ![f](${bad})`,
+      '',
+      `注[^1]`,
+      '',
+      `[^1]: ![g](${bad})`,
+      '',
+      `[![h](${ok})](https://example.com)`,
+      '',
+      '![i][ref]',
+      '',
+      `[ref]: ${ok}`,
+    ].join('\n');
+    const r = parse(body);
+    expect(images(r).map((i) => [i.alt, !!inlineImageOf(i)])).toEqual([
+      ['a', true],
+      ['b', false],
+      ['c', true],
+      ['d', false],
+      ['e', true],
+      ['f', false],
+      ['g', false],
+      ['h', true],
+      ['i', true],
+    ]);
+    expect(r.errors.map((e) => [e.code, e.line])).toEqual([
+      ['invalid_image', lineOf(body, '- ![a]')],
+      ['invalid_image', lineOf(body, '| ![c]')],
+      ['invalid_image', lineOf(body, '> ![f]')],
+      ['invalid_image', lineOf(body, '[^1]: ')],
+    ]);
+  });
+
+  it('外链图片、链接到 data 地址：不校验、不报错，也没有 inlineImage', () => {
+    const r = parse('![外链](https://example.com/a.png) [链接](data:image/png;base64,AAAA)');
+    expect(r.errors).toEqual([]);
+    expect(images(r).map((i) => inlineImageOf(i))).toEqual([undefined]);
+  });
+});
+
+describe('内联图片：不合格的报 invalid_image', () => {
+  /** 一眼能认出来的数据：错误信息里不能出现它。 */
+  const MARK = 'QkFTRTY0TUFSS0VS';
+
+  function bad(url: string): BriefingIssue {
+    const { errors, inline } = one(url);
+    expect(inline).toBeUndefined();
+    expect(errors).toHaveLength(1);
+    const e = errors[0]!;
+    expect(e).toMatchObject({ code: 'invalid_image', line: lineOf(`![截图](${url})`, '![截图]'), docs: `${DOCS}#images` });
+    expect(`${e.message}${e.hint}`).not.toContain(MARK);
+    const comma = url.indexOf(',');
+    if (comma >= 0) expect(`${e.message}${e.hint}`).not.toContain(url.slice(comma + 1, comma + 9));
+    return e;
+  }
+
+  it('类型不对：svg、gif、其他类型、没写类型；hint 说怎么改', () => {
+    const svg = bad(`data:image/svg+xml;base64,${MARK}`);
+    expect(svg.message).toContain('类型是 image/svg+xml，只支持 PNG、JPEG、WebP');
+    expect(svg.hint).toContain('转成 PNG');
+    expect(bad(`data:image/gif;base64,${MARK}`).hint).toContain('PNG 截图');
+    const bmp = bad(`data:image/bmp;base64,${MARK}`);
+    expect(bmp.message).toContain('image/bmp');
+    expect(bmp.hint).toContain('换成链接');
+    expect(bad(`data:text/html;base64,${MARK}`).message).toContain('text/html');
+    expect(bad(`data:;base64,${MARK}`).message).toContain('没有写明类型');
+    expect(bad(`data:constructor;base64,${MARK}`).message).toContain('没有写明类型');
+  });
+
+  it('不是 base64、没有数据', () => {
+    expect(bad('data:image/png,BASE64MARKER').message).toContain('没有用 base64 编码');
+    expect(bad('data:image/png;base64').message).toContain('没有逗号');
+  });
+
+  it('base64 解不开：不在字母表里的字符、长度不对、= 的位置不对', () => {
+    for (const data of [`${MARK}@@`, `${MARK}A`, `${MARK}A=`, `${MARK}AAA==`, `${MARK}-_`]) {
+      expect(bad(`data:image/png;base64,${data}`).message).toContain('base64 数据解不开');
+    }
+  });
+
+  it('内容和声明的类型对不上：message 写清楚，hint 给正确的 data 前缀', () => {
+    const e = bad(`data:image/png;base64,${b64(jpeg(1, 1))}`);
+    expect(e.message).toMatch(/^第 \d+ 行的内联图片声明的是 image\/png，内容是 JPEG（\d+ 字节）$/);
+    expect(e.hint).toBe('把开头改成 data:image/jpeg;base64,');
+    expect(bad(`data:image/webp;base64,${b64(png(1, 1))}`).hint).toBe('把开头改成 data:image/png;base64,');
+    expect(bad(`data:image/jpeg;base64,${REAL_WEBP}`).hint).toBe('把开头改成 data:image/webp;base64,');
+    const gif = bad(`data:image/png;base64,${b64([...ascii('GIF89a'), 1, 0, 1, 0])}`);
+    expect(gif.message).toContain('内容是 GIF');
+    expect(gif.hint).toContain('PNG 截图');
+    const svg = bad(`data:image/png;base64,${b64(ascii('  <?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"/>'))}`);
+    expect(svg.message).toContain('内容是 SVG');
+    expect(bad(`data:image/png;base64,${MARK}`).message).toContain('声明的是 image/png，内容不是能识别的图片');
+  });
+
+  it('读不出宽高：文件头不完整、没有 SOF、宽或高为 0', () => {
+    for (const bytes of [png(1, 1).slice(0, 20), png(0, 10), jpeg(0, 0).slice(0, 4), [0xff, 0xd8, 0xff, 0xda, 0, 2, 0xff, 0xd9], webpVp8(5, 5).slice(0, 26)]) {
+      const e = bad(`data:image/${bytes[0] === 0x89 ? 'png' : bytes[0] === 0xff ? 'jpeg' : 'webp'};base64,${b64(bytes)}`);
+      expect(e.message).toContain('读不出宽高');
+      expect(e.hint).toContain('1600');
+    }
+  });
+
+  it('像素太大：宽或高超过 8192，或总像素超过 4096×4096；hint 给缩小的办法', () => {
+    const e = bad(`data:image/png;base64,${b64(png(8193, 10))}`);
+    expect(e.message).toContain('8193×10 像素');
+    expect(e.hint).toContain('1600');
+    bad(`data:image/png;base64,${b64(png(10, 8193))}`);
+    bad(`data:image/png;base64,${b64(png(4097, 4097))}`);
+    bad(`data:image/png;base64,${b64(png(8192, 2049))}`);
+    expect(one(`data:image/png;base64,${b64(png(8192, 2048))}`).errors).toEqual([]);
+    expect(one(`data:image/png;base64,${b64(png(4096, 4096))}`).errors).toEqual([]);
+  });
+});
+
+describe('超过 1 MiB：too_large 带内联图片的统计', () => {
+  it('写明张数、合计大小、最大的一张在第几行（line 指向它），hint 给压缩、缩小、裁剪、换链接、拆页；不带 base64', () => {
+    const big = `data:image/png;base64,${'QUJD'.repeat(200_000)}`;
+    const small = `data:image/jpeg;base64,${'QUJD'.repeat(10_000)}`;
+    const body = [`![小](${small})`, '', '正文', '', `![大](${big})`, '', 'x'.repeat(250_000)].join('\n');
+    const source = `${FM}${SECTIONS}\n${body}\n`;
+    expect(source.length).toBeGreaterThan(MAX_SOURCE_BYTES);
+    const r = parseBriefing(source, { docsUrl: DOCS });
+    expect(r.ok).toBe(false);
+    expect(r.blocks).toEqual([]);
+    expect(r.errors).toHaveLength(1);
+    const e = r.errors[0]!;
+    expect(e).toMatchObject({ code: 'too_large', line: lineOf(body, '![大]'), docs: `${DOCS}#images` });
+    expect(e.message).toContain(`内联图片 2 张，合计 ${formatBytes(big.length + small.length)}，最大的一张在第 ${lineOf(body, '![大]')} 行（${formatBytes(big.length)}）`);
+    for (const word of ['WebP', '1600', '裁剪', '链接', '拆']) expect(e.hint).toContain(word);
+    expect(JSON.stringify(e)).not.toContain('QUJD');
+  });
+
+  it('没有内联图片时照旧', () => {
+    const r = parseBriefing(`${FM}${'a'.repeat(MAX_SOURCE_BYTES)}`, { docsUrl: DOCS });
+    expect(r.errors).toEqual([expect.objectContaining({ code: 'too_large', docs: `${DOCS}#format` })]);
+    expect(r.errors[0]!.line).toBeUndefined();
+  });
+
+  it('inlineImageStats：只扫原文，不解析 Markdown', () => {
+    expect(inlineImageStats('没有图片')).toEqual({ count: 0, bytes: 0, largest: null });
+    const s = 'a\n![x](data:image/png;base64,AAAA)\r\nb\n![y](DATA:IMAGE/WEBP;base64,AAAAAAAA) ![z](data:image/jpeg;base64,AA)';
+    expect(inlineImageStats(s)).toEqual({ count: 3, bytes: 26 + 31 + 25, largest: { line: 4, bytes: 31 } });
+  });
+
+  it('formatBytes', () => {
+    expect([formatBytes(900), formatBytes(3 * 1024 + 300), formatBytes(820 * 1024), formatBytes(1.5 * 1024 * 1024)]).toEqual(['900 字节', '3.3 KB', '820 KB', '1.50 MB']);
+  });
+});
+
 /* ---------------- 方案和汇报都能用 ---------------- */
 
-describe('方案和汇报都能用关键数字、折叠块', () => {
+describe('方案和汇报都能用关键数字、折叠块、内联图片', () => {
   const body = [
     '```metrics',
     '改动文件: 42',
@@ -235,6 +474,8 @@ describe('方案和汇报都能用关键数字、折叠块', () => {
     '',
     '> [!DETAILS] 过程日志',
     '> 内容',
+    '',
+    `![截图](data:image/png;base64,${REAL_PNG})`,
   ].join('\n');
 
   it('方案：没有错误和警告', () => {
