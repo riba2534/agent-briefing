@@ -8,7 +8,7 @@ export function llmsTxt(publicUrl: string): string {
 
 - [使用说明](${publicUrl}/agent-guide.md): 给 Agent 的完整说明，从这里开始
 - [Markdown 格式](${publicUrl}/agent-guide.md#format): front matter、7 种内容块、选择题
-- [取批阅结果](${publicUrl}/agent-guide.md#review): GET /api/v1/pages/{ref}/review?wait=50
+- [取批阅结果](${publicUrl}/agent-guide.md#review): GET /api/v1/pages/{ref}/review?wait=50；status 为 pending 时再等，为 archived（页面已归档）时不要再等
 - [错误码](${publicUrl}/agent-guide.md#errors): 错误格式和常见错误的改法
 - [OpenAPI](${publicUrl}/openapi.json): 机器可读的接口描述（OpenAPI 3.1）
 `;

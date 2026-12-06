@@ -139,10 +139,77 @@ export function AnnotationPopover({
   );
 }
 
-/** 本版批注（侧栏）。点击跳回原文；未提交时可编辑、删除。 */
+/* ---------------- 从更早版本带过来的批注：分组和文案 ---------------- */
+
+/** 从更早版本带过来的批注：写的那一版没有随批阅提交，跟着所属版本（version）一起提交。 */
+function isCarried(a: AnnotationDTO): boolean {
+  return a.fromVersion < a.version;
+}
+
+/** 挂在整页（原文、同内容的段落、同名章节都没找到）。 */
+export function isPageAnchor(a: AnnotationDTO): boolean {
+  return a.anchor.block === '';
+}
+
+/**
+ * 正在看的那一版和它的批阅状态。submitted 用页面上的批阅状态（提交、撤回提交后马上跟着变），
+ * 不用批注上的 submitted：那是载入详情时的值。
+ */
+export interface AnnotationView {
+  version: number;
+  submitted: boolean;
+  /** 当前版本（还能批阅的那一版）。 */
+  current: boolean;
+}
+
+/**
+ * 「批注」区每条批注底部的状态：
+ * - 这一版写的：「v2 · 未提交」「v2 · 已随批阅提交」；旧版本上没提交的写「没有随批阅提交」。
+ * - 从更早版本带过来的：「来自第 1 版 · 还没发给 Agent」，提交后「来自第 1 版 · 已随批阅提交」。
+ * - 旧版本上写的、后来带到更新版本的（version 大于正在看的版本）：「随第 3 版提交」或「没有随这一版提交，已带到第 3 版」。
+ */
+export function annotationStatusText(a: AnnotationDTO, view: AnnotationView): string {
+  if (a.version > view.version) {
+    return `v${a.fromVersion} · ${a.submitted ? `随第 ${a.version} 版提交` : `没有随这一版提交，已带到第 ${a.version} 版`}`;
+  }
+  if (isCarried(a)) return `来自第 ${a.fromVersion} 版 · ${view.submitted ? '已随批阅提交' : '还没发给 Agent'}`;
+  return `v${a.version} · ${view.submitted ? '已随批阅提交' : view.current ? '未提交' : '没有随批阅提交'}`;
+}
+
+/** 带过来的批注在这一版里没找到原文时，说明挂在了哪里；按原文或同内容的段落找到的不用说明。 */
+export function placementNote(a: AnnotationDTO, view: AnnotationView): string | null {
+  if (!isCarried(a) || a.version !== view.version) return null;
+  if (a.placement === 'section') return `原文在这一版里没找到，挂在「${a.anchor.section ?? '同名章节'}」`;
+  if (a.placement === 'page' || isPageAnchor(a)) return '原文在这一版里没找到，挂在整页';
+  return null;
+}
+
+/** 「上一版的批注」分两组：已经随批阅发给 Agent 的（sent），和没随批阅提交过、Agent 发布下一版时才会带过去的（unsent）。 */
+export function splitPrevious(list: AnnotationDTO[]): { sent: AnnotationDTO[]; unsent: AnnotationDTO[] } {
+  const sent: AnnotationDTO[] = [];
+  const unsent: AnnotationDTO[] = [];
+  for (const a of list) (a.submitted ? sent : unsent).push(a);
+  return { sent, unsent };
+}
+
+/** 带到这一版、还没发给 Agent 的批注：条数，以及都来自同一版时是第几版（来自多个版本时为 null）。 */
+export function carriedSummary(list: AnnotationDTO[]): { count: number; from: number | null } {
+  const carried = list.filter(isCarried);
+  const versions = new Set(carried.map((a) => a.fromVersion));
+  return { count: carried.length, from: versions.size === 1 ? carried[0]!.fromVersion : null };
+}
+
+/** 提交确认框里「批注」那一行：「3 条」，有带过来的时「3 条（其中 1 条来自更早的版本）」。 */
+export function annotationCountText(list: AnnotationDTO[]): string {
+  const carried = list.filter(isCarried).length;
+  return carried > 0 ? `${list.length} 条（其中 ${carried} 条来自更早的版本）` : `${list.length} 条`;
+}
+
+/** 本版批注（侧栏），也包括从更早版本带过来的。点击跳回原文；未提交时可编辑、删除。 */
 export function AnnotationItem({
   annotation: a,
   quote,
+  view,
   editable,
   onJump,
   onUpdate,
@@ -150,6 +217,7 @@ export function AnnotationItem({
 }: {
   annotation: AnnotationDTO;
   quote: string;
+  view: AnnotationView;
   editable: boolean;
   onJump: (a: AnnotationDTO) => void;
   onUpdate: (a: AnnotationDTO, kind: AnnotationKind, body: string) => Promise<boolean>;
@@ -158,6 +226,9 @@ export function AnnotationItem({
   const [editing, setEditing] = useState(false);
   // 触屏上点「编辑」后立刻聚焦，iOS 才会弹出键盘
   const touch = useInputModality() === 'touch';
+  const note = placementNote(a, view);
+  // 带过来、还没发给 Agent：琥珀点，和「需要你处理」同一个记号
+  const waiting = isCarried(a) && a.version === view.version && !view.submitted;
   if (editing && editable) {
     return (
       <div className="anno-item editing">
@@ -194,9 +265,11 @@ export function AnnotationItem({
       <div className="body">
         <span className={KIND_CLASS[a.kind]}>{ANNOTATION_KIND_LABEL[a.kind]}</span> {a.body}
       </div>
+      {note ? <div className="place-note">{note}</div> : null}
       <div className="row2">
-        <span>
-          v{a.version} · {editable ? '未提交' : '已随批阅提交'}
+        <span className="row2-meta">
+          {waiting ? <StatusMark kind="needs" /> : null}
+          {annotationStatusText(a, view)}
         </span>
         {editable ? (
           <span className="acts">
@@ -227,21 +300,30 @@ export function AnnotationItem({
   );
 }
 
-/** 上一版的批注：带 Agent 回复，可标为已解决 / 取消。 */
+/** 「上一版的批注」底部写在哪一版：已发给 Agent 的带过版本时「写在 v1，随 v2 提交」，其余「v1」。 */
+export function previousVersionText(a: AnnotationDTO): string {
+  if (!a.submitted) return `v${a.fromVersion}`;
+  return isCarried(a) ? `写在 v${a.fromVersion}，随 v${a.version} 提交` : `v${a.version}`;
+}
+
+/**
+ * 上一版的批注：带 Agent 回复。已经发给 Agent 的可标为已解决 / 取消（canResolve，这时要传 busy、onToggle）；
+ * 没发出的只读，等 Agent 发布下一版时带过去。
+ */
 export function PreviousAnnotationItem({
   annotation: a,
   canResolve,
-  busy,
+  busy = false,
   onToggle,
 }: {
   annotation: AnnotationDTO;
   canResolve: boolean;
-  busy: boolean;
-  onToggle: (a: AnnotationDTO) => void;
+  busy?: boolean;
+  onToggle?: (a: AnnotationDTO) => void;
 }) {
   const resolved = a.status === 'resolved';
   const anchor = a.anchor;
-  const quote = anchor.type === 'text' ? anchor.quote.exact : `整段${anchor.section ? `：${anchor.section}` : ''}`;
+  const quote = anchor.type === 'text' ? anchor.quote.exact : isPageAnchor(a) ? '整页' : `整段${anchor.section ? `：${anchor.section}` : ''}`;
   return (
     <div className={`anno-item old${resolved ? ' resolved' : ''}`}>
       <div className="qt">{quote}</div>
@@ -260,12 +342,12 @@ export function PreviousAnnotationItem({
       <div className="row2">
         <span className="row2-meta">
           {resolved ? <StatusMark kind="done" /> : null}
-          v{a.version}
+          {previousVersionText(a)}
           {anchor.section ? ` · ${anchor.section}` : ''}
           {resolved ? ' · 已解决' : ''}
         </span>
         {canResolve ? (
-          <button type="button" className="link-btn quiet" disabled={busy} onClick={() => onToggle(a)}>
+          <button type="button" className="link-btn quiet" disabled={busy} onClick={() => onToggle?.(a)}>
             {resolved ? '取消已解决' : '标为已解决'}
           </button>
         ) : null}

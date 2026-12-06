@@ -158,6 +158,12 @@ describe('说明文档', () => {
     const archived = await call(agentRequest(t, k, 'POST', '/api/v1/pages/db-daily-backup/archive'));
     expect(ex.get('archive')![0]).toEqual({ ...archived.body, page: { ...archived.body.page, id: ex.get('archive')![0].page.id } });
 
+    // 第 2 版还没提交就被归档：取结果是 archived，示例和真实响应一致（除了归档时间）
+    const exArchived = ex.get('review')![2];
+    const archivedReview = await call(agentRequest(t, k, 'GET', '/api/v1/pages/db-daily-backup/review'));
+    expect(archivedReview.body.status).toBe('archived');
+    expect(exArchived).toEqual({ ...archivedReview.body, archived_at: exArchived.archived_at });
+
     const err = ex.get('errors')![0];
     expect(keys(err)).toEqual(['error', 'errors']);
   });
@@ -201,5 +207,11 @@ describe('说明文档', () => {
     expect(refs.length).toBeGreaterThan(10);
     for (const [, kind, name] of refs) expect(doc.components[kind!][name!], `${kind}/${name}`).toBeDefined();
     expect(doc.components.schemas.ErrorResponse.required).toEqual(['error', 'errors']);
+    // 取结果的三种 status 都在 oneOf 里
+    const reviewStatuses = (doc.paths['/api/v1/pages/{ref}/review'].get.responses['200'].content['application/json'].schema.oneOf as Json[])
+      .flatMap((s) => doc.components.schemas[s.$ref.split('/').pop()].properties.status.enum)
+      .sort();
+    expect(reviewStatuses).toEqual(['archived', 'collected', 'pending', 'reviewed']);
+    expect(doc.components.schemas.ReviewArchivedResponse.properties.archived_at).toBeDefined();
   });
 });

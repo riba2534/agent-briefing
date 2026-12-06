@@ -132,6 +132,11 @@ export interface DecisionAnswer {
   text: string | null;
   /** 这道题的备注（题目下的「+ 备注」）。 */
   note: string | null;
+  /**
+   * 答案是从第几版沿用过来的、在这一版还没改过（界面上标「沿用第 N 版」）。用户改过这道题就去掉。
+   * 只用于草稿和界面，给 Agent 的批阅结果里不出现。没有沿用时不写或为 null。
+   */
+  carriedFrom?: number | null;
 }
 
 /** 键是 Decision.id。没作答的题可以不出现。 */

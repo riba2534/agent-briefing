@@ -345,9 +345,20 @@ export interface ReviewDTO {
   collectedByKeyName: string | null;
 }
 
+/**
+ * 从更早版本带过来的批注在所属版本里怎么定位的：
+ * quote 按引用的原文找到了；block 找到了内容相同的段落；section 原文没找到，挂在同名章节的标题上；page 都没找到，挂在整页（anchor.block 为空字符串）。
+ */
+export type AnnotationPlacement = 'quote' | 'block' | 'section' | 'page';
+
 export interface AnnotationDTO {
   id: string;
+  /** 所属版本：会随这一版的批阅提交给 Agent。从更早版本带过来、还没提交的批注，这里是它要跟着提交的版本。 */
   version: number;
+  /**
+   * anchor 按所属版本（version）的块编号；查看旧版本时，写在那一版、后来带到更新版本的批注按写的那一版定位。
+   * 挂在整页时 block 为空字符串。
+   */
   anchor: AnnotationAnchor;
   kind: AnnotationKind;
   body: string;
@@ -356,6 +367,12 @@ export interface AnnotationDTO {
   agentReplyVersion: number | null;
   createdAt: string;
   updatedAt: string;
+  /** 原本写在第几版。小于 version 表示是从更早版本带过来的（写的那一版没有随批阅提交）。 */
+  fromVersion: number;
+  /** 从更早版本带过来时在所属版本里的定位方式；不是带过来的为 null。 */
+  placement: AnnotationPlacement | null;
+  /** 已经随批阅提交给 Agent：version 那一版的批阅已提交。 */
+  submitted: boolean;
 }
 
 /** GET /api/web/pages/:pageId?version=N（不传 version 为当前版本） */
@@ -380,15 +397,36 @@ export interface PageDetailResponse {
   };
   /** 这个版本的批阅（草稿或已提交）；还没开始批为 null。 */
   review: ReviewDTO | null;
-  /** 写在这个版本上的批注。 */
+  /**
+   * 属于这个版本的批注（version 等于这一版），按写的先后。
+   * 查看当前版本、且这一版的批阅还没提交时，也包括从更早版本带过来、还没发给 Agent 的批注（fromVersion 小于 version，anchor 已按这一版重新定位）。
+   * 查看旧版本时，也包括写在这一版、后来带到更新版本的批注（version 大于这一版，anchor 按这一版定位）。
+   */
   annotations: AnnotationDTO[];
-  /** 更早版本上、还没标为已解决的批注（侧栏「上一版的批注」），带 Agent 的回复。只在查看当前版本时返回，否则为空数组。 */
+  /**
+   * 更早版本上、还没标为已解决的批注（侧栏「上一版的批注」），带 Agent 的回复。只在查看当前版本时返回，否则为空数组。
+   * submitted 为 true 的已经发给 Agent；为 false 的是没随批阅提交过、又没能带进这一版的（这一版已经提交了），Agent 发布下一版时会带过去。
+   */
   previousAnnotations: AnnotationDTO[];
   /**
-   * 上一个有批阅记录的版本的答案（草稿或已提交），用于在当前版本还没开始批时，
-   * 按题目 id 预填并标「沿用上一版」。只在查看当前版本、且当前版本还没有批阅记录时返回，否则为 null。
+   * 最近一个有批阅记录的更早版本（草稿或已提交）。只在查看当前版本时返回（这一版已有批阅记录时也返回），否则为 null。
+   * 当前版本还没开始批时，按题目 id 预填 answers 并标「沿用第 N 版」，comment 不为空时预填总评。
    */
-  previousReview: { version: number; answers: ReviewAnswers } | null;
+  previousReview: PreviousReviewDTO | null;
+}
+
+export interface PreviousReviewDTO {
+  version: number;
+  answers: ReviewAnswers;
+  /** 那一版没有提交时写的总评（没随批阅发给 Agent）；那一版已提交时为空字符串。 */
+  comment: string;
+  /** 那一版的批阅提交了没有。 */
+  submitted: boolean;
+  /**
+   * 那一版各题的推荐和选项名，键是题目 id：用来判断推荐有没有变（「推荐已改为 …」），
+   * 以及说明沿用的选项在这一版已经不存在。options 的键是选项 id，值是选项名。
+   */
+  decisions: Record<string, { recommended: string[]; options: Record<string, string> }>;
 }
 
 /** PUT /api/web/pages/:pageId/review/draft：自动保存草稿。只能保存当前版本、未提交的批阅。 */

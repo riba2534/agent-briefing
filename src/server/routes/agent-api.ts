@@ -16,6 +16,11 @@ import { tryCollect } from '../pages/result';
 import { MAX_WAIT_SECONDS, ReviewWaiters } from '../pages/wait';
 
 export const WRITE_LIMIT_PER_MINUTE = 60;
+/**
+ * 请求开始时页面就已归档、又带了 wait：最多挂这么久再返回 archived。按「直到 collected 才停」写循环的老脚本
+ * 不会因为 archived 立即返回而空转；正在等的请求遇到归档仍立即返回。
+ */
+export const ARCHIVED_HOLD_SECONDS = 5;
 
 function pageNotFound(deps: AppDeps, ref: string): ApiError {
   return notFound('page_not_found', `这个空间里没有页面 ${ref}`, {
@@ -47,7 +52,11 @@ function boolParam(deps: AppDeps, name: string, value: string | undefined, fallb
 
 function pageStatusNext(page: PageRow, review: ReviewRow | undefined): string {
   const ref = pageRef(page);
-  if (page.archived_at) return '页面已归档。用户可以在网站上恢复；你也可以用 PUT 发布新版本，发布后会自动取消归档。';
+  if (page.archived_at) {
+    // 归档前已提交、还没取走的批阅照样能取
+    if (page.status === 'reviewed') return `页面已归档，但用户归档前提交的批阅还没取走，用 GET /api/v1/pages/${ref}/review 取。`;
+    return '页面已归档。用户可以在网站上恢复；你也可以用 PUT 发布新版本，发布后会自动取消归档。';
+  }
   if (page.status === 'reviewed') return `用户已提交批阅，用 GET /api/v1/pages/${ref}/review 取结果。`;
   if (page.status === 'collected') return `批阅结果已经取走。需要修改时用 PUT /api/v1/pages/${ref} 发布新版本。`;
   if (review?.state === 'draft') return `用户正在批阅（有草稿，还没提交）。用 GET /api/v1/pages/${ref}/review?wait=50 等结果。`;
@@ -177,53 +186,68 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const peek = boolParam(deps, 'peek', c.req.query('peek'), false);
     const ref = pageRef(page);
 
-    const pending = (waitedSeconds: number) => {
+    /**
+     * 取不到结果时的响应。页面已归档返回 archived（不会再有结果，让 Agent 别再等，多带 archived_at），优先于「这一版不是最新」；
+     * 其余返回 pending。两者结构相同，只是 status 和 next 不同。
+     */
+    const noResult = (waitedSeconds: number) => {
       // 等待期间空间可能被删除
       const fresh = db.get<PageRow>('SELECT * FROM pages WHERE id = ? AND space_id = ?', page.id, key.spaceId);
       if (!fresh) throw pageNotFound(deps, ref);
+      const archivedAt = fresh.archived_at;
       const stale = version < fresh.current_version;
       const body: Record<string, unknown> = {
-        status: 'pending',
+        status: archivedAt ? 'archived' : 'pending',
         version,
         review: null,
         waited_seconds: waitedSeconds,
-        next: stale
-          ? `第 ${version} 版已经不是最新版本（现在是第 ${fresh.current_version} 版），用户只能批阅最新版本，这一版不会再有新的结果。改用 GET /api/v1/pages/${ref}/review?wait=50 等最新版本。`
-          : `用户还没提交。可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50 继续等（wait 最多 50），或者先做别的事，等用户说批完了再来取。不要高频轮询。`,
+        ...(archivedAt ? { archived_at: archivedAt } : {}),
+        next: archivedAt
+          ? `这个页面已经归档了（一般是用户在网站上归档的，通常表示这份不需要了），归档期间用户不能提交批阅，不会有结果。不要再等，也不要再轮询这个接口；需要时先问用户怎么处理（用户恢复页面并批完后会让你来取）。如果还要推进，用 PUT /api/v1/pages/${ref} 发布新版本，发布后会自动取消归档、回到待批阅。`
+          : stale
+            ? `第 ${version} 版已经不是最新版本（现在是第 ${fresh.current_version} 版），用户只能批阅最新版本，这一版不会再有新的结果。改用 GET /api/v1/pages/${ref}/review?wait=50 等最新版本。`
+            : `用户还没提交。可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50 继续等（wait 最多 50），或者先做别的事，等用户说批完了再来取。不要高频轮询。`,
       };
       if (stale) body.current_version = fresh.current_version;
       return body;
     };
 
-    // 检查和订阅之间没有 await，提交事件不会漏掉
+    // 先取结果：已提交没取走的，页面之后被归档也照样能取到。检查和订阅之间没有 await，提交、归档事件不会漏掉
     const immediate = tryCollect(deps, key, page.id, version, peek);
     if (immediate) return c.json(immediate);
-    if (wait === 0 || version < page.current_version) return c.json(pending(0));
+    if (wait === 0 || version < page.current_version) return c.json(noResult(0));
+    // 已经归档：不用等满 wait，挂一小会儿就返回 archived（见 ARCHIVED_HOLD_SECONDS）
+    const archivedAtStart = page.archived_at !== null;
+    const holdSeconds = archivedAtStart ? Math.min(wait, ARCHIVED_HOLD_SECONDS) : wait;
     if (!waiters.tryAcquire(key.id)) {
       throw new ApiError(429, 'too_many_waits', `这个 key 已经有 ${waiters.maxPerKey} 个请求在等待批阅结果`, {
         hint: '等已有的请求返回后再发起新的等待；同一个页面只需要一个等待',
         docs: guideUrl(deps, 'review'),
-        headers: { 'Retry-After': String(wait) },
+        headers: { 'Retry-After': String(holdSeconds) },
       });
     }
     const started = Date.now();
     try {
-      const STALE = Symbol('stale');
-      const result = await waiters.wait<Record<string, unknown> | typeof STALE>({
+      // 发布了新版本或页面被归档：这一版不会再有结果，立即返回
+      const NO_RESULT = Symbol('no-result');
+      const result = await waiters.wait<Record<string, unknown> | typeof NO_RESULT>({
         pageId: page.id,
-        timeoutMs: wait * 1000,
+        timeoutMs: holdSeconds * 1000,
         signal: c.req.raw.signal,
         check: () => {
           const collected = tryCollect(deps, key, page.id, version, peek);
           if (collected) return collected;
-          const fresh = db.get<{ current_version: number }>('SELECT current_version FROM pages WHERE id = ?', page.id);
-          return fresh && fresh.current_version > version ? STALE : null;
+          const fresh = db.get<{ current_version: number; archived_at: string | null }>(
+            'SELECT current_version, archived_at FROM pages WHERE id = ?',
+            page.id,
+          );
+          return fresh && (fresh.current_version > version || (!archivedAtStart && fresh.archived_at)) ? NO_RESULT : null;
         },
       });
-      const waited = Math.min(wait, Math.round((Date.now() - started) / 1000));
-      if (result === null || result === STALE) {
+      const waited = Math.min(holdSeconds, Math.round((Date.now() - started) / 1000));
+      if (result === null || result === NO_RESULT) {
         assertKeyActive(deps, key);
-        return c.json(pending(waited));
+        return c.json(noResult(waited));
       }
       return c.json(result);
     } finally {

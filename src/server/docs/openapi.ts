@@ -175,7 +175,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
               name: 'wait',
               in: 'query',
               required: false,
-              description: '还没提交时最多等几秒（0–50，超过按 50）；期间用户一提交就立即返回',
+              description: '还没提交时最多等几秒（0–50，超过按 50）；期间用户一提交、或者页面被归档，就立即返回',
               schema: { type: 'integer', minimum: 0, maximum: 50, default: 0 },
             },
             versionParam,
@@ -183,8 +183,10 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           ],
           responses: {
             '200': json(
-              { oneOf: [ref('ReviewResultResponse'), ref('ReviewPendingResponse')] },
-              '已提交时返回结果（status 为 collected 或 reviewed），没提交时返回 status: pending',
+              { oneOf: [ref('ReviewResultResponse'), ref('ReviewPendingResponse'), ref('ReviewArchivedResponse')] },
+              'status 有三种：collected / reviewed 表示用户已提交，review 里是结果（已提交的结果在页面归档后照样返回）；' +
+                'pending 表示还没提交，可以再调用继续等；archived 表示没有可取的结果且页面已归档，不会再有结果，不要再等或轮询，' +
+                '需要推进时用 PUT 发布新版本（会自动取消归档）',
             ),
             ...errors(400, 401, 404, 429),
           },
@@ -363,6 +365,11 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             block: str(),
             quote: nullable(str()),
             body: str(),
+            from_version: {
+              type: 'integer',
+              description:
+                '批注写在第几版。小于这一版说明是用户在更早的版本上写了、当时没随批阅提交，这次一起交给你；block/section 已按这一版定位，原文在这一版里找不到时挂在同名章节或整页（整页时 block 为空字符串、section 为 null）',
+            },
           },
         },
         ReviewResultResponse: {
@@ -393,6 +400,19 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             version: { type: 'integer' },
             review: { type: 'null' },
             waited_seconds: { type: 'integer' },
+            current_version: { type: 'integer', description: '请求的版本已经不是最新时给出' },
+            next,
+          },
+        },
+        ReviewArchivedResponse: {
+          type: 'object',
+          description: '没有可取的结果且页面已归档：不会再有批阅结果，不要再等或轮询',
+          properties: {
+            status: { type: 'string', enum: ['archived'] },
+            version: { type: 'integer' },
+            review: { type: 'null' },
+            waited_seconds: { type: 'integer' },
+            archived_at: str('归档时间（ISO 8601）'),
             current_version: { type: 'integer', description: '请求的版本已经不是最新时给出' },
             next,
           },
