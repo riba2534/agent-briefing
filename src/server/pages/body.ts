@@ -8,10 +8,16 @@ import type { AppDeps, AppEnv } from '../context';
 import { ApiError, badRequest } from '../lib/errors';
 import { sha256Hex } from '../lib/ids';
 import { MAX_SOURCE_BYTES } from '../../shared/briefing/types';
+import { formatBytes, inlineImageStats } from '../../shared/briefing/images';
 import { guideUrl } from '../context';
 
 /** JSON 信封里 Markdown 要转义，传输上限放宽到两倍；正文本身仍按 1 MiB 检查。 */
 const JSON_BODY_MAX = 2 * MAX_SOURCE_BYTES;
+/**
+ * 不压缩的 Markdown 超过 1 MiB 时最多读到这里，用来在错误里说明内联图片占了多少、最大的一张在哪一行。
+ * 更大的请求不读，直接报错（不带图片统计）。
+ */
+const OVERSIZE_SCAN_MAX = 4 * MAX_SOURCE_BYTES;
 const MARKDOWN_TYPES = new Set(['text/markdown', 'text/x-markdown', 'text/plain']);
 
 export interface PublishInput {
@@ -30,10 +36,25 @@ const envelopeSchema = z.object({
   slug: z.string().nullable().optional(),
 });
 
-function tooLarge(deps: AppDeps, bytes?: number): ApiError {
+/** text：已经读到的原文，用来统计内联图片（有图片时错误指向最大的一张）。 */
+function tooLarge(deps: AppDeps, bytes?: number, text?: string): ApiError {
   const size = bytes === undefined ? '' : `（${bytes} 字节）`;
+  const images = text ? inlineImageStats(text) : null;
+  if (images?.largest) {
+    const { line, bytes: largest } = images.largest;
+    return new ApiError(
+      413,
+      'too_large',
+      `内容超过 1 MiB 上限${size}；其中内联图片 ${images.count} 张，合计 ${formatBytes(images.bytes)}，最大的一张在第 ${line} 行（${formatBytes(largest)}）`,
+      {
+        line,
+        hint: '压缩图片（转成 WebP 或 JPEG，质量 80）、缩小到宽 1600 像素以内、只裁剪出关键区域，或者换成链接；正文本身太长就拆成多页',
+        docs: guideUrl(deps, 'images'),
+      },
+    );
+  }
   return new ApiError(413, 'too_large', `内容超过 1 MiB 上限${size}`, {
-    hint: '拆成多个页面，或把长日志、长输出换成链接，只保留关键片段',
+    hint: '拆成多个页面，或把长日志、长输出换成链接，只保留关键片段；有内联图片时先压缩（WebP 或 JPEG，质量 80，宽 1600 像素以内）或换成链接',
     docs: guideUrl(deps, 'limits'),
   });
 }
@@ -87,7 +108,10 @@ export async function readPublishInput(deps: AppDeps, c: Context<AppEnv>): Promi
   const gzipped = encoding === 'gzip' || encoding === 'x-gzip';
   const cap = kind === 'json' ? JSON_BODY_MAX : MAX_SOURCE_BYTES;
 
-  let raw = await readCapped(c.req.raw, gzipped ? cap + 64 * 1024 : cap, () => tooLarge(deps));
+  // 不压缩的 Markdown：超过上限时多读一些（最多 4 MiB），报错时能说清内联图片占了多少
+  const scan = kind === 'markdown' && !gzipped;
+  let raw = await readCapped(c.req.raw, gzipped ? cap + 64 * 1024 : scan ? OVERSIZE_SCAN_MAX : cap, () => tooLarge(deps));
+  if (scan && raw.length > cap) throw tooLarge(deps, raw.length, new TextDecoder().decode(raw));
   if (gzipped) {
     try {
       raw = gunzipSync(raw, { maxOutputLength: cap + 1 });
@@ -144,7 +168,7 @@ export async function readPublishInput(deps: AppDeps, c: Context<AppEnv>): Promi
     pathOverride = parsed.data.path?.trim() ? parsed.data.path : undefined;
     slugOverride = parsed.data.slug?.trim() ? parsed.data.slug.trim() : undefined;
     const bytes = Buffer.byteLength(source, 'utf8');
-    if (bytes > MAX_SOURCE_BYTES) throw tooLarge(deps, bytes);
+    if (bytes > MAX_SOURCE_BYTES) throw tooLarge(deps, bytes, source);
   } else {
     source = text;
   }

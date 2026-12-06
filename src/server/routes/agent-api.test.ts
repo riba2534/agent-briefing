@@ -246,6 +246,21 @@ describe('POST /api/v1/pages 建页面', () => {
     const tooBig = await call(agentRequest(t, alice.key.secret, 'POST', '/api/v1/pages', big));
     expect(tooBig.status).toBe(413);
     expect(tooBig.body.error.code).toBe('too_large');
+    expect(tooBig.body.error.line).toBeUndefined();
+
+    // 超过上限的大部分是内联图片：错误里说明图片张数和最大一张所在行，指向说明文档的 #images，不带图片数据
+    const pic = (kb: number) => `![图](data:image/png;base64,${'A'.repeat(kb * 1024)})`;
+    const withImages = `${EXAMPLE_MD}\n\n${pic(300)}\n\n${pic(900)}\n`;
+    const imageLine = withImages.split('\n').findIndex((l) => l.startsWith(pic(900).slice(0, 40)) && l.length > 900 * 1024) + 1;
+    for (const ct of ['text/markdown', 'application/json']) {
+      const body = ct === 'application/json' ? JSON.stringify({ markdown: withImages }) : withImages;
+      const r = await call(agentRequest(t, alice.key.secret, 'POST', '/api/v1/pages', body, { 'content-type': ct }));
+      expect(r.status, ct).toBe(413);
+      expect(r.body.error).toMatchObject({ code: 'too_large', line: imageLine });
+      expect(r.body.error.message).toContain('内联图片 2 张');
+      expect(r.body.error.docs).toContain('#images');
+      expect(JSON.stringify(r.body)).not.toContain('AAAA');
+    }
 
     // gzip 正常上传
     const gz = await t.app.request('/api/v1/pages', {
