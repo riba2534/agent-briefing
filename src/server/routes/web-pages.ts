@@ -18,7 +18,7 @@ import type { ReviewAnswers } from '../../shared/briefing/types';
 import { archivePage, parsePositiveInt } from '../pages/common';
 import { loadPageListItem } from '../pages/dto';
 import { getPageDetail } from '../pages/detail';
-import { isStatusFilter, listPagesForWeb } from '../pages/listing';
+import { isStatusFilter, isTypeFilter, listPagesForWeb } from '../pages/listing';
 import { reopenReview, saveDraft, submitReview } from '../pages/review';
 import { createAnnotation, deleteAnnotation, resolveAnnotation, updateAnnotation } from '../pages/annotations';
 
@@ -88,7 +88,11 @@ export function webPageRoutes(deps: AppDeps): Hono<AppEnv> {
     if (!isStatusFilter(status)) {
       throw badRequest('invalid_request', 'status 只能是 all、pending、reviewed、collected、archived 之一', { field: 'status' });
     }
-    return c.json<PageListResponse>(listPagesForWeb(db, space.id, folder, status));
+    const type = c.req.query('type') || 'all';
+    if (!isTypeFilter(type)) {
+      throw badRequest('invalid_request', 'type 只能是 plan 或 report', { field: 'type', hint: '不传为全部' });
+    }
+    return c.json<PageListResponse>(listPagesForWeb(db, space.id, folder, status, type));
   });
 
   app.get('/pages/:pageId', requireUser, (c) => {

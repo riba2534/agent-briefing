@@ -48,6 +48,7 @@ describe('GET /api/web/spaces/:spaceId/pages', () => {
       requiredCount: 2,
       keyName: 'alice-agent',
       updatedAt: t.clock.now.toISOString(),
+      type: 'plan',
     });
 
     expect((await list('?status=archived')).items.map((i) => i.id)).toEqual([a.page.id]);
