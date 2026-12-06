@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { followsRecommendation } from '../../shared/briefing/answers';
 import type { Decision, DecisionAnswer, ReviewAnswers } from '../../shared/briefing/types';
 import type { PreviousReviewDTO } from '../../shared/web-api';
 import {
@@ -6,7 +7,6 @@ import {
   appliedRecommendedMessage,
   carryByDecision,
   decisionCarry,
-  followsRecommendation,
   goneChoice,
   goneText,
   isRecChanged,

@@ -11,15 +11,13 @@
 import { toString } from 'mdast-util-to-string';
 import type { AppDeps } from '../context';
 import type { AnnotationRow, PageRow } from '../auth/rows';
+import { isAnnotatableBlock } from '../../shared/briefing/markdown';
 import type { AnnotationAnchor, BriefingBlock, ParsedBriefing } from '../../shared/briefing/types';
 import type { AnnotationDTO, AnnotationPlacement } from '../../shared/web-api';
 import { getPageVersion, parseSource, parseStoredAnchor, storedAnchorJson, type CarriedInfo } from './common';
 import { toAnnotationDTO } from './dto';
 
 /* ---------------- 重新定位（纯函数） ---------------- */
-
-/** 前端不能写整段批注的块类型，同 src/web/review/markdown.tsx 的 isAnnotatableBlock。 */
-const NOT_ANNOTATABLE_TYPES: ReadonlySet<string> = new Set(['heading', 'thematicBreak', 'definition', 'html', 'yaml']);
 
 /** 比较文字前的规整：连续空白压成一个空格，去掉首尾空白。 */
 export function normalizeText(text: string): string {
@@ -74,7 +72,7 @@ export function relocateAnchor(origin: AnnotationAnchor, originParsed: ParsedBri
     const text = from && !from.decisionId ? blockPlainText(from) : '';
     if (text) {
       const hit = pick(
-        target.blocks.filter((b) => !b.decisionId && !NOT_ANNOTATABLE_TYPES.has(b.node.type) && blockPlainText(b) === text),
+        target.blocks.filter((b) => isAnnotatableBlock(b) && blockPlainText(b) === text),
         origin.section,
       );
       if (hit) return { anchor: placeAt(origin, hit.id, hit.section), placement: 'block' };
@@ -88,14 +86,13 @@ export function relocateAnchor(origin: AnnotationAnchor, originParsed: ParsedBri
 /* ---------------- 按页面读库 ---------------- */
 
 export interface PageCarry {
-  /** 第 version 版的批阅提交了没有。 */
-  isSubmitted(version: number): boolean;
   /** 还没随批阅提交、等着带进当前版本的批注：版本比当前早、open、所在版本的批阅没提交。不看当前版本提交了没有。 */
   awaitsCarry(row: AnnotationRow): boolean;
-  /** 现在就算带进当前版本（awaitsCarry，且当前版本的批阅也没提交）。 */
-  isCarried(row: AnnotationRow): boolean;
-  /** 带进当前版本、还没搬的批注行，按写的先后。当前版本的批阅已提交时为空。 */
-  carriedRows(): AnnotationRow[];
+  /**
+   * 版本比当前早、open 的批注（按版本、写的先后），分成现在就算带进当前版本、还没搬的（carried：awaitsCarry，
+   * 且当前版本的批阅也没提交；当前版本的批阅已提交时为空）和其余的（others）。
+   */
+  earlierOpenRows(): { carried: AnnotationRow[]; others: AnnotationRow[] };
   /** 在当前版本里的新位置，以及搬过去时要记的 carried（原始版本、块和章节第一次搬时定下，之后不变）。 */
   relocate(row: AnnotationRow): Relocation & { carried: CarriedInfo };
   /**
@@ -149,21 +146,19 @@ export function pageCarry(deps: AppDeps, page: PageRow): PageCarry {
   };
 
   return {
-    isSubmitted,
     awaitsCarry,
-    isCarried,
     parsed,
     relocate,
-    carriedRows() {
-      if (isSubmitted(current)) return [];
-      return db.all<AnnotationRow>(
-        `SELECT a.* FROM annotations a
-         WHERE a.page_id = ? AND a.version < ? AND a.status = 'open'
-           AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.page_id = a.page_id AND r.version = a.version AND r.state = 'submitted')
-         ORDER BY a.created_at, a.id`,
+    earlierOpenRows() {
+      const carried: AnnotationRow[] = [];
+      const others: AnnotationRow[] = [];
+      const rows = db.all<AnnotationRow>(
+        `SELECT * FROM annotations WHERE page_id = ? AND version < ? AND status = 'open' ORDER BY version, created_at, id`,
         page.id,
         current,
       );
+      for (const row of rows) (isCarried(row) ? carried : others).push(row);
+      return { carried, others };
     },
     dto(row, view = current) {
       const carriedNow = isCarried(row) ? relocate(row) : null;
@@ -186,7 +181,7 @@ export function pageCarry(deps: AppDeps, page: PageRow): PageCarry {
  */
 export function moveCarriedAnnotations(deps: AppDeps, page: PageRow): number {
   const carry = pageCarry(deps, page);
-  const rows = carry.carriedRows();
+  const rows = carry.earlierOpenRows().carried;
   for (const row of rows) {
     const r = carry.relocate(row);
     deps.db.run('UPDATE annotations SET version = ?, anchor = ? WHERE id = ?', page.current_version, storedAnchorJson(r.anchor, r.carried), row.id);

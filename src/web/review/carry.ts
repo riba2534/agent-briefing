@@ -2,10 +2,10 @@
  * 沿用上一版答案的题：沿用第几版、推荐是不是改了、上一版选的选项这一版还在不在，以及「全部按推荐」改哪些题。都是纯函数。
  * 上一版的推荐和选项名来自服务端的 previousReview，每次现算，换设备也一样。
  */
-import { isDecisionAnswered } from '../../shared/briefing/answers';
+import { answerOf, followsRecommendation, isDecisionAnswered, sameSet, validCarriedFrom } from '../../shared/briefing/answers';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type ReviewAnswers } from '../../shared/briefing/types';
 import type { PreviousReviewDTO } from '../../shared/web-api';
-import { normalizeAnswer, patchAnswer, validCarriedFrom } from './draft';
+import { normalizeAnswer, patchAnswer } from './draft';
 
 /** 上一版选的、这一版已经没有了的选项（或不再允许的「其他」）。 */
 export interface GoneChoice {
@@ -31,30 +31,10 @@ export type CarryMap = Readonly<Record<string, DecisionCarry>>;
 
 const NONE: DecisionCarry = { from: null, recChanged: false, gone: null };
 
-function answerOf(answers: ReviewAnswers, id: string): DecisionAnswer | undefined {
-  return Object.hasOwn(answers, id) ? answers[id] : undefined;
-}
-
 /** 上一版这道题的推荐和选项名；拿不到时为 undefined。 */
 function previousDecision(prev: PreviousReviewDTO | null, id: string): PreviousReviewDTO['decisions'][string] | undefined {
   const all = prev?.decisions;
   return all && Object.hasOwn(all, id) ? all[id] : undefined;
-}
-
-function sameSet(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  const s = new Set(a);
-  return b.every((x) => s.has(x));
-}
-
-/**
- * 答案有没有采纳推荐，和服务端批阅结果的 followed_recommendation 一致：单选看选中的是否在推荐里，多选看集合相同。
- * 没有推荐、没作答或填空题为 null。
- */
-export function followsRecommendation(d: Decision, a: DecisionAnswer | undefined): boolean | null {
-  if (d.type === 'text' || d.recommended.length === 0 || !isDecisionAnswered(d, a)) return null;
-  const selected = a!.selected;
-  return d.type === 'single' ? d.recommended.includes(selected[0]!) : sameSet(selected, d.recommended);
 }
 
 /** 这道题的推荐相对上一版变了没有。上一版没有这道题、或拿不到上一版时，按变了处理。 */

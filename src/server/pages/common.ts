@@ -8,6 +8,7 @@ import type { AnnotationRow, PageRow, PageVersionRow, ReviewRow } from '../auth/
 import { folderPath } from '../folders';
 import { unauthorized } from '../lib/errors';
 import { parseBriefing } from '../../shared/briefing';
+import { validCarriedFrom } from '../../shared/briefing/answers';
 import type { AnnotationAnchor, ParsedBriefing, ReviewAnswers } from '../../shared/briefing/types';
 import type { AnnotationPlacement, PageStatusDTO } from '../../shared/web-api';
 
@@ -64,11 +65,12 @@ export function pageSummary(deps: AppDeps, page: PageRow) {
   };
 }
 
-/** 归档页面；已归档的不动。 */
+/** 归档页面；已归档的不动。归档后不会再有结果，唤醒挂着的 review?wait=，让它们立即返回 archived。 */
 export function archivePage(deps: AppDeps, page: PageRow): void {
   if (page.archived_at) return;
   const now = deps.now().toISOString();
   deps.db.run('UPDATE pages SET archived_at = ?, updated_at = ? WHERE id = ? AND space_id = ?', now, now, page.id, page.space_id);
+  deps.events.emitReviewChanged(page.id);
 }
 
 export function getPageVersion(db: Db, pageId: string, version: number): PageVersionRow | undefined {
@@ -120,11 +122,12 @@ const PLACEMENTS: readonly AnnotationPlacement[] = ['quote', 'block', 'section',
 function parseCarried(v: unknown): CarriedInfo | null {
   if (!v || typeof v !== 'object') return null;
   const c = v as Partial<Record<keyof CarriedInfo, unknown>>;
-  if (typeof c.fromVersion !== 'number' || !Number.isInteger(c.fromVersion) || c.fromVersion < 1) return null;
+  const fromVersion = validCarriedFrom(c.fromVersion);
+  if (fromVersion === null) return null;
   if (typeof c.fromBlock !== 'string') return null;
   if (c.fromSection !== null && typeof c.fromSection !== 'string') return null;
   if (!PLACEMENTS.includes(c.placement as AnnotationPlacement)) return null;
-  return { fromVersion: c.fromVersion, fromBlock: c.fromBlock, fromSection: c.fromSection, placement: c.placement as AnnotationPlacement };
+  return { fromVersion, fromBlock: c.fromBlock, fromSection: c.fromSection, placement: c.placement as AnnotationPlacement };
 }
 
 /** 解析批注行的 anchor 列：锚点本身（不含 carried）和带过来的信息（没有或损坏为 null）。 */
@@ -139,10 +142,6 @@ export function parseStoredAnchor(json: string): { anchor: AnnotationAnchor; car
     /* 落到下面的兜底 */
   }
   return { anchor: { type: 'block', block: '', section: null }, carried: null };
-}
-
-export function parseAnchorJson(json: string): AnnotationAnchor {
-  return parseStoredAnchor(json).anchor;
 }
 
 /** 写回 anchor 列：锚点加上 carried。 */

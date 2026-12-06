@@ -63,18 +63,10 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
   let previousAnnotations: AnnotationDTO[] = [];
   let previousReview: PreviousReviewDTO | null = null;
   if (isCurrent) {
-    // 这一版的批注，加上从更早版本带进来、还没搬的（这一版的批阅已提交时没有）
-    const carried = carry.carriedRows();
-    const carriedIds = new Set(carried.map((r) => r.id));
-    annotations = byCreated([...listAnnotations(db, page.id, versionNo), ...carried]).map((r) => carry.dto(r));
-    previousAnnotations = db
-      .all<AnnotationRow>(
-        `SELECT * FROM annotations WHERE page_id = ? AND version < ? AND status = 'open' ORDER BY version, created_at, id`,
-        page.id,
-        versionNo,
-      )
-      .filter((r) => !carriedIds.has(r.id))
-      .map((r) => carry.dto(r));
+    // 这一版的批注，加上从更早版本带进来、还没搬的（这一版的批阅已提交时没有）；更早版本其余 open 的放「上一版的批注」
+    const earlier = carry.earlierOpenRows();
+    annotations = byCreated([...listAnnotations(db, page.id, versionNo), ...earlier.carried]).map((r) => carry.dto(r));
+    previousAnnotations = earlier.others.map((r) => carry.dto(r));
     previousReview = previousReviewOf(deps, page, versionNo, carry);
   } else {
     // 旧版本：写在这一版的，加上原本写在这一版、后来搬到更新版本的（按原来的位置显示）

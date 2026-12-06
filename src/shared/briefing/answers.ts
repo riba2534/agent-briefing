@@ -5,7 +5,7 @@ import { OTHER_OPTION_ID, type BriefingIssue, type Decision, type DecisionAnswer
 export const ANSWER_TEXT_MAX_CHARS = 4000;
 
 /** 只取 answers 自己的属性，避免 constructor 一类的键读到原型上的东西。 */
-function answerOf(answers: ReviewAnswers, id: string): DecisionAnswer | undefined {
+export function answerOf(answers: ReviewAnswers, id: string): DecisionAnswer | undefined {
   return Object.hasOwn(answers, id) ? answers[id] : undefined;
 }
 
@@ -24,6 +24,28 @@ export function isDecisionAnswered(decision: Decision, answer: DecisionAnswer | 
   const selected = Array.isArray(answer.selected) ? answer.selected : [];
   if (selected.length === 0) return false;
   return !selected.includes(OTHER_OPTION_ID) || hasText(answer.other);
+}
+
+/** 合法的 carriedFrom（正整数）原样返回，其余（没写、null、0、小数、字符串）返回 null。 */
+export function validCarriedFrom(x: unknown): number | null {
+  return typeof x === 'number' && Number.isInteger(x) && x > 0 ? x : null;
+}
+
+/** 两个选项 id 列表作为集合是否相同（不看顺序）。 */
+export function sameSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const s = new Set(a);
+  return b.every((x) => s.has(x));
+}
+
+/**
+ * 答案有没有采纳推荐（批阅结果的 followed_recommendation，网页上的「推荐已改」「未采纳推荐」也按它）：
+ * 单选看选中的是否在推荐里，多选看集合相同。没有推荐、没作答或填空题为 null。
+ */
+export function followsRecommendation(d: Decision, a: DecisionAnswer | undefined): boolean | null {
+  if (d.type === 'text' || d.recommended.length === 0 || !isDecisionAnswered(d, a)) return null;
+  const selected = a!.selected;
+  return d.type === 'single' ? d.recommended.includes(selected[0]!) : sameSet(selected, d.recommended);
 }
 
 /** 必答题的数量和已答数量（界面上的「必答 x/y」）。 */
@@ -85,8 +107,7 @@ export function validateAnswers(
     }
     const a = answer as Partial<Record<keyof DecisionAnswer, unknown>>;
 
-    const carriedFrom = a.carriedFrom;
-    if (carriedFrom !== undefined && carriedFrom !== null && !(Number.isInteger(carriedFrom) && (carriedFrom as number) >= 1)) {
+    if (a.carriedFrom !== undefined && a.carriedFrom !== null && validCarriedFrom(a.carriedFrom) === null) {
       add(`选择题 ${key} 的 carriedFrom 要是正整数或 null`);
     }
 

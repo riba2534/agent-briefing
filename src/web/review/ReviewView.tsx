@@ -18,6 +18,7 @@ import {
 import { createPortal, flushSync } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { countRequired, isDecisionAnswered } from '../../shared/briefing';
+import { isAnnotatableBlock } from '../../shared/briefing/markdown';
 import type { AnnotationAnchor, AnnotationKind, BriefingBlock, DecisionAnswer, ParsedBriefing, ReviewAnswers, Verdict } from '../../shared/briefing/types';
 import type {
   AnnotationDTO,
@@ -72,7 +73,7 @@ import {
   sanitizeAnswers,
   writeLocalDraft,
 } from './draft';
-import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR, isAnnotatableBlock } from './markdown';
+import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR } from './markdown';
 import { isTypingTarget, nextUnanswered, previousDecision } from './navigation';
 import { findNextReview, within, type QueueData, type SubmittedPage } from './advance';
 import { AdvanceNotice, cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
@@ -1574,7 +1575,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               <p className="side-note">这些批注写在更早的版本上，没有随批阅提交过。Agent 发布下一版时会带过去，提交下一版时一起发给 Agent。</p>
               <div className="anno-list">
                 {unsentPrev.map((a) => (
-                  <PreviousAnnotationItem key={a.id} annotation={a} canResolve={false} busy={false} onToggle={() => {}} />
+                  <PreviousAnnotationItem key={a.id} annotation={a} canResolve={false} />
                 ))}
               </div>
             </section>

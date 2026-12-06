@@ -7,6 +7,7 @@
 import { createElement, Fragment, memo, useMemo, useState, type ReactNode } from 'react';
 import type { Code, ListItem, Nodes, PhrasingContent, Table } from 'mdast';
 import { toString } from 'mdast-util-to-string';
+import { isAnnotatableBlock } from '../../shared/briefing/markdown';
 import type { AlertKind, BriefingBlock } from '../../shared/briefing/types';
 import { IconCheck, IconPencil } from '../components/icons';
 import { appPath, needsDestinationLabel, safeImage, safeLink } from './links';
@@ -360,13 +361,6 @@ export interface BriefingDocumentProps {
   pickedBlock?: string | null;
   /** 当前页面的来源（location.origin），用来认出指向本站应用页面的链接；不传时所有链接都在新标签页打开。 */
   origin?: string | null;
-}
-
-const NOT_ANNOTATABLE_TYPES: ReadonlySet<string> = new Set(['heading', 'thematicBreak', 'definition', 'html', 'yaml']);
-
-/** 能写整段批注的顶层块：选择题、标题、分割线和不显示的块（链接定义、原始 HTML、front matter）以外的块。 */
-export function isAnnotatableBlock(block: BriefingBlock): boolean {
-  return !block.decisionId && !NOT_ANNOTATABLE_TYPES.has(block.node.type);
 }
 
 /** 正文：逐个顶层块渲染，每个块的 DOM 上带 data-block。 */

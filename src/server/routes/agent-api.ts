@@ -178,32 +178,27 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const ref = pageRef(page);
 
     /**
-     * 取不到结果时的响应。页面已归档返回 archived（不会再有结果，让 Agent 别再等），优先于「这一版不是最新」；
+     * 取不到结果时的响应。页面已归档返回 archived（不会再有结果，让 Agent 别再等，多带 archived_at），优先于「这一版不是最新」；
      * 其余返回 pending。两者结构相同，只是 status 和 next 不同。
      */
     const noResult = (waitedSeconds: number) => {
       // 等待期间空间可能被删除
       const fresh = db.get<PageRow>('SELECT * FROM pages WHERE id = ? AND space_id = ?', page.id, key.spaceId);
       if (!fresh) throw pageNotFound(deps, ref);
+      const archivedAt = fresh.archived_at;
       const stale = version < fresh.current_version;
-      const body: Record<string, unknown> = fresh.archived_at
-        ? {
-            status: 'archived',
-            version,
-            review: null,
-            waited_seconds: waitedSeconds,
-            archived_at: fresh.archived_at,
-            next: `这个页面已经归档了（一般是用户在网站上归档的，通常表示这份不需要了），不会再有批阅结果。不要再等，也不要再轮询这个接口；需要时先问用户怎么处理。如果还要推进，用 PUT /api/v1/pages/${ref} 发布新版本，发布后会自动取消归档、回到待批阅。`,
-          }
-        : {
-            status: 'pending',
-            version,
-            review: null,
-            waited_seconds: waitedSeconds,
-            next: stale
-              ? `第 ${version} 版已经不是最新版本（现在是第 ${fresh.current_version} 版），用户只能批阅最新版本，这一版不会再有新的结果。改用 GET /api/v1/pages/${ref}/review?wait=50 等最新版本。`
-              : `用户还没提交。可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50 继续等（wait 最多 50），或者先做别的事，等用户说批完了再来取。不要高频轮询。`,
-          };
+      const body: Record<string, unknown> = {
+        status: archivedAt ? 'archived' : 'pending',
+        version,
+        review: null,
+        waited_seconds: waitedSeconds,
+        ...(archivedAt ? { archived_at: archivedAt } : {}),
+        next: archivedAt
+          ? `这个页面已经归档了（一般是用户在网站上归档的，通常表示这份不需要了），不会再有批阅结果。不要再等，也不要再轮询这个接口；需要时先问用户怎么处理。如果还要推进，用 PUT /api/v1/pages/${ref} 发布新版本，发布后会自动取消归档、回到待批阅。`
+          : stale
+            ? `第 ${version} 版已经不是最新版本（现在是第 ${fresh.current_version} 版），用户只能批阅最新版本，这一版不会再有新的结果。改用 GET /api/v1/pages/${ref}/review?wait=50 等最新版本。`
+            : `用户还没提交。可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50 继续等（wait 最多 50），或者先做别的事，等用户说批完了再来取。不要高频轮询。`,
+      };
       if (stale) body.current_version = fresh.current_version;
       return body;
     };
@@ -312,8 +307,6 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const page = requirePage(c.get('apiKey'), c.req.param('ref'));
     assertKeyActive(deps, c.get('apiKey'));
     archivePage(deps, page);
-    // 唤醒正在等这个页面的 review?wait=：归档后不会再有结果，让它们立即返回 archived
-    if (!page.archived_at) deps.events.emitReviewChanged(page.id);
     return c.json({ page: { id: page.id, status: 'archived' }, next: '已归档。用户可以在网站上恢复；你用 PUT 发布新版本时也会自动取消归档。' });
   });
 

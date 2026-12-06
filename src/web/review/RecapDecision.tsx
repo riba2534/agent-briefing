@@ -1,5 +1,6 @@
+import { followsRecommendation } from '../../shared/briefing/answers';
 import type { Decision, DecisionAnswer } from '../../shared/briefing/types';
-import { followsRecommendation, type DecisionCarry } from './carry';
+import type { DecisionCarry } from './carry';
 import { answerSummary, optionLabels } from './submit';
 
 export interface RecapDecisionProps {

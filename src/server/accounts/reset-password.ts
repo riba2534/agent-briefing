@@ -2,27 +2,19 @@
  * 在服务器上重置密码（命令行 reset-password，见 cli.ts）：忘记密码时的唯一出路，网页上没有入口。
  * 临时密码只作为返回值交给调用方打印一次，不写日志、不落盘，库里只存它的 argon2id 哈希。
  */
-import { randomInt } from 'node:crypto';
 import type { Db } from '../db/db';
 import { hashPassword } from '../auth/password';
 import type { UserRow } from '../auth/rows';
+import { randomString } from '../lib/ids';
 
 /** 临时密码的字符表：小写字母和数字，去掉易混的 0、1、l、o（没有大写，也就没有 O、I），正好 32 个，每位 5 bit。 */
 export const TEMP_PASSWORD_ALPHABET = '23456789abcdefghijkmnpqrstuvwxyz';
-const GROUPS = 4;
-const GROUP_LEN = 4;
 /** 形如 k7wm-3hqa-9xer-tb2n：4 组 4 位，共 16 位随机字符、80 bit。 */
 export const TEMP_PASSWORD_RE = /^[2-9a-km-np-z]{4}(-[2-9a-km-np-z]{4}){3}$/;
 
-/** 用 node:crypto 的安全随机数生成临时密码，randomInt 没有取模偏差。 */
+/** 用 node:crypto 的安全随机数生成临时密码（randomString 拒绝采样，没有取模偏差），每 4 位一组用 - 连起来。 */
 export function generateTempPassword(): string {
-  const groups: string[] = [];
-  for (let g = 0; g < GROUPS; g++) {
-    let group = '';
-    for (let i = 0; i < GROUP_LEN; i++) group += TEMP_PASSWORD_ALPHABET[randomInt(TEMP_PASSWORD_ALPHABET.length)];
-    groups.push(group);
-  }
-  return groups.join('-');
+  return randomString(TEMP_PASSWORD_ALPHABET, 16).match(/.{4}/g)!.join('-');
 }
 
 export interface ResetPasswordResult {

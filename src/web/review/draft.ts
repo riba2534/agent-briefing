@@ -1,7 +1,7 @@
 /**
  * 批阅草稿：本机缓存（localStorage）、与服务端草稿合并、按上一版答案预填。都是纯函数。
  */
-import { validateAnswers } from '../../shared/briefing/answers';
+import { answerOf, validateAnswers, validCarriedFrom } from '../../shared/briefing/answers';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type ReviewAnswers } from '../../shared/briefing/types';
 import { DRAFT_KEY_PREFIX } from '../../shared/pwa';
 import type { PageDetailResponse, ReviewDTO } from '../../shared/web-api';
@@ -130,11 +130,6 @@ export function clearLocalDraft(storage: StorageLike | null, pageId: string, ver
 /** 一道题的答案是不是什么都没填（没选、没写、没备注）。 */
 export function isEmptyAnswer(a: DecisionAnswer): boolean {
   return a.selected.length === 0 && !a.other && !a.text && !a.note;
-}
-
-/** 合法的 carriedFrom（正整数）原样返回，其余（没写、null、0、小数、字符串）返回 null。 */
-export function validCarriedFrom(x: unknown): number | null {
-  return typeof x === 'number' && Number.isInteger(x) && x > 0 ? x : null;
 }
 
 /** 给没带 carriedFrom 的答案补上 version：链式沿用时保留最早那一版。 */
@@ -287,7 +282,7 @@ export function initialDraft(input: InitialDraftInput): InitialDraft {
     const answers = sanitizeAnswers(decisions, review.answers);
     // 以前沿用标记只记在本机（服务端草稿里没有 carriedFrom）：本机记着沿用、答案也没被改过的，继续标沿用
     for (const [id, a] of Object.entries(answers)) {
-      const mine = local && Object.hasOwn(local.answers, id) ? local.answers[id] : undefined;
+      const mine = local ? answerOf(local.answers, id) : undefined;
       const from = validCarriedFrom(mine?.carriedFrom);
       if (a.carriedFrom == null && from !== null && sameAnswer(a, mine)) answers[id] = { ...a, carriedFrom: from };
     }

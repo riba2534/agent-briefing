@@ -101,17 +101,20 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
               if (from !== null) state += `，沿用第 ${from} 版`;
               if (flag) state += `，${flag}`;
               let right;
-              if (mine && from !== null)
-                right = (
-                  <span className="ans-side">
-                    <span className="ans mine">你选：{mine}</span>
-                    <span className="chip outline carried" aria-hidden="true">
-                      沿用第 {from} 版
+              if (mine) {
+                const pick = <span className="ans mine">你选：{mine}</span>;
+                right =
+                  from === null ? (
+                    pick
+                  ) : (
+                    <span className="ans-side">
+                      {pick}
+                      <span className="chip outline carried" aria-hidden="true">
+                        沿用第 {from} 版
+                      </span>
                     </span>
-                  </span>
-                );
-              else if (mine) right = <span className="ans mine">你选：{mine}</span>;
-              else if (!editable) right = <span className="ans">未作答</span>;
+                  );
+              } else if (!editable) right = <span className="ans">未作答</span>;
               else if (d.recommended.length > 0)
                 right = (
                   <span className="ans rec">

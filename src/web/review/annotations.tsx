@@ -142,7 +142,7 @@ export function AnnotationPopover({
 /* ---------------- 从更早版本带过来的批注：分组和文案 ---------------- */
 
 /** 从更早版本带过来的批注：写的那一版没有随批阅提交，跟着所属版本（version）一起提交。 */
-export function isCarried(a: AnnotationDTO): boolean {
+function isCarried(a: AnnotationDTO): boolean {
   return a.fromVersion < a.version;
 }
 
@@ -307,23 +307,23 @@ export function previousVersionText(a: AnnotationDTO): string {
 }
 
 /**
- * 上一版的批注：带 Agent 回复。已经发给 Agent 的可标为已解决 / 取消（canResolve）；
+ * 上一版的批注：带 Agent 回复。已经发给 Agent 的可标为已解决 / 取消（canResolve，这时要传 busy、onToggle）；
  * 没发出的只读，等 Agent 发布下一版时带过去。
  */
 export function PreviousAnnotationItem({
   annotation: a,
   canResolve,
-  busy,
+  busy = false,
   onToggle,
 }: {
   annotation: AnnotationDTO;
   canResolve: boolean;
-  busy: boolean;
-  onToggle: (a: AnnotationDTO) => void;
+  busy?: boolean;
+  onToggle?: (a: AnnotationDTO) => void;
 }) {
   const resolved = a.status === 'resolved';
   const anchor = a.anchor;
-  const quote = anchor.type === 'text' ? anchor.quote.exact : anchor.block === '' ? '整页' : `整段${anchor.section ? `：${anchor.section}` : ''}`;
+  const quote = anchor.type === 'text' ? anchor.quote.exact : isPageAnchor(a) ? '整页' : `整段${anchor.section ? `：${anchor.section}` : ''}`;
   return (
     <div className={`anno-item old${resolved ? ' resolved' : ''}`}>
       <div className="qt">{quote}</div>
@@ -347,7 +347,7 @@ export function PreviousAnnotationItem({
           {resolved ? ' · 已解决' : ''}
         </span>
         {canResolve ? (
-          <button type="button" className="link-btn quiet" disabled={busy} onClick={() => onToggle(a)}>
+          <button type="button" className="link-btn quiet" disabled={busy} onClick={() => onToggle?.(a)}>
             {resolved ? '取消已解决' : '标为已解决'}
           </button>
         ) : null}

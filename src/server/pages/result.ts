@@ -4,7 +4,7 @@
  */
 import type { AppDeps, ApiKeyContext } from '../context';
 import type { AnnotationRow, PageRow, ReviewRow } from '../auth/rows';
-import { isDecisionAnswered } from '../../shared/briefing';
+import { followsRecommendation, isDecisionAnswered } from '../../shared/briefing/answers';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type Verdict } from '../../shared/briefing/types';
 import { ANNOTATION_KIND_LABEL, VERDICT_LABEL } from '../../shared/review';
 import type { AnnotationPlacement } from '../../shared/web-api';
@@ -58,12 +58,6 @@ export interface ResultReview {
   annotations: ResultAnnotation[];
 }
 
-function sameSet(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) return false;
-  const s = new Set(a);
-  return b.every((x) => s.has(x));
-}
-
 function buildDecision(d: Decision, answer: DecisionAnswer | undefined): ResultDecision {
   const answered = isDecisionAnswered(d, answer);
   const note = answer?.note?.trim() ? answer.note : null;
@@ -98,12 +92,7 @@ function buildDecision(d: Decision, answer: DecisionAnswer | undefined): ResultD
     text: null,
     note,
     recommended: [...d.recommended],
-    followed_recommendation:
-      answered && d.recommended.length > 0
-        ? d.type === 'single'
-          ? d.recommended.includes(selected[0]!)
-          : sameSet(selected, d.recommended)
-        : null,
+    followed_recommendation: followsRecommendation(d, answer),
     skipped: !answered,
   };
 }

@@ -160,8 +160,6 @@ export function webPageRoutes(deps: AppDeps): Hono<AppEnv> {
   app.post('/pages/:pageId/archive', requireUser, (c) => {
     const page = getOwnedPage(db, currentUser(c), c.req.param('pageId'));
     archivePage(deps, page);
-    // 唤醒 Agent 挂着的 review?wait=：归档后不会再有结果，让它立即返回 archived
-    if (!page.archived_at) deps.events.emitReviewChanged(page.id);
     return c.json<PageResponse>({ page: loadPageListItem(db, page.id) });
   });
 
