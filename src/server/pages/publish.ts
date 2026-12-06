@@ -10,15 +10,18 @@ import { ApiError, badRequest, conflict } from '../lib/errors';
 import { newId, sha256Hex } from '../lib/ids';
 import { normalizeFolderPath } from '../../shared/folder-path';
 import { parseBriefing } from '../../shared/briefing';
+import { pageTypeOf } from '../../shared/briefing/front-matter';
 import {
   SLUG_RE,
   type AnnotationReply,
   type BriefingIssue,
   type Decision,
   type DecisionType,
+  type PageType,
 } from '../../shared/briefing/types';
 import type { PublishInput } from './body';
 import { getPage, getPageVersion, pageRef, pageSummary, pageUrl } from './common';
+import { rememberPageType, reportTypeField } from './page-type';
 import { guideUrl } from '../context';
 
 export interface DecisionSummary {
@@ -32,6 +35,8 @@ export interface DecisionSummary {
 export interface PreparedPublish {
   source: string;
   contentHash: string;
+  /** 这一版的类型（front matter 的 type）。 */
+  type: PageType;
   title: string;
   summary: string;
   /** front matter 或 JSON 里写了 path。 */
@@ -83,6 +88,17 @@ export function preparePublish(deps: AppDeps, input: PublishInput): PreparedPubl
     throw new ApiError(400, code, message, { ...rest, errors, extra: { warnings: parsed.warnings } });
   }
   const fm = parsed.frontMatter;
+  const contentHash = sha256Hex(input.source);
+  // 列表、计数、结果都用 pageTypeOf 只读 type（见 page-type.ts），入库前确认它和完整解析的结果一致
+  if (pageTypeOf(input.source) !== fm.type) {
+    throw badRequest('invalid_front_matter', '没能确定这是方案还是汇报：front matter 里 type 的写法太特殊', {
+      field: 'type',
+      line: frontMatterLine(input.source, 'type'),
+      hint: 'type 单独写一行：type: report',
+      docs: guideUrl(deps, 'front-matter'),
+    });
+  }
+  rememberPageType(contentHash, fm.type);
 
   const rawPath = input.pathOverride ?? fm.path;
   const pathSpecified = rawPath !== null && rawPath !== undefined && rawPath.trim() !== '';
@@ -110,7 +126,8 @@ export function preparePublish(deps: AppDeps, input: PublishInput): PreparedPubl
 
   return {
     source: input.source,
-    contentHash: sha256Hex(input.source),
+    contentHash,
+    type: fm.type,
     title: fm.title,
     summary: fm.summary,
     pathSpecified,
@@ -150,6 +167,11 @@ function findBySlug(db: Db, spaceId: string, slug: string): PageRow | undefined 
 
 function waitHint(page: Pick<PageRow, 'id' | 'slug'>): string {
   return `GET /api/v1/pages/${pageRef(page)}/review?wait=50`;
+}
+
+/** 汇报不用等结果：之后用不带 wait 的 review 取。 */
+function reportCollectHint(page: Pick<PageRow, 'id' | 'slug'>): string {
+  return `GET /api/v1/pages/${pageRef(page)}/review 取（不带 wait）`;
 }
 
 /**
@@ -222,12 +244,15 @@ export function createPage(
       });
     }
     const body: Record<string, unknown> = {
-      page: pageSummary(deps, existing),
+      page: pageSummary(deps, existing, prep.type),
       created_folders: [],
       decisions: prep.decisions,
       warnings: prep.warnings,
       replayed: true,
-      next: `内容和已有页面的第 ${existing.current_version} 版完全相同，没有重复创建。把 url 发给用户请他批阅；之后用 ${waitHint(existing)} 取结果。`,
+      next:
+        prep.type === 'report'
+          ? `内容和已有页面的第 ${existing.current_version} 版完全相同，没有重复创建。这是一份汇报：把 url 发给用户，告诉他看完点「已阅」就行；汇报不用等结果，之后用 ${reportCollectHint(existing)}。`
+          : `内容和已有页面的第 ${existing.current_version} 版完全相同，没有重复创建。把 url 发给用户请他批阅；之后用 ${waitHint(existing)} 取结果。`,
     };
     if (opts.dryRun) return { status: 200, body: { dry_run: true, valid: true, ...body } };
     return { status: 200, body };
@@ -245,7 +270,7 @@ export function createPage(
       body: {
         dry_run: true,
         valid: true,
-        page: { title: prep.title, slug: prep.slug, path: preview.path, version: 1 },
+        page: { title: prep.title, ...reportTypeField(prep.type), slug: prep.slug, path: preview.path, version: 1 },
         created_folders: preview.created,
         decisions: prep.decisions,
         warnings: [...prep.warnings, ...replyWarnings],
@@ -285,11 +310,14 @@ export function createPage(
     return {
       status: 201,
       body: {
-        page: pageSummary(deps, page),
+        page: pageSummary(deps, page, prep.type),
         created_folders: created,
         decisions: prep.decisions,
         warnings: [...prep.warnings, ...replyWarnings],
-        next: `把 url 发给用户请他批阅；之后用 ${waitHint(page)} 取结果。`,
+        next:
+          prep.type === 'report'
+            ? `这是一份汇报：把 url 发给用户，告诉他看完点「已阅」就行。汇报不用等结果；想知道用户有没有留批注，之后用 ${reportCollectHint(page)}。`
+            : `把 url 发给用户请他批阅；之后用 ${waitHint(page)} 取结果。`,
       },
     };
   });
@@ -351,13 +379,16 @@ export function publishVersion(
     if (current.content_hash === prep.contentHash) {
       const pending = uncollectedReview(db, page.id, page.current_version + 1);
       const body: Record<string, unknown> = {
-        page: pageSummary(deps, page),
+        page: pageSummary(deps, page, prep.type),
         changed: false,
         annotations_carried: { open: openAnnotationCount(db, page.id, page.current_version) },
         replies_applied: 0,
         uncollected_review: pending,
         warnings: prep.warnings,
-        next: `内容和第 ${page.current_version} 版完全相同，没有产生新版本。用户批阅后用 ${waitHint(page)} 取结果。`,
+        next:
+          prep.type === 'report'
+            ? `内容和第 ${page.current_version} 版完全相同，没有产生新版本。汇报不用等结果；用户看完后用 ${reportCollectHint(page)}。`
+            : `内容和第 ${page.current_version} 版完全相同，没有产生新版本。用户批阅后用 ${waitHint(page)} 取结果。`,
       };
       return { body: opts.dryRun ? { dry_run: true, valid: true, ...body } : body, published: false };
     }
@@ -412,7 +443,7 @@ export function publishVersion(
         body: {
           dry_run: true,
           valid: true,
-          page: { id: page.id, slug, title: prep.title, path: currentPath, version, url: pageUrl(deps, page.id) },
+          page: { id: page.id, slug, title: prep.title, ...reportTypeField(prep.type), path: currentPath, version, url: pageUrl(deps, page.id) },
           changed: true,
           annotations_carried: { open: carried },
           replies_applied: applied,
@@ -438,13 +469,16 @@ export function publishVersion(
     const { applied, warnings: replyWarnings } = applyReplies(deps, page.id, prep.replies, version, now);
     const updated = getPage(db, page.id)!;
 
-    let next = `已发布第 ${version} 版，状态回到待批阅。把 url 发给用户请他再看一遍；之后用 GET /api/v1/pages/${newRef}/review?wait=50 取结果。`;
+    let next =
+      prep.type === 'report'
+        ? `已发布第 ${version} 版，状态回到待阅。把 url 发给用户请他再看一眼；汇报不用等结果，之后用 ${reportCollectHint({ id: page.id, slug })}。`
+        : `已发布第 ${version} 版，状态回到待批阅。把 url 发给用户请他再看一遍；之后用 GET /api/v1/pages/${newRef}/review?wait=50 取结果。`;
     if (pending) {
       next += `第 ${pending.version} 版还有没取走的批阅结果，可以用 GET /api/v1/pages/${newRef}/review?version=${pending.version} 取。`;
     }
     return {
       body: {
-        page: pageSummary(deps, updated),
+        page: pageSummary(deps, updated, prep.type),
         changed: true,
         annotations_carried: { open: carried },
         replies_applied: applied,
