@@ -1,7 +1,7 @@
 /**
  * 批阅视图路由（/p/:pageId?v=版本号）：加载页面详情、解析 Markdown，交给 ReviewView 渲染。
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { parseBriefing } from '../../shared/briefing';
 import type { ParsedBriefing } from '../../shared/briefing/types';
@@ -12,7 +12,9 @@ import { IconAlert, IconSearch } from '../components/icons';
 import { EmptyState, Loading } from '../components/StateViews';
 import { pageHref } from '../pages/lib/space-view';
 import { isNetworkError, useReconnect } from '../ui/network';
+import type { SubmittedPage } from './advance';
 import { loadErrorView, type LoadErrorKind } from './load-error';
+import { FROM_QUEUE } from './PageQueue';
 import { ReviewView } from './ReviewView';
 import '../styles/review.css';
 
@@ -48,13 +50,25 @@ export default function ReviewPage() {
   const v = params.get('v');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [reloadKey, setReloadKey] = useState(0);
+  /** 提交后自动进入下一份时，已经取回的下一份详情（打开它时直接用，不再请求一次）和刚提交的那一份。 */
+  const handoff = useRef<{ detail: PageDetailResponse; from: SubmittedPage } | null>(null);
+  /** 这一份是提交上一份后自动进来的：页头下面提示上一份已提交。换页、刷新、切版本后不再显示。 */
+  const [advancedFrom, setAdvancedFrom] = useState<SubmittedPage | null>(null);
 
-  // 换到另一份页面（例如点了「下一份」）时从页面顶部开始
-  useEffect(() => {
+  // 换到另一份页面（例如点了「下一份」）时从页面顶部开始。在绘制前做，新页面不会先在旧的滚动位置闪一下。
+  useLayoutEffect(() => {
     window.scrollTo(0, 0);
   }, [pageId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const pre = handoff.current;
+    handoff.current = null;
+    if (pre && pre.detail.page.id === pageId && !v) {
+      setAdvancedFrom(pre.from);
+      setState({ status: 'ready', data: pre.detail });
+      return;
+    }
+    setAdvancedFrom(null);
     let alive = true;
     setState({ status: 'loading' });
     const query = v ? `?version=${encodeURIComponent(v)}` : '';
@@ -79,6 +93,23 @@ export default function ReviewPage() {
   useReconnect(() => {
     if (state.status === 'error' && isNetworkError(state.error)) reload();
   });
+  const advance = useCallback(
+    (from: SubmittedPage, next: PageDetailResponse) => {
+      // 找下一份的这段时间里已经离开了刚提交的那一份（例如按了后退）：不再跳。
+      // 看地址栏而不是渲染出来的 pageId：后退的那次路由更新可能还没渲染。
+      if (window.location.pathname !== pageHref(from.id)) return false;
+      const entry = { detail: next, from };
+      handoff.current = entry;
+      navigate(pageHref(next.page.id), { state: FROM_QUEUE });
+      // 换页被打断（例如同时按了后退）没用上：过一会儿丢掉，之后再打开那一份时照常请求
+      window.setTimeout(() => {
+        if (handoff.current === entry) handoff.current = null;
+      }, 3000);
+      return true;
+    },
+    [navigate],
+  );
+  const dismissAdvanced = useCallback(() => setAdvancedFrom(null), []);
   const goVersion = useCallback(
     (version: number | null) => {
       navigate(pageHref(pageId, version));
@@ -133,6 +164,9 @@ export default function ReviewPage() {
           parsed={parsed}
           onReload={reload}
           onGoVersion={goVersion}
+          onAdvance={advance}
+          advancedFrom={advancedFrom}
+          onAdvancedDismiss={dismissAdvanced}
         />
       ) : (
         <StatePad title="这一版的内容无法解析" sub="请让 Agent 重新发布这一版。" />

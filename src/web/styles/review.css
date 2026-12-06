@@ -433,6 +433,15 @@ html:has(.review-page .dock){scroll-padding-bottom:calc(var(--dock-h, 64px) + 28
 .review-page .nu-title{font-size:15.5px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
 .review-page .next-up .sub a{color:var(--accent-ink);font-weight:560}
 .review-page .next-up .acts .svg-ico{width:13px;height:13px}
+/* 提交后自动进入下一份：页头下面「上一份已提交」的提示。在正文流里（不浮在内容上）；到时间先淡出、高度收起，再移除 */
+.review-page .advanced{display:grid;grid-template-rows:1fr;margin:0 0 22px;transition:grid-template-rows .28s var(--ease), margin-bottom .28s var(--ease), opacity .2s var(--ease)}
+.review-page .advanced:has(+ .r-banners:not(:empty)){margin-bottom:10px}
+.review-page .advanced>.adv-inner{min-height:0}
+.review-page .advanced.leaving{grid-template-rows:0fr;opacity:0}
+.review-page .advanced.leaving,.review-page .advanced.leaving:has(+ .r-banners:not(:empty)){margin-bottom:0}
+.review-page .advanced.leaving>.adv-inner{overflow:hidden}
+.review-page .banner.adv{align-items:center}
+.review-page .adv .adv-title{overflow-wrap:anywhere}
 /* 键盘快捷键提示：触屏上不显示 */
 @media (pointer:coarse){.review-page .kbd-hint{display:none}}
 
@@ -508,6 +517,10 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
   .review-page .banner .grow{flex-basis:calc(100% - 38px)}
   .review-page .banner .acts{flex-basis:100%;padding-left:38px}
   .review-page .next-up .acts .btn{flex:1;height:38px}
+  /* 「上一份已提交」放得下就一行：文字可以折行，「返回查看」留在右边 */
+  .review-page .banner.adv{flex-wrap:nowrap}
+  .review-page .banner.adv .grow{flex:1;flex-basis:auto;min-width:0}
+  .review-page .banner.adv .acts{flex-basis:auto;padding-left:0}
   .review-page .overview{gap:22px;margin-bottom:20px;padding:22px 16px 20px;border-radius:24px}
   .review-page .ov-summary{font-size:17.5px;line-height:1.62}
   /* 手机上阶段条改成「记号在上、文字在下」，一行放得下五六步 */
