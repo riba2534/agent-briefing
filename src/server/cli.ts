@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { loadConfig } from './config';
-import { Db, openDb } from './db/db';
+import { Db } from './db/db';
 import { resetPassword } from './accounts/reset-password';
 
 /** 快照文件名：agent-briefing-<UTC 时间戳>.db。保留策略只认这个格式，其他文件一律不动。 */
@@ -175,7 +175,12 @@ async function resetPasswordCommand(
       err(`数据库文件不存在：${config.dbPath}`);
       return 1;
     }
-    db = openDb(config.dbPath);
+    // 不跑迁移：只读写第 1 版就有的 users、sessions 两张表；库结构由运行中的服务负责
+    db = new Db(config.dbPath);
+    if ((db.get<{ user_version: number }>('PRAGMA user_version')?.user_version ?? 0) === 0) {
+      err(`数据库还没有初始化：${config.dbPath}`);
+      return 1;
+    }
     const result = await resetPassword(db, username, new Date());
     if (!result) {
       err(`找不到用户名为 ${username} 的用户（用户名不区分大小写）。可以在管理后台「用户」列表里确认用户名。`);

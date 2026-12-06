@@ -394,6 +394,16 @@ describe('main', () => {
       expect(io.out).toEqual([]);
       expect(fs.existsSync(path.join(dataDir, 'agent-briefing.db'))).toBe(false);
 
+      // 库文件在、但还没初始化（服务从没启动过）：报错，不替服务跑迁移
+      fs.mkdirSync(dataDir, { recursive: true });
+      new DatabaseSync(path.join(dataDir, 'agent-briefing.db')).close();
+      expect(await main(['reset-password', 'alice'], { DATA_DIR: dataDir }, io.log, io.error)).toBe(1);
+      expect(io.err.at(-1)).toContain('数据库还没有初始化');
+      expect(io.out).toEqual([]);
+      const raw = new DatabaseSync(path.join(dataDir, 'agent-briefing.db'), { readOnly: true });
+      expect((raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(0);
+      raw.close();
+
       expect(await main(['help'], { DATA_DIR: dataDir }, io.log, io.error)).toBe(0);
       expect(io.out.join('\n')).toContain('node dist/server/cli.js reset-password <用户名>');
     });
