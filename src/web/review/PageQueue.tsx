@@ -13,6 +13,7 @@ import { pageHref, spaceHref } from '../pages/lib/space-view';
 import { StatusMark, VerdictChip } from '../ui/StatusChip';
 import { loadQueue, pausableTimer, type OtherSpace, type QueueData, type SubmittedPage } from './advance';
 import type { QueueAnchor, QueueEntry, ReviewQueue } from './navigation';
+import { ackSuffix } from './report';
 
 export type { OtherSpace };
 
@@ -122,7 +123,10 @@ export interface NextUpProps {
   actionRef: RefObject<HTMLAnchorElement | null>;
 }
 
-/** 批完之后：下一份待批阅；这个空间批完了就说清楚，给回到列表的入口，别的空间还有待批阅时也给入口。 */
+/**
+ * 批完之后：下一份待批阅；这个空间批完了就说清楚，给回到列表的入口，别的空间还有待批阅时也给入口。
+ * 队列里方案和汇报混排，「都处理完了」的说法对两类都通顺。
+ */
 export function NextUp({ queue, others, space, actionRef }: NextUpProps) {
   if (queue.next) {
     const title = queue.next.title || '（无标题）';
@@ -146,12 +150,12 @@ export function NextUp({ queue, others, space, actionRef }: NextUpProps) {
   }
   const first = others[0];
   return (
-    <section className="banner ok next-up" aria-label="待批阅都批完了">
+    <section className="banner ok next-up" aria-label="待处理的都处理完了">
       <span className="ico" aria-hidden="true">
         <IconCheck />
       </span>
       <div className="grow">
-        <b>「{space.name}」里的待批阅都批完了。</b>
+        <b>「{space.name}」里待处理的都处理完了。</b>
         {first ? (
           <div className="sub">
             别的空间还有：
@@ -231,6 +235,7 @@ export interface AdvanceNoticeProps {
 
 /**
  * 提交后自动进入下一份时，新页面页头下面的一条提示：上一份的标题和结论，「返回查看」回到上一份（提交后的状态和操作都还在）。
+ * 上一份是汇报时写「已阅「标题」」，有批注、总评时接「，提交了 N 条批注」。
  * 在正文流里，不浮在内容上；到时间自己收起，已经滚出屏幕时直接移除并补回滚动位置。标题按纯文本显示。
  */
 export function AdvanceNotice({ from, msgId, onDismiss }: AdvanceNoticeProps) {
@@ -280,17 +285,26 @@ export function AdvanceNotice({ from, msgId, onDismiss }: AdvanceNoticeProps) {
     };
   }, []);
   const title = from.title || '（无标题）';
+  const report = from.type === 'report';
   return (
     <div ref={ref} className={`advanced${leaving ? ' leaving' : ''}`}>
       <div className="adv-inner">
-        <section className="banner ok adv" aria-label="上一份已提交">
+        <section className={`banner ${report ? 'ack' : 'ok'} adv`} aria-label={report ? '上一份已阅' : '上一份已提交'}>
           <span className="ico" aria-hidden="true">
             <IconCheck />
           </span>
-          <div className="grow" id={msgId}>
-            已提交「<b className="adv-title">{title}</b>」，结论 <VerdictChip verdict={from.verdict} />
-            <span className="sr-only">。现在打开的是下一份待批阅。</span>
-          </div>
+          {report ? (
+            <div className="grow" id={msgId}>
+              <VerdictChip verdict={from.verdict} type="report" />「<b className="adv-title">{title}</b>」
+              {from.feedback ? ackSuffix(from.feedback) : null}
+              <span className="sr-only">。现在打开的是下一份待处理的页面。</span>
+            </div>
+          ) : (
+            <div className="grow" id={msgId}>
+              已提交「<b className="adv-title">{title}</b>」，结论 <VerdictChip verdict={from.verdict} />
+              <span className="sr-only">。现在打开的是下一份待批阅。</span>
+            </div>
+          )}
           <div className="acts">
             <Link className="btn sm" to={pageHref(from.id)} state={FROM_QUEUE} aria-label={`返回查看上一份：${title}`}>
               返回查看
