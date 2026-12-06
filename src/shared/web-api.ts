@@ -334,8 +334,13 @@ export interface PageListResponse {
   typeCounts?: { plan: number; report: number };
 }
 
-/** 列表的类型筛选。 */
-export type PageTypeFilter = 'all' | PageType;
+/** 列表的类型筛选：all 为全部，plan 只看方案，report 只看汇报（按当前版本的类型）。 */
+export const PAGE_TYPE_FILTERS = ['all', 'plan', 'report'] as const satisfies readonly ('all' | PageType)[];
+export type PageTypeFilter = (typeof PAGE_TYPE_FILTERS)[number];
+
+export function isPageTypeFilter(v: string): v is PageTypeFilter {
+  return (PAGE_TYPE_FILTERS as readonly string[]).includes(v);
+}
 
 export interface PageVersionInfoDTO {
   version: number;

@@ -9,7 +9,7 @@ import { flushSync } from 'react-dom';
 import { Link } from 'react-router';
 import { api } from '../api';
 import { IconCaretRight, IconCheck } from '../components/icons';
-import { pageHref, spaceHref } from '../pages/lib/space-view';
+import { pageHref, pendingWord, spaceHref } from '../pages/lib/space-view';
 import { StatusMark, VerdictChip } from '../ui/StatusChip';
 import { loadQueue, pausableTimer, type OtherSpace, type QueueData, type SubmittedPage } from './advance';
 import type { QueueAnchor, QueueEntry, ReviewQueue } from './navigation';
@@ -67,8 +67,8 @@ export function useReviewQueue(spaceId: string, anchor: QueueAnchor): QueueState
 }
 
 /** 队列里只有方案时叫「待批阅」（和以前一样）；有汇报时叫「待处理」。 */
-export function queueWord(queue: Pick<ReviewQueue, 'mixed'>): string {
-  return queue.mixed ? '待处理' : '待批阅';
+function queueWord(queue: Pick<ReviewQueue, 'mixed'>): string {
+  return pendingWord(queue.mixed ? 'mixed' : 'plan');
 }
 
 function QueueLink({ dir, entry, noun }: { dir: 'prev' | 'next'; entry: QueueEntry | null; noun: string }) {
@@ -160,7 +160,7 @@ export function NextUp({ queue, others, space, actionRef, report = false }: Next
   }
   const first = others[0];
   // 只有方案时照旧说「待批阅都批完了」；有汇报时两类都说得通：「待处理的都处理完了」
-  const mixed = report || queue.mixed;
+  const mixed = report || queue.mixed === true;
   const doneLabel = mixed ? '待处理的都处理完了' : '待批阅都批完了';
   return (
     <section className="banner ok next-up" aria-label={doneLabel}>
@@ -188,7 +188,7 @@ export function NextUp({ queue, others, space, actionRef, report = false }: Next
             <Link className="btn sm" to={spaceHref(space.id, { kind: 'all' })}>
               回到页面列表
             </Link>
-            <Link ref={actionRef} className="btn sm primary" to={spaceHref(first.id, { kind: 'all' }, 'pending')} aria-label={`去「${first.name}」的${mixed ? '待处理' : '待批阅'}`}>
+            <Link ref={actionRef} className="btn sm primary" to={spaceHref(first.id, { kind: 'all' }, 'pending')} aria-label={`去「${first.name}」的${pendingWord(mixed ? 'mixed' : 'plan')}`}>
               去「{first.name}」
               <IconCaretRight />
             </Link>

@@ -124,14 +124,12 @@ export function submitReview(
     const verdict: Verdict = report ? 'approve' : input.verdict;
     const answers: ReviewAnswers = report ? {} : input.answers;
     const decisions = report ? [] : decisionsOf(deps, page, input.version);
-    if (!report) checkAnswers(decisions, answers, false);
+    checkAnswers(decisions, answers, false);
     // 更早版本上没随批阅提交过的批注跟着这一版提交（下面「要求修改至少一条批注」也算上它们）；提交不成功时随事务撤回
     moveCarriedAnnotations(deps, page);
 
     const hasComment = input.comment.trim().length > 0;
-    if (report) {
-      /* 已阅：没有要检查的 */
-    } else if (verdict === 'approve') {
+    if (verdict === 'approve') {
       const missing = unansweredRequired(decisions, answers);
       if (missing.length > 0) {
         const errors = missing.map((d) => ({

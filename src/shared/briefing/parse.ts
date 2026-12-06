@@ -6,7 +6,7 @@ import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { isDecisionCode, parseDecision } from './decision';
 import { parseFrontMatter, reportMissingFrontMatter } from './front-matter';
-import { formatBytes, inlineImageStats, validateInlineImages } from './images';
+import { oversizeImageNote, validateInlineImages } from './images';
 import { IssueCollector, sortIssues } from './issues';
 import { extractAlert, extractDetails, markNestedAlerts, sanitizeBody } from './markdown';
 import { isMetricsCode, parseMetrics } from './metrics';
@@ -149,21 +149,12 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
 /** 超过 1 MiB：不解析，只扫一遍内联图片，图片占了地方时说清楚是哪几张、给压缩和拆页的办法。 */
 function reportTooLarge(source: string, bytes: number, issues: IssueCollector): void {
   const lead = `内容有 ${bytes} 字节，超过了单个版本 1 MiB 的上限`;
-  const images = inlineImageStats(source);
-  if (!images.largest) {
+  const images = oversizeImageNote(source);
+  if (!images) {
     issues.error('too_large', lead, 'format', { hint: '拆成多页，或把长日志换成链接' });
     return;
   }
-  const { line, bytes: largest } = images.largest;
-  issues.error(
-    'too_large',
-    `${lead}；其中内联图片 ${images.count} 张，合计 ${formatBytes(images.bytes)}，最大的一张在第 ${line} 行（${formatBytes(largest)}）`,
-    'images',
-    {
-      line,
-      hint: '压缩图片（转成 WebP 或 JPEG，质量 80）、缩小到宽 1600 像素以内、只裁剪出关键区域，或者换成链接；正文本身太长就拆成多页',
-    },
-  );
+  issues.error('too_large', `${lead}；${images.text}`, 'images', { line: images.line, hint: images.hint });
 }
 
 function reportHtml(lines: number[], issues: IssueCollector): void {

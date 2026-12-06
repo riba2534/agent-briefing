@@ -20,7 +20,7 @@ import {
   type PageType,
 } from '../../shared/briefing/types';
 import type { PublishInput } from './body';
-import { getPage, getPageVersion, pageRef, pageSummary, pageUrl } from './common';
+import { getPage, getPageVersion, pageRef, pageSummary, pageUrl, reportCollectHint } from './common';
 import { rememberPageType, reportTypeField } from './page-type';
 import { guideUrl } from '../context';
 
@@ -166,11 +166,6 @@ function findBySlug(db: Db, spaceId: string, slug: string): PageRow | undefined 
 
 function waitHint(page: Pick<PageRow, 'id' | 'slug'>): string {
   return `GET /api/v1/pages/${pageRef(page)}/review?wait=50`;
-}
-
-/** 汇报不用等结果：之后用不带 wait 的 review 取。 */
-function reportCollectHint(page: Pick<PageRow, 'id' | 'slug'>): string {
-  return `GET /api/v1/pages/${pageRef(page)}/review 取（不带 wait）`;
 }
 
 /**

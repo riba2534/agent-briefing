@@ -296,6 +296,21 @@ export function inlineImageStats(source: string): InlineImageStats {
   return { count, bytes, largest };
 }
 
+/**
+ * 超过 1 MiB 时的说明：内联图片有几张、合计多大、最大的一张在哪一行（line），以及怎么办（hint）。没有内联图片时为 null。
+ * 解析器和服务端读请求体时共用（服务端读到上限就报错，走不到解析器）。
+ */
+export function oversizeImageNote(source: string): { text: string; line: number; hint: string } | null {
+  const images = inlineImageStats(source);
+  if (!images.largest) return null;
+  const { line, bytes } = images.largest;
+  return {
+    text: `其中内联图片 ${images.count} 张，合计 ${formatBytes(images.bytes)}，最大的一张在第 ${line} 行（${formatBytes(bytes)}）`,
+    line,
+    hint: '压缩图片（转成 WebP 或 JPEG，质量 80）、缩小到宽 1600 像素以内、只裁剪出关键区域，或者换成链接；正文本身太长就拆成多页',
+  };
+}
+
 /** 给人看的大小：字节、KB（1024）、MB。 */
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} 字节`;

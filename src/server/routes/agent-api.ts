@@ -6,12 +6,13 @@ import type { PageRow, PageVersionRow, ReviewRow, SpaceRow } from '../auth/rows'
 import { ApiError, badRequest, notFound } from '../lib/errors';
 import { RateLimiter } from '../lib/rate-limit';
 import { normalizeFolderPath } from '../../shared/folder-path';
+import { isPageTypeFilter } from '../../shared/web-api';
 import type { PageType } from '../../shared/briefing/types';
 import { readPublishInput } from '../pages/body';
-import { archivePage, assertKeyActive, getPageVersion, getReview, pageRef, pageSummary, parsePositiveInt } from '../pages/common';
+import { archivePage, assertKeyActive, reportCollectHint, getPageVersion, getReview, pageRef, pageSummary, parsePositiveInt } from '../pages/common';
 import { guideUrl } from '../context';
 import { findIdempotent, readIdempotencyKey, saveIdempotent } from '../pages/idempotency';
-import { decodeCursor, folderTreeForAgent, isStatusFilter, isTypeFilter, listPagesForAgent } from '../pages/listing';
+import { decodeCursor, folderTreeForAgent, isStatusFilter, listPagesForAgent } from '../pages/listing';
 import { versionType } from '../pages/page-type';
 import { createPage, preparePublish, publishVersion } from '../pages/publish';
 import { agentVerdict, tryCollect } from '../pages/result';
@@ -207,7 +208,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
         ? `第 ${version} 版已经不是最新版本（现在是第 ${fresh.current_version} 版），这一版不会再有结果。`
         : `第 ${version} 版已经不是最新版本（现在是第 ${fresh.current_version} 版），用户只能批阅最新版本，这一版不会再有新的结果。`;
       return versionType(db, fresh.id, fresh.current_version) === 'report'
-        ? `${head}最新版本是汇报，不用等：之后用 GET /api/v1/pages/${ref}/review 取（不带 wait）。`
+        ? `${head}最新版本是汇报，不用等：之后用 ${reportCollectHint(page)}。`
         : `${head}改用 GET /api/v1/pages/${ref}/review?wait=50 等最新版本。`;
     };
 
@@ -234,7 +235,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
           : stale
             ? staleNext(fresh)
             : report
-              ? `用户还没看这份汇报。汇报不用等：先做别的事，之后再用 GET /api/v1/pages/${ref}/review 取（不带 wait）。不要高频轮询。`
+              ? `用户还没看这份汇报。汇报不用等：先做别的事，之后再用 ${reportCollectHint(page)}。不要高频轮询。`
               : `用户还没提交。可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50 继续等（wait 最多 50），或者先做别的事，等用户说批完了再来取。不要高频轮询。`,
       };
       if (stale) body.current_version = fresh.current_version;
@@ -303,7 +304,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
       });
     }
     const type = c.req.query('type') || 'all';
-    if (!isTypeFilter(type)) {
+    if (!isPageTypeFilter(type)) {
       throw badRequest('invalid_request', 'type 只能是 report 或 plan', {
         field: 'type',
         hint: 'type 只能是 report 或 plan；不传为全部',

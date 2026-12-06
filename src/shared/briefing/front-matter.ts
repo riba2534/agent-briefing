@@ -1,3 +1,4 @@
+import { isSafeWebUrl } from '../safe-url';
 import { charCount, forbiddenChar, type DocsAnchor, type IssueCollector } from './issues';
 import {
   RELATED_LINK_LABEL_MAX,
@@ -166,28 +167,25 @@ export function pageTypeOfHead(head: string, complete: boolean): PageType | null
 /** 文件开头的 front matter（和 remark-frontmatter 的规则一致：第一行就是 ---，到单独一行 --- 结束）。 */
 const FRONT_MATTER_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
-function readType(entry: YEntry | undefined, issues: IssueCollector): PageType {
-  if (!entry || isEmptyValue(entry.value)) return 'plan';
+/** 只能取几个固定值之一的字段（type、outcome）：没写为 null，写错报错带行号和可选值。 */
+function readEnum<T extends string>(entry: YEntry | undefined, field: string, allowed: readonly T[], hint: string, issues: IssueCollector): T | null {
+  if (!entry || isEmptyValue(entry.value)) return null;
   const text = scalarString(entry.value)?.trim();
-  if (text === 'report' || text === 'plan') return text;
-  issues.error('invalid_front_matter', text ? `type「${text}」不认识` : 'type 要写成一个单词', 'report', {
+  if (text && (allowed as readonly string[]).includes(text)) return text as T;
+  issues.error('invalid_front_matter', text ? `${field}「${text}」不认识` : `${field} 要写成一个单词`, 'report', {
     line: entry.value.line,
-    field: 'type',
-    hint: TYPE_HINT,
+    field,
+    hint,
   });
-  return 'plan';
+  return null;
+}
+
+function readType(entry: YEntry | undefined, issues: IssueCollector): PageType {
+  return readEnum(entry, 'type', ['plan', 'report'] as const, TYPE_HINT, issues) ?? 'plan';
 }
 
 function readOutcome(entry: YEntry | undefined, issues: IssueCollector): ReportOutcome | null {
-  if (!entry || isEmptyValue(entry.value)) return null;
-  const text = scalarString(entry.value)?.trim();
-  if (text && (REPORT_OUTCOMES as readonly string[]).includes(text)) return text as ReportOutcome;
-  issues.error('invalid_front_matter', text ? `outcome「${text}」不认识` : 'outcome 要写成一个单词', 'report', {
-    line: entry.value.line,
-    field: 'outcome',
-    hint: OUTCOME_HINT,
-  });
-  return null;
+  return readEnum(entry, 'outcome', REPORT_OUTCOMES, OUTCOME_HINT, issues);
 }
 
 /** http(s) 地址，不带用户名密码；不合法返回 null。 */
@@ -200,9 +198,7 @@ export function relatedLinkUrl(raw: string): string | null {
   } catch {
     return null;
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-  if (!url.host || url.username || url.password) return null;
-  return url.href;
+  return isSafeWebUrl(url) ? url.href : null;
 }
 
 function readLinks(entry: YEntry | undefined, issues: IssueCollector): RelatedLink[] {

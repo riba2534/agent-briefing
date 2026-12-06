@@ -18,12 +18,6 @@ export function isStatusFilter(v: string): v is StatusFilter {
   return (STATUS_FILTERS as readonly string[]).includes(v);
 }
 
-/** 类型筛选：all（不传）为全部，plan 只看方案，report 只看汇报（按当前版本的类型）。 */
-export const TYPE_FILTERS = ['all', 'plan', 'report'] as const satisfies readonly PageTypeFilter[];
-
-export function isTypeFilter(v: string): v is PageTypeFilter {
-  return (TYPE_FILTERS as readonly string[]).includes(v);
-}
 
 /** 页面的有效状态（已归档优先）是否落在状态筛选里。和 statusCondition 的 SQL 条件一致。 */
 function matchesStatus(status: PageStatusDTO, filter: StatusFilter): boolean {

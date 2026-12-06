@@ -1,4 +1,4 @@
-import type { PageListResponse, PageStatusDTO, PageTypeFilter, SpaceDTO } from '../../../shared/web-api';
+import { isPageTypeFilter, type PageListResponse, type PageStatusDTO, type PageTypeFilter, type SpaceDTO } from '../../../shared/web-api';
 
 /** 空间名称和说明的长度上限（与接口一致）。 */
 export const SPACE_NAME_MAX = 60;
@@ -16,11 +16,10 @@ export function parseStatus(raw: string | null | undefined): StatusFilter {
   return raw && (STATUSES as readonly string[]).includes(raw) ? (raw as StatusFilter) : 'all';
 }
 
-const TYPES: readonly PageTypeFilter[] = ['all', 'plan', 'report'];
 
 /** 地址里的类型筛选（?type=plan|report），其他值按全部。 */
 export function parseType(raw: string | null | undefined): PageTypeFilter {
-  return raw && (TYPES as readonly string[]).includes(raw) ? (raw as PageTypeFilter) : 'all';
+  return raw && isPageTypeFilter(raw) ? raw : 'all';
 }
 
 export function parseScope(raw: string | null | undefined): FolderScope {

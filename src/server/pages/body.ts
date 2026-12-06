@@ -8,7 +8,7 @@ import type { AppDeps, AppEnv } from '../context';
 import { ApiError, badRequest } from '../lib/errors';
 import { sha256Hex } from '../lib/ids';
 import { MAX_SOURCE_BYTES } from '../../shared/briefing/types';
-import { formatBytes, inlineImageStats } from '../../shared/briefing/images';
+import { oversizeImageNote } from '../../shared/briefing/images';
 import { guideUrl } from '../context';
 
 /** JSON 信封里 Markdown 要转义，传输上限放宽到两倍；正文本身仍按 1 MiB 检查。 */
@@ -39,19 +39,13 @@ const envelopeSchema = z.object({
 /** text：已经读到的原文，用来统计内联图片（有图片时错误指向最大的一张）。 */
 function tooLarge(deps: AppDeps, bytes?: number, text?: string): ApiError {
   const size = bytes === undefined ? '' : `（${bytes} 字节）`;
-  const images = text ? inlineImageStats(text) : null;
-  if (images?.largest) {
-    const { line, bytes: largest } = images.largest;
-    return new ApiError(
-      413,
-      'too_large',
-      `内容超过 1 MiB 上限${size}；其中内联图片 ${images.count} 张，合计 ${formatBytes(images.bytes)}，最大的一张在第 ${line} 行（${formatBytes(largest)}）`,
-      {
-        line,
-        hint: '压缩图片（转成 WebP 或 JPEG，质量 80）、缩小到宽 1600 像素以内、只裁剪出关键区域，或者换成链接；正文本身太长就拆成多页',
-        docs: guideUrl(deps, 'images'),
-      },
-    );
+  const images = text ? oversizeImageNote(text) : null;
+  if (images) {
+    return new ApiError(413, 'too_large', `内容超过 1 MiB 上限${size}；${images.text}`, {
+      line: images.line,
+      hint: images.hint,
+      docs: guideUrl(deps, 'images'),
+    });
   }
   return new ApiError(413, 'too_large', `内容超过 1 MiB 上限${size}`, {
     hint: '拆成多个页面，或把长日志、长输出换成链接，只保留关键片段；有内联图片时先压缩（WebP 或 JPEG，质量 80，宽 1600 像素以内）或换成链接',
