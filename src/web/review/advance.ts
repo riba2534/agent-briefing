@@ -5,11 +5,12 @@
  *   打不开的（已删除、没有权限、已归档、已被批阅）跳过，重新拉一次队列再找；
  * - 进入下一份后那条提示的计时：悬停、聚焦、页面在后台时暂停。
  */
-import type { Verdict } from '../../shared/briefing/types';
+import type { PageType, Verdict } from '../../shared/briefing/types';
 import type { PageDetailResponse, PageListResponse, SpaceDTO } from '../../shared/web-api';
 import { errorStatus } from '../api';
 import { pageListPath } from '../pages/lib/space-view';
 import { buildQueue, otherPendingSpaces, type QueueAnchor, type ReviewQueue } from './navigation';
+import type { ReportFeedback } from './report';
 
 export type Get = <T>(path: string) => Promise<T>;
 
@@ -30,6 +31,10 @@ export interface SubmittedPage {
   id: string;
   title: string;
   verdict: Verdict;
+  /** 提交的那一版是汇报时为 report（提示写「已阅「标题」」）；方案不传。 */
+  type?: PageType;
+  /** 汇报随「已阅」交出去的批注和总评。 */
+  feedback?: ReportFeedback;
 }
 
 /** 列表里去掉 skip 里的页面（数量跟着减），按剩下的算队列。 */
