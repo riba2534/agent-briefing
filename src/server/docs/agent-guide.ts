@@ -183,7 +183,7 @@ links:
 
 **发完不用等，之后再取结果**
 
-汇报发完不用挂着 \`wait\` 等：把 \`page.url\` 发给用户，告诉他看完点「已阅」，然后继续做别的事。想知道用户有没有留批注，之后再来取，不带 \`wait\`：
+汇报发完不用挂着 \`wait\` 等：把 \`page.url\` 发给用户，告诉他看完点「已阅」，然后继续做别的事。想知道用户有没有留批注，之后再来取，不带 \`wait\`。不取也可以：页面会停在「已阅」（等你取走），不影响用户。取到结果（不带 \`peek=true\`）后，这一版就锁定了，用户不能再撤回已阅、补批注；只想看看又不想锁定，加 \`peek=true\`：
 
 \`\`\`bash
 curl -sS ${publicUrl}/api/v1/pages/db-backup-report/review -H "Authorization: Bearer $BRIEFING_KEY"
@@ -221,6 +221,7 @@ curl -sS ${publicUrl}/api/v1/pages/db-backup-report/review -H "Authorization: Be
   - 评论（\`comment\`）：知悉即可，需要回应时在新版本的 \`replies\` 里回复。
   - 总评：读一下，按里面说的处理。
 - 查状态 \`GET /api/v1/pages/{ref}\`（#status）时，汇报的 \`review.verdict\` 同样是 \`"acknowledged"\`。
+- 批注要的已经是现状，或者只需要回答疑问、正文不用改：直接在对话里回复用户就行，不必为了挂回复专门发新版本；正文要改、或者想让回复显示在页面上的批注旁边，才发新版本并写 \`replies\`。
 
 **发新版本、归档、列出、取原文**
 
@@ -310,7 +311,7 @@ reason: 30 天足够发现大多数误删。
 | 字段 | 必填 | 说明 |
 |---|---|---|
 | \`title\` | 是 | 页面标题，最多 120 字 |
-| \`summary\` | 是 | 一句话说明这是什么事、要用户做什么，最多 200 字 |
+| \`summary\` | 是 | 一句话说明这是什么事：方案写要用户决定什么，汇报写结果，最多 200 字 |
 | \`type\` | 否 | 页面类型：不写或 \`plan\` 是方案；\`report\` 是汇报，见 #report |
 | \`path\` | 否 | 放在哪个目录，例如 \`/基础设施/备份\`。不存在的目录自动创建（响应里的 \`created_folders\`）。每段 1–64 字符，最多 8 层，不能有 \`..\`；目录名不区分大小写。不写就放在空间根目录。**只在新建页面时生效**：用户可能在网站上移动页面，之后新版本里写的 path 会被忽略（警告 \`path_ignored\`） |
 | \`slug\` | 否，推荐 | 页面的短名字，空间内唯一，可以代替页面 id 用在接口路径里。小写字母、数字、连字符，1–80 位，不能以连字符开头或结尾，例如 \`db-daily-backup\` |
@@ -477,6 +478,8 @@ required: false
 - 转成 webp 或 jpeg，质量 80；
 - 压缩后单张在 200 KB 以内。
 
+已经满足这几条的图（例如几 KB 的 PNG 图表）不用再压缩；图表、文字截图用 png 更清楚，照片用 webp 或 jpeg。
+
 \`\`\`bash
 # 压缩，任选一个手头有的工具
 magick shot.png -resize '1600x>' -quality 80 shot.webp                   # ImageMagick，只缩小不放大
@@ -484,8 +487,10 @@ cwebp -q 80 -resize 1600 0 shot.png -o shot.webp                          # 原�
 sips -s format jpeg -s formatOptions 80 -Z 1600 shot.png --out shot.jpg   # macOS 自带，-Z 限制最长边；原图更小时去掉 -Z 1600
 ls -l shot.webp                                                            # 看大小
 
-# 拼成一行 data 地址，追加到 report.md（前后各空一行，图片单独成段）；macOS 和 Linux 都能用
-{ printf '\\n![部署后的首页](data:image/webp;base64,'; base64 < shot.webp | tr -d '\\n'; printf ')\\n\\n'; } >> report.md
+# 拼成一行 data 地址，存进 img.md；前缀要和文件类型一致（.webp → image/webp，.png → image/png，.jpg → image/jpeg）
+{ printf '![部署后的首页](data:image/webp;base64,'; base64 < shot.webp | tr -d '\\n'; printf ')\\n'; } > img.md
+# 插到 report.md 里写着 {{IMG}} 的那一行（图片单独成段，前后各空一行）；macOS 和 Linux 都能用
+awk 'FNR==NR { img = img $0; next } $0 == "{{IMG}}" { print img; next } { print }' img.md report.md > report.tmp && mv report.tmp report.md
 \`\`\`
 
 发布时检查每一张图，不合格报 \`invalid_image\`（带行号；错误信息里只写类型、大小、宽高，不带图片数据），按 hint 改：
