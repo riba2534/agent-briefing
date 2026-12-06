@@ -4,6 +4,7 @@ import { ANSWER_TEXT_MAX_CHARS, isDecisionAnswered } from '../../shared/briefing
 import { IconCaretRight, IconCheck, IconSparkle } from '../components/icons';
 import { StatusMark } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
+import { goneText, type DecisionCarry } from './carry';
 import { patchAnswer } from './draft';
 import { optionLabels } from './submit';
 
@@ -25,8 +26,8 @@ export interface DecisionCardProps {
   index: number;
   answer: DecisionAnswer | undefined;
   editable: boolean;
-  /** 答案沿用自第几版；null 表示不是沿用的。 */
-  carriedFrom: number | null;
+  /** 沿用情况（沿用第几版、推荐已改、上一版的选项已经没有了）；只读时为 null。 */
+  carry: DecisionCarry | null;
   /** 提交「同意」时还没答：琥珀色环 + 一句提示。 */
   need: boolean;
   onChange: (decisionId: string, answer: DecisionAnswer | null) => void;
@@ -75,13 +76,15 @@ function NextStep({ next, onNext, onGoSubmit }: Pick<DecisionCardProps, 'next' |
 }
 
 /** 选择题卡片：单选 / 多选 / 自由填写，推荐项、推荐理由、「其他」、备注。 */
-export function DecisionCard({ decision: d, index, answer, editable, carriedFrom, need, onChange, next, onNext, onGoSubmit }: DecisionCardProps) {
+export function DecisionCard({ decision: d, index, answer, editable, carry, need, onChange, next, onNext, onGoSubmit }: DecisionCardProps) {
   const toast = useToast();
   const [noteOpen, setNoteOpen] = useState(false);
   const selected = answer?.selected ?? [];
   const hasRec = d.recommended.length > 0;
   const limit = multiLimitText(d);
   const showNote = noteOpen || !!answer?.note;
+  const carriedFrom = carry?.from ?? null;
+  const gone = carry?.gone ?? null;
 
   const set = (patch: Partial<DecisionAnswer>) => onChange(d.id, patchAnswer(d, answer, patch));
 
@@ -126,8 +129,16 @@ export function DecisionCard({ decision: d, index, answer, editable, carriedFrom
             推荐：{optionLabels(d, d.recommended)}
           </span>
         ) : null}
-        {carriedFrom !== null ? <span className="chip outline carried">沿用上一版</span> : null}
+        {carriedFrom !== null ? <span className="chip outline carried">沿用第 {carriedFrom} 版</span> : null}
+        {carry?.recChanged ? <span className="chip rec-changed">推荐已改</span> : null}
       </div>
+
+      {gone?.whole ? (
+        <div className="gone-tip">
+          <StatusMark kind="needs" />
+          {goneText(gone)}
+        </div>
+      ) : null}
 
       {need ? (
         <div className="need-tip">
@@ -206,7 +217,8 @@ export function DecisionCard({ decision: d, index, answer, editable, carriedFrom
           <span>推荐理由：{d.reason}</span>
         </div>
       ) : null}
-      {carriedFrom !== null ? <div className="prev-ans">答案沿用第 {carriedFrom} 版，可以直接修改。</div> : null}
+      {carriedFrom !== null && !gone?.whole ? <div className="prev-ans">答案沿用第 {carriedFrom} 版，可以直接修改。</div> : null}
+      {gone && !gone.whole ? <div className="prev-ans">{goneText(gone)}。</div> : null}
 
       {editable ? (
         <div className="dec-end">

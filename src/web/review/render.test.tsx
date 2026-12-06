@@ -321,7 +321,7 @@ describe('批阅状态', () => {
     expect(html).not.toContain('同意并提交');
   });
 
-  it('新版本按上一版答案预填并标「沿用上一版」，提示上一版批注', () => {
+  it('新版本按上一版答案预填并标「沿用第 1 版」，提示上一版批注', () => {
     const html = renderView(
       detail({
         previousReview: { comment: '', submitted: true, decisions: {}, version: 1, answers: { storage: { selected: ['nas'], other: null, text: null, note: null }, gone: { selected: ['x'], other: null, text: null, note: null } } },
@@ -344,7 +344,7 @@ describe('批阅状态', () => {
         ],
       }),
     );
-    expect(html).toContain('沿用上一版');
+    expect(html).toContain('<span class="chip outline carried">沿用第 1 版</span>');
     expect(html).toContain('答案沿用第 1 版');
     expect(html).toContain('你选：家里的 NAS');
     expect(html).toContain('上一版的批注');

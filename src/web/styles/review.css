@@ -100,6 +100,16 @@
 .review-page .todo .ans{display:inline-flex;align-items:center;gap:5px;max-width:min(42vw, 320px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--ink-3)}
 .review-page .todo .ans.rec{color:var(--accent-ink);font-weight:560}
 .review-page .todo .ans.mine{color:var(--ink);font-weight:600}
+/* 沿用上一版的答案：「你选」旁边的「沿用第 N 版」；推荐已改、上一版的选项已经没有了，在题目下面另起一行（琥珀色，要看一眼） */
+.review-page .todo .ans-side{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.review-page .todo .ans-side .ans{min-width:0}
+.review-page .todo .chip.carried{flex:none}
+.review-page .todo-flag{grid-column:3 / -1;justify-self:start;max-width:100%;padding:2px 9px;border-radius:var(--r-sm);background:var(--amber-weak);color:var(--amber-ink);font-size:12.5px;font-weight:600;line-height:1.55;overflow-wrap:anywhere}
+@media (min-width:641px){.review-page .todo:has(> .todo-flag){row-gap:6px}}
+@media (max-width:640px){
+  .review-page .todo .ans-side{grid-column:3;flex-wrap:wrap;row-gap:4px;max-width:100%}
+  .review-page .todo-flag{margin-top:3px}
+}
 
 .review-page .ov-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-top:-4px}
 .review-page .ov-actions .btn .svg-ico{width:13px;height:13px}
@@ -267,6 +277,10 @@
 .review-page .reason{display:flex;align-items:flex-start;gap:8px;margin:14px 0 0 var(--dec-indent);font-size:13.5px;line-height:1.65;color:var(--accent-ink);overflow-wrap:anywhere}
 .review-page .reason .svg-ico{margin-top:5px}
 .review-page .prev-ans{margin:8px 0 0 var(--dec-indent);font-size:12.5px;color:var(--ink-3)}
+/* 题目卡片：推荐已改（沿用的答案没采纳新的推荐）、上一版选的选项已经没有了 */
+.review-page .dec-tags .chip.rec-changed{background:var(--amber-weak);color:var(--amber-ink)}
+.review-page .gone-tip{display:flex;align-items:flex-start;gap:8px;margin:12px 0 0 var(--dec-indent);font-size:13.5px;font-weight:600;line-height:1.55;color:var(--amber-ink);overflow-wrap:anywhere}
+.review-page .gone-tip .mark{flex:none;margin-top:3.5px}
 /* 能作答时卡片的底部：按推荐选 / 备注在左，答完后的去向（下一题、去提交）在右；备注展开时去向排到备注下面 */
 .review-page .dec-end{display:flex;flex-wrap:wrap;align-items:center;column-gap:16px;margin-left:var(--dec-indent)}
 .review-page .dec-foot{display:flex;flex-wrap:wrap;gap:8px 20px;margin:14px 0 0;font-size:13.5px}
@@ -455,6 +469,7 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
 .review-page .recap dd{margin:0;color:var(--ink);font-weight:560;white-space:pre-wrap;overflow-wrap:anywhere}
 .review-page .rc-n{flex:none;min-width:12px;color:var(--ink-3);font-size:12.5px;font-variant-numeric:tabular-nums;line-height:1.75}
 .review-page .recap .rnote{display:block;margin-top:3px;color:var(--ink-3);font-size:12.5px;font-weight:400}
+.review-page .recap .rc-unrec{color:var(--amber-ink)}
 .review-page .prompt-box{margin-top:var(--s-4);background:var(--sheen);font-family:var(--mono);font-size:12.5px;line-height:1.6}
 
 /* ---------- 1000–1180：平板横屏、iPad Pro 竖屏，两栏，右侧栏收窄 ---------- */

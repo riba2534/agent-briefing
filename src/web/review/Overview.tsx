@@ -1,15 +1,18 @@
 import { Fragment } from 'react';
-import { countRequired, isDecisionAnswered } from '../../shared/briefing';
+import { countRequired } from '../../shared/briefing';
 import type { Decision, FrontMatter, ReviewAnswers } from '../../shared/briefing/types';
 import { IconSparkle } from '../components/icons';
 import { StatusMark, type MarkKind } from '../ui/StatusChip';
 import { useInputModality } from '../ui/viewport';
+import { goneText, recommendedTargets, type CarryMap } from './carry';
 import { answerSummary, optionLabels } from './submit';
 
 export interface OverviewProps {
   frontMatter: FrontMatter | null;
   decisions: Decision[];
   answers: ReviewAnswers;
+  /** 每道题的沿用情况（见 carryByDecision）；只读时为空。 */
+  carry: CarryMap;
   editable: boolean;
   /** viaKeyboard：用键盘（Enter/空格）触发的，跳过去后把焦点放进题目 */
   onJump: (decisionId: string, viaKeyboard: boolean) => void;
@@ -42,10 +45,11 @@ function Stepper({ steps, current }: { steps: string[]; current: string | null }
 }
 
 /** 概要卡（整页的主角，色板承载）：这是什么事、阶段条、Agent 推荐、需要你决定（逐题）、全部按推荐。 */
-export function Overview({ frontMatter, decisions, answers, editable, onJump, onAllRecommended }: OverviewProps) {
+export function Overview({ frontMatter, decisions, answers, carry, editable, onJump, onAllRecommended }: OverviewProps) {
   const { answered, total } = countRequired(decisions, answers);
   const hasRec = decisions.some((d) => d.recommended.length > 0);
-  const canUseRec = decisions.some((d) => d.recommended.length > 0 && !isDecisionAnswered(d, answers[d.id]));
+  // 没答的题，以及推荐已改的沿用题
+  const canUseRec = recommendedTargets(decisions, answers, carry).length > 0;
   const stage = frontMatter?.stage && frontMatter.stage.steps.length > 0 ? frontMatter.stage : null;
   // 触屏上没有悬停和实体键盘：说手指的用法，不提快捷键
   const touch = useInputModality() === 'touch';
@@ -80,14 +84,33 @@ export function Overview({ frontMatter, decisions, answers, editable, onJump, on
           <div className="todo-list">
             {decisions.map((d, i) => {
               const mine = answerSummary(d, answers[d.id], 18);
+              const c = carry[d.id];
+              // 沿用的答案：「你选」旁边标沿用第几版；推荐已改的另起一行提示，记号换成琥珀点（还要看一眼）
+              const from = mine ? (c?.from ?? null) : null;
+              const recChanged = !!mine && !!c?.recChanged;
+              const gone = !mine && c?.gone?.whole ? c.gone : null;
+              let flag: string | null = null;
+              if (recChanged) flag = `推荐已改为 ${optionLabels(d, d.recommended)}`;
+              else if (gone) flag = goneText(gone);
               let mark: MarkKind = 'idle';
               let state = d.required ? '必答，未答' : '可不答，未答';
               if (mine) {
-                mark = 'done';
+                mark = recChanged ? 'needs' : 'done';
                 state = '已答';
               } else if (d.required && editable) mark = 'needs';
+              if (from !== null) state += `，沿用第 ${from} 版`;
+              if (flag) state += `，${flag}`;
               let right;
-              if (mine) right = <span className="ans mine">你选：{mine}</span>;
+              if (mine && from !== null)
+                right = (
+                  <span className="ans-side">
+                    <span className="ans mine">你选：{mine}</span>
+                    <span className="chip outline carried" aria-hidden="true">
+                      沿用第 {from} 版
+                    </span>
+                  </span>
+                );
+              else if (mine) right = <span className="ans mine">你选：{mine}</span>;
               else if (!editable) right = <span className="ans">未作答</span>;
               else if (d.recommended.length > 0)
                 right = (
@@ -111,6 +134,11 @@ export function Overview({ frontMatter, decisions, answers, editable, onJump, on
                     {d.required ? null : <span className="opt-tag">（可不答）</span>}
                   </span>
                   {right}
+                  {flag ? (
+                    <span className="todo-flag" aria-hidden="true">
+                      {flag}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
