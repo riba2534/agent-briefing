@@ -9,7 +9,7 @@ import { folderPath } from '../folders';
 import { unauthorized } from '../lib/errors';
 import { parseBriefing } from '../../shared/briefing';
 import type { AnnotationAnchor, ParsedBriefing, ReviewAnswers } from '../../shared/briefing/types';
-import type { PageStatusDTO } from '../../shared/web-api';
+import type { AnnotationPlacement, PageStatusDTO } from '../../shared/web-api';
 
 /**
  * 重新确认 key 仍然有效（没被吊销、空间所有者没被停用，条件同 requireApiKey）。
@@ -103,14 +103,51 @@ export function parseAnswersJson(json: string): ReviewAnswers {
   return {};
 }
 
-export function parseAnchorJson(json: string): AnnotationAnchor {
+/**
+ * 从没随批阅提交的旧版本带过来的批注，在 anchor JSON 里多记的 carried：
+ * 原本写在第几版、哪个块、哪一节（第一次搬时记下，之后再搬不变），以及在现在所属版本里的定位方式。
+ * 只给网页用，给 Agent 的结果里只出现 from_version。
+ */
+export interface CarriedInfo {
+  fromVersion: number;
+  fromBlock: string;
+  fromSection: string | null;
+  placement: AnnotationPlacement;
+}
+
+const PLACEMENTS: readonly AnnotationPlacement[] = ['quote', 'block', 'section', 'page'];
+
+function parseCarried(v: unknown): CarriedInfo | null {
+  if (!v || typeof v !== 'object') return null;
+  const c = v as Partial<Record<keyof CarriedInfo, unknown>>;
+  if (typeof c.fromVersion !== 'number' || !Number.isInteger(c.fromVersion) || c.fromVersion < 1) return null;
+  if (typeof c.fromBlock !== 'string') return null;
+  if (c.fromSection !== null && typeof c.fromSection !== 'string') return null;
+  if (!PLACEMENTS.includes(c.placement as AnnotationPlacement)) return null;
+  return { fromVersion: c.fromVersion, fromBlock: c.fromBlock, fromSection: c.fromSection, placement: c.placement as AnnotationPlacement };
+}
+
+/** 解析批注行的 anchor 列：锚点本身（不含 carried）和带过来的信息（没有或损坏为 null）。 */
+export function parseStoredAnchor(json: string): { anchor: AnnotationAnchor; carried: CarriedInfo | null } {
   try {
-    const v = JSON.parse(json) as AnnotationAnchor;
-    if (v && typeof v === 'object' && (v.type === 'text' || v.type === 'block')) return v;
+    const v = JSON.parse(json) as (AnnotationAnchor & { carried?: unknown }) | null;
+    if (v && typeof v === 'object' && (v.type === 'text' || v.type === 'block')) {
+      const { carried, ...anchor } = v;
+      return { anchor: anchor as AnnotationAnchor, carried: parseCarried(carried) };
+    }
   } catch {
     /* 落到下面的兜底 */
   }
-  return { type: 'block', block: '', section: null };
+  return { anchor: { type: 'block', block: '', section: null }, carried: null };
+}
+
+export function parseAnchorJson(json: string): AnnotationAnchor {
+  return parseStoredAnchor(json).anchor;
+}
+
+/** 写回 anchor 列：锚点加上 carried。 */
+export function storedAnchorJson(anchor: AnnotationAnchor, carried: CarriedInfo): string {
+  return JSON.stringify({ ...anchor, carried });
 }
 
 /** 查询参数里的正整数；没传返回 undefined，不合法返回 null。 */

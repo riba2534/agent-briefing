@@ -48,8 +48,8 @@
 | folder 目录 | id, space_id, parent_id, name, path（冗余缓存） | 真实的树，见 1.2 |
 | page 页面 | id(`pg_`), space_id, folder_id, slug, title, status, current_version, created_by_key | slug 在空间内唯一，可选，推荐 Agent 填 |
 | page_version 版本 | page_id, version, source_md, content_hash, summary, decision_count, key_id, created_at | 提交后不可改；内容相同不产生新版本 |
-| review 批阅 | id(`rv_`), page_id, version, state(draft/submitted), verdict, comment, answers(JSON), submitted_at, collected_at, collected_by_key | 每个页面版本对应一条；草稿存在服务端，换设备也能接着批 |
-| annotation 批注 | id(`an_`), page_id, version, anchor(JSON), kind, body, status, agent_reply | `kind` 取 评论 / 要求修改 / 疑问；`status` 取 open / resolved |
+| review 批阅 | id(`rv_`), page_id, version, state(draft/submitted), verdict, comment, answers(JSON), submitted_at, collected_at, collected_by_key | 每个页面版本对应一条；草稿存在服务端，换设备也能接着批。answers 里每题可带 `carriedFrom`（这道题的答案沿用自第几版、还没改过，只给界面用，不出现在给 Agent 的结果里） |
+| annotation 批注 | id(`an_`), page_id, version, anchor(JSON), kind, body, status, agent_reply | `kind` 取 评论 / 要求修改 / 疑问；`status` 取 open / resolved。所在版本（version）的批阅提交了，批注才算随批阅交给 Agent；提交某一版时，更早版本上 open、所在版本的批阅没提交过的批注改到这一版（version 改成这一版，anchor 按这一版重新定位），anchor 里加 `carried {fromVersion, fromBlock, fromSection, placement}` 记下原始位置（第一次搬时记，再搬不变）和在这一版的定位方式（quote / block / section / page）；给 Agent 的结果里只出现 `from_version` |
 | api_key | id, space_id, name, public_id, secret_hash, scopes, expires_at, last_used_at, revoked_at | 见 §4.3 |
 | event 审计 | space_id, actor（用户或 key）, type, target, at | 记录建页、发版、提交、取走、建 key、吊销 |
 

@@ -363,6 +363,11 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             block: str(),
             quote: nullable(str()),
             body: str(),
+            from_version: {
+              type: 'integer',
+              description:
+                '批注写在第几版。小于这一版说明是用户在更早的版本上写了、当时没随批阅提交，这次一起交给你；block/section 已按这一版定位，原文在这一版里找不到时挂在同名章节或整页（整页时 block 为空字符串、section 为 null）',
+            },
           },
         },
         ReviewResultResponse: {

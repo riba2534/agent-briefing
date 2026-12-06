@@ -3,8 +3,9 @@
  */
 import type { Db } from '../db/db';
 import type { AnnotationRow, PageRow, ReviewRow } from '../auth/rows';
-import type { AnnotationDTO, PageListItemDTO, ReviewDTO } from '../../shared/web-api';
-import { effectiveStatus, parseAnchorJson, parseAnswersJson } from './common';
+import type { AnnotationAnchor } from '../../shared/briefing/types';
+import type { AnnotationDTO, AnnotationPlacement, PageListItemDTO, ReviewDTO } from '../../shared/web-api';
+import { effectiveStatus, parseAnswersJson, parseStoredAnchor } from './common';
 
 /** 页面行加上所在目录路径、当前版本的必答数和来源 key。 */
 export interface PageListRow extends PageRow {
@@ -57,11 +58,19 @@ export function toReviewDTO(row: ReviewRow): ReviewDTO {
   };
 }
 
-export function toAnnotationDTO(row: AnnotationRow): AnnotationDTO {
+/**
+ * 批注行 → DTO。fromVersion / placement 取 anchor 里记的 carried（没有时 fromVersion 等于行的版本、placement 为 null）。
+ * 从更早版本带进当前版本、还没搬的批注由 carry.ts 传入 view 覆盖所属版本、锚点和定位方式。
+ */
+export function toAnnotationDTO(
+  row: AnnotationRow,
+  view: { submitted: boolean; version?: number; anchor?: AnnotationAnchor; placement?: AnnotationPlacement | null },
+): AnnotationDTO {
+  const { anchor, carried } = parseStoredAnchor(row.anchor);
   return {
     id: row.id,
-    version: row.version,
-    anchor: parseAnchorJson(row.anchor),
+    version: view.version ?? row.version,
+    anchor: view.anchor ?? anchor,
     kind: row.kind,
     body: row.body,
     status: row.status,
@@ -69,9 +78,8 @@ export function toAnnotationDTO(row: AnnotationRow): AnnotationDTO {
     agentReplyVersion: row.agent_reply_version,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    // 过渡实现：子项 C 按批阅状态和带过来的信息填
-    fromVersion: row.version,
-    placement: null,
-    submitted: false,
+    fromVersion: carried?.fromVersion ?? row.version,
+    placement: view.placement !== undefined ? view.placement : (carried?.placement ?? null),
+    submitted: view.submitted,
   };
 }

@@ -9,6 +9,7 @@ import { newId } from '../lib/ids';
 import { unansweredRequired, validateAnswers } from '../../shared/briefing';
 import type { Decision, ReviewAnswers, Verdict } from '../../shared/briefing/types';
 import type { ReviewDTO, ReviewMutationResponse } from '../../shared/web-api';
+import { moveCarriedAnnotations } from './carry';
 import { getPage, getPageVersion, getReview, parseSource } from './common';
 import { loadPageListItem, toReviewDTO } from './dto';
 
@@ -114,6 +115,8 @@ export function submitReview(
     checkComment(input.comment);
     const decisions = decisionsOf(deps, page, input.version);
     checkAnswers(decisions, input.answers, false);
+    // 更早版本上没随批阅提交过的批注跟着这一版提交（下面「要求修改至少一条批注」也算上它们）；提交不成功时随事务撤回
+    moveCarriedAnnotations(deps, page);
 
     const hasComment = input.comment.trim().length > 0;
     if (input.verdict === 'approve') {
