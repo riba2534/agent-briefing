@@ -1,6 +1,6 @@
 /**
  * 网页上的批注：只能在当前版本、批阅未提交时增删改（从更早版本带进当前版本、还没搬的也可以改和删，见 carry.ts）；
- * 「上一版的批注」可以标为已解决 / 取消。
+ * 「上一版的批注」可以标为已解决 / 取消。改、删、标为已解决带了页面所在的版本（pageVersion）时，先查它是不是当前版本。
  * 调用方先用 access.ts 确认页面或批注属于当前用户。
  */
 import type { AppDeps } from '../context';
@@ -28,6 +28,15 @@ function checkBody(body: string): string {
 function assertEditable(deps: AppDeps, page: PageRow, version: number): void {
   assertCurrentVersion(page, version);
   assertNotSubmitted(getReview(deps.db, page.id, version));
+}
+
+/**
+ * 请求带了页面所在的版本（pageVersion）时，它必须是当前版本：页面停在旧版本、Agent 已经发了新版本时，
+ * 改、删、标为已解决都按版本冲突处理，不管这条批注写在哪一版、是不是从更早版本带过来的，和新建批注、存草稿、提交一致
+ * （只看批注本身的话，没提交过的批注都等着带进新版本，从旧页面上也改得动）。不传（缓存的旧前端）时不查。
+ */
+function assertPageVersion(page: PageRow, pageVersion: number | undefined): void {
+  if (pageVersion !== undefined) assertCurrentVersion(page, pageVersion);
 }
 
 /**
@@ -99,11 +108,12 @@ export function createAnnotation(
 export function updateAnnotation(
   deps: AppDeps,
   stale: AnnotationRow,
-  input: { kind?: AnnotationKind; body?: string },
+  input: { kind?: AnnotationKind; body?: string; pageVersion?: number },
 ): AnnotationDTO {
   return deps.db.tx(() => {
     const annotation = freshRow(deps, stale);
     const page = getPage(deps.db, annotation.page_id)!;
+    assertPageVersion(page, input.pageVersion);
     const carry = assertRowEditable(deps, page, annotation);
     const body = input.body === undefined ? annotation.body : checkBody(input.body);
     const kind = input.kind ?? annotation.kind;
@@ -114,10 +124,11 @@ export function updateAnnotation(
   });
 }
 
-export function deleteAnnotation(deps: AppDeps, stale: AnnotationRow): void {
+export function deleteAnnotation(deps: AppDeps, stale: AnnotationRow, pageVersion?: number): void {
   deps.db.tx(() => {
     const annotation = freshRow(deps, stale);
     const page = getPage(deps.db, annotation.page_id)!;
+    assertPageVersion(page, pageVersion);
     assertRowEditable(deps, page, annotation);
     deps.db.run('DELETE FROM annotations WHERE id = ?', annotation.id);
   });
@@ -125,12 +136,14 @@ export function deleteAnnotation(deps: AppDeps, stale: AnnotationRow): void {
 
 /**
  * 「上一版的批注」标为已解决 / 取消。只允许更早版本上的批注；那一版的批阅已被取走也可以，
- * 这是用户在整理自己的意见，不影响 Agent 已经拿到的结果。
+ * 这是用户在整理自己的意见，不影响 Agent 已经拿到的结果。带了 pageVersion 时页面也要在当前版本：
+ * 这个操作在最新版本的侧栏里做，页面停在旧版本时还看不到 Agent 在新版本里对这条批注的回复。
  */
-export function resolveAnnotation(deps: AppDeps, stale: AnnotationRow, resolved: boolean): AnnotationDTO {
+export function resolveAnnotation(deps: AppDeps, stale: AnnotationRow, resolved: boolean, pageVersion?: number): AnnotationDTO {
   return deps.db.tx(() => {
     const annotation = freshRow(deps, stale);
     const page = getPage(deps.db, annotation.page_id)!;
+    assertPageVersion(page, pageVersion);
     if (annotation.version >= page.current_version) {
       throw conflict('annotation_not_previous', '只有上一版（更早版本）的批注可以标为已解决', {
         hint: '当前版本的批注可以直接修改或删除',

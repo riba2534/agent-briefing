@@ -480,15 +480,29 @@ export interface CreateAnnotationRequest {
   body: string;
 }
 
-/** PATCH /api/web/annotations/:annotationId */
+/**
+ * PATCH /api/web/annotations/:annotationId。
+ * 删除（DELETE 同一地址）没有请求体，页面所在的版本放在查询参数 `?pageVersion=` 里，规则和这里的 pageVersion 一样。
+ */
 export interface UpdateAnnotationRequest {
   kind?: AnnotationKind;
   body?: string;
+  /**
+   * 页面所在的版本（正在看的那一版）。传了且不是当前版本（Agent 已经发了新版本）时 409 `version_conflict`，
+   * 和新建批注、存草稿、提交的版本冲突一样（currentVersion 是最新版本号），不管这条批注写在哪一版、是不是从更早版本带过来的。
+   * 不传时不查（缓存的旧前端），按批注本身能不能改判断。
+   */
+  pageVersion?: number;
 }
 
 /** POST /api/web/annotations/:annotationId/resolve */
 export interface ResolveAnnotationRequest {
   resolved: boolean;
+  /**
+   * 页面所在的版本，规则同 UpdateAnnotationRequest.pageVersion：在最新版本的侧栏里操作，
+   * 页面停在旧版本时 409 `version_conflict`（先刷新，看到 Agent 在新版本里的回复再决定）。
+   */
+  pageVersion?: number;
 }
 
 export interface AnnotationResponse {
