@@ -66,7 +66,12 @@ export function useReviewQueue(spaceId: string, anchor: QueueAnchor): QueueState
   return { queue: data?.queue ?? null, others: data?.others ?? [], fresh: data?.tick === tick, reload, adopt };
 }
 
-function QueueLink({ dir, entry }: { dir: 'prev' | 'next'; entry: QueueEntry | null }) {
+/** 队列里只有方案时叫「待批阅」（和以前一样）；有汇报时叫「待处理」。 */
+export function queueWord(queue: Pick<ReviewQueue, 'mixed'>): string {
+  return queue.mixed ? '待处理' : '待批阅';
+}
+
+function QueueLink({ dir, entry, noun }: { dir: 'prev' | 'next'; entry: QueueEntry | null; noun: string }) {
   const word = dir === 'prev' ? '上一份' : '下一份';
   const body = (
     <>
@@ -83,7 +88,7 @@ function QueueLink({ dir, entry }: { dir: 'prev' | 'next'; entry: QueueEntry | n
   }
   const title = entry.title || '（无标题）';
   return (
-    <Link className={`btn sm q-btn ${dir}`} to={pageHref(entry.id)} state={FROM_QUEUE} aria-label={`${word}待批阅：${title}`} title={title}>
+    <Link className={`btn sm q-btn ${dir}`} to={pageHref(entry.id)} state={FROM_QUEUE} aria-label={`${word}${noun}：${title}`} title={title}>
       {body}
     </Link>
   );
@@ -93,24 +98,25 @@ function QueueLink({ dir, entry }: { dir: 'prev' | 'next'; entry: QueueEntry | n
 export function QueueNav({ queue }: { queue: ReviewQueue | null }) {
   if (!queue || queue.total === 0) return null;
   const { position, total, prev, next } = queue;
+  const noun = queueWord(queue);
   return (
-    <nav className="queue-nav" aria-label="待批阅的页面">
+    <nav className="queue-nav" aria-label={`${noun}的页面`}>
       {position !== null ? (
         <span className="q-pos">
           <span aria-hidden="true">
-            待批阅 <b>{position}</b>/{total}
+            {noun} <b>{position}</b>/{total}
           </span>
           <span className="sr-only">
-            第 {position} 份待批阅，共 {total} 份
+            第 {position} 份{noun}，共 {total} 份
           </span>
         </span>
       ) : (
         <span className="q-pos">
-          还有 <b>{total}</b> 份待批阅
+          还有 <b>{total}</b> 份{noun}
         </span>
       )}
-      {position !== null ? <QueueLink dir="prev" entry={prev} /> : null}
-      <QueueLink dir="next" entry={next} />
+      {position !== null ? <QueueLink dir="prev" entry={prev} noun={noun} /> : null}
+      <QueueLink dir="next" entry={next} noun={noun} />
     </nav>
   );
 }
@@ -131,12 +137,14 @@ export function NextUp({ queue, others, space, actionRef }: NextUpProps) {
   if (queue.next) {
     const title = queue.next.title || '（无标题）';
     return (
-      <section className="banner next-up" aria-label="下一份待批阅">
+      <section className="banner next-up" aria-label={`下一份${queueWord(queue)}`}>
         <span className="ico" aria-hidden="true">
           <StatusMark kind="needs" />
         </span>
         <div className="grow">
-          <div className="nu-label">下一份待批阅 · 还有 {queue.total} 份</div>
+          <div className="nu-label">
+            下一份{queueWord(queue)} · 还有 {queue.total} 份
+          </div>
           <div className="nu-title">{title}</div>
         </div>
         <div className="acts">

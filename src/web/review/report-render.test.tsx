@@ -210,12 +210,12 @@ describe('汇报：待阅', () => {
 describe('汇报：已阅之后、只读', () => {
   const submittedAnno = anno({ submitted: true });
 
-  it('已阅、Agent 还没取走：「已阅 · 批注 N 条」，可以撤回已阅、复制提示', () => {
+  it('已阅、Agent 还没取走：「批注 N 条」（左边的状态已经写了已阅），可以撤回已阅、复制提示', () => {
     const html = renderView(detail({ review: review(), annotations: [submittedAnno], page: { ...detail().page, status: 'reviewed' } }));
     expect(header(html)).toMatch(/<span class="chip type-tag">汇报<\/span><span class="status is-reviewed">.*已阅<\/span>/);
     const b = bar(html);
     expect(b).toContain('aria-label="汇报状态"');
-    expect(b).toContain('<span class="grow">已阅 · 批注 1 条</span>');
+    expect(b).toContain('<span class="grow">批注 1 条</span>');
     expect(b).toContain('撤回已阅');
     expect(b).toContain('复制给 Agent 的提示');
     expect(b).not.toContain('btns ack');

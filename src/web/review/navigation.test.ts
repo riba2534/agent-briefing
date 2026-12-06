@@ -111,6 +111,15 @@ describe('buildQueue：待批阅队列里的上一份、下一份', () => {
   // 和「待批阅」列表一样按更新时间倒序：p3 最新
   const items = [item('pg_3', '2026-12-04T03:00:00.000Z'), item('pg_2', '2026-12-04T02:00:00.000Z'), item('pg_1', '2026-12-04T01:00:00.000Z')];
 
+  it('队列里有汇报时标 mixed（界面上叫「待处理」）；只有方案时不设，和以前一样', () => {
+    const at = { id: 'pg_2', updatedAt: '2026-12-04T02:00:00.000Z' };
+    expect(buildQueue(list(items), at)).not.toHaveProperty('mixed');
+    const withReport = items.map((p, i) => (i === 0 ? { ...p, type: 'report' as const } : { ...p, type: 'plan' as const }));
+    expect(buildQueue(list(withReport), at)).toMatchObject({ mixed: true, position: 2 });
+    // 列表被截断、汇报不在这一页里：按 typeCounts 认
+    expect(buildQueue({ ...list(items), typeCounts: { plan: 3, report: 1 } }, at).mixed).toBe(true);
+  });
+
   it('当前页在队列里：位置、相邻的前后两份，首尾不绕回', () => {
     expect(buildQueue(list(items), { id: 'pg_2', updatedAt: '2026-12-04T02:00:00.000Z' })).toEqual({
       total: 3,

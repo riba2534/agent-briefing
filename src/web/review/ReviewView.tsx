@@ -73,7 +73,7 @@ import {
   sanitizeAnswers,
   writeLocalDraft,
 } from './draft';
-import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR } from './markdown';
+import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR, openDetailsFor } from './markdown';
 import { isTypingTarget, nextUnanswered, previousDecision } from './navigation';
 import { findNextReview, within, type QueueData, type SubmittedPage } from './advance';
 import { AdvanceNotice, cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
@@ -155,15 +155,6 @@ function flash(el: HTMLElement | null, cls: string, ms: number) {
   void el.offsetWidth;
   el.classList.add(cls);
   window.setTimeout(() => el.classList.remove(cls), ms);
-}
-
-/** 目标在收起的折叠块（<details>，含嵌套的）里：先展开，才看得见、量得到位置。 */
-function openEnclosingDetails(node: Node): void {
-  let d = (node instanceof Element ? node : node.parentElement)?.closest('details') ?? null;
-  while (d) {
-    d.open = true;
-    d = d.parentElement?.closest('details') ?? null;
-  }
 }
 
 /** 底部提交栏的进度小圆环；必答题全部答完时环里打勾（check 为 false 时不打：有推荐已改的沿用题，还要看一眼）。 */
@@ -741,7 +732,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     window.clearTimeout(flashTimer.current);
     const range = rangesRef.current.get(a.id);
     if (range) {
-      openEnclosingDetails(range.startContainer);
+      openDetailsFor(range.startContainer);
       scrollIntoClearView(range, 'center');
       setHighlight('anno-flash', [range]);
       flashTimer.current = window.setTimeout(() => setHighlight('anno-flash', []), 1200);
@@ -758,7 +749,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       toast(isPageAnchor(a) ? '这条批注挂在整页，没有对应的段落' : '正文里找不到这条批注对应的段落');
       return;
     }
-    openEnclosingDetails(el);
+    openDetailsFor(el);
     scrollIntoClearView(el, 'center');
     setFlashBlock(a.anchor.block);
     flashTimer.current = window.setTimeout(() => setFlashBlock(null), 1200);
@@ -1342,8 +1333,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     let actions: ReactNode = null;
     if (submitted && verdict) {
       chip = <StatusChip status={collected ? 'collected' : 'reviewed'} type={pageType} spin={!collected && isCurrent && !conflict} />;
-      // 汇报：「已阅 · 批注 N 条」；方案：「结论：同意 · 已答 x/y 题 · 批注 N 条」
-      const result = isReport ? `${ACKNOWLEDGED_LABEL} · ${summary}` : `结论：${VERDICT_LABEL[verdict]} · ${summary}`;
+      // 方案：「结论：同意 · 已答 x/y 题 · 批注 N 条」。汇报：没取走时左边的状态已经写了「已阅」，只写「批注 N 条」；取走后状态是「已被取走」，补上「已阅」
+      const result = isReport ? (collected ? `${ACKNOWLEDGED_LABEL} · ${summary}` : summary) : `结论：${VERDICT_LABEL[verdict]} · ${summary}`;
       text = collected ? `${review.collectedByKeyName ?? 'Agent'} ${formatRelative(review.collectedAt)}取走 · ${result}` : result;
       const nextLink = nextPage ? (
         <Link
