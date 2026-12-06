@@ -347,7 +347,8 @@ describe('批阅状态', () => {
     expect(html).toContain('<span class="chip outline carried">沿用第 1 版</span>');
     expect(html).toContain('答案沿用第 1 版');
     expect(html).toContain('你选：家里的 NAS');
-    expect(html).toContain('上一版的批注');
+    expect(html).toContain('上一版的批注 · 已发给 Agent <span class="n">1</span>');
+    expect(html).not.toContain('上一版没发出的批注');
     expect(html).toContain('Agent 回复');
     expect(html).toContain('标为已解决');
     expect(html).toContain('<b>1 条批注</b>');
