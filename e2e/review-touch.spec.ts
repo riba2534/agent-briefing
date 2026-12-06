@@ -7,6 +7,20 @@ import { expect, openReview, test, type Page } from './support/test';
 
 const bar = (page: Page) => page.evaluate(() => window.__ab.bar());
 
+/**
+ * 反复读提交栏的状态，直到满足 ok 或超时，返回最后一次读到的。站点量视口是放在下一帧做的，
+ * 机器忙时（CI 的 macOS 只有 3 核）一两百毫秒不一定够，不用固定的等待。
+ */
+async function barUntil(page: Page, ok: (b: Awaited<ReturnType<typeof bar>>) => boolean, timeout = 3000) {
+  const deadline = Date.now() + timeout;
+  let b = await bar(page);
+  while (!ok(b) && Date.now() < deadline) {
+    await page.waitForTimeout(50);
+    b = await bar(page);
+  }
+  return b;
+}
+
 /** 选中正文里第一段较长的段落的一段文字，这段摆在屏幕中间偏下。 */
 async function selectInParagraph(page: Page) {
   return page.evaluate(async () => {
@@ -31,8 +45,7 @@ test.describe('触屏', () => {
     await selectInParagraph(page);
     const act = page.locator('.touch-act');
     await expect(act, '选字入口').toBeVisible();
-    await page.waitForTimeout(300);
-    expect((await bar(page)).visible, '选字时提交栏应该让开').toBe(false);
+    expect((await barUntil(page, (b) => !b.visible)).visible, '选字时提交栏应该让开').toBe(false);
     const cover = await page.evaluate(() => window.__ab.cover());
     test.info().annotations.push({ type: '遮挡（选字时）', description: `${cover.px}px（${(cover.ratio * 100).toFixed(1)}%）：${cover.items.join('；')}` });
 
@@ -40,7 +53,7 @@ test.describe('触屏', () => {
     await page.locator('.pop.as-sheet').waitFor();
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.waitForTimeout(300);
-    expect((await bar(page)).visible, '写批注的面板开着时提交栏应该让开').toBe(false);
+    expect((await barUntil(page, (b) => !b.visible)).visible, '写批注的面板开着时提交栏应该让开').toBe(false);
     await page.locator('.pop.as-sheet button', { hasText: '取消' }).first().tap();
     await expect(page.locator('.pop.as-sheet')).toHaveCount(0);
   });
@@ -57,8 +70,7 @@ test.describe('触屏', () => {
     });
     await page.touchscreen.tap(pick.x, pick.y);
     await expect(page.locator('.touch-act'), '整段批注的入口').toBeVisible();
-    await page.waitForTimeout(300);
-    expect((await bar(page)).visible, '点选段落后提交栏应该让开').toBe(false);
+    expect((await barUntil(page, (b) => !b.visible)).visible, '点选段落后提交栏应该让开').toBe(false);
   });
 
   test('在题目的填空里打字时提交栏让开；软键盘弹出、键盘开着滚动页面时也一直让开', async ({ page, touch, longPage }) => {
@@ -67,15 +79,13 @@ test.describe('触屏', () => {
     const ta = page.locator('.dec .opts textarea').first();
     await ta.scrollIntoViewIfNeeded();
     await ta.tap();
-    await page.waitForTimeout(500);
-    expect((await bar(page)).visible, '在题目里打字（外接键盘）时提交栏应该让开').toBe(false);
+    expect((await barUntil(page, (b) => !b.visible)).visible, '在题目里打字（外接键盘）时提交栏应该让开').toBe(false);
 
     const kb = Math.round(page.viewportSize()!.height * 0.36);
     const seen: string[] = [];
     for (const off of [0, Math.round(kb * 0.5), kb - 60, kb]) {
       await page.evaluate(([k, o]) => window.__vv({ kb: k, offsetTop: o }), [kb, off]);
-      await page.waitForTimeout(120);
-      const b = await bar(page);
+      const b = await barUntil(page, (x) => !x.visible && !!x.kb);
       if (b.visible || !b.kb) seen.push(`键盘 ${kb}px、offsetTop ${off}：${b.visible ? '提交栏出现了' : ''}${b.kb ? '' : '没判为键盘'}`);
     }
     expect(seen).toEqual([]);
@@ -93,10 +103,9 @@ test.describe('触屏', () => {
     const bad: string[] = [];
     for (const off of [0, Math.round(kb * 0.5), kb - 60, kb]) {
       await page.evaluate(([k, o]) => window.__vv({ kb: k, offsetTop: o }), [kb, off]);
-      await page.waitForTimeout(120);
-      const b = await bar(page);
-      const ok = b.visible && b.bottom <= b.vvBottom + 1 && b.bottom >= b.vvBottom - 24 && b.top >= b.vvTop && !!b.kb;
-      if (!ok) bad.push(`offsetTop ${off}：提交栏 ${b.top}–${b.bottom}${b.visible ? '' : '（隐藏）'}，可视视口 ${b.vvTop}–${b.vvBottom}${b.kb ? '' : '，没判为键盘'}`);
+      const onKeyboard = (x: Awaited<ReturnType<typeof bar>>) => x.visible && x.bottom <= x.vvBottom + 1 && x.bottom >= x.vvBottom - 24 && x.top >= x.vvTop && !!x.kb;
+      const b = await barUntil(page, onKeyboard);
+      if (!onKeyboard(b)) bad.push(`offsetTop ${off}：提交栏 ${b.top}–${b.bottom}${b.visible ? '' : '（隐藏）'}，可视视口 ${b.vvTop}–${b.vvBottom}${b.kb ? '' : '，没判为键盘'}`);
     }
     expect(bad).toEqual([]);
   });
@@ -109,7 +118,8 @@ test.describe('触屏', () => {
     else await page.locator('.dock input.comment').tap();
     await page.waitForTimeout(300);
     await page.evaluate(() => window.__vv({ kb: 70, offsetTop: 0 }));
-    await page.waitForTimeout(120);
+    // 要确认的是「不变」：多等一会儿（站点在下一帧量，忙时更晚）
+    await page.waitForTimeout(600);
     expect((await bar(page)).kb, '可视视口少 70px（工具栏级别）不算键盘').toBeNull();
     await page.evaluate(() => window.__vvReset());
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -119,6 +129,7 @@ test.describe('触屏', () => {
     const seq: { h: number; gap: number; kb: string | null }[] = [];
     for (const h of [vp.height + 64, vp.height - 40, vp.height]) {
       await page.setViewportSize({ width: vp.width, height: h });
+      await barUntil(page, (x) => x.innerHeight === h);
       await page.waitForTimeout(250);
       const b = await bar(page);
       seq.push({ h, gap: b.innerHeight - b.bottom, kb: b.kb });
@@ -137,16 +148,13 @@ test('双指放大后提交栏不再悬浮，缩回后恢复', async ({ page, to
     // Chromium 用真实的页面缩放
     const cdp = await context.newCDPSession(page);
     await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
-    await page.waitForTimeout(400);
-    zoomed = (await bar(page)).dockPos;
+    zoomed = (await barUntil(page, (b) => b.dockPos !== 'sticky')).dockPos;
     await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
   } else {
     await page.evaluate(() => window.__vv({ scale: 2 }));
-    await page.waitForTimeout(200);
-    zoomed = (await bar(page)).dockPos;
+    zoomed = (await barUntil(page, (b) => b.dockPos !== 'sticky')).dockPos;
     await page.evaluate(() => window.__vvReset());
   }
-  await page.waitForTimeout(300);
-  const back = (await bar(page)).dockPos;
+  const back = (await barUntil(page, (b) => b.dockPos === 'sticky')).dockPos;
   expect({ zoomed, back }).toEqual({ zoomed: expect.not.stringMatching(/sticky/), back: 'sticky' });
 });

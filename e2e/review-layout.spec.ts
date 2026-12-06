@@ -3,7 +3,7 @@
  * 「悬浮元素」不按类名点名：position 为 fixed 或 sticky、画在屏幕上的都算（见 support/in-page.ts）。
  */
 import { submitReview } from './support/api';
-import { expect, expectVisible, note, openReview, press, test } from './support/test';
+import { animationsDone, expect, expectVisible, note, openReview, press, test } from './support/test';
 
 /**
  * 顶栏、提交栏、轻提示等悬浮元素合计挡住正文这一列的高度，占视口高度的上限。
@@ -149,7 +149,9 @@ test('没有横向溢出；确认提交的弹窗整个在视口内', async ({ pa
     await press(touch, page.getByRole('button', { name, exact: true }));
     const dialog = page.getByRole('dialog');
     await dialog.waitFor();
-    await page.waitForTimeout(300);
+    // 弹窗有淡入、上移的动画，播完再量（机器忙时 300ms 不一定够）
+    await animationsDone(page, '[role=dialog]');
+    await animationsDone(page, 'body');
     const box = await page.evaluate(() => {
       const d = document.querySelector('[role=dialog]')!;
       const out = (el: Element) => {

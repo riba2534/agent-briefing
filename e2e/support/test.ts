@@ -77,6 +77,11 @@ export async function openReview(page: Page, touch: boolean, pageId: string): Pr
   await expect(page.locator('html'), '输入方式').toHaveAttribute('data-input', touch ? 'touch' : 'mouse');
 }
 
+/** 等元素和它里面的动画（例如弹窗、底部面板滑进来）播完，再量位置或按坐标点它。 */
+export async function animationsDone(page: Page, selector: string): Promise<void> {
+  await page.locator(selector).first().evaluate((e) => Promise.all(e.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {}))));
+}
+
 /** 按坐标点元素中心（触屏用 tap）。不用 locator.click()：它会先把元素滚进视口，那一下不是用户操作。 */
 export async function pressAt(page: Page, touch: boolean, locator: Locator): Promise<void> {
   const b = await locator.boundingBox();

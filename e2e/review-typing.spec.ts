@@ -4,7 +4,7 @@
  * 每一步都和上一步比 scrollY，差超过 1px 算动了。点击一律按坐标点（pressAt），见 support/test.ts 的说明。
  */
 import { annotateBlock, type PageRef } from './support/api';
-import { expect, moveFocus, note, openReview, press, pressAt, scrollYOf, shiftTabKey, steps, tabKey, test, toMid, type Locator, type Page } from './support/test';
+import { animationsDone, expect, moveFocus, note, openReview, press, pressAt, scrollYOf, shiftTabKey, steps, tabKey, test, toMid, type Locator, type Page } from './support/test';
 
 /** 长页面加 9 条整段批注（撑高侧栏，「要求修改」也不用再写总评）。 */
 async function annotatedPage(page: Page, longPage: () => Promise<PageRef>, touch: boolean): Promise<PageRef> {
@@ -19,15 +19,14 @@ async function annotatedPage(page: Page, longPage: () => Promise<PageRef>, touch
 /** 光标到行首、行尾：macOS 上 Home/End 是翻页，要用 Cmd+方向键。 */
 const LINE_ENDS = process.platform === 'darwin' ? ['Meta+ArrowLeft', 'Meta+ArrowRight'] : ['Home', 'End'];
 
-/** 等元素上的动画（例如底部面板滑上来）播完，再按坐标点它。 */
-const animationsDone = (page: Page, selector: string) =>
-  page.locator(selector).evaluate((e) => Promise.all(e.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {}))));
-
 /** 按坐标点进输入框，确认焦点真的进去了。 */
 async function tapInto(page: Page, touch: boolean, el: Locator): Promise<string> {
   await pressAt(page, touch, el);
-  await page.waitForTimeout(100);
-  return (await el.evaluate((e) => e === document.activeElement)) ? '' : '焦点没进输入框';
+  for (let i = 0; i < 30; i++) {
+    if (await el.evaluate((e) => e === document.activeElement)) return '';
+    await page.waitForTimeout(50);
+  }
+  return '焦点没进输入框';
 }
 
 const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
