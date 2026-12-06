@@ -136,7 +136,20 @@ export function parseStoredAnchor(json: string): { anchor: AnnotationAnchor; car
     const v = JSON.parse(json) as (AnnotationAnchor & { carried?: unknown }) | null;
     if (v && typeof v === 'object' && (v.type === 'text' || v.type === 'block')) {
       const { carried, ...anchor } = v;
-      return { anchor: anchor as AnnotationAnchor, carried: parseCarried(carried) };
+      const block = typeof anchor.block === 'string' ? anchor.block : '';
+      const section = typeof anchor.section === 'string' ? anchor.section : null;
+      const q = anchor.type === 'text' ? (anchor as { quote?: unknown }).quote : undefined;
+      const quote =
+        q && typeof q === 'object' && typeof (q as { exact?: unknown }).exact === 'string'
+          ? {
+              exact: (q as { exact: string }).exact,
+              prefix: typeof (q as { prefix?: unknown }).prefix === 'string' ? (q as { prefix: string }).prefix : '',
+              suffix: typeof (q as { suffix?: unknown }).suffix === 'string' ? (q as { suffix: string }).suffix : '',
+            }
+          : null;
+      // 文字批注的 quote 损坏时按整段批注处理，不让详情和结果 500
+      const clean: AnnotationAnchor = quote ? { type: 'text', block, section, quote } : { type: 'block', block, section };
+      return { anchor: clean, carried: parseCarried(carried) };
     }
   } catch {
     /* 落到下面的兜底 */

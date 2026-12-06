@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { EXAMPLE_MD, RECOMMENDED_ANSWERS, agentRequest, call, publish, revised, setup, submit, webRequest } from '../pages/test-fixtures';
 import type { TestContext } from '../test/helpers';
 import { MAX_WAITS_PER_KEY } from '../pages/wait';
+import { ARCHIVED_HOLD_SECONDS } from './agent-api';
 
 const BASE = 'https://briefing.example.com';
 const REVIEW = '/api/v1/pages/db-daily-backup/review';
@@ -61,10 +62,10 @@ describe('GET /api/v1/pages/{ref}/review：页面已归档', () => {
       expect(r.body.next).toContain('自动取消归档');
     }
 
-    // 已归档时 wait>0 也不挂起
-    const waited = await hang(t, alice.key.secret, `${REVIEW}?wait=50`).done();
-    expect(waited.elapsed).toBeLessThan(1000);
-    expect(waited.body).toMatchObject({ status: 'archived', waited_seconds: 0 });
+    // 已经归档时带 wait：挂 min(wait, ARCHIVED_HOLD_SECONDS) 秒再返回 archived，不让循环脚本空转
+    const waited = await hang(t, alice.key.secret, `${REVIEW}?wait=1`).done();
+    expect(waited.elapsed).toBeGreaterThanOrEqual(900);
+    expect(waited.body).toMatchObject({ status: 'archived', waited_seconds: 1 });
 
     // 没有 slug 的页面，next 里用 id
     const noSlug = await publish(t, alice.key.secret, EXAMPLE_MD.replace(/^slug: .*\n/m, ''));
@@ -203,5 +204,37 @@ describe('GET /api/v1/pages/{ref}/review：页面已归档', () => {
     await agentRequest(t, alice.key.secret, 'POST', '/api/v1/pages/db-daily-backup/archive');
     for (const w of second) expect((await w.done()).body.status).toBe('archived');
     expect(listeners(t, created.page.id)).toBe(0);
+  });
+  it(`已经归档时 wait=50 最多挂 ${ARCHIVED_HOLD_SECONDS} 秒就返回 archived`, async () => {
+    const { t, alice } = await setup();
+    const created = await publish(t, alice.key.secret);
+    await webRequest(t, alice.auth, 'POST', `/api/web/pages/${created.page.id}/archive`);
+    const started = Date.now();
+    const r = await call(agentRequest(t, alice.key.secret, 'GET', `${REVIEW}?wait=50`));
+    const elapsed = Date.now() - started;
+    expect(r.body).toMatchObject({ status: 'archived', waited_seconds: ARCHIVED_HOLD_SECONDS });
+    expect(elapsed).toBeGreaterThanOrEqual(ARCHIVED_HOLD_SECONDS * 1000 - 100);
+    expect(elapsed).toBeLessThan(ARCHIVED_HOLD_SECONDS * 1000 + 1500);
+    expect(listeners(t, created.page.id)).toBe(0);
+  }, 15_000);
+
+  it('已归档的页面不能提交批阅（409 page_archived），恢复后可以；归档前提交的，查状态时提示去取', async () => {
+    const { t, alice } = await setup();
+    const created = await publish(t, alice.key.secret);
+    await webRequest(t, alice.auth, 'POST', `/api/web/pages/${created.page.id}/archive`);
+    const rejected = await submit(t, alice.auth, created.page.id, { version: 1, verdict: 'approve', answers: RECOMMENDED_ANSWERS, comment: '' });
+    expect(rejected.status).toBe(409);
+    expect(rejected.body.error.code).toBe('page_archived');
+    expect((await call(agentRequest(t, alice.key.secret, 'GET', REVIEW))).body.status).toBe('archived');
+
+    await webRequest(t, alice.auth, 'POST', `/api/web/pages/${created.page.id}/restore`);
+    const ok = await submit(t, alice.auth, created.page.id, { version: 1, verdict: 'approve', answers: RECOMMENDED_ANSWERS, comment: '' });
+    expect(ok.status).toBe(200);
+    await webRequest(t, alice.auth, 'POST', `/api/web/pages/${created.page.id}/archive`);
+    const status = await call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/db-daily-backup'));
+    expect(status.body.page.status).toBe('archived');
+    expect(status.body.next).toContain('还没取走');
+    expect(status.body.next).toContain('/api/v1/pages/db-daily-backup/review');
+    expect((await call(agentRequest(t, alice.key.secret, 'GET', REVIEW))).body.status).toBe('collected');
   });
 });

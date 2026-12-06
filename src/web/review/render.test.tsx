@@ -577,4 +577,16 @@ describe('手机和平板', () => {
     expect(html).toContain('选中正文里的文字，点「批注」写下意见');
     expect(html).not.toContain('touch-act');
   });
+
+  it('已归档的待批阅页面：只读，横幅和提交栏都给「恢复」，没有提交按钮', () => {
+    const base = detail();
+    const html = renderView(detail({ page: { ...base.page, status: 'archived' } }));
+    expect(html).toContain('这个页面已归档。');
+    expect(html).toContain('恢复后才能批阅');
+    expect(html).toContain('Agent 也不会再等结果');
+    expect(html.match(/>恢复</g)).toHaveLength(2);
+    expect(html).not.toContain('同意并提交');
+    expect(html).not.toContain('全部按推荐');
+  });
 });
+

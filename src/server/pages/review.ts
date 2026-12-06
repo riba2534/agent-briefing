@@ -112,6 +112,10 @@ export function submitReview(
     const page = getPage(db, pageId)!;
     assertCurrentVersion(page, input.version);
     assertNotSubmitted(getReview(db, page.id, input.version));
+    // 归档后 Agent 被告知不要再等（见 agent-api 的 archived）：提交了也没人来取，要先恢复
+    if (page.archived_at) {
+      throw conflict('page_archived', '页面已归档，恢复后才能提交批阅', { hint: '点页面上的「恢复」，或者在列表里恢复这个页面' });
+    }
     checkComment(input.comment);
     const decisions = decisionsOf(deps, page, input.version);
     checkAnswers(decisions, input.answers, false);

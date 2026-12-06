@@ -204,7 +204,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const [conflict, setConflict] = useState<VersionConflict | null>(null);
   const submitted = review?.state === 'submitted';
   const collected = !!review?.collectedAt;
-  const editable = isCurrent && !submitted && !conflict;
+  /** 已归档的页面不能提交（Agent 那边被告知不要再等），恢复后才能批阅。 */
+  const archived = isCurrent && pageStatus === 'archived';
+  const editable = isCurrent && !submitted && !conflict && !archived;
 
   /** 这个空间的待批阅队列（页头的上一份、下一份，提交后的「下一份」）。锚点用打开页面时的更新时间，提交后也按原来的位置找下一份。 */
   const queueState = useReviewQueue(data.page.space.id, { id: pageId, updatedAt: data.page.updatedAt });
@@ -384,6 +386,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       }
       if (code === 'already_collected') {
         toast('Agent 已经取走了批阅结果，不能再修改');
+        onReload();
+        return;
+      }
+      if (code === 'page_archived') {
+        // 在别处归档了：页面刷新成只读，草稿还在，恢复后接着批
+        toast('这个页面已经归档，恢复后才能提交；填的内容都还在');
         onReload();
         return;
       }
@@ -864,6 +872,21 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     toast('已提交批阅');
   };
 
+  /** 恢复已归档的页面，回到待批阅；重新载入后接着批（草稿还在）。 */
+  const restore = async () => {
+    setBusy(true);
+    try {
+      await api('POST', `/api/web/pages/${encodeURIComponent(pageId)}/restore`);
+      notifyPendingChanged();
+      toast('已恢复，可以接着批阅');
+      onReload();
+    } catch (err) {
+      handleWriteError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const reopen = async () => {
     setBusy(true);
     try {
@@ -1236,6 +1259,14 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         </MarkLabel>
       );
       text = conflict.latest ? `Agent 刚发布了第 ${conflict.latest} 版，这一版不能再提交` : 'Agent 刚发布了新版本，这一版不能再提交';
+    } else if (archived) {
+      chip = <MarkLabel kind="idle">已归档</MarkLabel>;
+      text = '页面已归档，恢复后才能批阅';
+      actions = (
+        <button type="button" className="btn sm primary" disabled={busy} onClick={() => void restore()}>
+          恢复
+        </button>
+      );
     } else {
       chip = <MarkLabel kind="idle">只读</MarkLabel>;
       text = `第 ${version} 版是旧版本，没有提交过批阅`;
@@ -1370,12 +1401,22 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               </div>
             ) : null}
 
-            {isCurrent && pageStatus === 'archived' ? (
+            {archived ? (
               <div className="banner neutral">
                 <span className="ico" aria-hidden="true">
                   <StatusMark kind="idle" />
                 </span>
-                <div className="grow">这个页面已归档。</div>
+                <div className="grow">
+                  这个页面已归档。
+                  {submitted ? null : <div className="sub">归档后不能提交批阅，Agent 也不会再等结果。要接着批，先恢复；填过的内容都还在。</div>}
+                </div>
+                {submitted ? null : (
+                  <div className="acts">
+                    <button type="button" className="btn sm" disabled={busy} onClick={() => void restore()}>
+                      恢复
+                    </button>
+                  </div>
+                )}
               </div>
             ) : null}
 

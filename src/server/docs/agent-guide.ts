@@ -48,7 +48,7 @@ curl -sS -X PUT ${publicUrl}/api/v1/pages/db-daily-backup -H "Authorization: Bea
 3. **建页面**：\`POST /api/v1/pages\`。把响应里的 \`page.url\` 原样发给用户，告诉他请批阅、主要需要他决定什么。
 4. **取结果**：\`GET /api/v1/pages/{slug}/review?wait=50\`。
    - \`"status":"pending"\`：用户还没提交。可以马上再调一次继续等；如果用户暂时不会批，就先做别的事或结束这一轮，等用户说「批完了」再来取。不要不间断地高频轮询。
-   - \`"status":"archived"\`：页面已经归档（一般是用户在网站上归档的，通常表示这份不需要了），不会再有结果。不要再等、不要再轮询；需要时先问用户。还要推进就用 PUT 发布新版本（第 6 步），发布后自动取消归档、回到待批阅。
+   - \`"status":"archived"\`：页面已经归档（一般是用户在网站上归档的，通常表示这份不需要了），归档期间用户不能提交，不会有结果。不要再等、不要再轮询；需要时先问用户。还要推进就用 PUT 发布新版本（第 6 步），发布后自动取消归档、回到待批阅。
    - \`"status":"collected"\`（用 \`peek=true\` 只看时是 \`"reviewed"\`）：拿到结果了。\`review\` 是结构化数据，\`markdown\` 是同一份内容的可读摘要，\`next\` 说明下一步。
 5. **按结论继续**（\`review.verdict\`）：
    - \`approve\` 同意：按方案执行，\`review.decisions\` 里是用户的选择。
@@ -371,7 +371,7 @@ curl -sS ${publicUrl}/api/v1/pages/db-daily-backup -H "Authorization: Bearer $BR
 返回的 \`status\` 有三种，按它决定下一步：
 
 - \`pending\`：用户还没提交，\`review\` 为 null。可以再调一次继续等，或者先做别的事，等用户说批完了再来取。
-- \`archived\`：页面已经归档（一般是用户在网站上归档的，通常表示这份不需要了），不会再有批阅结果，\`review\` 为 null，\`archived_at\` 是归档时间。**不要再等，也不要再轮询**；需要时先问用户怎么处理。还要推进的话，用 \`PUT /api/v1/pages/{ref}\` 发布新版本，发布后自动取消归档、回到待批阅（#update）。
+- \`archived\`：页面已经归档（一般是用户在网站上归档的，通常表示这份不需要了），归档期间用户不能提交批阅，不会有结果，\`review\` 为 null，\`archived_at\` 是归档时间。**不要再等，也不要再轮询**；需要时先问用户怎么处理（用户恢复页面并批完后会让你来取）。页面已经归档时带 \`wait\` 的请求最多挂 5 秒就返回 archived；正在等的请求遇到归档立即返回。还要推进的话，用 \`PUT /api/v1/pages/{ref}\` 发布新版本，发布后自动取消归档、回到待批阅（#update）。
 - \`reviewed\` / \`collected\`：用户已提交，\`review\` 里是结果。\`collected\` 表示结果已被取走（这次或之前的读取）；用 \`peek=true\` 读、还没被取走时是 \`reviewed\`。
 
 先看有没有结果，再看归档：用户提交后、你取走之前页面被归档，结果照样能取到（\`status\` 是 \`reviewed\` / \`collected\`），只有取不到结果时才返回 \`archived\`。
@@ -412,7 +412,7 @@ curl -sS "${publicUrl}/api/v1/pages/db-daily-backup/review?wait=50" -H "Authoriz
 
 \`\`\`json
 {"status":"archived","version":2,"review":null,"waited_seconds":0,"archived_at":"2026-12-04T03:10:00.000Z",
- "next":"这个页面已经归档了（一般是用户在网站上归档的，通常表示这份不需要了），不会再有批阅结果。不要再等，也不要再轮询这个接口；需要时先问用户怎么处理。如果还要推进，用 PUT /api/v1/pages/db-daily-backup 发布新版本，发布后会自动取消归档、回到待批阅。"}
+ "next":"这个页面已经归档了（一般是用户在网站上归档的，通常表示这份不需要了），归档期间用户不能提交批阅，不会有结果。不要再等，也不要再轮询这个接口；需要时先问用户怎么处理（用户恢复页面并批完后会让你来取）。如果还要推进，用 PUT /api/v1/pages/db-daily-backup 发布新版本，发布后会自动取消归档、回到待批阅。"}
 \`\`\`
 
 字段说明：

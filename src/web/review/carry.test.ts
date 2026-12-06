@@ -83,12 +83,12 @@ describe('followsRecommendation：和服务端 followed_recommendation 一致', 
 });
 
 describe('推荐已改', () => {
-  it('recommendationChanged：和上一版的推荐比（按集合）；上一版没有这题、或拿不到上一版，按变了处理', () => {
+  it('recommendationChanged：和上一版的推荐比（按集合）；上一版没有这题按变了处理，拿不到上一版按没变处理', () => {
     expect(recommendationChanged(storage, prev())).toBe(true);
     expect(recommendationChanged(retention, prev())).toBe(false);
     expect(recommendationChanged(notify, prev())).toBe(false);
     expect(recommendationChanged(storage, prev({ decisions: {} }))).toBe(true);
-    expect(recommendationChanged(storage, null)).toBe(true);
+    expect(recommendationChanged(storage, null)).toBe(false);
   });
 
   it('推荐变了、沿用的答案没采纳新推荐：推荐已改', () => {
@@ -110,9 +110,9 @@ describe('推荐已改', () => {
     expect(decisionCarry(storage, ans(['b']), prev())).toEqual({ from: null, recChanged: false, gone: null });
   });
 
-  it('上一版没有这道题、或拿不到上一版：按推荐变了处理', () => {
+  it('上一版没有这道题：按推荐变了处理；拿不到上一版（只有本机旧草稿）：不标推荐已改，「全部按推荐」也不改它', () => {
     expect(isRecChanged(retention, carried(['a']), prev({ decisions: {} }))).toBe(true);
-    expect(isRecChanged(retention, carried(['a']), null)).toBe(true);
+    expect(isRecChanged(retention, carried(['a']), null)).toBe(false);
   });
 
   it('没有推荐的题、填空题、沿用的答案其实没答（只剩备注）：不算', () => {

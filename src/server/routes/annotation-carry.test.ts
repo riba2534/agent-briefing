@@ -446,4 +446,40 @@ describe('答案里的 carriedFrom', () => {
     expect(text).not.toContain('carriedFrom');
     expect(text).not.toContain('carried');
   });
+
+  it('拿着读出来的旧行去改：批注已经随提交搬走、被 Agent 取走时，改、删、标为已解决都按库里现在的样子判断（409）', async () => {
+    const { updateAnnotation, deleteAnnotation, resolveAnnotation } = await import('../pages/annotations');
+    const { t, alice } = await setup();
+    const { page } = await publish(t, alice.key.secret);
+    const an = await annotate(t, alice.auth, page.id, { version: 1, block: blockIn(EXAMPLE_MD, '背景'), body: 'v1 的批注' });
+    const stale = row(t, an.body.annotation.id);
+    await putVersion(t, alice, page.id, shifted('v2'));
+    later(t);
+    expect((await submit(t, alice.auth, page.id, { version: 2, verdict: 'approve', answers: RECOMMENDED_ANSWERS })).status).toBe(200);
+    expect((await result(t, alice, page.id)).body.status).toBe('collected');
+    await putVersion(t, alice, page.id, shifted('v3'));
+    // 旧行的 version 还是 1，看起来像「等着带进 v3」；库里它已经是 v2 的、被取走了
+    expect(row(t, stale.id).version).toBe(2);
+    expect(() => updateAnnotation(t.deps, stale, { body: '偷偷改掉' })).toThrow(/已经提交|不能再修改|第 2 版/);
+    expect(() => deleteAnnotation(t.deps, stale)).toThrow(/已经提交|不能再修改|第 2 版/);
+    expect(row(t, stale.id).body).toBe('v1 的批注');
+    // 标为已解决是给「上一版的批注」用的，v2 现在就是上一版，可以；旧行里的版本号不影响判断
+    expect(resolveAnnotation(t.deps, stale, true).status).toBe('resolved');
+  });
+
+  it('Agent 已经回复过的批注（用 peek 看过结果、用户又撤回了提交）算交给过 Agent，不再带进新版本', async () => {
+    const { t, alice } = await setup();
+    const { page } = await publish(t, alice.key.secret);
+    const an = await annotate(t, alice.auth, page.id, { version: 1, block: blockIn(EXAMPLE_MD, '背景'), body: 'v1 的批注' });
+    const id = an.body.annotation.id as string;
+    expect((await submit(t, alice.auth, page.id, { version: 1, verdict: 'revise', answers: RECOMMENDED_ANSWERS })).status).toBe(200);
+    expect((await result(t, alice, page.id, '?peek=true')).body.review.annotations.map((a: Json) => a.id)).toEqual([id]);
+    expect((await call(webRequest(t, alice.auth, 'POST', `/api/web/pages/${page.id}/review/reopen`, { version: 1 }))).status).toBe(200);
+    await putVersion(t, alice, page.id, shifted('v2').replace('recommendation:', `replies:\n  - { annotation: ${id}, reply: "看到了" }\nrecommendation:`));
+    const d = await detail(t, alice, page.id);
+    expect(ids(d.annotations)).not.toContain(id);
+    const prev = d.previousAnnotations.find((a) => a.id === id)!;
+    expect(prev).toMatchObject({ submitted: true, agentReply: '看到了', version: 1 });
+  });
 });
+

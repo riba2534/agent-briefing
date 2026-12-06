@@ -124,4 +124,36 @@ describe('relocateAnchor', () => {
     expect(relocateAnchor({ type: 'block', block: 'b99', section: '背景' }, V1, v2).placement).toBe('page');
     expect(relocateAnchor({ type: 'block', block: 'b7', section: '风险' }, null, v2).placement).toBe('section');
   });
+
+  it('原文在好几处出现：前后文对得上的优先，其次同一节和原来的块号；内容没变时留在原来的块', () => {
+    const v = doc(['## 备份', '这里讲备份的范围。', '', '## 计划', '每天备份一次，保留七份。', '', '> 备份要异地放一份。'].join('\n'));
+    const inQuote = idOf(v, '异地放一份');
+    const inPlan = idOf(v, '每天备份一次');
+    const anchor = (block: string, section: string | null, prefix: string, suffix: string): AnnotationAnchor => ({
+      type: 'text',
+      block,
+      section,
+      quote: { exact: '备份', prefix, suffix },
+    });
+    // 内容没变：原来在引用块里，前后文对得上，还在引用块
+    expect(relocateAnchor(anchor(inQuote, '计划', '', '要异地放一份。'), null, v).anchor.block).toBe(inQuote);
+    // 前后文指向「每天备份一次」那一段
+    expect(relocateAnchor(anchor('b99', null, '每天', '一次，保留'), null, v).anchor.block).toBe(inPlan);
+    // 没有前后文：同一节、原来的块号优先，而不是全文第一处（标题「备份」）
+    expect(relocateAnchor(anchor(inPlan, '计划', '', ''), null, v).anchor.block).toBe(inPlan);
+  });
+});
+
+describe('parseStoredAnchor', () => {
+  it('文字批注的 quote 损坏时按整段批注处理，块号和章节照旧；JSON 损坏时挂整页', async () => {
+    const { parseStoredAnchor } = await import('./common');
+    expect(parseStoredAnchor('{"type":"text","block":"b2","section":"背景"}').anchor).toEqual({ type: 'block', block: 'b2', section: '背景' });
+    expect(parseStoredAnchor('{"type":"text","block":"b2","section":null,"quote":{"exact":"原文"}}').anchor).toEqual({
+      type: 'text',
+      block: 'b2',
+      section: null,
+      quote: { exact: '原文', prefix: '', suffix: '' },
+    });
+    expect(parseStoredAnchor('not json').anchor).toEqual({ type: 'block', block: '', section: null });
+  });
 });

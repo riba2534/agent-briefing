@@ -346,9 +346,9 @@ describe('沿用标记 carriedFrom', () => {
     });
   });
 
-  it('patchAnswer：用户改了这道题（选项、备注都算），去掉沿用标记', () => {
+  it('patchAnswer：改了选项或填写的内容才去掉沿用标记，只改备注时保留（推荐已改的提示还要在）', () => {
     expect(patchAnswer(single, ans(['a'], { carriedFrom: 1 }), { selected: ['b'] })).toEqual(ans(['b']));
-    expect(patchAnswer(single, ans(['a'], { carriedFrom: 1 }), { note: '补一句' })).toEqual(ans(['a'], { note: '补一句' }));
+    expect(patchAnswer(single, ans(['a'], { carriedFrom: 1 }), { note: '补一句' })).toEqual(ans(['a'], { note: '补一句', carriedFrom: 1 }));
     expect(patchAnswer(single, ans(['a'], { carriedFrom: 1 }), { selected: [] })).toBeNull();
   });
 

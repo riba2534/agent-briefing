@@ -37,8 +37,12 @@ function previousDecision(prev: PreviousReviewDTO | null, id: string): PreviousR
   return all && Object.hasOwn(all, id) ? all[id] : undefined;
 }
 
-/** 这道题的推荐相对上一版变了没有。上一版没有这道题、或拿不到上一版时，按变了处理。 */
+/**
+ * 这道题的推荐相对上一版变了没有。上一版里没有这道题时按变了处理；拿不到上一版（previousReview 为 null，
+ * 例如只有本机没同步的旧草稿）时按没变处理：宁可少标一次，也不让「全部按推荐」覆盖用户有意的选择。
+ */
 export function recommendationChanged(d: Decision, prev: PreviousReviewDTO | null): boolean {
+  if (!prev) return false;
   const before = previousDecision(prev, d.id);
   return !before || !Array.isArray(before.recommended) || !sameSet(before.recommended, d.recommended);
 }

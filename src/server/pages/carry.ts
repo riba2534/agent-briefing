@@ -1,7 +1,7 @@
 /**
  * 没随批阅提交的批注跟到新版本。
  *
- * 「已随批阅提交」= 批注所在版本（annotations.version）的批阅 state 是 submitted。
+ * 「已随批阅提交」= 批注所在版本（annotations.version）的批阅 state 是 submitted；Agent 已经回复过的也算（它看到过）。
  * 当前版本 C 的批阅没提交时，这个页面里版本比 C 早、open、还没随批阅提交的批注都「带进 C」：
  * 读详情时现算它在 C 里的位置，不写库；提交 C 时在同一个事务里把这些行的 version 改成 C、
  * anchor 改成新位置并记下 carried（原始版本、块和章节），之后按版本查批注的逻辑（结果、计数、编辑、replies）自然生效。
@@ -41,9 +41,23 @@ export interface Relocation {
   placement: AnnotationPlacement;
 }
 
-/** 多个块命中时优先和原来同一节的，再取第一个。 */
-function pick(candidates: BriefingBlock[], section: string | null): BriefingBlock | undefined {
-  return candidates.find((b) => b.section === section) ?? candidates[0];
+/** 多个块命中时按 score 取最高的，同分取文档里靠前的。 */
+function best(candidates: BriefingBlock[], score: (b: BriefingBlock) => number): BriefingBlock | undefined {
+  let top: BriefingBlock | undefined;
+  let topScore = -1;
+  for (const b of candidates) {
+    const s = score(b);
+    if (s > topScore) {
+      top = b;
+      topScore = s;
+    }
+  }
+  return top;
+}
+
+/** 同一节加 2 分；原来的块号加 1 分（内容没变时块号多半也没变，但前面插一段就整体挪位，所以分量轻一些）。 */
+function nearOrigin(origin: AnnotationAnchor, b: BriefingBlock): number {
+  return (b.section === origin.section ? 2 : 0) + (b.id === origin.block ? 1 : 0);
 }
 
 /** 换个位置，类型不变；文字批注保留原文 quote。 */
@@ -61,9 +75,15 @@ export function relocateAnchor(origin: AnnotationAnchor, originParsed: ParsedBri
   if (origin.type === 'text') {
     const needle = normalizeText(origin.quote.exact);
     if (needle) {
-      const hit = pick(
+      // 原文出现在好几处时，前后文也对得上的优先（选中时记下的前后各最多 32 个字），再看同一节和原来的块号
+      const withBefore = normalizeText(origin.quote.prefix + origin.quote.exact);
+      const withAfter = normalizeText(origin.quote.exact + origin.quote.suffix);
+      const hit = best(
         target.blocks.filter((b) => !b.decisionId && blockPlainText(b).includes(needle)),
-        origin.section,
+        (b) => {
+          const text = blockPlainText(b);
+          return (text.includes(withBefore) ? 4 : 0) + (text.includes(withAfter) ? 4 : 0) + nearOrigin(origin, b);
+        },
       );
       if (hit) return { anchor: placeAt(origin, hit.id, hit.section), placement: 'quote' };
     }
@@ -71,9 +91,9 @@ export function relocateAnchor(origin: AnnotationAnchor, originParsed: ParsedBri
     const from = originParsed?.blocks.find((b) => b.id === origin.block);
     const text = from && !from.decisionId ? blockPlainText(from) : '';
     if (text) {
-      const hit = pick(
+      const hit = best(
         target.blocks.filter((b) => isAnnotatableBlock(b) && blockPlainText(b) === text),
-        origin.section,
+        (b) => nearOrigin(origin, b),
       );
       if (hit) return { anchor: placeAt(origin, hit.id, hit.section), placement: 'block' };
     }
@@ -122,7 +142,9 @@ export function pageCarry(deps: AppDeps, page: PageRow): PageCarry {
     return cache.get(version)!;
   };
   const isSubmitted = (version: number) => submitted.has(version);
-  const awaitsCarry = (row: AnnotationRow) => row.version < current && row.status === 'open' && !isSubmitted(row.version);
+  /** 交给过 Agent：所在版本的批阅提交了，或者 Agent 已经回复过（用 peek 看过结果、之后用户撤回了提交）。 */
+  const delivered = (row: AnnotationRow) => isSubmitted(row.version) || row.agent_reply !== null;
+  const awaitsCarry = (row: AnnotationRow) => row.version < current && row.status === 'open' && !delivered(row);
   const isCarried = (row: AnnotationRow) => !isSubmitted(current) && awaitsCarry(row);
 
   /** 原本写在哪一版、什么位置。 */
@@ -166,7 +188,7 @@ export function pageCarry(deps: AppDeps, page: PageRow): PageCarry {
       if (carriedNow && view === current) anchor = carriedNow.anchor;
       else if (row.version > view) anchor = originOf(row).anchor;
       return toAnnotationDTO(row, {
-        submitted: !carriedNow && isSubmitted(row.version),
+        submitted: !carriedNow && delivered(row),
         version: carriedNow ? current : undefined,
         anchor,
         placement: carriedNow?.placement,

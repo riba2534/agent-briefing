@@ -175,11 +175,10 @@ export function sanitizeAnswers(decisions: Decision[], raw: unknown): ReviewAnsw
   return out;
 }
 
-/** 在已有答案上改一处（用户改的，去掉沿用标记 carriedFrom）；改完什么都没填时返回 null（从答案里去掉这道题）。 */
+/** 在已有答案上改一处（用户改了选项或填写的内容时去掉沿用标记 carriedFrom，只改备注时保留）；改完什么都没填时返回 null（从答案里去掉这道题）。 */
 export function patchAnswer(decision: Decision, prev: DecisionAnswer | undefined, patch: Partial<DecisionAnswer>): DecisionAnswer | null {
   const base: DecisionAnswer = prev ?? { selected: [], other: null, text: null, note: null };
   const next: DecisionAnswer = { ...base, ...patch };
-  delete next.carriedFrom;
   if (decision.type === 'text') {
     next.selected = [];
     next.other = null;
@@ -190,6 +189,9 @@ export function patchAnswer(decision: Decision, prev: DecisionAnswer | undefined
   }
   if (next.text === '') next.text = null;
   if (next.note === '') next.note = null;
+  // 选项或填写的内容变了才算用户改过这道题（去掉沿用标记）；只改备注不算，推荐已改的提示还要留着
+  const choiceSame = next.other === base.other && next.text === base.text && next.selected.length === base.selected.length && next.selected.every((x, i) => x === base.selected[i]);
+  if (!choiceSame) delete next.carriedFrom;
   return isEmptyAnswer(next) ? null : next;
 }
 

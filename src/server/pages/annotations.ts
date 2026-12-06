@@ -5,7 +5,7 @@
  */
 import type { AppDeps } from '../context';
 import type { AnnotationRow, PageRow } from '../auth/rows';
-import { badRequest, conflict } from '../lib/errors';
+import { badRequest, conflict, notFound } from '../lib/errors';
 import { newId } from '../lib/ids';
 import { charCount } from '../../shared/briefing/issues';
 import type { AnnotationAnchor, AnnotationKind } from '../../shared/briefing/types';
@@ -39,6 +39,16 @@ function assertRowEditable(deps: AppDeps, page: PageRow, annotation: AnnotationR
   if (carry.awaitsCarry(annotation)) assertNotSubmitted(getReview(deps.db, page.id, page.current_version));
   else assertEditable(deps, page, annotation.version);
   return carry;
+}
+
+/**
+ * 在事务里按 id 重新读一次批注行：路由先读出行再等请求体，这段时间里批注可能已经随提交搬到别的版本、被取走或删掉，
+ * 不能拿那份旧行判断能不能改。
+ */
+function freshRow(deps: AppDeps, annotation: AnnotationRow): AnnotationRow {
+  const row = deps.db.get<AnnotationRow>('SELECT * FROM annotations WHERE id = ?', annotation.id);
+  if (!row) throw notFound('annotation_not_found', '批注不存在');
+  return row;
 }
 
 /** block 必须是这一版解析出的块；section 以服务端解析结果为准。 */
@@ -88,10 +98,11 @@ export function createAnnotation(
 
 export function updateAnnotation(
   deps: AppDeps,
-  annotation: AnnotationRow,
+  stale: AnnotationRow,
   input: { kind?: AnnotationKind; body?: string },
 ): AnnotationDTO {
   return deps.db.tx(() => {
+    const annotation = freshRow(deps, stale);
     const page = getPage(deps.db, annotation.page_id)!;
     const carry = assertRowEditable(deps, page, annotation);
     const body = input.body === undefined ? annotation.body : checkBody(input.body);
@@ -103,8 +114,9 @@ export function updateAnnotation(
   });
 }
 
-export function deleteAnnotation(deps: AppDeps, annotation: AnnotationRow): void {
+export function deleteAnnotation(deps: AppDeps, stale: AnnotationRow): void {
   deps.db.tx(() => {
+    const annotation = freshRow(deps, stale);
     const page = getPage(deps.db, annotation.page_id)!;
     assertRowEditable(deps, page, annotation);
     deps.db.run('DELETE FROM annotations WHERE id = ?', annotation.id);
@@ -115,8 +127,9 @@ export function deleteAnnotation(deps: AppDeps, annotation: AnnotationRow): void
  * 「上一版的批注」标为已解决 / 取消。只允许更早版本上的批注；那一版的批阅已被取走也可以，
  * 这是用户在整理自己的意见，不影响 Agent 已经拿到的结果。
  */
-export function resolveAnnotation(deps: AppDeps, annotation: AnnotationRow, resolved: boolean): AnnotationDTO {
+export function resolveAnnotation(deps: AppDeps, stale: AnnotationRow, resolved: boolean): AnnotationDTO {
   return deps.db.tx(() => {
+    const annotation = freshRow(deps, stale);
     const page = getPage(deps.db, annotation.page_id)!;
     if (annotation.version >= page.current_version) {
       throw conflict('annotation_not_previous', '只有上一版（更早版本）的批注可以标为已解决', {
