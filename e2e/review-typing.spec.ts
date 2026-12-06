@@ -94,7 +94,7 @@ test('每个输入框：点进去、打几个字、Tab 出去再 Shift+Tab 回�
   await toMid(page);
   const annoBtn = page.locator('.dock .anno-btn');
   if (await annoBtn.isVisible()) {
-    await pressAt(page, touch, annoBtn);
+    await press(touch, annoBtn);
     await page.waitForTimeout(500);
   }
   await page.evaluate(() => {
@@ -257,7 +257,7 @@ test('在侧栏（触屏是批注面板）里编辑一条批注并打字，页�
   await toMid(page);
   const annoBtn = page.locator('.dock .anno-btn');
   if (await annoBtn.isVisible()) {
-    await pressAt(page, touch, annoBtn);
+    await press(touch, annoBtn);
     await page.waitForTimeout(500);
   }
   await page.evaluate(() => {

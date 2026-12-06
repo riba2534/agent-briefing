@@ -95,6 +95,21 @@ export async function press(touch: boolean, locator: Locator): Promise<void> {
 
 export const scrollYOf = (page: Page) => page.evaluate(() => Math.round(window.scrollY * 10) / 10);
 
+/**
+ * 等程序滚动（跳题、跳批注的平滑滚动）落到位：先轮询到 measure() 的 ok 为真（最多 timeout），再等滚动停下，
+ * 返回停下后的结果（调用方以它为准）。机器忙时平滑滚动可能晚几百毫秒才开始、中途还会卡一下，只看「停没停」不可靠。
+ */
+export async function waitLanded<T extends { ok: boolean }>(page: Page, measure: () => Promise<T>, timeout = 6000): Promise<T> {
+  const deadline = Date.now() + timeout;
+  let s = await measure();
+  while (!s.ok && Date.now() < deadline) {
+    await page.waitForTimeout(100);
+    s = await measure();
+  }
+  await page.evaluate(() => window.__ab.settle());
+  return measure();
+}
+
 /** 滚到页面 30% 处并等滚动停下。 */
 export async function toMid(page: Page): Promise<void> {
   await page.evaluate(() => window.scrollTo({ top: Math.round((document.documentElement.scrollHeight - innerHeight) * 0.3), behavior: 'instant' }));

@@ -454,7 +454,7 @@ docs/              # 部署手册、设计方案、第一版范围
 
 ### 浏览器检查
 
-`e2e/` 下是用 [Playwright Test](https://playwright.dev/docs/intro) 写的浏览器检查，CI 在每个 PR 和主干上都跑（Chromium、WebKit、Firefox 各一个任务，失败时截图、trace 和报告留在任务的 Artifacts 里）。本机 `npm run e2e` 一条命令跑完：先构建，再用生产构建在 127.0.0.1 的空闲端口上起服务，数据放在临时目录，通过网页接口和 Agent API 灌数据，不连线上，也不需要外网。
+`e2e/` 下是用 [Playwright Test](https://playwright.dev/docs/intro) 写的浏览器检查，CI 在每个 PR 和主干上都跑：Chromium、Firefox 在 Linux 上，WebKit 在 macOS 上（Linux 版 WebKit 用 CPU 画阴影，这个页面滚动时每秒只有几帧），每种引擎分 3 片并行；失败时截图、trace 和报告留在任务的 Artifacts 里。本机 `npm run e2e` 一条命令跑完：先构建，再用生产构建在 127.0.0.1 的空闲端口上起服务，数据放在临时目录，通过网页接口和 Agent API 灌数据，不连线上，也不需要外网。
 
 每个检查在机主实际用的 7 个尺寸上跑：手机 390×844、iPad mini 竖屏 744×1133、平板竖屏 820×1180、iPad Pro 竖屏 1024×1366、平板横屏 1180×820、电脑 1440×900、机主的电脑窗口 2050×1100。前 5 个开触摸模拟，打开页面后先点一下空白处，让站点进入触屏输入方式（`html[data-input="touch"]`）。
 

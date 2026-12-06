@@ -3,7 +3,7 @@
  * 目标完整露在顶栏和提交栏之间（卡片比这段区域高时顶端对齐）。
  */
 import { annotateBlock } from './support/api';
-import { expect, openReview, pressAt, press, scrollYOf, tabKey, test, type Page } from './support/test';
+import { expect, openReview, pressAt, press, tabKey, test, waitLanded, type Page } from './support/test';
 
 const decIds = (page: Page) => page.evaluate(() => [...document.querySelectorAll('.doc .dec')].map((e) => e.id.slice(4)));
 const cardState = (page: Page, id: string) => page.evaluate((i) => window.__ab.card(i), id);
@@ -20,8 +20,7 @@ test('点概要卡的每一题、点提交栏的「下一题」，题目卡片�
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.waitForTimeout(100);
     await press(touch, page.locator('.overview .todo').nth(i));
-    await page.evaluate(() => window.__ab.settle(0));
-    const s = await cardState(page, ids[i]!);
+    const s = await waitLanded(page, () => cardState(page, ids[i]!));
     if (!s.ok) fails.push(`概要卡第 ${i + 1} 题：${describe(s)}`);
   }
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
@@ -29,8 +28,7 @@ test('点概要卡的每一题、点提交栏的「下一题」，题目卡片�
   const next = page.locator('.dock .next-btn');
   await expect(next).toBeVisible();
   await pressAt(page, touch, next);
-  await page.evaluate(() => window.__ab.settle(0));
-  const s = await cardState(page, ids[0]!);
+  const s = await waitLanded(page, () => cardState(page, ids[0]!));
   if (!s.ok) fails.push(`提交栏「下一题」：${describe(s)}`);
   expect(fails).toEqual([]);
 });
@@ -48,21 +46,23 @@ test('点侧栏（触屏是批注面板）里的批注，被批注的段落落�
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     const annoBtn = page.locator('.dock .anno-btn');
     if (await annoBtn.isVisible()) {
-      await pressAt(page, touch, annoBtn);
+      await press(touch, annoBtn);
       await page.locator('.r-side .anno-item').first().waitFor();
       await page.waitForTimeout(300);
     }
     const item = page.locator('.r-side .anno-item', { hasText: `整段批注〔${b}〕` });
     await item.scrollIntoViewIfNeeded();
-    const y0 = await scrollYOf(page);
     await press(touch, item.locator('.qt'));
-    await page.evaluate((y) => window.__ab.settle(y), y0);
-    const st = await page.evaluate((id) => {
-      const el = document.querySelector(`.doc-body [data-block="${CSS.escape(id)}"]`)!;
-      const r = window.__ab.rect(el);
-      return { clear: window.__ab.clear(el), top: Math.round(r.top), bottom: Math.round(r.bottom), bandTop: Math.round(window.__ab.bandTop(r)), bandBottom: Math.round(window.__ab.bandBottom(r)), sheet: !!document.querySelector('.review-page.sheet-on') };
-    }, b);
-    if (!st.clear || st.sheet) fails.push(`第 ${i + 1} 条批注（${b}）：段落 ${st.top}–${st.bottom}，可见区域 ${st.bandTop}–${st.bandBottom}${st.sheet ? '，批注面板没收起' : ''}`);
+    const st = await waitLanded(page, () =>
+      page.evaluate((id) => {
+        const el = document.querySelector(`.doc-body [data-block="${CSS.escape(id)}"]`)!;
+        const r = window.__ab.rect(el);
+        const clear = window.__ab.clear(el);
+        const sheet = !!document.querySelector('.review-page.sheet-on');
+        return { ok: clear && !sheet, top: Math.round(r.top), bottom: Math.round(r.bottom), bandTop: Math.round(window.__ab.bandTop(r)), bandBottom: Math.round(window.__ab.bandBottom(r)), sheet };
+      }, b),
+    );
+    if (!st.ok) fails.push(`第 ${i + 1} 条批注（${b}）：段落 ${st.top}–${st.bottom}，可见区域 ${st.bandTop}–${st.bandBottom}${st.sheet ? '，批注面板没收起' : ''}`);
   }
   expect(fails).toEqual([]);
 });
@@ -75,10 +75,8 @@ test('电脑：快捷键 J 去下一道没答的题、K 回上一题，落点在
   const fails: string[] = [];
   await page.locator('h1').click({ position: { x: 2, y: 2 } });
   for (const [key, idx] of [['j', 0], ['j', 1], ['j', 4], ['k', 3]] as const) {
-    const y0 = await scrollYOf(page);
     await page.keyboard.press(key);
-    await page.evaluate((y) => window.__ab.settle(y), y0);
-    const s = await cardState(page, ids[idx]!);
+    const s = await waitLanded(page, () => cardState(page, ids[idx]!));
     if (!s.ok) fails.push(`${key.toUpperCase()} 到第 ${idx + 1} 题：${describe(s)}`);
   }
   expect(fails).toEqual([]);
