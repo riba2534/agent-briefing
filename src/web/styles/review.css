@@ -208,6 +208,9 @@
   from{background:var(--highlight-strong);box-shadow:-10px 0 0 var(--highlight-strong), 10px 0 0 var(--highlight-strong)}
   to{background:transparent;box-shadow:-10px 0 0 transparent, 10px 0 0 transparent}
 }
+/* 跳到挂在整页的批注：正文纸面描一圈荧光笔色 */
+.review-page .doc.doc-flash{animation:rv-doc-flash 1.4s var(--ease)}
+@keyframes rv-doc-flash{22%{box-shadow:0 0 0 1.5px var(--highlight-line), 0 0 0 7px var(--highlight), var(--shadow-paper)}}
 /* 选中文字的批注高亮（CSS Custom Highlight API） */
 ::highlight(anno){background-color:var(--highlight);text-decoration:underline 2px var(--highlight-line)}
 ::highlight(anno-flash){background-color:var(--highlight-strong)}
@@ -338,6 +341,10 @@
 .review-page .anno-item.resolved .reply b{color:var(--ink-2)}
 .review-page .anno-item.editing{cursor:default}
 .review-page .anno-item.editing:active{transform:none}
+/* 从更早版本带过来、原文在这一版里没找到的批注：挂在哪里的说明 */
+.review-page .anno-item .place-note{margin-top:6px;font-size:12px;line-height:1.55;color:var(--ink-3)}
+/* 区头下面的一句说明（上一版没发出的批注） */
+.review-page .side-note{margin:-2px 0 10px;padding:0 2px;font-size:12.5px;line-height:1.6;color:var(--ink-3)}
 
 /* 批注编辑区（气泡和侧栏共用） */
 .review-page .anno-editor{display:flex;flex-direction:column;gap:10px}
