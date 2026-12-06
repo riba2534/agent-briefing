@@ -292,6 +292,7 @@ docker image rm agent-briefing:<不再需要的提交号>
 | 自动回滚，日志里有 `unable to open database file`、`permission denied` | 数据目录不可写：`sudo chown 1000:1000 data` |
 | 登录后马上又回到登录页 | 用和 `PUBLIC_URL` 相同的地址访问；https 站点的 cookie 带 `Secure`，经 http 访问时浏览器不会保存 |
 | 所有人一起被登录限速 | 没设 `TRUST_PROXY=true` |
+| 忘记密码（管理员或普通用户） | 在服务器上重置，见下文[「忘记密码」](#忘记密码) |
 | Agent 的 `wait` 请求返回 502 或 504 | 反向代理的超时低于 50 秒 |
 | 快照失败：`容器 agent-briefing 没有在运行` | 先看 `docker ps -a`、`docker logs agent-briefing` |
 | 快照日志：`等了 600 秒仍拿不到部署锁……跳过这次备份` | 备份时正好在部署或回滚，下一次会照常执行；需要的话部署完手工补一次 |
@@ -306,6 +307,29 @@ docker ps -a --filter name=agent-briefing
 docker logs --tail 100 agent-briefing
 tail -n 20 /home/ubuntu/software/agent-briefing/backup.log
 ```
+
+### 忘记密码
+
+网页上没有找回密码的入口。管理员自己忘了，或者其他用户来找你，都在服务器上对运行中的容器执行（容器名不是 `agent-briefing` 时换成部署时的 `CONTAINER_NAME`；用户名不区分大小写）：
+
+```bash
+docker exec agent-briefing node dist/server/cli.js reset-password <用户名>
+```
+
+输出类似：
+
+```
+已重置 alice（普通用户）的密码。
+临时密码（只显示这一次）：k7wm-3hqa-9xer-tb2n
+已让这个用户的 2 个登录会话失效，所有设备都要重新登录。
+用临时密码登录后，请到「用户设置」的「修改密码」里改成自己的密码。
+```
+
+- 临时密码是随机生成的 4 组、共 16 位小写字母和数字（不含 0、1、l、o），只在这一次的输出里显示：不写日志、不存文件，`docker logs` 里也没有，库里只存它的哈希。没抄下来就再执行一次，会换一个新的。
+- 这个用户在所有设备上的登录立即失效。把临时密码交给对方，对方登录后在头像菜单的「用户设置」→「修改密码」里改成自己的密码。只换密码，不动这个用户的空间、页面和 API key，Agent 照常能用。
+- 管理员和普通用户都这样处理。首次部署建的管理员，用户名就是当时的 `ADMIN_USERNAME`。用户已停用时照样重置，但输出会提醒「这个用户已停用，重置后仍不能登录」。
+- 用户名不存在时以退出码 1 结束，提示「找不到用户名为 … 的用户」，到管理后台的「用户」列表里核对用户名。用户名以 `-` 开头时写成 `reset-password -- <用户名>`。
+- 之前输错密码被登录限速（提示「登录尝试过于频繁」和要等几分钟）时，这个命令解除不了：限速记在运行中的服务进程里，等提示的时间过去再用临时密码登录。
 
 ## 在本机演练
 
