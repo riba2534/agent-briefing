@@ -3,8 +3,11 @@
  * 跳过打不开的、找下一份太慢、提示的停留时间。
  * 连批走所有尺寸；只和逻辑、计时有关的（提交失败、跳过、计时）只在电脑和手机上跑，三种引擎都跑。
  */
-import { createSpace, web, type SpaceRef } from './support/api';
+import { createSpace, web, type Session, type SpaceRef } from './support/api';
 import { expect, expectVisible, press, test, type Page } from './support/test';
+
+// 「批完了」会列出这个人别的空间：用自己注册的账号，不受并行的其他测试建的空间影响
+test.use({ ownAccount: true });
 
 const filler = Array.from({ length: 14 }, (_, i) => `第 ${i + 1} 段：这里是一段用来把页面撑长的正文，看看提交后的页面是不是从顶部开始，提示条会不会盖住内容。`).join('\n\n');
 function md(slug: string, title: string, extra = ''): string {
@@ -17,8 +20,8 @@ interface Seeded {
 }
 
 /** 建一个空间，按顺序发几份待批阅（列表最新的在前：最后发的是第一份）。 */
-async function seed(name: string, titles: string[]): Promise<Seeded> {
-  const space = await createSpace(name);
+async function seed(account: Session, name: string, titles: string[]): Promise<Seeded> {
+  const space = await createSpace(name, account);
   const pages: Seeded['pages'] = [];
   for (const [i, title] of titles.entries()) {
     const slug = `p-${i}`;
@@ -105,9 +108,9 @@ function submittedView(page: Page) {
 
 const qPos = (page: Page) => page.locator('.q-pos').first().textContent();
 
-test('连着批完一个空间：同意（电脑上全程键盘）→ 返回查看 → 修改批阅后重提 → 要求修改 → 否决 → 后退 → 批完了', async ({ page, touch }, testInfo) => {
-  const { space, pages } = await seed(`连批 ${uniq(testInfo)}`, ['连批 1', '连批 2', '连批 3', '连批 4']);
-  await seed(`别处 ${uniq(testInfo)}`, ['别处的一份']);
+test('连着批完一个空间：同意（电脑上全程键盘）→ 返回查看 → 修改批阅后重提 → 要求修改 → 否决 → 后退 → 批完了', async ({ page, touch, account }, testInfo) => {
+  const { space, pages } = await seed(account, `连批 ${uniq(testInfo)}`, ['连批 1', '连批 2', '连批 3', '连批 4']);
+  await seed(account, `别处 ${uniq(testInfo)}`, ['别处的一份']);
   const [p1, p2, p3, p4] = pages as [Seeded['pages'][number], Seeded['pages'][number], Seeded['pages'][number], Seeded['pages'][number]];
 
   await page.goto(`/p/${p4.id}`);
@@ -230,8 +233,8 @@ test.describe('不该跳、跳过打不开的、太慢时留在本页', () => {
     expect(s).toMatchObject({ path: `/p/${id}`, modalOpen: false, notice: null });
   };
 
-  test('提交失败（断网、服务出错、版本冲突）不跳；切换版本不跳', async ({ page, touch }, testInfo) => {
-    const { space, pages } = await seed(`失败 ${uniq(testInfo)}`, ['失败 1', '失败 2']);
+  test('提交失败（断网、服务出错、版本冲突）不跳；切换版本不跳', async ({ page, touch, account }, testInfo) => {
+    const { space, pages } = await seed(account, `失败 ${uniq(testInfo)}`, ['失败 1', '失败 2']);
     const e = pages[1]!;
     await open(page, touch, e.id);
     await answer(page, touch, '甲');
@@ -279,8 +282,8 @@ test.describe('不该跳、跳过打不开的、太慢时留在本页', () => {
     });
   });
 
-  test('下一份打不开（404、已归档）时跳过；找下一份超过 4 秒时留在本页，之后也不再跳', async ({ page, touch }, testInfo) => {
-    const { pages } = await seed(`跳过 ${uniq(testInfo)}`, ['跳过 1', '跳过 2', '跳过 3', '跳过 4', '跳过 5']);
+  test('下一份打不开（404、已归档）时跳过；找下一份超过 4 秒时留在本页，之后也不再跳', async ({ page, touch, account }, testInfo) => {
+    const { pages } = await seed(account, `跳过 ${uniq(testInfo)}`, ['跳过 1', '跳过 2', '跳过 3', '跳过 4', '跳过 5']);
     const [e1, e2, e3, e4, e5] = pages as [Seeded['pages'][number], Seeded['pages'][number], Seeded['pages'][number], Seeded['pages'][number], Seeded['pages'][number]];
 
     await test.step('下一份详情 404：跳过它去再下一份', async () => {
@@ -294,7 +297,7 @@ test.describe('不该跳、跳过打不开的、太慢时留在本页', () => {
     });
 
     await test.step('下一份已归档：绕回第一份；找下一份时弹窗按钮写「正在找下一份」', async () => {
-      await web('POST', `/pages/${e1.id}/archive`);
+      await web('POST', `/pages/${e1.id}/archive`, undefined, account);
       await answer(page, touch, '甲');
       await page.route('**/pages?status=pending', async (r) => {
         await new Promise((res) => setTimeout(res, 700));
@@ -341,8 +344,8 @@ test.describe('提示的停留时间', () => {
       return { top: p.getBoundingClientRect().top, topbar: tb, notice: !!n, noticeTop: n?.top ?? 0, noticeBottom: n?.bottom ?? 0 };
     });
 
-  test('10 秒后收起；电脑上悬停时不收、移开后接着计时；触屏上滚出屏幕后收起，正在看的段落不跳；被顶栏挡住一半时收起也不跳', async ({ page, touch }, testInfo) => {
-    const { pages } = await seed(`计时 ${uniq(testInfo)}`, ['计时 1', '计时 2', '计时 3', '计时 4']);
+  test('10 秒后收起；电脑上悬停时不收、移开后接着计时；触屏上滚出屏幕后收起，正在看的段落不跳；被顶栏挡住一半时收起也不跳', async ({ page, touch, account }, testInfo) => {
+    const { pages } = await seed(account, `计时 ${uniq(testInfo)}`, ['计时 1', '计时 2', '计时 3', '计时 4']);
     const [t1, t2, t3, t4] = pages as [Seeded['pages'][number], Seeded['pages'][number], Seeded['pages'][number], Seeded['pages'][number]];
     await page.goto(`/p/${t4.id}`);
     await page.getByRole('button', { name: '同意并提交' }).waitFor();

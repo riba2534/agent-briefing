@@ -64,7 +64,8 @@ export default defineConfig<Options>({
   forbidOnly: !!process.env.CI,
   // 不自动重试：不稳的检查要修，不能靠重试盖住
   retries: 0,
-  workers: process.env.CI ? 4 : undefined,
+  // CI 上每个 CPU 核一个 worker（Linux 4 核、macOS 3 核）；本机默认用一半的核
+  workers: process.env.CI ? '100%' : undefined,
   timeout: 90_000,
   expect: { timeout: 8_000 },
   reporter: process.env.CI ? [['list'], ['github'], ['html', { open: 'never' }]] : [['list'], ['html', { open: 'never' }]],

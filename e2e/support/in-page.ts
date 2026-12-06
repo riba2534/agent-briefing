@@ -50,8 +50,11 @@ export interface Probe {
   /** 元素整个在视口里，中心和四角（往里收几像素）点到的都是它自己：按实际叠放次序判断有没有被盖住。 */
   unobscured(el: Element): boolean;
   frame(): Promise<void>;
-  /** 等页面停止滚动（平滑滚动结束）。 */
-  settle(): Promise<void>;
+  /**
+   * 等页面停止滚动（平滑滚动结束）。传了 from（动作之前的 scrollY）时，先等滚动开始（最多 1.5 秒）再等它停下：
+   * 机器忙时程序滚动可能晚几百毫秒才开始，只看「停没停」会在开始之前就结束。
+   */
+  settle(from?: number): Promise<void>;
   /** 一张题目卡片的位置。 */
   card(id: string): CardState;
   bar(): BarState;
@@ -308,7 +311,8 @@ export function installProbe(): void {
     async frame() {
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     },
-    async settle() {
+    async settle(from) {
+      if (from !== undefined) for (let i = 0; i < 30 && Math.abs(scrollY - from) < 0.5; i++) await new Promise((r) => setTimeout(r, 50));
       let last = -1;
       let same = 0;
       for (let i = 0; i < 80 && same < 6; i++) {

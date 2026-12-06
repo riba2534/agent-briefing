@@ -25,6 +25,8 @@ const server = spawn(process.execPath, [entry], {
     DATA_DIR: dataDir,
     PUBLIC_URL: `http://127.0.0.1:${port}`,
     COOKIE_SECURE: 'false',
+    // 测试里注册新账号时换 X-Forwarded-For，绕开「每个 IP 每小时注册 10 次」的限速（见 e2e/support/api.ts 的 registerUser）
+    TRUST_PROXY: 'true',
     ADMIN_USERNAME: process.env.E2E_ADMIN_USERNAME,
     ADMIN_PASSWORD: process.env.E2E_ADMIN_PASSWORD,
     APP_COMMIT: process.env.E2E_COMMIT,

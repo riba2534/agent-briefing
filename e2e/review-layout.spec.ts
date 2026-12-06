@@ -3,7 +3,7 @@
  * 「悬浮元素」不按类名点名：position 为 fixed 或 sticky、画在屏幕上的都算（见 support/in-page.ts）。
  */
 import { submitReview } from './support/api';
-import { expect, note, openReview, press, test } from './support/test';
+import { expect, expectVisible, note, openReview, press, test } from './support/test';
 
 /**
  * 顶栏、提交栏、轻提示等悬浮元素合计挡住正文这一列的高度，占视口高度的上限。
@@ -121,6 +121,10 @@ test('每个可点的控件，滑到提交栏上方时中心点没被悬浮元�
   expect(res.fails, `${res.n} 个控件里被盖住的`).toEqual([]);
 });
 
+/**
+ * PR #2 那一类：手机宽度上确认弹窗超出屏幕。这一项只用按钮名字和 role 找元素，不依赖提交栏的类名，
+ * PR #4 改版之前的界面也能跑（用来确认它在 PR #2 之前的构建上会变红）。
+ */
 test('没有横向溢出；确认提交的弹窗整个在视口内', async ({ page, touch, longPage }) => {
   const overflow = () => page.evaluate(() => Math.round(document.documentElement.scrollWidth - innerWidth));
   await page.goto('/');
@@ -128,17 +132,21 @@ test('没有横向溢出；确认提交的弹窗整个在视口内', async ({ pa
   expect(await overflow(), '首页横向溢出（px）').toBeLessThanOrEqual(0);
 
   const p = await longPage();
-  await openReview(page, touch, p.id);
+  await page.goto(`/p/${p.id}`);
+  const approve = page.getByRole('button', { name: '同意并提交', exact: true });
+  await approve.waitFor();
+  await expectVisible(page);
+  if (touch) await page.touchscreen.tap(3, Math.round(page.viewportSize()!.height * 0.6));
   expect(await overflow(), '批阅页横向溢出（px）').toBeLessThanOrEqual(0);
 
   // 三种结论的确认弹窗：弹窗和里面的每个按钮都完整在视口里。先按推荐答完必答题、写上总评（否决要求写总评）
-  await press(touch, page.locator('.overview .btn.accent'));
-  const toggle = page.locator('.dock .comment-toggle');
-  if (await toggle.isVisible()) await press(touch, toggle);
-  await page.locator('.dock input.comment').fill('检查确认弹窗：这一段总评写得长一些，弹窗里的回顾会折成好几行');
+  await press(touch, page.getByRole('button', { name: /全部按推荐/ }));
+  const comment = page.getByPlaceholder(/^总评/);
+  if (!(await comment.isVisible())) await press(touch, page.getByRole('button', { name: /^总评/ }));
+  await comment.fill('检查确认弹窗：这一段总评写得长一些，弹窗里的回顾会折成好几行');
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (const name of ['否决', '要求修改', '同意并提交']) {
-    await press(touch, page.locator('.dock .btns button', { hasText: name }));
+    await press(touch, page.getByRole('button', { name, exact: true }));
     const dialog = page.getByRole('dialog');
     await dialog.waitFor();
     await page.waitForTimeout(300);

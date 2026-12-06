@@ -9,7 +9,7 @@
  * - 站点的 CSP（style-src 'self'）会拦住注入的 <style>：不要用 page.addStyleTag，也不要靠注入样式改页面。
  */
 import { test as base, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { BASE_URL, createSpace, fixture, session, type PageRef, type SpaceRef } from './api';
+import { BASE_URL, createSpace, fixture, registerUser, session, type PageRef, type Session, type SpaceRef } from './api';
 import { installFakeViewport, installProbe } from './in-page';
 
 export { expect };
@@ -20,9 +20,13 @@ export interface Options {
   touch: boolean;
   /** 尺寸名（phone、ipad-mini、desktop、wide……），见 playwright.config.ts。 */
   size: string;
+  /** 用新注册的账号（而不是共用的管理员）：结果和「这个人有哪些空间」有关的检查打开它，见 registerUser。 */
+  ownAccount: boolean;
 }
 
 interface Fixtures {
+  /** 这个测试用的会话：默认共用管理员，ownAccount 时是新注册的账号。浏览器和灌数据都用它。 */
+  account: Session;
   /** 这个测试自己的空间（带 API key）。 */
   space: SpaceRef;
   /** 在自己的空间里发一份长页面（e2e/fixtures/long.md）。 */
@@ -32,17 +36,20 @@ interface Fixtures {
 export const test = base.extend<Options & Fixtures>({
   touch: [false, { option: true }],
   size: ['desktop', { option: true }],
+  ownAccount: [false, { option: true }],
   baseURL: BASE_URL,
-  page: async ({ page, context }, use) => {
-    const s = session();
-    const [name, ...rest] = s.cookie.split('=');
+  account: async ({ ownAccount }, use) => {
+    await use(ownAccount ? await registerUser() : session());
+  },
+  page: async ({ page, context, account }, use) => {
+    const [name, ...rest] = account.cookie.split('=');
     await context.addCookies([{ name: name!, value: rest.join('='), url: BASE_URL, httpOnly: true }]);
     await page.addInitScript(installFakeViewport);
     await page.addInitScript(installProbe);
     await use(page);
   },
-  space: async ({}, use, testInfo) => {
-    await use(await createSpace(`e2e ${testInfo.project.name} ${testInfo.title}`.slice(0, 60)));
+  space: async ({ account }, use, testInfo) => {
+    await use(await createSpace(`e2e ${testInfo.project.name} ${testInfo.title}`.slice(0, 60), account));
   },
   longPage: async ({ space }, use) => {
     let n = 0;
