@@ -7,6 +7,9 @@ export const VERDICT_LABEL: Record<Verdict, string> = {
   reject: '否决',
 };
 
+/** 汇报的结论只有一种：已阅。库里存 approve，给 Agent 的结果里是 acknowledged。 */
+export const ACKNOWLEDGED_LABEL = '已阅';
+
 export const ANNOTATION_KIND_LABEL: Record<AnnotationKind, string> = {
   comment: '评论',
   change_request: '要求修改',

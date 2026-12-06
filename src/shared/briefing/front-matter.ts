@@ -1,8 +1,24 @@
-import { charCount, forbiddenChar, type IssueCollector } from './issues';
-import { SLUG_RE, SUMMARY_MAX_CHARS, TITLE_MAX_CHARS, type AnnotationReply, type FrontMatter, type StageInfo } from './types';
+import { charCount, forbiddenChar, type DocsAnchor, type IssueCollector } from './issues';
+import {
+  RELATED_LINK_LABEL_MAX,
+  RELATED_LINKS_MAX,
+  REPORT_OUTCOMES,
+  SLUG_RE,
+  SUMMARY_MAX_CHARS,
+  TITLE_MAX_CHARS,
+  type AnnotationReply,
+  type FrontMatter,
+  type PageType,
+  type RelatedLink,
+  type ReportOutcome,
+  type StageInfo,
+} from './types';
 import { entriesOf, isEmptyValue, parseYaml, scalarString, type YEntry, type YValue } from './yaml';
 
-const KNOWN_FIELDS = ['title', 'summary', 'stage', 'recommendation', 'path', 'slug', 'replies'];
+const KNOWN_FIELDS = ['title', 'summary', 'type', 'stage', 'recommendation', 'path', 'slug', 'replies', 'outcome', 'links'];
+
+/** 只用于汇报的字段：方案里写了只给警告、忽略。 */
+const REPORT_ONLY_FIELDS = ['outcome', 'links'];
 
 /** 没有 front matter 时 hint 里给的完整写法。 */
 export const FRONT_MATTER_EXAMPLE = [
@@ -18,6 +34,9 @@ export const FRONT_MATTER_EXAMPLE = [
 ].join('\n');
 
 const STAGE_EXAMPLE = 'stage: { steps: [调研, 出方案, 实施, 验收], current: 出方案 }';
+const TYPE_HINT = 'type 写 report（汇报：做完的事，用户看完点「已阅」）或 plan（方案：需要用户拍板，默认值，可以不写）';
+const OUTCOME_HINT = 'outcome 写 done（完成）、partial（部分完成）、blocked（受阻）、failed（失败）之一，例如：outcome: done';
+const LINKS_EXAMPLE = 'links:\n  - { label: "PR #13", url: https://github.com/owner/repo/pull/13 }\n  - https://example.com/docs';
 const SLUG_HINT = 'slug 只能用小写字母、数字和连字符，1–80 位，不能以连字符开头或结尾，例如：slug: db-daily-backup';
 const REPLIES_EXAMPLE = 'replies:\n  - { annotation: an_xxx, reply: 已按你的意见修改 }';
 
@@ -75,16 +94,175 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
   const title = readText(fields.get('title'), 'title', TITLE_MAX_CHARS, false, issues, missing);
   const summary = readText(fields.get('summary'), 'summary', SUMMARY_MAX_CHARS, true, issues, missing);
   reportMissingRequired(issues, fenceLine, missing);
+  const type = readType(fields.get('type'), issues);
+
+  let recommendation: string | null = null;
+  let outcome: ReportOutcome | null = null;
+  let links: RelatedLink[] = [];
+  if (type === 'report') {
+    const rec = fields.get('recommendation');
+    if (rec && !isEmptyValue(rec.value)) {
+      issues.warn('ignored_field', '汇报不显示 recommendation，已忽略', 'report', {
+        line: rec.line,
+        field: 'recommendation',
+        hint: '接下来的打算写进正文的「## 下一步」；需要用户拍板的事请另发一份方案（不写 type: report）',
+      });
+    }
+    outcome = readOutcome(fields.get('outcome'), issues);
+    links = readLinks(fields.get('links'), issues);
+  } else {
+    recommendation = readOptionalString(fields.get('recommendation'), 'recommendation', issues, true);
+    for (const name of REPORT_ONLY_FIELDS) {
+      const entry = fields.get(name);
+      if (entry && !isEmptyValue(entry.value)) {
+        issues.warn('ignored_field', `${name} 只用于汇报（type: report），方案里已忽略`, 'report', {
+          line: entry.line,
+          field: name,
+          hint: '这是一份汇报就在 front matter 里加 type: report；是方案就删掉这个字段',
+        });
+      }
+    }
+  }
 
   return {
     title: title ?? '',
     summary: summary ?? '',
+    type,
     stage: readStage(fields.get('stage'), issues),
-    recommendation: readOptionalString(fields.get('recommendation'), 'recommendation', issues, true),
+    recommendation,
     path: readPath(fields.get('path'), issues),
     slug: readSlug(fields.get('slug'), issues),
     replies: readReplies(fields.get('replies'), issues),
+    outcome,
+    links,
   };
+}
+
+/**
+ * 只读出页面类型，不做其他校验：列表、计数这些地方要知道很多页面的类型，又不想整份解析。
+ * 和 parseBriefing 的 frontMatter.type 一致（入库前服务端会核对）；front matter 缺失、写错时按 plan。
+ */
+export function pageTypeOf(source: string): PageType {
+  const m = FRONT_MATTER_RE.exec(source);
+  if (!m) return 'plan';
+  const parsed = parseYaml(m[1]!, 2);
+  if (!parsed.ok || parsed.root?.kind !== 'map') return 'plan';
+  const entry = parsed.root.entries.find((e) => e.key === 'type');
+  return entry && entry.value.kind === 'scalar' && entry.value.text.trim() === 'report' ? 'report' : 'plan';
+}
+
+/** 文件开头的 front matter（和 remark-frontmatter 的规则一致：第一行就是 ---，到单独一行 --- 结束）。 */
+const FRONT_MATTER_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+
+function readType(entry: YEntry | undefined, issues: IssueCollector): PageType {
+  if (!entry || isEmptyValue(entry.value)) return 'plan';
+  const text = scalarString(entry.value)?.trim();
+  if (text === 'report' || text === 'plan') return text;
+  issues.error('invalid_front_matter', text ? `type「${text}」不认识` : 'type 要写成一个单词', 'report', {
+    line: entry.value.line,
+    field: 'type',
+    hint: TYPE_HINT,
+  });
+  return 'plan';
+}
+
+function readOutcome(entry: YEntry | undefined, issues: IssueCollector): ReportOutcome | null {
+  if (!entry || isEmptyValue(entry.value)) return null;
+  const text = scalarString(entry.value)?.trim();
+  if (text && (REPORT_OUTCOMES as readonly string[]).includes(text)) return text as ReportOutcome;
+  issues.error('invalid_front_matter', text ? `outcome「${text}」不认识` : 'outcome 要写成一个单词', 'report', {
+    line: entry.value.line,
+    field: 'outcome',
+    hint: OUTCOME_HINT,
+  });
+  return null;
+}
+
+/** http(s) 地址，不带用户名密码；不合法返回 null。 */
+export function relatedLinkUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2000) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (!url.host || url.username || url.password) return null;
+  return url.href;
+}
+
+function readLinks(entry: YEntry | undefined, issues: IssueCollector): RelatedLink[] {
+  if (!entry || isEmptyValue(entry.value)) return [];
+  const v = entry.value;
+  if (v.kind !== 'seq') {
+    typeError(issues, entry, 'links', 'links 要写成列表', `例如：\n${LINKS_EXAMPLE}`, 'report');
+    return [];
+  }
+  if (v.items.length > RELATED_LINKS_MAX) {
+    typeError(issues, entry, 'links', `links 最多 ${RELATED_LINKS_MAX} 项，现在是 ${v.items.length} 项`, '只留最重要的几个，其余写进正文', 'report');
+    return [];
+  }
+  const out: RelatedLink[] = [];
+  v.items.forEach((item, i) => {
+    const field = `links[${i}]`;
+    const fail = (message: string, hint: string, line = item.line) =>
+      issues.error('invalid_front_matter', message, 'report', { line, field, hint });
+    let rawUrl: string | undefined;
+    let label: string | null = null;
+    if (item.kind === 'scalar') {
+      rawUrl = scalarString(item);
+    } else if (item.kind === 'map') {
+      const fields = entriesOf(item);
+      for (const e of item.entries) {
+        if (e.key !== 'url' && e.key !== 'label') {
+          issues.warn('unknown_field', `links 第 ${i + 1} 项的字段 ${e.key} 不认识，已忽略`, 'report', {
+            line: e.line,
+            field: `${field}.${e.key}`,
+            hint: 'links 的每一项只支持 url 和 label',
+          });
+        }
+      }
+      const urlEntry = fields.get('url');
+      rawUrl = urlEntry ? scalarString(urlEntry.value) : undefined;
+      const labelEntry = fields.get('label');
+      if (labelEntry && !isEmptyValue(labelEntry.value)) {
+        const text = scalarString(labelEntry.value)?.trim();
+        if (!text) {
+          fail(`links 第 ${i + 1} 项的 label 要写成一段文字`, `例如：\n${LINKS_EXAMPLE}`, labelEntry.value.line);
+          return;
+        }
+        if (charCount(text) > RELATED_LINK_LABEL_MAX) {
+          fail(`links 第 ${i + 1} 项的 label 最多 ${RELATED_LINK_LABEL_MAX} 字`, '把 label 缩短，细节写进正文', labelEntry.value.line);
+          return;
+        }
+        const bad = forbiddenChar(text, false);
+        if (bad !== null) {
+          fail(`links 第 ${i + 1} 项的 label 含有不允许的字符 ${bad}`, 'label 只能写一行可见文字', labelEntry.value.line);
+          return;
+        }
+        label = text;
+      }
+    } else {
+      fail(`links 第 ${i + 1} 项要写成地址，或 { label, url }`, `例如：\n${LINKS_EXAMPLE}`);
+      return;
+    }
+    if (!rawUrl) {
+      fail(`links 第 ${i + 1} 项缺少 url`, `例如：\n${LINKS_EXAMPLE}`);
+      return;
+    }
+    const url = relatedLinkUrl(rawUrl);
+    if (!url) {
+      fail(
+        `links 第 ${i + 1} 项的地址不能用：只接受 http:// 或 https:// 开头的完整地址，不能带用户名密码`,
+        `例如：url: https://github.com/owner/repo/pull/13；label 里有 # 或冒号时用引号包起来`,
+      );
+      return;
+    }
+    out.push({ url, label, line: item.line });
+  });
+  return out;
 }
 
 function reportMissingRequired(issues: IssueCollector, fenceLine: number, names: string[]): void {
@@ -97,8 +275,8 @@ function reportMissingRequired(issues: IssueCollector, fenceLine: number, names:
   }
 }
 
-function typeError(issues: IssueCollector, entry: YEntry, field: string, message: string, hint: string): void {
-  issues.error('invalid_front_matter', message, 'format', { line: entry.value.line, field, hint });
+function typeError(issues: IssueCollector, entry: YEntry, field: string, message: string, hint: string, anchor: DocsAnchor = 'format'): void {
+  issues.error('invalid_front_matter', message, anchor, { line: entry.value.line, field, hint });
 }
 
 /** 有不允许的字符时报错并返回 true。multiline 为 true 时允许换行和制表符。 */

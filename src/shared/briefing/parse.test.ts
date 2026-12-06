@@ -51,6 +51,9 @@ describe('fixtures/example.md', () => {
       path: '/基础设施/备份',
       slug: 'db-daily-backup',
       replies: [],
+      type: 'plan',
+      outcome: null,
+      links: [],
     });
   });
 

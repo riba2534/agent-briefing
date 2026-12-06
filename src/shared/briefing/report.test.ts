@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest';
+import { parseBriefing } from './parse';
+import { pageTypeOf } from './front-matter';
+
+const report = (fm: string, body = '## 做了什么\n- 改了代码\n\n## 结果\n全部通过。\n\n## 下一步\n没有。\n') => `---\n${fm}\n---\n\n${body}`;
+
+describe('汇报的 front matter', () => {
+  it('type: report，带 outcome 和 links', () => {
+    const r = parseBriefing(
+      report(
+        [
+          'title: 汇报页面上线',
+          'summary: 给站点加了汇报类页面。',
+          'type: report',
+          'outcome: done',
+          'links:',
+          '  - { label: "PR #13", url: https://github.com/o/r/pull/13 }',
+          '  - https://example.com/docs',
+        ].join('\n'),
+      ),
+    );
+    expect(r.errors).toEqual([]);
+    expect(r.warnings).toEqual([]);
+    expect(r.frontMatter).toMatchObject({
+      type: 'report',
+      outcome: 'done',
+      recommendation: null,
+      links: [
+        { label: 'PR #13', url: 'https://github.com/o/r/pull/13', line: 7 },
+        { label: null, url: 'https://example.com/docs', line: 8 },
+      ],
+    });
+  });
+
+  it('不写 type 是方案；type 写错报错带行号', () => {
+    expect(parseBriefing(report('title: a\nsummary: b')).frontMatter?.type).toBe('plan');
+    const r = parseBriefing(report('title: a\nsummary: b\ntype: summary'));
+    expect(r.errors).toMatchObject([{ code: 'invalid_front_matter', field: 'type', line: 4 }]);
+  });
+
+  it('outcome 不认识、links 写错时报错', () => {
+    const r = parseBriefing(
+      report('title: a\nsummary: b\ntype: report\noutcome: ok\nlinks:\n  - javascript:alert(1)\n  - { label: x }\n  - https://u:p@example.com/'),
+    );
+    expect(r.errors.map((e) => [e.field, e.line])).toEqual([
+      ['outcome', 5],
+      ['links[0]', 7],
+      ['links[1]', 8],
+      ['links[2]', 9],
+    ]);
+  });
+
+  it('汇报里写 recommendation、方案里写 outcome / links 只给警告', () => {
+    const a = parseBriefing(report('title: a\nsummary: b\ntype: report\nrecommendation: 建议'));
+    expect(a.errors).toEqual([]);
+    expect(a.warnings).toMatchObject([{ code: 'ignored_field', field: 'recommendation' }]);
+    expect(a.frontMatter?.recommendation).toBeNull();
+    const b = parseBriefing(report('title: a\nsummary: b\noutcome: done\nlinks: [https://example.com]'));
+    expect(b.errors).toEqual([]);
+    expect(b.warnings.filter((w) => w.code === 'ignored_field').map((w) => w.field)).toEqual(['outcome', 'links']);
+    expect(b.frontMatter).toMatchObject({ type: 'plan', outcome: null, links: [] });
+  });
+
+  it('汇报里放选择题报错，带题目所在行和改法', () => {
+    const body = '## 做了什么\n完成。\n\n```decision\nid: go\nquestion: 要不要继续？\ntype: single\noptions: [要, 不要]\n```\n';
+    const r = parseBriefing(report('title: a\nsummary: b\ntype: report', body));
+    expect(r.ok).toBe(false);
+    expect(r.errors).toMatchObject([{ code: 'decision_in_report', line: 10, field: 'type' }]);
+    expect(r.errors[0]!.hint).toContain('方案');
+  });
+
+  it('汇报按汇报的推荐章节给警告', () => {
+    const r = parseBriefing(report('title: a\nsummary: b\ntype: report', '## 做了什么\n完成。\n'));
+    expect(r.warnings).toMatchObject([{ code: 'missing_section', message: '缺少推荐的章节：结果、下一步' }]);
+  });
+});
+
+describe('pageTypeOf：只读类型，和完整解析一致', () => {
+  const cases = [
+    report('title: a\nsummary: b\ntype: report'),
+    report('title: a\nsummary: b\ntype:   report   '),
+    report('title: a\nsummary: b\ntype: "report"'),
+    report('title: a\nsummary: b\ntype: plan'),
+    report('title: a\nsummary: b'),
+    report('title: a\nsummary: b\nreplies:\n  - { annotation: an_1, reply: "type: report" }'),
+    '---\r\ntitle: a\r\nsummary: b\r\ntype: report\r\n---\r\n\r\n## 做了什么\r\n',
+    'no front matter\ntype: report\n',
+  ];
+  it.each(cases.map((c, i) => [i, c]))('第 %i 个', (_, source) => {
+    expect(pageTypeOf(source)).toBe(parseBriefing(source).frontMatter?.type ?? 'plan');
+  });
+});

@@ -25,15 +25,54 @@ export interface AnnotationReply {
   reply: string;
 }
 
+/**
+ * 页面类型：plan 方案（默认，用户作答、给结论）；report 汇报（用户看完点「已阅」，可以写批注）。
+ * 由 front matter 的 type 字段决定，按版本算：同一个页面的不同版本可以是不同类型。
+ */
+export type PageType = 'plan' | 'report';
+
+/** 汇报的结果状态：完成 / 部分完成 / 受阻 / 失败。 */
+export type ReportOutcome = 'done' | 'partial' | 'blocked' | 'failed';
+
+export const REPORT_OUTCOMES: readonly ReportOutcome[] = ['done', 'partial', 'blocked', 'failed'];
+
+export const REPORT_OUTCOME_LABEL: Record<ReportOutcome, string> = {
+  done: '完成',
+  partial: '部分完成',
+  blocked: '受阻',
+  failed: '失败',
+};
+
+/** 汇报页头的相关链接（PR、文档、部署地址）。url 只接受 http(s)，不带用户名密码。 */
+export interface RelatedLink {
+  url: string;
+  /** 没写为 null，界面上用域名代替。 */
+  label: string | null;
+  /** links 列表里这一项所在行。 */
+  line: number;
+}
+
+/** links 最多几项。 */
+export const RELATED_LINKS_MAX = 10;
+/** 相关链接的 label 最多几个字。 */
+export const RELATED_LINK_LABEL_MAX = 60;
+
 export interface FrontMatter {
   title: string;
   summary: string;
+  /** 不写为 plan。 */
+  type: PageType;
   stage: StageInfo | null;
+  /** 只用于方案；汇报里写了会被忽略（警告）。 */
   recommendation: string | null;
   /** 原样保留 Agent 写的 path（未规范化）；规范化由服务端用 normalizeFolderPath 做。 */
   path: string | null;
   slug: string | null;
   replies: AnnotationReply[];
+  /** 汇报的结果状态；没写或是方案时为 null。 */
+  outcome: ReportOutcome | null;
+  /** 汇报的相关链接；没写或是方案时为空数组。 */
+  links: RelatedLink[];
 }
 
 /** slug 规则：小写字母、数字、连字符，1–80 位，不能以连字符开头或结尾，不能以 pg_ 开头。 */
@@ -94,7 +133,44 @@ export interface BriefingBlock {
    * 但第一段开头的 [!NOTE] 标记已从 node 的子节点里删掉。
    */
   alert?: AlertKind;
+  /**
+   * 这个块是关键数字（```metrics 代码块）时的各项。node 仍是 lang 为 metrics 的 code 节点，渲染时改用数字卡片。
+   * 写错的 metrics 块不设这个字段（发布时报错），渲染端按普通代码块显示。
+   */
+  metrics?: MetricItem[];
+  /**
+   * 这个块是折叠块（> [!DETAILS] 标题）时的标题。node 仍是 blockquote，
+   * 第一段开头的 [!DETAILS] 标记和同一行的标题已从 node 的子节点里删掉，剩下的是折叠起来的内容。
+   */
+  details?: { title: string };
 }
+
+/** 关键数字的一项：名称 + 数值（都是纯文本），detail 是数值下面的一行小字。 */
+export interface MetricItem {
+  label: string;
+  value: string;
+  detail: string | null;
+}
+
+/** 内联图片（data 地址）允许的类型。 */
+export type InlineImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
+
+/**
+ * 校验通过的内联图片。解析器把它挂在 mdast image 节点的 data.inlineImage 上（见 INLINE_IMAGE_KEY）；
+ * 渲染端只认这个字段：有它才生成 <img>，src 用 src（按校验过的类型和 base64 重新拼的 data 地址），不用节点上的原始 url。
+ */
+export interface InlineImage {
+  mime: InlineImageMime;
+  /** data:<mime>;base64,<数据>，由解析器重新拼出。 */
+  src: string;
+  /** 解码后的字节数。 */
+  bytes: number;
+  width: number;
+  height: number;
+}
+
+/** mdast image 节点 data 上存放 InlineImage 的键。 */
+export const INLINE_IMAGE_KEY = 'inlineImage';
 
 export interface TocEntry {
   blockId: string;

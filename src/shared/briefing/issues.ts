@@ -1,7 +1,10 @@
 import type { BriefingIssue } from './types';
 
-/** 说明文档（agent-guide.md）里的小节锚点。format：front matter 和正文格式；decision：选择题。 */
-export type DocsAnchor = 'format' | 'decision';
+/**
+ * 说明文档（agent-guide.md）里的小节锚点。format：front matter 和正文格式；decision：选择题；
+ * report：汇报；metrics：关键数字；details：折叠块；images：图片。
+ */
+export type DocsAnchor = 'format' | 'decision' | 'report' | 'metrics' | 'details' | 'images';
 
 export interface IssueInput {
   line?: number;

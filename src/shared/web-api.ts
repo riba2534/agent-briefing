@@ -2,7 +2,7 @@
  * 网页接口（/api/web/*，会话 cookie + CSRF）的请求和响应类型。前后端共用，改动由 leader 负责。
  * 路由清单和错误码见 CONTRACT.md。时间字段都是 ISO 8601 UTC 字符串。
  */
-import type { AnnotationAnchor, AnnotationKind, ReviewAnswers, Verdict } from './briefing/types';
+import type { AnnotationAnchor, AnnotationKind, PageType, ReviewAnswers, Verdict } from './briefing/types';
 
 /* ---------------- 账号 ---------------- */
 
@@ -248,8 +248,10 @@ export interface SpaceDTO {
   counts: {
     /** 未归档页面数 */
     pages: number;
-    /** 待批阅（status=pending，未归档） */
+    /** 待处理（status=pending，未归档），方案和汇报都算 */
     pending: number;
+    /** pending 里当前版本是汇报的（待阅）；pending - pendingReports 是要做决定的方案。旧服务端不返回 */
+    pendingReports?: number;
     /** 已批阅、等 Agent 取走（status=reviewed，未归档） */
     reviewed: number;
     archived: number;
@@ -313,18 +315,27 @@ export interface PageListItemDTO {
   /** 当前版本的来源 key 名称 */
   keyName: string | null;
   updatedAt: string;
+  /** 当前版本的类型：plan 方案、report 汇报。旧服务端不返回，按 plan 处理。 */
+  type?: PageType;
 }
 
 /**
- * GET /api/web/spaces/:spaceId/pages?folderId=&status=
+ * GET /api/web/spaces/:spaceId/pages?folderId=&status=&type=
  * - 不传 folderId：整个空间（递归）；folderId=root：只看空间根下直接放的页面；folderId=fd_...：只看这个目录下直接放的页面。
  * - status：all（默认，不含已归档）| pending | reviewed | collected | archived
- * counts 是同一个 folderId 范围内各状态的数量，用于标签页上的数字。
+ * - type：不传为全部；plan 只看方案；report 只看汇报（按当前版本的类型）。其他值 400 invalid_request。
+ * counts 是同一个 folderId、同一个 type 范围内各状态的数量，用于状态标签页上的数字。
+ * typeCounts 是同一个 folderId、同一个 status 范围内方案和汇报各有多少，用于类型筛选上的数字。
  */
 export interface PageListResponse {
   items: PageListItemDTO[];
   counts: { all: number; pending: number; reviewed: number; collected: number; archived: number };
+  /** 旧服务端不返回。 */
+  typeCounts?: { plan: number; report: number };
 }
+
+/** 列表的类型筛选。 */
+export type PageTypeFilter = 'all' | PageType;
 
 export interface PageVersionInfoDTO {
   version: number;
@@ -440,6 +451,9 @@ export interface SaveDraftRequest {
  * POST /api/web/pages/:pageId/review/submit
  * approve：必答题都要答完；reject：comment 必填；revise：至少一条批注或 comment。
  * version 不是当前版本时返回 409 version_conflict（Agent 刚发布了新版本）。
+ * 汇报（这一版的 type 为 report）：前端传 approve，表示「已阅」，批注和总评都可以为空。服务端对汇报一律按 approve 存
+ * （还在用缓存旧前端的浏览器可能传 revise / reject），不检查必答和总评；返回的 review.verdict 也是 approve。
+ * 给 Agent 的结果里，汇报这一版的 approve 显示为 acknowledged（已阅）。
  */
 export interface SubmitReviewRequest {
   version: number;

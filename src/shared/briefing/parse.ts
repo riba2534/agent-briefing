@@ -21,6 +21,9 @@ import {
 /** 推荐的章节（方案 §2.2），缺了只给一条汇总警告。二级标题包含这些字即算有。 */
 export const RECOMMENDED_SECTIONS = ['背景', '做了什么', '方案', '需要你决定', '风险', '下一步'];
 
+/** 汇报推荐的章节，规则同上。 */
+export const REPORT_SECTIONS = ['做了什么', '结果', '下一步'];
+
 /** 原始 HTML 警告最多逐行列出这么多条，其余合并成一条。 */
 const HTML_WARNING_LIMIT = 20;
 
@@ -90,15 +93,28 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
     blocks.push(block);
   });
 
+  const isReport = frontMatter?.type === 'report';
+  if (isReport) {
+    for (const d of decisions) {
+      issues.error('decision_in_report', `汇报里不能放选择题（${d.id}）：汇报只给用户看，不需要他作答`, 'report', {
+        line: d.line,
+        field: 'type',
+        hint: '需要用户拍板的事请发成方案：去掉 front matter 里的 type: report；只是汇报就把这道题改写成正文',
+      });
+    }
+  }
+
+  const sections = isReport ? REPORT_SECTIONS : RECOMMENDED_SECTIONS;
+  const sectionsAnchor = isReport ? 'report' : 'format';
   if (blocks.length === 0) {
-    issues.warn('empty_body', '正文是空的', 'format', {
-      hint: `在 front matter 后面用二级标题分节写正文，推荐顺序：${RECOMMENDED_SECTIONS.join(' → ')}`,
+    issues.warn('empty_body', '正文是空的', sectionsAnchor, {
+      hint: `在 front matter 后面用二级标题分节写正文，推荐顺序：${sections.join(' → ')}`,
     });
   } else {
-    const missing = RECOMMENDED_SECTIONS.filter((name) => !toc.some((t) => t.text.includes(name)));
+    const missing = sections.filter((name) => !toc.some((t) => t.text.includes(name)));
     if (missing.length > 0) {
-      issues.warn('missing_section', `缺少推荐的章节：${missing.join('、')}`, 'format', {
-        hint: `用二级标题分节，推荐顺序：${RECOMMENDED_SECTIONS.map((s) => `## ${s}`).join(' → ')}`,
+      issues.warn('missing_section', `缺少推荐的章节：${missing.join('、')}`, sectionsAnchor, {
+        hint: `用二级标题分节，推荐顺序：${sections.map((s) => `## ${s}`).join(' → ')}`,
       });
     }
   }
