@@ -125,6 +125,13 @@ describe('validateAnswers', () => {
     expect(bad({ retention: { selected: ['o1'], note: 5 } })).toEqual([expect.objectContaining({ field: 'answers.retention' })]);
     // 缺省字段按空处理
     expect(bad({ retention: { selected: ['o1'] } })).toEqual([]);
+    // carriedFrom：不写、null 或正整数
+    expect(bad({ retention: { selected: ['o1'], carriedFrom: 2 }, storage: { selected: [], carriedFrom: null } })).toEqual([]);
+    for (const v of [0, -1, 1.5, '2', true, Number.NaN]) {
+      expect(bad({ retention: { selected: ['o1'], carriedFrom: v } })).toEqual([
+        expect.objectContaining({ code: 'invalid_answers', field: 'answers.retention', message: expect.stringContaining('carriedFrom') }),
+      ]);
+    }
     expect(bad(JSON.parse('{"__proto__": {"selected": []}}'))).toEqual([expect.objectContaining({ field: 'answers.__proto__' })]);
   });
 });
