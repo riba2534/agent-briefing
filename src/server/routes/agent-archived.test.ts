@@ -61,10 +61,9 @@ describe('GET /api/v1/pages/{ref}/review：页面已归档', () => {
       expect(r.body.next).toContain('自动取消归档');
     }
 
-    // 已归档时 wait>0 也不挂起、不占名额
-    const started = Date.now();
-    const waited = await call(agentRequest(t, alice.key.secret, 'GET', `${REVIEW}?wait=50`));
-    expect(Date.now() - started).toBeLessThan(1000);
+    // 已归档时 wait>0 也不挂起
+    const waited = await hang(t, alice.key.secret, `${REVIEW}?wait=50`).done();
+    expect(waited.elapsed).toBeLessThan(1000);
     expect(waited.body).toMatchObject({ status: 'archived', waited_seconds: 0 });
 
     // 没有 slug 的页面，next 里用 id
