@@ -34,7 +34,7 @@ const REPORT = [
   'outcome: done',
   'links:',
   '  - { label: "PR #13", url: https://github.com/riba2534/agent-briefing/pull/13 }',
-  '  - https://ainote.example.com',
+  '  - https://site.example.com',
   'stage: { steps: [开发, 上线, 验证], current: 验证 }',
   '---',
   '',
@@ -161,7 +161,7 @@ describe('汇报：待阅', () => {
     );
     // 没写 label：用域名，旁边不再重复
     expect(ov).toContain(
-      '<li><a class="rp-link glass-row" href="https://ainote.example.com/" target="_blank" rel="noopener noreferrer"><span class="rp-link-text">ainote.example.com</span></a></li>',
+      '<li><a class="rp-link glass-row" href="https://site.example.com/" target="_blank" rel="noopener noreferrer"><span class="rp-link-text">site.example.com</span></a></li>',
     );
     expect(ov).toContain('不需要你做决定');
     expect(ov).toContain('看完点「已阅」就行');
