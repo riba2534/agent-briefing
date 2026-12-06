@@ -10,3 +10,6 @@ data/
 coverage/
 .DS_Store
 .vite/
+test-results/
+playwright-report/
+blob-report/
