@@ -173,8 +173,8 @@ links:
 和方案一样用 \`POST /api/v1/pages\`（#publish）。响应里的 \`page\` 多一个 \`"type":"report"\`，\`decisions\` 是空数组：
 
 \`\`\`json
-{"page":{"id":"pg_8q2w4e6r1t3x9k7m","slug":"db-backup-report","title":"数据库每日备份已上线","path":"/基础设施/备份",
-  "status":"pending","version":1,"url":"${publicUrl}/p/pg_8q2w4e6r1t3x9k7m","type":"report"},
+{"page":{"id":"pg_8q2w4e6r1t3x9k7m","slug":"db-backup-report","title":"数据库每日备份已上线","type":"report",
+  "path":"/基础设施/备份","status":"pending","version":1,"url":"${publicUrl}/p/pg_8q2w4e6r1t3x9k7m"},
  "created_folders":[],
  "decisions":[],
  "warnings":[],

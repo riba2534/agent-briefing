@@ -95,7 +95,7 @@ export function preparePublish(deps: AppDeps, input: PublishInput): PreparedPubl
       field: 'type',
       line: frontMatterLine(input.source, 'type'),
       hint: 'type 单独写一行：type: report',
-      docs: guideUrl(deps, 'front-matter'),
+      docs: guideUrl(deps, 'report'),
     });
   }
   rememberPageType(contentHash, fm.type);
