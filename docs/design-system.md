@@ -62,7 +62,13 @@
 | 分段控件 | `.seg` + 子元素 `.on` 或 `aria-pressed/selected/checked/current` | 代替下划线 tab |
 | 键盘按键 | `<kbd>` | 只标真实可用的按键；按钮里的键帽不加底色，触屏上不显示 |
 | 标签 | `.chip`、`.chip.rec`（Agent 推荐）、`.chip.revise`、`.chip.outline` | 外层可用 `--chip-bg` 换默认底色 |
-| 状态记号 | `StatusMark`、`MarkLabel`（记号 + 文字）、`StatusChip`、`VerdictChip`（`src/web/ui/StatusChip.tsx`） | 待批阅=琥珀点，已批阅（等 Agent 取走）=光环，已被取走=对勾，已归档=空心圈，有新版本=橙点；记号里的图形用 `icons.tsx`。光环 `spin` 转 4 圈后停住，只有加载中一直转 |
+| 状态记号 | `StatusMark`、`MarkLabel`（记号 + 文字）、`StatusChip`、`VerdictChip`（`src/web/ui/StatusChip.tsx`） | 待批阅=琥珀点，已批阅（等 Agent 取走）=光环，已被取走=对勾，已归档=空心圈，有新版本=橙点；记号里的图形用 `icons.tsx`。光环 `spin` 转 4 圈后停住，只有加载中一直转。汇报的记号相同，文字用 `statusLabel(status, type)`：待阅、已阅 |
+| 已阅（汇报的结论） | `VerdictChip({ verdict, type: 'report' })`，`.verdict.v-ack` | 墨色对勾 + 墨色文字「已阅」；方案的同意、要求修改、否决照旧是绿、橙、红 |
+| 页面类型记号 | `TypeTag`（`.chip.type-tag`） | 汇报显示「汇报」小标签：强调色描边、透明底，和琥珀色的「需要你处理」分开；方案不显示，现有页面的样子不变。用在列表、页头、手机卡片上 |
+| 汇报的结果状态记号 | `.outcome` | 汇报页头的 `outcome`：完成=绿色对勾，部分完成=橙色，受阻=橙色，失败=红色；语义色只用于记号和文字 |
+| 关键数字卡片 | `.metrics` | ```` ```metrics ```` 渲染成一排数字卡片：名称、数值，数值下面可以有一行小字（detail） |
+| 折叠块 | `.fold`（原生 `<details>` + `<summary>`） | `> [!DETAILS] 标题` 渲染成默认收起的折叠块；侧栏点批注跳到折叠块里的内容时先展开 |
+| 正文图片 | `.md-figure`（`<figure>` + `<figcaption>`）、`.md-img` | 内联图片：`max-width:100%; height:auto`，带 `width`、`height`、`loading="lazy"`，手机上不横向溢出；一个段落里只有这张图时显示成 figure，说明文字不进选字批注 |
 | 纸面、色板 | `.card`、`.paper`、`.plate`、`.plate-soft`、`.glass-row` | |
 | 空状态 | `.empty`（`.is-page` 整页、`.compact` 白纸版）、`.empty-tile`、`.empty-title`、`.empty-text`、`.empty-acts` | 小色板记号 + 标题 + 一句话 + 按钮 |
 | 提示条 | `.banner` + `.info` / `.ok` / `.warn` / `.revise` / `.reject`，左侧 `.ico` | 白纸 + 彩色记号块 |

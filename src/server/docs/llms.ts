@@ -2,12 +2,16 @@
 export function llmsTxt(publicUrl: string): string {
   return `# Agent Briefing
 
-> 把 Agent 写的方案（Markdown）做成网页给用户批阅；用户选择、批注并给出结论（同意 / 要求修改 / 否决），Agent 再用 API 取回结果。网站不会主动通知 Agent。
+> 把 Agent 写的 Markdown 做成网页给用户看。方案：用户选择、批注并给出结论（同意 / 要求修改 / 否决）；汇报（type: report）：用户看完点「已阅」，可以写批注。Agent 再用 API 取回结果。网站不会主动通知 Agent。
 
 先读使用说明，里面有完整流程、Markdown 格式、每个接口的 curl 示例和错误码。鉴权用请求头 Authorization: Bearer <API key>。
 
 - [使用说明](${publicUrl}/agent-guide.md): 给 Agent 的完整说明，从这里开始
-- [Markdown 格式](${publicUrl}/agent-guide.md#format): front matter、7 种内容块、选择题
+- [汇报](${publicUrl}/agent-guide.md#report): 只需要用户知道、不需要他拍板的事发汇报（front matter 写 type: report）；不能有选择题，发完不用等，之后再取结果
+- [Markdown 格式](${publicUrl}/agent-guide.md#format): front matter、10 种内容块、选择题
+- [关键数字](${publicUrl}/agent-guide.md#metrics): \`\`\`metrics 代码块，显示成一排数字卡片
+- [折叠块](${publicUrl}/agent-guide.md#details): > [!DETAILS] 标题，长日志和过程细节默认收起
+- [图片](${publicUrl}/agent-guide.md#images): 用 data 地址内联 png / jpeg / webp，先压缩；外链图片不显示
 - [取批阅结果](${publicUrl}/agent-guide.md#review): GET /api/v1/pages/{ref}/review?wait=50；status 为 pending 时再等，为 archived（页面已归档）时不要再等
 - [错误码](${publicUrl}/agent-guide.md#errors): 错误格式和常见错误的改法
 - [OpenAPI](${publicUrl}/openapi.json): 机器可读的接口描述（OpenAPI 3.1）
