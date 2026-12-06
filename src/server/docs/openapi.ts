@@ -1,4 +1,4 @@
-/** /openapi.json：OpenAPI 3.1 描述 Agent API 的 10 个接口、Bearer 鉴权和统一的错误格式。 */
+/** /openapi.json：OpenAPI 3.1 描述 Agent API 的 10 个接口、Bearer 鉴权和统一的错误格式；页面分方案和汇报两类。 */
 
 type Schema = Record<string, unknown>;
 
@@ -8,6 +8,9 @@ const nullable = (s: Schema): Schema => ({ anyOf: [s, { type: 'null' }] });
 const strArray: Schema = { type: 'array', items: { type: 'string' } };
 
 const next = str('一句话说明下一步该做什么');
+const verdictEnum = ['approve', 'revise', 'reject', 'acknowledged'];
+const verdictText =
+  'approve 同意 / revise 要求修改 / reject 否决；这一版是汇报（type: report）时是 acknowledged（已阅）';
 
 function json(schema: Schema, description: string) {
   return { description, content: { 'application/json': { schema } } };
@@ -38,7 +41,9 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
   };
   const publishBody = {
     required: true,
-    description: 'Markdown 原文（front matter + 正文 + decision 代码块），或 JSON 信封。可以用 Content-Encoding: gzip，解压后最多 1 MiB。',
+    description:
+      'Markdown 原文（front matter + 正文 + decision 代码块），或 JSON 信封。front matter 写 type: report 是汇报（不能有 decision 代码块）。' +
+      '可以用 Content-Encoding: gzip，解压后最多 1 MiB（内联图片也算在内）。',
     content: {
       'text/markdown': { schema: { type: 'string' } },
       'text/plain': { schema: { type: 'string' } },
@@ -48,11 +53,13 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
 
   const errorCodes = [400, 401, 404, 409, 413, 415, 429];
   const errorText: Record<number, string> = {
-    400: '请求或 Markdown 不合法（errors 一次列出全部问题）',
+    400:
+      '请求或 Markdown 不合法（errors 一次列出全部问题），例如 invalid_front_matter、invalid_decision、decision_in_report（汇报里放了选择题）、' +
+      'invalid_metrics（关键数字块写错）、invalid_image（内联图片不合格）、invalid_request',
     401: '缺少 key（missing_key）、key 无效（invalid_key）或已吊销（key_revoked）',
     404: '页面或版本不存在（page_not_found / version_not_found）；不属于这个 key 所在空间的页面也是 404',
     409: 'slug_taken 或 idempotency_conflict',
-    413: 'too_large：内容超过 1 MiB',
+    413: 'too_large：内容超过 1 MiB（按解压后计算，内联图片也算在内；有内联图片时错误信息里写图片张数、合计大小，line 指向最大的一张）',
     415: 'unsupported_media_type：不支持的 Content-Type 或 Content-Encoding',
     429: 'rate_limited（写操作每个 key 每分钟 60 次）或 too_many_waits（每个 key 同时最多 5 个等待）；带 Retry-After',
   };
@@ -64,7 +71,8 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
       title: 'Agent Briefing Agent API',
       version: '1',
       description:
-        `Agent 用 API key 把 Markdown 方案发布成网页，用户在网页上批阅，Agent 再取回结果。每个成功响应都带 next 字段。完整说明：${guide}`,
+        'Agent 用 API key 把 Markdown 发布成网页，用户在网页上批阅，Agent 再取回结果。页面分两类：方案（默认）由用户作答并给出结论；' +
+        `汇报（front matter 写 type: report）用户看完点「已阅」，Agent 发完不用等。每个成功响应都带 next 字段。完整说明：${guide}`,
     },
     servers: [{ url: publicUrl }],
     externalDocs: { description: '给 Agent 的使用说明', url: guide },
@@ -143,6 +151,13 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
               description: 'all（默认，不含已归档）',
               schema: { type: 'string', enum: ['all', 'pending', 'reviewed', 'collected', 'archived'], default: 'all' },
             },
+            {
+              name: 'type',
+              in: 'query',
+              required: false,
+              description: 'report 只列汇报，plan 只列方案（按当前版本的类型）；不传为全部',
+              schema: { type: 'string', enum: ['plan', 'report'] },
+            },
             { name: 'cursor', in: 'query', required: false, description: '上一页的 next_cursor', schema: { type: 'string' } },
             { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 } },
           ],
@@ -169,6 +184,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
         get: {
           operationId: 'getReview',
           summary: '取批阅结果（默认标记为已取走，peek=true 不标记）',
+          description: '汇报不用挂着 wait 等：发完先做别的事，之后再不带 wait 取一次，看用户有没有留批注。汇报的 review.verdict 是 acknowledged，decisions 为空数组。',
           parameters: [
             refParam,
             {
@@ -236,7 +252,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           type: 'object',
           required: ['code', 'message'],
           properties: {
-            code: str('错误码，例如 invalid_decision、page_not_found'),
+            code: str('错误码，例如 invalid_decision、decision_in_report、invalid_metrics、invalid_image、page_not_found'),
             message: str(),
             line: { type: 'integer', description: 'Markdown 里的行号（从 1 开始）' },
             field: str('出错的字段'),
@@ -270,6 +286,11 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             status: ref('PageStatus'),
             version: { type: 'integer' },
             url: str('给用户打开的页面链接'),
+            type: {
+              type: 'string',
+              enum: ['report'],
+              description: '只在当前版本是汇报（front matter 写了 type: report）时出现；方案没有这个字段',
+            },
           },
         },
         DecisionSummary: {
@@ -332,7 +353,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
               properties: {
                 version: { type: 'integer' },
                 state: { type: 'string', enum: ['draft', 'submitted'] },
-                verdict: nullable({ type: 'string', enum: ['approve', 'revise', 'reject'] }),
+                verdict: nullable({ type: 'string', enum: verdictEnum, description: verdictText }),
                 submitted_at: nullable(str()),
                 collected_at: nullable(str()),
               },
@@ -381,15 +402,15 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
               type: 'object',
               properties: {
                 id: str(),
-                verdict: { type: 'string', enum: ['approve', 'revise', 'reject'] },
+                verdict: { type: 'string', enum: verdictEnum, description: verdictText },
                 submitted_at: str(),
                 collected_at: nullable(str()),
                 comment: str(),
-                decisions: { type: 'array', items: ref('ReviewDecision') },
+                decisions: { type: 'array', items: ref('ReviewDecision'), description: '每道选择题一项；汇报为空数组' },
                 annotations: { type: 'array', items: ref('ReviewAnnotation') },
               },
             },
-            markdown: str('给模型读的摘要'),
+            markdown: str('给模型读的摘要；汇报的标题是「# 汇报已阅（第 N 版）」，没有「## 决定」一节'),
             next,
           },
         },

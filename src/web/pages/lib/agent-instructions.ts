@@ -3,11 +3,12 @@ export function trimBaseUrl(publicUrl: string): string {
   return publicUrl.trim().replace(/\/+$/, '');
 }
 
-/** 新建 key 后弹窗里「交给 Agent 的说明」（文本见 CONTRACT.md 第 5 节）。 */
+/** 新建 key 后弹窗里「交给 Agent 的说明」（文本见 CONTRACT.md 第 5 节；第二句区分方案和汇报）。 */
 export function agentInstructions(publicUrl: string, secret: string): string {
   const base = trimBaseUrl(publicUrl);
   return [
-    '你可以用 Agent Briefing 把需要我批阅的方案做成网页。',
+    '你可以用 Agent Briefing 把要给我看的方案和汇报做成网页。',
+    '需要我拍板的发方案；只是汇报进展和结果的发汇报（front matter 写 type: report），汇报发完不用等我看。',
     `地址：${base}`,
     `API key：${secret}`,
     '（放进环境变量 BRIEFING_KEY，不要写进代码仓库）',
