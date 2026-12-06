@@ -880,6 +880,18 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       queueState.reload();
       notifyPendingChanged();
       toast('已撤回提交，可以继续修改；改完需要重新提交');
+      // 更早版本上没随批阅提交过的批注，这一版提交着时只能挂在「上一版没发出的批注」里；撤回后它们带进这一版，重新取一次批注
+      if (prevAnnotations.some((a) => !a.submitted)) {
+        try {
+          const d = await api<PageDetailResponse>('GET', `/api/web/pages/${encodeURIComponent(pageId)}`);
+          if (aliveRef.current && d.version.version === version) {
+            setAnnotations(d.annotations);
+            setPrevAnnotations(d.previousAnnotations);
+          }
+        } catch {
+          /* 取不到时保持现状，刷新页面后会显示 */
+        }
+      }
     } catch (err) {
       handleWriteError(err);
     } finally {
