@@ -4,7 +4,7 @@
  * 连批走所有尺寸；只和逻辑、计时有关的（提交失败、跳过、计时）只在电脑和手机上跑，三种引擎都跑。
  */
 import { createSpace, web, type Session, type SpaceRef } from './support/api';
-import { expect, expectVisible, press, test, type Page } from './support/test';
+import { expect, expectVisible, press, test, waitLanded, type Page } from './support/test';
 
 // 「批完了」会列出这个人别的空间：用自己注册的账号，不受并行的其他测试建的空间影响
 test.use({ ownAccount: true });
@@ -196,19 +196,20 @@ test('连着批完一个空间：同意（电脑上全程键盘）→ 返回查�
     await answer(page, touch, '甲');
     await submit(page, touch, '同意并提交');
     await page.locator('section[aria-label="待批阅都批完了"]').waitFor({ timeout: 8000 });
-    // 回到顶部是平滑滚动，机器忙时要更久：等滚动停下再量
-    await page.waitForTimeout(300);
-    await page.evaluate(() => window.__ab.settle());
-    const done = await page.evaluate(() => {
-      const sec = document.querySelector('section[aria-label="待批阅都批完了"]');
-      return {
-        path: location.pathname,
-        text: (sec?.textContent ?? '').replace(/\s+/g, ' ').trim(),
-        focusInDone: !!sec?.contains(document.activeElement),
-        modal: !!document.querySelector('[role=dialog]'),
-        scrollY: Math.round(scrollY),
-      };
-    });
+    // 回到顶部是平滑滚动，机器忙时（CI 上 2050 宽的 Firefox 用 CPU 画）中途会停顿：先等到顶，再等滚动停下
+    const done = await waitLanded(page, () =>
+      page.evaluate(() => {
+        const sec = document.querySelector('section[aria-label="待批阅都批完了"]');
+        const d = {
+          path: location.pathname,
+          text: (sec?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+          focusInDone: !!sec?.contains(document.activeElement),
+          modal: !!document.querySelector('[role=dialog]'),
+          scrollY: Math.round(scrollY),
+        };
+        return { ...d, ok: d.scrollY < 5 && d.focusInDone && !d.modal };
+      }),
+    );
     expect(done).toMatchObject({ path: `/p/${p1.id}`, focusInDone: true, modal: false });
     expect(done.scrollY).toBeLessThan(5);
     expect(done.text).toContain(`「${space.name}」里的待批阅都批完了`);
@@ -299,13 +300,13 @@ test.describe('不该跳、跳过打不开的、太慢时留在本页', () => {
     await test.step('下一份已归档：绕回第一份；找下一份时弹窗按钮写「正在找下一份」', async () => {
       await web('POST', `/pages/${e1.id}/archive`, undefined, account);
       await answer(page, touch, '甲');
+      // 拉队列的请求拖 2 秒：这段时间里确认弹窗留着，按钮写「正在找下一份」
       await page.route('**/pages?status=pending', async (r) => {
-        await new Promise((res) => setTimeout(res, 700));
+        await new Promise((res) => setTimeout(res, 2000));
         await r.continue().catch(() => {});
       });
       await submit(page, touch, '同意并提交');
-      await page.waitForTimeout(350);
-      expect(await page.getByRole('dialog').locator('.btn.primary').textContent()).toBe('已提交，正在找下一份…');
+      await expect(page.getByRole('dialog').locator('.btn.primary')).toHaveText('已提交，正在找下一份…');
       await waitPath(page, e5.id);
       await page.unroute('**/pages?status=pending');
       expect((await state(page)).notice).toContain('已提交「跳过 2」');
