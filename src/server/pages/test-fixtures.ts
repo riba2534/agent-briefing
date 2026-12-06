@@ -1,6 +1,7 @@
 /**
  * 页面相关测试共用的造数据工具（只给测试用）。
  */
+import type { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { parseBriefing } from '../../shared/briefing';
 import type { DecisionAnswer, ReviewAnswers } from '../../shared/briefing/types';
@@ -122,6 +123,20 @@ export function annotate(
       body: body.body,
     }),
   );
+}
+
+/**
+ * 等 n 个 `?wait=` 请求真的挂上了这个页面的批阅监听，再往下走（并发测试里不要用「setTimeout 一会儿后假定已经挂上」，机器忙时不可靠）。
+ * 监听在占到等待名额之后才挂，所以等到 n 个监听也就说明 n 个名额都占上了。
+ */
+export async function waitForWaiters(t: TestContext, pageId: string, n = 1): Promise<void> {
+  const emitter = (t.deps.events as unknown as { emitter: EventEmitter }).emitter;
+  const name = `review:${pageId}`;
+  const deadline = Date.now() + 5000;
+  while (emitter.listenerCount(name) < n) {
+    if (Date.now() > deadline) throw new Error(`等了 5 秒，页面 ${pageId} 上挂着的等待请求只有 ${emitter.listenerCount(name)} 个，期望 ${n} 个`);
+    await new Promise((r) => setTimeout(r, 2));
+  }
 }
 
 export { agentRequest, webRequest, makeTestContext };
