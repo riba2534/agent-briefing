@@ -64,6 +64,7 @@ import {
   answersForDraftSave,
   carryAnswers,
   clearLocalDraft,
+  dropChangedCarries,
   initialDraft,
   issueDecisionId,
   markDraftSaved,
@@ -344,7 +345,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   /** 全部按推荐：改没答的题和推荐已改的沿用题（见 recommendedTargets），这一版亲手改过的不动。 */
   const onAllRecommended = () => {
     const current = draftRef.current.answers;
-    const { answers, touched, changed } = applyRecommended(decisions, current, carryByDecision(decisions, current, data.previousReview));
+    const { answers, touched, changed } = applyRecommended(decisions, current, carryByDecision(decisions, current, data.previousReview, init.changed));
     toast(appliedRecommendedMessage(touched.length, changed));
     if (touched.length === 0) return;
     commit({ answers });
@@ -921,7 +922,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     try {
       const req: ReopenReviewRequest = { version };
       const res = await api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/reopen`, req);
-      const next: DraftState = { answers: sanitizeAnswers(decisions, res.review.answers), comment: res.review.comment };
+      // 撤回后接着批：沿用过来、和上一版对不上的答案同样去掉（见 dropChangedCarries）
+      const answers = dropChangedCarries(decisions, sanitizeAnswers(decisions, res.review.answers), data.previousReview).answers;
+      const next: DraftState = { answers, comment: res.review.comment };
       draftRef.current = next;
       setDraft(next);
       reviewRef.current = res.review;
@@ -1054,9 +1057,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   const { answers, comment } = draft;
   const required = countRequired(decisions, answers);
-  // 沿用的题：沿用第几版、推荐已改、上一版的选项已经没有了。只在能作答时标
+  // 沿用的题：沿用第几版、推荐已改、上一版的选项已经没有了、题目和上一版不同。只在能作答时标
   const previousReview = data.previousReview;
-  const carry = useMemo<CarryMap>(() => (editable ? carryByDecision(decisions, answers, previousReview) : {}), [editable, decisions, answers, previousReview]);
+  const carry = useMemo<CarryMap>(
+    () => (editable ? carryByDecision(decisions, answers, previousReview, init.changed) : {}),
+    [editable, decisions, answers, previousReview, init.changed],
+  );
   const recChangedAny = decisions.some((d) => carry[d.id]?.recChanged);
   const answeredAll = decisions.filter((d) => isDecisionAnswered(d, answers[d.id])).length;
   // 上一版的批注：已经发给 Agent 的（可标为已解决）和没随批阅提交过、等 Agent 发布下一版时带过去的（只读）

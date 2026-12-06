@@ -6,6 +6,8 @@ import {
   applyRecommended,
   appliedRecommendedMessage,
   carryByDecision,
+  changedChoice,
+  changedText,
   decisionCarry,
   goneChoice,
   goneText,
@@ -57,10 +59,10 @@ function prev(over: Partial<PreviousReviewDTO> = {}): PreviousReviewDTO {
     comment: '',
     submitted: true,
     decisions: {
-      storage: { recommended: ['b'], options: names },
-      retention: { recommended: ['b'], options: names },
-      notify: { recommended: ['b', 'a'], options: names },
-      free: { recommended: [], options: names },
+      storage: { question: 'storage？', recommended: ['b'], options: names },
+      retention: { question: 'retention？', recommended: ['b'], options: names },
+      notify: { question: 'notify？', recommended: ['b', 'a'], options: names },
+      free: { question: 'free？', recommended: [], options: names },
     },
     ...over,
   };
@@ -93,7 +95,7 @@ describe('推荐已改', () => {
 
   it('推荐变了、沿用的答案没采纳新推荐：推荐已改', () => {
     expect(isRecChanged(storage, carried(['b']), prev())).toBe(true);
-    expect(decisionCarry(storage, carried(['b']), prev())).toEqual({ from: 1, recChanged: true, gone: null });
+    expect(decisionCarry(storage, carried(['b']), prev())).toEqual({ from: 1, recChanged: true, gone: null, changed: null });
   });
 
   it('推荐变了、但沿用的答案正好是新推荐：不算', () => {
@@ -102,12 +104,12 @@ describe('推荐已改', () => {
 
   it('推荐没变、用户上一版就没选推荐（有意的选择）：只标沿用，不算推荐已改', () => {
     expect(isRecChanged(retention, carried(['a']), prev())).toBe(false);
-    expect(decisionCarry(retention, carried(['a']), prev())).toEqual({ from: 1, recChanged: false, gone: null });
+    expect(decisionCarry(retention, carried(['a']), prev())).toEqual({ from: 1, recChanged: false, gone: null, changed: null });
   });
 
   it('这一版亲手改过（没有 carriedFrom）：不算', () => {
     expect(isRecChanged(storage, ans(['b']), prev())).toBe(false);
-    expect(decisionCarry(storage, ans(['b']), prev())).toEqual({ from: null, recChanged: false, gone: null });
+    expect(decisionCarry(storage, ans(['b']), prev())).toEqual({ from: null, recChanged: false, gone: null, changed: null });
   });
 
   it('上一版没有这道题：按推荐变了处理；拿不到上一版（只有本机旧草稿）：不标推荐已改，「全部按推荐」也不改它', () => {
@@ -150,7 +152,7 @@ describe('「全部按推荐」改哪些题', () => {
   });
 
   it('推荐都没变：只改没答的题', () => {
-    const same = prev({ decisions: { ...prev().decisions, storage: { recommended: ['a'], options: names } } });
+    const same = prev({ decisions: { ...prev().decisions, storage: { question: 'storage？', recommended: ['a'], options: names } } });
     const carry = carryByDecision(decisions, answers, same);
     expect(recommendedTargets(decisions, answers, carry).map((d) => d.id)).toEqual(['notify']);
     const r = applyRecommended(decisions, answers, carry);
@@ -159,7 +161,7 @@ describe('「全部按推荐」改哪些题', () => {
   });
 
   it('上一版缺这道题：按推荐变了处理，沿用而没采纳推荐的也改', () => {
-    const missing = prev({ decisions: { storage: { recommended: ['b'], options: names } } });
+    const missing = prev({ decisions: { storage: { question: 'storage？', recommended: ['b'], options: names } } });
     const carry = carryByDecision(decisions, answers, missing);
     expect(recommendedTargets(decisions, answers, carry).map((d) => d.id)).toEqual(['storage', 'retention', 'notify']);
   });
@@ -175,8 +177,8 @@ describe('上一版选的选项这一版已经没有了', () => {
     prev({
       answers,
       decisions: {
-        storage: { recommended: ['b'], options: { ...names, nas: '家里的 NAS' } },
-        notify: { recommended: ['a'], options: { ...names, sms: '发短信' } },
+        storage: { question: 'storage？', recommended: ['b'], options: { ...names, nas: '家里的 NAS' } },
+        notify: { question: 'notify？', recommended: ['a'], options: { ...names, sms: '发短信' } },
       },
       ...over,
     });
@@ -186,7 +188,7 @@ describe('上一版选的选项这一版已经没有了', () => {
     const g = goneChoice(storage, undefined, p);
     expect(g).toEqual({ version: 1, labels: ['家里的 NAS'], whole: true });
     expect(goneText(g!)).toBe('第 1 版选的「家里的 NAS」这一版已经没有了，需要重新选');
-    expect(decisionCarry(storage, undefined, p)).toEqual({ from: null, recChanged: false, gone: { version: 1, labels: ['家里的 NAS'], whole: true } });
+    expect(decisionCarry(storage, undefined, p)).toEqual({ from: null, recChanged: false, gone: { version: 1, labels: ['家里的 NAS'], whole: true }, changed: null });
     // 只剩备注沿用过来：仍然是没答
     expect(goneChoice(storage, carried([], { note: '备注' }), p)?.whole).toBe(true);
     // 答了之后不再说明
@@ -215,5 +217,61 @@ describe('上一版选的选项这一版已经没有了', () => {
     expect(goneChoice(storage, undefined, before({}))).toBeNull();
     expect(goneChoice(extra, undefined, before({ extra: ans(['nas']) }))).toBeNull();
     expect(goneChoice(storage, undefined, null)).toBeNull();
+  });
+});
+
+describe('题目换了、id 没变：说明「这道题和第 N 版不同」', () => {
+  // 第 1 版的 storage 题干是「存储放哪里？」，选项名和这一版一样；retention 只改了推荐（b → 这一版也是 b，见 prev()）
+  const renamed = (answers: ReviewAnswers, over: Partial<PreviousReviewDTO> = {}) =>
+    prev({ answers, decisions: { ...prev().decisions, storage: { question: '存储放哪里？', recommended: ['b'], options: { ...names, b: '旧的 B' } } }, ...over });
+
+  it('没答时说明上一版答的是什么（概要卡用短说明）；答了之后不再说明', () => {
+    const p = renamed({ storage: ans(['b']) });
+    const c = changedChoice(storage, undefined, p);
+    expect(c).toEqual({ version: 1, kind: 'choice', items: ['旧的 B'] });
+    expect(changedText(c!)).toBe('这道题和第 1 版不同，上一版选的是「旧的 B」');
+    expect(changedText(c!, true)).toBe('题目和第 1 版不同，上一版选的是「旧的 B」');
+    expect(decisionCarry(storage, undefined, p)).toEqual({ from: null, recChanged: false, gone: null, changed: c });
+    // 只剩这一版写的备注：还是没答，照样说明
+    expect(changedChoice(storage, ans([], { note: '备注' }), p)).toEqual(c);
+    // 这一版答了
+    expect(changedChoice(storage, ans(['a']), p)).toBeNull();
+    expect(decisionCarry(storage, ans(['a']), p)).toEqual({ from: null, recChanged: false, gone: null, changed: null });
+  });
+
+  it('多选、「其他」、填空题的说明；太长的截断', () => {
+    const long = '把 /etc/caddy、/var/lib/caddy 和 /srv/www 三个目录都备份上，另外还有数据库的配置文件也要一起';
+    expect(changedText({ version: 2, kind: 'choice', items: ['A', 'B'] })).toBe('这道题和第 2 版不同，上一版选的是「A」「B」');
+    expect(changedText({ version: 1, kind: 'choice', items: ['其他：放 U 盘'] })).toBe('这道题和第 1 版不同，上一版选的是「其他：放 U 盘」');
+    expect(changedText({ version: 1, kind: 'text', items: [long] })).toBe(`这道题和第 1 版不同，上一版填的是「${long.slice(0, 40)}…」`);
+    expect(changedText({ version: 1, kind: 'text', items: [long] }, true)).toBe(`题目和第 1 版不同，上一版填的是「${long.slice(0, 18)}…」`);
+    const p = prev({ answers: { extra: { selected: [], other: null, text: long, note: null } }, decisions: { extra: { question: '还要备份什么？', recommended: [], options: {} } } });
+    expect(changedChoice(extra, undefined, p)).toEqual({ version: 1, kind: 'text', items: [long] });
+  });
+
+  it('题目换了、上一版选的选项也没有了：只说「和第 N 版不同」，不再说选项没有了', () => {
+    const p = renamed({ storage: ans(['nas']) }, { decisions: { storage: { question: '存储放哪里？', recommended: ['b'], options: { ...names, nas: '家里的 NAS' } } } });
+    expect(decisionCarry(storage, undefined, p)).toEqual({ from: null, recChanged: false, gone: null, changed: { version: 1, kind: 'choice', items: ['家里的 NAS'] } });
+  });
+
+  it('上一版的批阅里没有这道题的答案（例如正在批时带过来、还没存上服务端）：用载入时去掉的那份说明', () => {
+    const dropped = { version: 1, kind: 'choice' as const, items: ['A'] };
+    const p = renamed({});
+    expect(changedChoice(storage, undefined, p, dropped)).toBe(dropped);
+    expect(carryByDecision(decisions, {}, p, { storage: dropped }).storage?.changed).toBe(dropped);
+    // 上一版有答案时以上一版的为准
+    expect(changedChoice(storage, undefined, renamed({ storage: ans(['b']) }), dropped)?.items).toEqual(['旧的 B']);
+  });
+
+  it('题干和所选选项都没变（只改了推荐）：不说明，沿用和「推荐已改」照旧', () => {
+    expect(changedChoice(storage, carried(['b']), prev({ answers: { storage: ans(['b']) } }))).toBeNull();
+    expect(decisionCarry(storage, carried(['b']), prev({ answers: { storage: ans(['b']) } }))).toEqual({ from: 1, recChanged: true, gone: null, changed: null });
+    expect(changedChoice(storage, undefined, prev({ answers: { storage: ans(['b']) } }))).toBeNull();
+  });
+
+  it('「全部按推荐」：题目换了的题按没答处理，会被选上推荐', () => {
+    const p = renamed({ storage: ans(['b']) });
+    const carry = carryByDecision(decisions, {}, p);
+    expect(recommendedTargets(decisions, {}, carry).map((d) => d.id)).toContain('storage');
   });
 });

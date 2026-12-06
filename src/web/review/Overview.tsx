@@ -5,7 +5,7 @@ import { REPORT_OUTCOME_LABEL, type Decision, type FrontMatter, type RelatedLink
 import { IconSparkle } from '../components/icons';
 import { StatusMark, type MarkKind } from '../ui/StatusChip';
 import { useInputModality } from '../ui/viewport';
-import { goneText, recommendedTargets, type CarryMap } from './carry';
+import { changedText, goneText, recommendedTargets, type CarryMap } from './carry';
 import { appPath, needsDestinationLabel, safeLink } from './links';
 import { answerSummary, optionLabels } from './submit';
 
@@ -92,13 +92,16 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
             {decisions.map((d, i) => {
               const mine = answerSummary(d, answers[d.id], 18);
               const c = carry[d.id];
-              // 沿用的答案：「你选」旁边标沿用第几版；推荐已改的另起一行提示，记号换成琥珀点（还要看一眼）
+              // 沿用的答案：「你选」旁边标沿用第几版；推荐已改的另起一行提示，记号换成琥珀点（还要看一眼）。
+              // 没沿用的：上一版选的选项没有了、或题目和上一版不同（按没答显示），也另起一行说明
               const from = mine ? (c?.from ?? null) : null;
               const recChanged = !!mine && !!c?.recChanged;
               const gone = !mine && c?.gone?.whole ? c.gone : null;
+              const changed = !mine ? (c?.changed ?? null) : null;
               let flag: string | null = null;
               if (recChanged) flag = `推荐已改为 ${optionLabels(d, d.recommended)}`;
               else if (gone) flag = goneText(gone);
+              else if (changed) flag = changedText(changed, true);
               let mark: MarkKind = 'idle';
               let state = d.required ? '必答，未答' : '可不答，未答';
               if (mine) {

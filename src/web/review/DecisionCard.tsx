@@ -4,7 +4,7 @@ import { ANSWER_TEXT_MAX_CHARS, isDecisionAnswered } from '../../shared/briefing
 import { IconCaretRight, IconCheck, IconSparkle } from '../components/icons';
 import { StatusMark } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
-import { goneText, type DecisionCarry } from './carry';
+import { changedText, goneText, type DecisionCarry } from './carry';
 import { patchAnswer } from './draft';
 import { optionLabels } from './submit';
 
@@ -26,7 +26,7 @@ export interface DecisionCardProps {
   index: number;
   answer: DecisionAnswer | undefined;
   editable: boolean;
-  /** 沿用情况（沿用第几版、推荐已改、上一版的选项已经没有了）；只读时为 null。 */
+  /** 沿用情况（沿用第几版、推荐已改、上一版的选项已经没有了、题目和上一版不同）；只读时为 null。 */
   carry: DecisionCarry | null;
   /** 提交「同意」时还没答：琥珀色环 + 一句提示。 */
   need: boolean;
@@ -85,6 +85,7 @@ export function DecisionCard({ decision: d, index, answer, editable, carry, need
   const showNote = noteOpen || !!answer?.note;
   const carriedFrom = carry?.from ?? null;
   const gone = carry?.gone ?? null;
+  const changed = carry?.changed ?? null;
 
   const set = (patch: Partial<DecisionAnswer>) => onChange(d.id, patchAnswer(d, answer, patch));
 
@@ -137,6 +138,13 @@ export function DecisionCard({ decision: d, index, answer, editable, carry, need
         <div className="gone-tip">
           <StatusMark kind="needs" />
           {goneText(gone)}
+        </div>
+      ) : null}
+
+      {changed ? (
+        <div className="gone-tip changed-tip">
+          <StatusMark kind="needs" />
+          {changedText(changed)}
         </div>
       ) : null}
 
