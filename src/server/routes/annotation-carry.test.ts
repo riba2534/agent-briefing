@@ -483,3 +483,112 @@ describe('答案里的 carriedFrom', () => {
   });
 });
 
+
+describe('页面停在旧版本时改、删、标为已解决（pageVersion）', () => {
+  /**
+   * v1 写一条、随 v1 提交并被取走（上一版的批注，可以标为已解决）；v2 写一条、v2 没提交（带进 v3）；v3 上再写一条，
+   * 页面停在 v3 时 Agent 发了 v4。
+   */
+  async function staleAtV3() {
+    const { t, alice } = await setup();
+    const { page } = await publish(t, alice.key.secret);
+    const sent = await annotate(t, alice.auth, page.id, { version: 1, block: blockIn(EXAMPLE_MD, '背景'), body: '随 v1 提交的' });
+    expect((await submit(t, alice.auth, page.id, { version: 1, verdict: 'revise' })).status).toBe(200);
+    expect((await result(t, alice, page.id)).body.status).toBe('collected');
+    await putVersion(t, alice, page.id, revised(EXAMPLE_MD, 'v2'));
+    const carried = await annotate(t, alice.auth, page.id, { version: 2, block: blockIn(EXAMPLE_MD, '风险', 'list'), body: 'v2 写的、带进 v3' });
+    later(t);
+    await putVersion(t, alice, page.id, revised(EXAMPLE_MD, 'v3'));
+    const own = await annotate(t, alice.auth, page.id, { version: 3, block: blockIn(EXAMPLE_MD, '下一步'), body: 'v3 写的' });
+    const d3 = await detail(t, alice, page.id);
+    expect(d3.annotations).toMatchObject([
+      { id: carried.body.annotation.id, version: 3, fromVersion: 2, submitted: false },
+      { id: own.body.annotation.id, version: 3, fromVersion: 3, submitted: false },
+    ]);
+    expect(ids(d3.previousAnnotations)).toEqual([sent.body.annotation.id]);
+    later(t);
+    await putVersion(t, alice, page.id, revised(EXAMPLE_MD, 'v4'));
+    return {
+      t,
+      alice,
+      page,
+      ids: { sent: sent.body.annotation.id as string, carried: carried.body.annotation.id as string, own: own.body.annotation.id as string },
+    };
+  }
+
+  const patch = (t: TestContext, a: Actor, id: string, body: Json) => call(webRequest(t, a.auth, 'PATCH', `/api/web/annotations/${id}`, body));
+  const del = (t: TestContext, a: Actor, id: string, query = '') => call(webRequest(t, a.auth, 'DELETE', `/api/web/annotations/${id}${query}`));
+  const resolve = (t: TestContext, a: Actor, id: string, body: Json) => call(webRequest(t, a.auth, 'POST', `/api/web/annotations/${id}/resolve`, body));
+
+  function expectVersionConflict(r: { status: number; body: Json }): void {
+    expect(r.status).toBe(409);
+    expect(r.body.error).toMatchObject({
+      code: 'version_conflict',
+      message: 'Agent 已经发布了第 4 版，第 3 版不能再修改',
+      hint: '刷新页面查看最新版本',
+    });
+    expect(r.body.currentVersion).toBe(4);
+  }
+
+  it('带过来的、停在的那一版上写的，改、删都是 409 version_conflict；上一版的批注标为已解决也是；新建本来就是', async () => {
+    const { t, alice, page, ids: id } = await staleAtV3();
+    for (const which of [id.carried, id.own]) {
+      expectVersionConflict(await patch(t, alice, which, { body: '停在 v3 时改', pageVersion: 3 }));
+      expectVersionConflict(await patch(t, alice, which, { kind: 'question', pageVersion: 3 }));
+      expectVersionConflict(await del(t, alice, which, '?pageVersion=3'));
+    }
+    expectVersionConflict(await resolve(t, alice, id.sent, { resolved: true, pageVersion: 3 }));
+    expectVersionConflict(await annotate(t, alice.auth, page.id, { version: 3, block: blockIn(EXAMPLE_MD, '背景'), body: '停在 v3 时新建' }));
+
+    // 什么都没改
+    expect(row(t, id.carried)).toMatchObject({ version: 2, body: 'v2 写的、带进 v3', kind: 'comment' });
+    expect(row(t, id.own)).toMatchObject({ version: 3, body: 'v3 写的', kind: 'comment' });
+    expect(row(t, id.sent).status).toBe('open');
+    expect(t.deps.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM annotations')!.n).toBe(3);
+  });
+
+  it('刷新到最新版本后（pageVersion 是当前版本）照常能改、删、标为已解决', async () => {
+    const { t, alice, page, ids: id } = await staleAtV3();
+    const p1 = await patch(t, alice, id.carried, { body: '在 v4 上改', pageVersion: 4 });
+    expect(p1.status).toBe(200);
+    expect(p1.body.annotation).toMatchObject({ id: id.carried, body: '在 v4 上改', version: 4, fromVersion: 2, submitted: false });
+    const p2 = await patch(t, alice, id.own, { kind: 'change_request', pageVersion: 4 });
+    expect(p2.status).toBe(200);
+    expect(p2.body.annotation).toMatchObject({ id: id.own, kind: 'change_request', version: 4, fromVersion: 3 });
+    expect((await del(t, alice, id.own, '?pageVersion=4')).status).toBe(200);
+    expect(row(t, id.own)).toBeUndefined();
+    const r = await resolve(t, alice, id.sent, { resolved: true, pageVersion: 4 });
+    expect(r.status).toBe(200);
+    expect(r.body.annotation).toMatchObject({ id: id.sent, status: 'resolved' });
+    // pageVersion 对了，其余规则照旧：当前版本的批注不能标为已解决
+    const own4 = await annotate(t, alice.auth, page.id, { version: 4, block: blockIn(EXAMPLE_MD, '背景'), body: 'v4 写的' });
+    const notPrev = await resolve(t, alice, own4.body.annotation.id, { resolved: true, pageVersion: 4 });
+    expect(notPrev.status).toBe(409);
+    expect(notPrev.body.error.code).toBe('annotation_not_previous');
+  });
+
+  it('不传 pageVersion（缓存的旧前端）时和以前一样：按批注本身判断，停在旧版本也改得动', async () => {
+    const { t, alice, ids: id } = await staleAtV3();
+    expect((await patch(t, alice, id.carried, { body: '旧前端改' })).status).toBe(200);
+    expect((await patch(t, alice, id.own, { body: '旧前端改' })).status).toBe(200);
+    expect((await del(t, alice, id.own)).status).toBe(200);
+    expect((await del(t, alice, id.carried, '?pageVersion=')).status).toBe(200);
+    expect((await resolve(t, alice, id.sent, { resolved: true })).status).toBe(200);
+  });
+
+  it('pageVersion 不合法时 400', async () => {
+    const { t, alice, ids: id } = await staleAtV3();
+    for (const bad of [0, -1, 1.5, '4', null]) {
+      const r = await patch(t, alice, id.own, { body: 'x', pageVersion: bad });
+      expect(r.status).toBe(400);
+      expect(r.body.error).toMatchObject({ code: 'invalid_request', field: 'pageVersion' });
+      expect((await resolve(t, alice, id.sent, { resolved: true, pageVersion: bad })).status).toBe(400);
+    }
+    for (const bad of ['abc', '0', '-1', '1.5']) {
+      const r = await del(t, alice, id.own, `?pageVersion=${bad}`);
+      expect(r.status).toBe(400);
+      expect(r.body.error).toMatchObject({ code: 'invalid_request', field: 'pageVersion' });
+    }
+    expect(row(t, id.own).body).toBe('v3 写的');
+  });
+});

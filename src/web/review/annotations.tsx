@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { AnnotationKind } from '../../shared/briefing/types';
 import { ANNOTATION_BODY_MAX, ANNOTATION_KIND_LABEL } from '../../shared/review';
-import type { AnnotationDTO } from '../../shared/web-api';
+import type { AnnotationDTO, AnnotationResponse, OkResponse, ResolveAnnotationRequest, UpdateAnnotationRequest } from '../../shared/web-api';
+import { api } from '../api';
 import { IconSparkle } from '../components/icons';
 import { StatusMark } from '../ui/StatusChip';
 import { useInputModality } from '../ui/viewport';
@@ -138,6 +139,29 @@ export function AnnotationPopover({
     </div>
   );
 }
+
+/* ---------------- 改、删、标为已解决的请求 ---------------- */
+
+const annotationUrl = (id: string) => `/api/web/annotations/${encodeURIComponent(id)}`;
+
+/**
+ * 改、删、标为已解决一条批注。都带上页面所在的版本 pageVersion（正在看的那一版）：Agent 已经发了新版本、页面还停在旧版本时，
+ * 服务端回 version_conflict，和新建批注一样走「有新版本」，不管这条批注写在哪一版、是不是带过来的。
+ * 删除没有请求体，版本放在查询参数里。
+ */
+export const annotationApi = {
+  update(id: string, pageVersion: number, kind: AnnotationKind, body: string): Promise<AnnotationResponse> {
+    const req: UpdateAnnotationRequest = { kind, body, pageVersion };
+    return api<AnnotationResponse>('PATCH', annotationUrl(id), req);
+  },
+  remove(id: string, pageVersion: number): Promise<OkResponse> {
+    return api<OkResponse>('DELETE', `${annotationUrl(id)}?pageVersion=${pageVersion}`);
+  },
+  resolve(id: string, pageVersion: number, resolved: boolean): Promise<AnnotationResponse> {
+    const req: ResolveAnnotationRequest = { resolved, pageVersion };
+    return api<AnnotationResponse>('POST', `${annotationUrl(id)}/resolve`, req);
+  },
+};
 
 /* ---------------- 从更早版本带过来的批注：分组和文案 ---------------- */
 

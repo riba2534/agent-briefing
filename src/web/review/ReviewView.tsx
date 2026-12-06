@@ -24,13 +24,10 @@ import type {
   AnnotationDTO,
   AnnotationResponse,
   CreateAnnotationRequest,
-  OkResponse,
   PageDetailResponse,
   ReopenReviewRequest,
-  ResolveAnnotationRequest,
   ReviewMutationResponse,
   SubmitReviewRequest,
-  UpdateAnnotationRequest,
 } from '../../shared/web-api';
 import { api, errorCode, errorField, errorMessage } from '../api';
 import { pageHref, spaceHref } from '../pages/lib/space-view';
@@ -47,6 +44,7 @@ import { isNetworkError, useOnline, useReconnect } from '../ui/network';
 import { inputModality, useInputModality, type InputModality } from '../ui/viewport';
 import { notifyPendingChanged } from '../pwa/badge';
 import {
+  annotationApi,
   annotationCountText,
   AnnotationItem,
   AnnotationPopover,
@@ -643,10 +641,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     }
   };
 
+  // 改、删、标为已解决都带上正在看的版本：Agent 已经发了新版本时服务端回 version_conflict，和新建批注一样走 handleWriteError
   const updateAnnotation = async (a: AnnotationDTO, kind: AnnotationKind, body: string): Promise<boolean> => {
     try {
-      const req: UpdateAnnotationRequest = { kind, body };
-      const res = await api<AnnotationResponse>('PATCH', `/api/web/annotations/${encodeURIComponent(a.id)}`, req);
+      const res = await annotationApi.update(a.id, version, kind, body);
       setAnnotations((list) => list.map((x) => (x.id === a.id ? res.annotation : x)));
       return true;
     } catch (err) {
@@ -657,7 +655,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   const deleteAnnotation = async (a: AnnotationDTO) => {
     try {
-      await api<OkResponse>('DELETE', `/api/web/annotations/${encodeURIComponent(a.id)}`);
+      await annotationApi.remove(a.id, version);
       setAnnotations((list) => list.filter((x) => x.id !== a.id));
       toast('批注已删除');
     } catch (err) {
@@ -669,11 +667,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const toggleResolved = async (a: AnnotationDTO) => {
     setResolving(a.id);
     try {
-      const req: ResolveAnnotationRequest = { resolved: a.status !== 'resolved' };
-      const res = await api<AnnotationResponse>('POST', `/api/web/annotations/${encodeURIComponent(a.id)}/resolve`, req);
+      const res = await annotationApi.resolve(a.id, version, a.status !== 'resolved');
       setPrevAnnotations((list) => list.map((x) => (x.id === a.id ? res.annotation : x)));
     } catch (err) {
-      toast(isNetworkError(err) ? OFFLINE_ACTION_MESSAGE : errorMessage(err));
+      handleWriteError(err);
     } finally {
       setResolving(null);
     }
