@@ -450,8 +450,7 @@ describe('待批阅队列：上一份、下一份', () => {
     const none = { total: 0, position: null, prev: null, next: null };
     const space = { id: 'sp_1', name: '个人基础设施' };
     const alone = wrapped(<NextUp queue={none} others={[]} space={space} actionRef={{ current: null }} />);
-    // 队列里方案和汇报混排：说法对两类都通顺
-    expect(alone).toContain('「个人基础设施」里待处理的都处理完了。');
+    expect(alone).toContain('「个人基础设施」里的待批阅都批完了。');
     expect(alone).toMatch(/<a class="btn sm" href="\/s\/sp_1"[^>]*>回到页面列表<\/a>/);
     expect(alone).not.toContain('别的空间');
     const others = [

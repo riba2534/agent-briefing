@@ -127,13 +127,15 @@ export interface NextUpProps {
   space: { id: string; name: string };
   /** 主操作（打开下一份；没有时去别的空间或回到列表）的引用：提交成功后把焦点放过去。 */
   actionRef: RefObject<HTMLAnchorElement | null>;
+  /** 刚处理完的这一份是汇报：「都批完了」改说「待处理的都处理完了」（队列空了时 queue.mixed 认不出来）。 */
+  report?: boolean;
 }
 
 /**
  * 批完之后：下一份待批阅；这个空间批完了就说清楚，给回到列表的入口，别的空间还有待批阅时也给入口。
- * 队列里方案和汇报混排，「都处理完了」的说法对两类都通顺。
+ * 队列里有汇报（或刚处理完的是汇报）时改叫「待处理」，只有方案时文字和以前一样。
  */
-export function NextUp({ queue, others, space, actionRef }: NextUpProps) {
+export function NextUp({ queue, others, space, actionRef, report = false }: NextUpProps) {
   if (queue.next) {
     const title = queue.next.title || '（无标题）';
     return (
@@ -157,13 +159,16 @@ export function NextUp({ queue, others, space, actionRef }: NextUpProps) {
     );
   }
   const first = others[0];
+  // 只有方案时照旧说「待批阅都批完了」；有汇报时两类都说得通：「待处理的都处理完了」
+  const mixed = report || queue.mixed;
+  const doneLabel = mixed ? '待处理的都处理完了' : '待批阅都批完了';
   return (
-    <section className="banner ok next-up" aria-label="待处理的都处理完了">
+    <section className="banner ok next-up" aria-label={doneLabel}>
       <span className="ico" aria-hidden="true">
         <IconCheck />
       </span>
       <div className="grow">
-        <b>「{space.name}」里待处理的都处理完了。</b>
+        <b>{mixed ? `「${space.name}」里待处理的都处理完了。` : `「${space.name}」里的待批阅都批完了。`}</b>
         {first ? (
           <div className="sub">
             别的空间还有：
@@ -183,7 +188,7 @@ export function NextUp({ queue, others, space, actionRef }: NextUpProps) {
             <Link className="btn sm" to={spaceHref(space.id, { kind: 'all' })}>
               回到页面列表
             </Link>
-            <Link ref={actionRef} className="btn sm primary" to={spaceHref(first.id, { kind: 'all' }, 'pending')} aria-label={`去「${first.name}」的待批阅`}>
+            <Link ref={actionRef} className="btn sm primary" to={spaceHref(first.id, { kind: 'all' }, 'pending')} aria-label={`去「${first.name}」的${mixed ? '待处理' : '待批阅'}`}>
               去「{first.name}」
               <IconCaretRight />
             </Link>

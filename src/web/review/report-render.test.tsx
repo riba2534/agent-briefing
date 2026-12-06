@@ -332,10 +332,18 @@ describe('提交后：自动进入下一份时的提示', () => {
     expect(html).toContain('<span class="sr-only">。现在打开的是下一份待批阅。</span>');
   });
 
-  it('这个空间没有下一份了：说法对方案和汇报都通顺', () => {
-    const html = wrap(<NextUp queue={{ total: 0, position: null, prev: null, next: null }} others={[]} space={{ id: 'sp_1', name: '个人基础设施' }} actionRef={{ current: null }} />);
-    expect(html).toContain('<section class="banner ok next-up" aria-label="待处理的都处理完了">');
-    expect(html).toContain('<b>「个人基础设施」里待处理的都处理完了。</b>');
+  it('这个空间没有下一份了：刚处理完汇报、或队列里有汇报时说「待处理的都处理完了」；只有方案时照旧', () => {
+    const none = { total: 0, position: null, prev: null, next: null };
+    const space = { id: 'sp_1', name: '个人基础设施' };
+    for (const html of [
+      wrap(<NextUp queue={none} others={[]} space={space} actionRef={{ current: null }} report />),
+      wrap(<NextUp queue={{ ...none, mixed: true }} others={[]} space={space} actionRef={{ current: null }} />),
+    ]) {
+      expect(html).toContain('<section class="banner ok next-up" aria-label="待处理的都处理完了">');
+      expect(html).toContain('<b>「个人基础设施」里待处理的都处理完了。</b>');
+    }
+    const plan = wrap(<NextUp queue={none} others={[]} space={space} actionRef={{ current: null }} />);
+    expect(plan).toContain('<b>「个人基础设施」里的待批阅都批完了。</b>');
   });
 });
 

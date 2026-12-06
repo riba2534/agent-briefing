@@ -1545,7 +1545,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
             {stateBanner}
 
             {submitted && isCurrent && !conflict && !advancing && queueState.fresh && queueState.queue ? (
-              <NextUp queue={queueState.queue} others={queueState.others} space={space} actionRef={nextActionRef} />
+              <NextUp queue={queueState.queue} others={queueState.others} space={space} actionRef={nextActionRef} report={isReport} />
             ) : null}
 
             {editable && init.source === 'older-local' && !isReport ? (
