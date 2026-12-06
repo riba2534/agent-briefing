@@ -177,28 +177,41 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const peek = boolParam(deps, 'peek', c.req.query('peek'), false);
     const ref = pageRef(page);
 
-    const pending = (waitedSeconds: number) => {
+    /**
+     * 取不到结果时的响应。页面已归档返回 archived（不会再有结果，让 Agent 别再等），优先于「这一版不是最新」；
+     * 其余返回 pending。两者结构相同，只是 status 和 next 不同。
+     */
+    const noResult = (waitedSeconds: number) => {
       // 等待期间空间可能被删除
       const fresh = db.get<PageRow>('SELECT * FROM pages WHERE id = ? AND space_id = ?', page.id, key.spaceId);
       if (!fresh) throw pageNotFound(deps, ref);
       const stale = version < fresh.current_version;
-      const body: Record<string, unknown> = {
-        status: 'pending',
-        version,
-        review: null,
-        waited_seconds: waitedSeconds,
-        next: stale
-          ? `第 ${version} 版已经不是最新版本（现在是第 ${fresh.current_version} 版），用户只能批阅最新版本，这一版不会再有新的结果。改用 GET /api/v1/pages/${ref}/review?wait=50 等最新版本。`
-          : `用户还没提交。可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50 继续等（wait 最多 50），或者先做别的事，等用户说批完了再来取。不要高频轮询。`,
-      };
+      const body: Record<string, unknown> = fresh.archived_at
+        ? {
+            status: 'archived',
+            version,
+            review: null,
+            waited_seconds: waitedSeconds,
+            archived_at: fresh.archived_at,
+            next: `这个页面已经归档了（一般是用户在网站上归档的，通常表示这份不需要了），不会再有批阅结果。不要再等，也不要再轮询这个接口；需要时先问用户怎么处理。如果还要推进，用 PUT /api/v1/pages/${ref} 发布新版本，发布后会自动取消归档、回到待批阅。`,
+          }
+        : {
+            status: 'pending',
+            version,
+            review: null,
+            waited_seconds: waitedSeconds,
+            next: stale
+              ? `第 ${version} 版已经不是最新版本（现在是第 ${fresh.current_version} 版），用户只能批阅最新版本，这一版不会再有新的结果。改用 GET /api/v1/pages/${ref}/review?wait=50 等最新版本。`
+              : `用户还没提交。可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50 继续等（wait 最多 50），或者先做别的事，等用户说批完了再来取。不要高频轮询。`,
+          };
       if (stale) body.current_version = fresh.current_version;
       return body;
     };
 
-    // 检查和订阅之间没有 await，提交事件不会漏掉
+    // 先取结果：已提交没取走的，页面之后被归档也照样能取到。检查和订阅之间没有 await，提交、归档事件不会漏掉
     const immediate = tryCollect(deps, key, page.id, version, peek);
     if (immediate) return c.json(immediate);
-    if (wait === 0 || version < page.current_version) return c.json(pending(0));
+    if (wait === 0 || version < page.current_version || page.archived_at) return c.json(noResult(0));
     if (!waiters.tryAcquire(key.id)) {
       throw new ApiError(429, 'too_many_waits', `这个 key 已经有 ${waiters.maxPerKey} 个请求在等待批阅结果`, {
         hint: '等已有的请求返回后再发起新的等待；同一个页面只需要一个等待',
@@ -208,22 +221,26 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     }
     const started = Date.now();
     try {
-      const STALE = Symbol('stale');
-      const result = await waiters.wait<Record<string, unknown> | typeof STALE>({
+      // 发布了新版本或页面被归档：这一版不会再有结果，立即返回
+      const NO_RESULT = Symbol('no-result');
+      const result = await waiters.wait<Record<string, unknown> | typeof NO_RESULT>({
         pageId: page.id,
         timeoutMs: wait * 1000,
         signal: c.req.raw.signal,
         check: () => {
           const collected = tryCollect(deps, key, page.id, version, peek);
           if (collected) return collected;
-          const fresh = db.get<{ current_version: number }>('SELECT current_version FROM pages WHERE id = ?', page.id);
-          return fresh && fresh.current_version > version ? STALE : null;
+          const fresh = db.get<{ current_version: number; archived_at: string | null }>(
+            'SELECT current_version, archived_at FROM pages WHERE id = ?',
+            page.id,
+          );
+          return fresh && (fresh.current_version > version || fresh.archived_at) ? NO_RESULT : null;
         },
       });
       const waited = Math.min(wait, Math.round((Date.now() - started) / 1000));
-      if (result === null || result === STALE) {
+      if (result === null || result === NO_RESULT) {
         assertKeyActive(deps, key);
-        return c.json(pending(waited));
+        return c.json(noResult(waited));
       }
       return c.json(result);
     } finally {
@@ -295,6 +312,8 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const page = requirePage(c.get('apiKey'), c.req.param('ref'));
     assertKeyActive(deps, c.get('apiKey'));
     archivePage(deps, page);
+    // 唤醒正在等这个页面的 review?wait=：归档后不会再有结果，让它们立即返回 archived
+    if (!page.archived_at) deps.events.emitReviewChanged(page.id);
     return c.json({ page: { id: page.id, status: 'archived' }, next: '已归档。用户可以在网站上恢复；你用 PUT 发布新版本时也会自动取消归档。' });
   });
 
