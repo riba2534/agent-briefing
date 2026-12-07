@@ -311,3 +311,23 @@ test('页面开着时在别处交了一批：回到前台后那几题锁住、�
   await expect(card(page, 7).locator('label.opt.sel')).toContainText('关掉');
   await expect(card(page, 7).locator('input.opt-input').first()).toBeEnabled();
 });
+
+test('答第一题、答到能交、全部答完：正在答的题在屏幕上不动，页面也不滚（入口一直占着位置，不在答题时冒出来）', async ({ page, touch, account }, testInfo) => {
+  const { checklist } = await seed(account, `入口不推正文 ${uniq(testInfo)}`, []);
+  await openReview(page, touch, checklist.id);
+  const results: string[] = [];
+  for (const n of [5, 6, 1, 2, 3, 4, 7, 8, 9]) {
+    const c = card(page, n);
+    await c.evaluate(async (e) => {
+      e.scrollIntoView({ block: 'center', behavior: 'instant' });
+      await window.__ab.settle();
+    });
+    const before = await c.evaluate((e) => ({ y: Math.round(scrollY), top: Math.round(e.getBoundingClientRect().top) }));
+    await pressAt(page, touch, c.locator('label.opt').filter({ hasText: '合入' }));
+    await expect(c.locator('label.opt.sel')).toHaveCount(1);
+    await page.waitForTimeout(250);
+    const after = await c.evaluate((e) => ({ y: Math.round(scrollY), top: Math.round(e.getBoundingClientRect().top) }));
+    if (Math.abs(after.y - before.y) > 1 || Math.abs(after.top - before.top) > 1) results.push(`第 ${n} 题：scrollY ${before.y}→${after.y}，题目顶部 ${before.top}→${after.top}`);
+  }
+  expect(results).toEqual([]);
+});

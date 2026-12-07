@@ -58,7 +58,10 @@ export function handoverActionLabel(n: number): string {
   return `先交已答的 ${n} 题`;
 }
 
-/** 入口下面的一句说明。 */
+/** 概要卡上入口旁边的一句说明。不随作答变化（长短一变就可能折行、把正文往下推）。 */
+export const HANDOVER_HINT = '答好的题可以先交给 Agent，其余的以后再批；取走之前可以撤回';
+
+/** 「更多」菜单里入口下面的一句说明。 */
 export function handoverActionHint(left: number): string {
   return `其余 ${left} 题留着以后再批`;
 }

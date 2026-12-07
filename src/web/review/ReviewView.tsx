@@ -99,7 +99,7 @@ import { applyRecommended, appliedRecommendedMessage, carryByDecision, type Carr
 import { draftSyncNote, OFFLINE_ACTION_MESSAGE, OFFLINE_ANNOTATION_MESSAGE, OFFLINE_SUBMIT_MESSAGE } from './offline';
 import { nextPicked, pendingHighlight, tappedBlock, TOUCH_ACTION_LABEL, TOUCH_SELECTION_SETTLE_MS, touchActionKind } from './touch';
 import { useDraftSync } from './useDraftSync';
-import { handedOf, handedToast, handoverActionHint, handoverActionLabel, handoverPlan, handoverProgress, withHanded } from './handover';
+import { HANDOVER_HINT, handedOf, handedToast, handoverActionHint, handoverActionLabel, handoverPlan, handoverProgress, withHanded } from './handover';
 import { decisionChanges, decisionTags, SECTION_MARK_LABEL, sectionMarks } from './version-diff';
 import { VersionNote } from './VersionNote';
 import { conflictAnnotationMessage, conflictFromDetail, conflictNote, heldMessage, submittedElsewhereMessage, versionOptions, type VersionConflict } from './versions';
@@ -2120,13 +2120,21 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               handover={handover}
               version={version}
               handoverAction={
-                canHandOverNow ? (
+                // 一页两道题以上就一直摆着（答之前、全答完时按钮不能点）：答第一题时它才冒出来的话，正文会被往下推一截，
+                // 没有滚动锚定的 Safari 上正在答的题会跳走
+                editable && decisions.length >= 2 ? (
                   <div className="ov-handover">
-                    <button type="button" className="btn sm handover-btn" disabled={busy} onClick={startHandOver}>
+                    <button
+                      type="button"
+                      className="btn sm handover-btn"
+                      disabled={busy || !canHandOverNow}
+                      title={canHandOverNow ? undefined : handPlan.open.length > 0 && handPlan.ready.length === handPlan.open.length ? '都答完了：直接给整页结论' : '先答几题再交'}
+                      onClick={startHandOver}
+                    >
                       <StatusMark kind="done" />
-                      {handLabel}
+                      {canHandOverNow ? handLabel : '先交已答的题'}
                     </button>
-                    <span className="ov-quick-hint">{handHint}，交出去的取走之前可以撤回</span>
+                    <span className="ov-quick-hint">{HANDOVER_HINT}</span>
                   </div>
                 ) : null
               }
