@@ -9,6 +9,7 @@ import {
   RECOMMENDED_ANSWERS,
   agentRequest,
   annotate,
+  answer,
   blockIn,
   call,
   publish,
@@ -318,6 +319,23 @@ describe('说明文档', () => {
 
     const err = ex.get('errors')![0];
     expect(keys(err)).toEqual(['error', 'errors']);
+  });
+
+  it('#review 示例里的 decisions 和同样作答时的真实结果完全一致（只写了备注的 notify、没作答的 extra）', async () => {
+    const { t, alice } = await setup();
+    const { text } = await getGuide(t);
+    const decisions = jsonExamples(text).get('review')![1].review.decisions as Json[];
+    const answers = Object.fromEntries(
+      decisions.filter((d) => !d.skipped || d.note !== null).map((d) => [d.id, answer(d.answer ?? [], { note: d.note })]),
+    );
+    const pageId = (await publish(t, alice.key.secret)).page.id;
+    expect((await submit(t, alice.auth, pageId, { version: 1, verdict: 'revise', answers, comment: '再想想' })).status).toBe(200);
+    const result = await call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/db-daily-backup/review'));
+    expect(result.body.review.decisions).toEqual(decisions);
+    const byId = Object.fromEntries(decisions.map((d) => [d.id, d]));
+    expect(byId.notify).toMatchObject({ answer: null, skipped: true });
+    expect(byId.notify.note).toBeTruthy();
+    expect(byId.extra).toMatchObject({ answer: null, text: null, note: null, skipped: true });
   });
 
   it('/llms.txt 和 /openapi.json', async () => {

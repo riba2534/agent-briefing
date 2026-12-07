@@ -474,6 +474,73 @@ describe('审查后补的情况', () => {
   });
 });
 
+describe('只写了备注的题和没作答的题', () => {
+  type D = { id: string; answer: string[] | null; text: string | null; note: string | null; skipped: boolean; batch?: number };
+  const pick = (ds: D[]) => Object.fromEntries(ds.map((d) => [d.id, { answer: d.answer, text: d.text, note: d.note, skipped: d.skipped, batch: d.batch }]));
+  const page = async (t: TestContext, a: Actor, slug: string) =>
+    (await publish(t, a.key.secret, EXAMPLE_MD.replace('slug: db-daily-backup', `slug: ${slug}`))).page.id as string;
+  const result = async (t: TestContext, a: Actor, slug: string) => call(agentRequest(t, a.key.secret, 'GET', `/api/v1/pages/${slug}/review`));
+
+  it('整页结论（同意、不归我管、先放着）管的题：只写了备注的 skipped 也是 true、note 有内容，没作答的 note 为 null；必答题只写备注不能整页同意', async () => {
+    const { t, alice } = await setup();
+    const approveId = await page(t, alice, 'approve');
+    const required = await submit(t, alice.auth, approveId, {
+      version: 1,
+      verdict: 'approve',
+      answers: { storage: answer(['s3']), retention: answer([], { note: '先问一下运维' }) },
+    });
+    expect(required.status).toBe(400);
+    expect(required.body.error.code).toBe('required_unanswered');
+    const ok = await submit(t, alice.auth, approveId, {
+      version: 1,
+      verdict: 'approve',
+      answers: { ...RECOMMENDED_ANSWERS, notify: answer([], { note: '等告警平台接好' }) },
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const approved = await result(t, alice, 'approve');
+    expect(pick(approved.body.review.decisions)).toMatchObject({
+      storage: { answer: ['s3'], note: null, skipped: false },
+      notify: { answer: null, note: '等告警平台接好', skipped: true },
+      extra: { answer: null, text: null, note: null, skipped: true },
+    });
+
+    for (const verdict of ['not_mine', 'on_hold'] as const) {
+      const id = await page(t, alice, verdict.replace('_', '-'));
+      const r = await submit(t, alice.auth, id, {
+        version: 1,
+        verdict,
+        answers: { retention: answer([], { note: '这个归运维管' }), extra: answer([], { note: '填空题只写备注' }) },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const got = await result(t, alice, verdict.replace('_', '-'));
+      expect(got.body.review.verdict).toBe(verdict);
+      expect(pick(got.body.review.decisions)).toEqual({
+        storage: { answer: null, text: null, note: null, skipped: true, batch: undefined },
+        retention: { answer: null, text: null, note: '这个归运维管', skipped: true, batch: undefined },
+        notify: { answer: null, text: null, note: null, skipped: true, batch: undefined },
+        extra: { answer: null, text: null, note: '填空题只写备注', skipped: true, batch: undefined },
+      });
+    }
+  });
+
+  it('先交的只写了备注的题 skipped 为 false；和整页结论一次取到时，先交的 batch 小于 review.batch，整页结论管的等于 review.batch', async () => {
+    const { t, alice } = await setup();
+    const id = await page(t, alice, 'together');
+    const answers = { retention: answer([], { note: '先问一下运维' }), notify: answer([], { note: '等告警平台接好' }) };
+    expect((await handOver(t, alice.auth, id, { version: 1, ids: ['retention'], answers })).status).toBe(200);
+    expect((await submit(t, alice.auth, id, { version: 1, verdict: 'not_mine', answers })).status).toBe(200);
+    const got = await result(t, alice, 'together');
+    expect(got.body.review).toMatchObject({ verdict: 'not_mine', batch: 2, undecided: [], decided_earlier: [] });
+    expect(pick(got.body.review.decisions)).toEqual({
+      storage: { answer: null, text: null, note: null, skipped: true, batch: 2 },
+      retention: { answer: null, text: null, note: '先问一下运维', skipped: false, batch: 1 },
+      notify: { answer: null, text: null, note: '等告警平台接好', skipped: true, batch: 2 },
+      extra: { answer: null, text: null, note: null, skipped: true, batch: 2 },
+    });
+    expect(got.body.next).toContain('另有 1 题是这次一起取到的先交的几题，逐题照着做');
+  });
+});
+
 describe('没用按题提交时一切照旧', () => {
   it('列表项没有 batch，取结果、查状态没有 batch / undecided / decided_earlier，status=reviewed 和以前一样', async () => {
     const { t, alice } = await setup();
@@ -519,5 +586,25 @@ describe('说明文档', () => {
     const schemas = api.body.components.schemas;
     expect(schemas.ReviewResultResponse.properties.review.properties.verdict.enum).toContain('partial');
     expect(schemas.ListPagesResponse.properties.items.items.allOf[1].properties.batch.type).toBe('integer');
+  });
+
+  it('#verdicts 最后一段对 not_mine、on_hold、partial 分开说；只写了备注和没作答的区别在 #review、#partial、/openapi.json 都写了', async () => {
+    const { t } = await setup();
+    const guide = (await call(t.app.request('/agent-guide.md'))).body as string;
+    const section = (anchor: string) => guide.slice(guide.indexOf(`{#${anchor}}`), guide.indexOf('\n## ', guide.indexOf(`{#${anchor}}`)));
+    const verdicts = section('verdicts');
+    expect(verdicts).not.toContain('结果的其他字段和另外三种完全一样');
+    expect(verdicts).toContain('`partial` 不是用户选的结论');
+    expect(verdicts).toContain('结果多 `batch`、`undecided`、`decided_earlier` 三项');
+    expect(section('partial')).toContain('`note` 是备注，`skipped` 为 false');
+    expect(section('partial')).toContain('`decisions[].batch` 等于 `review.batch` 的是整页结论管的题');
+    const review = guide.slice(guide.indexOf('{#review}'), guide.indexOf('{#list}'));
+    expect(review).toContain('没作答：`note` 为 null，`skipped` 为 true');
+    expect(review).toContain('只写了备注、整页结论管的题：`note` 有内容，`skipped` 也是 true');
+    expect(review).toContain('只写了备注、按题提交先交出来的题（#partial）：`note` 有内容，`skipped` 为 false');
+    const decision = (await call(t.app.request('/openapi.json'))).body.components.schemas.ReviewDecision.properties;
+    expect(decision.skipped.description).toContain('整页结论管的题只写了备注也是 true');
+    expect(decision.skipped.description).toContain('按题提交先交出来的题一律为 false');
+    expect(decision.note.anyOf[0].description).toContain('有内容是只写了备注');
   });
 });
