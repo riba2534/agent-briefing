@@ -124,7 +124,8 @@ describe('迁移 4：从结构版本 3 升级', () => {
     const snaps = snapshots();
     expect(snaps).toHaveLength(1);
     expect(snaps[0]).toMatch(/^briefing\.pre-v4-\d{8}T\d{6}Z\.db$/);
-    expect(checked).toEqual([`${snaps[0]}.tmp`]);
+    // 临时文件名不带时间（写到一半被杀掉时下次启动能找到并删掉），校验通过才改成带时间的正式文件名
+    expect(checked).toEqual(['briefing.pre-v4.db.tmp']);
     expect(files().filter((f) => f.includes('.tmp'))).toEqual([]);
     expect(logs).toEqual([`迁移前已保存快照 ${path.join(dir, snaps[0]!)}`]);
 

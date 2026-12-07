@@ -406,6 +406,8 @@ describe('说明文档', () => {
     await submit(t, alice.auth, pageId, { version: 1, verdict: 'revise', answers: RECOMMENDED_ANSWERS, comment: '先补恢复演练' });
     await call(agentRequest(t, alice.key.secret, 'PUT', '/api/v1/pages/db-daily-backup', revised(EXAMPLE_MD, 'v2')));
     await submit(t, alice.auth, pageId, { version: 2, verdict: 'revise', answers: RECOMMENDED_ANSWERS, comment: '改成每周一次' });
+    // 照文档：先取走结果（取走后用户改不了总评和批注），再回复
+    expect((await call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/db-daily-backup/review'))).status).toBe(200);
     const responses: Json[] = [];
     for (const body of bodies) {
       const payload = body.reply_to?.startsWith('an_') ? { ...body, reply_to: an.body.annotation.id } : body;

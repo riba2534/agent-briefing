@@ -92,6 +92,9 @@ describe('diffSummary：页首的一行总括', () => {
     // 长章节名按码点截断
     const long = diffOf({ sections: [{ title: '😀'.repeat(20), occurrence: 0, change: 'removed' }] });
     expect(summary(long)).toBe(`和第 2 版比：删了「${'😀'.repeat(16)}…」一节`);
+    // 章节名、题干里的双向文本控制符去掉，不会让后半句反着显示
+    const bidi = diffOf({ sections: [{ title: '旧\u202e节', occurrence: 0, change: 'removed' }], header: ['summary'] });
+    expect(summary(bidi)).toBe('和第 2 版比：删了「旧节」一节，摘要也改了');
   });
 });
 
@@ -118,6 +121,9 @@ describe('sectionMarks、decisionTags', () => {
     const none = { from: null, recChanged: false, gone: null, changed: null };
     expect(decisionTags(['question', 'options', 'recommended'], null)).toEqual(['question', 'options', 'recommended']);
     expect(decisionTags(['recommended'], { ...none, from: 1, recChanged: true })).toEqual([]);
+    // 第 1 版答过、第 2 版删了、第 3 版加回来：答案沿用第 1 版，不说「新增」
+    expect(decisionTags(['added'], { ...none, from: 1 })).toEqual([]);
+    expect(decisionTags(['added'], null)).toEqual(['added']);
     expect(decisionTags(['question', 'options', 'recommended'], { ...none, changed: { version: 1, kind: 'choice', items: ['对象存储'] } })).toEqual(['recommended']);
     expect(decisionTags(['options'], { ...none, gone: { version: 1, labels: ['NAS'], whole: true } })).toEqual([]);
     expect(decisionTags(['added'], none)).toEqual(['added']);
@@ -168,7 +174,15 @@ function render(data: PageDetailResponse, p: ParsedBriefing = parsed): string {
 function note(html: string): string {
   const start = html.indexOf('<div class="ov-sec vd-note">');
   if (start < 0) return '';
-  return html.slice(start, html.indexOf('</p></div>', start) + 10);
+  // 到这个 div 配对的结束标签为止（里面还有嵌套的 div）
+  const tag = /<div[\s>]|<\/div>/g;
+  tag.lastIndex = start;
+  let depth = 0;
+  for (let m = tag.exec(html); m; m = tag.exec(html)) {
+    depth += m[0] === '</div>' ? -1 : 1;
+    if (depth === 0) return html.slice(start, m.index + 6);
+  }
+  return html.slice(start);
 }
 
 /** 某道题卡片的标签行。 */
@@ -246,7 +260,8 @@ describe('批阅页：和上一版比改了什么', () => {
     const p = parseBriefing(src);
     const html = render(detail({ versionDiff: diffOf({ header: ['summary'] }) }, src), p);
     const n = note(html);
-    expect(n).toContain('<p class="vd-changes">按你的选择改用对象存储，\n补了「风险」一节</p><p class="vd-auto">和第 2 版比：正文和题目没有变化，只改了摘要</p>');
+    // Agent 自己说的标出来源（✦ Agent 说），网站比对的总括跟在后面
+    expect(n).toContain('<div class="rec-label">Agent 说</div><p class="vd-changes">按你的选择改用对象存储，\n补了「风险」一节</p></div></div><p class="vd-auto">和第 2 版比：正文和题目没有变化，只改了摘要</p>');
     expect(note(render(detail({ versionDiff: NONE })))).toContain('<p class="vd-auto solo">和第 2 版比没有变化</p>');
   });
 
@@ -260,7 +275,7 @@ describe('批阅页：和上一版比改了什么', () => {
 
     const src = example.replace('slug: db-daily-backup', 'changes: 补了「风险」一节');
     const html = render(detail({}, src), parseBriefing(src));
-    expect(note(html)).toBe('<div class="ov-sec vd-note"><div class="ov-label">这一版改了什么</div><p class="vd-changes">补了「风险」一节</p></div>');
+    expect(note(html)).toMatch(/^<div class="ov-sec vd-note"><div class="ov-label">这一版改了什么<\/div><div class="rec-line vd-said"><svg[^>]*>.*?<\/svg><div class="rec-body"><div class="rec-label">Agent 说<\/div><p class="vd-changes">补了「风险」一节<\/p><\/div><\/div><\/div>$/);
   });
 
   it('查看旧版本：照样标（服务端按那一版和它的上一版算）', () => {

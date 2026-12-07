@@ -20,7 +20,7 @@ import {
   parseStoredAnchor,
 } from './common';
 import { batchAnswers, decisionsOfVersion, handedOver, listBatches, type HandedOverMap } from './batches';
-import { agentNotes, notesField, notesMarkdown } from './notes';
+import { agentNotes, notesField, withNotesMarkdown } from './notes';
 import { pageTypeOfVersion } from './page-type';
 import { reviewVerdict } from './verdict';
 
@@ -589,7 +589,7 @@ function deliveryBody(deps: AppDeps, pageId: string, version: number, delivery: 
     status: collected ? 'collected' : 'reviewed',
     version,
     review: built.review,
-    markdown: built.markdown + notesMarkdown(notes),
+    markdown: withNotesMarkdown(built.markdown, notes),
     ...notesField(notes),
     next: built.next,
   };

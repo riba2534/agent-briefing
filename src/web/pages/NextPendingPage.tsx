@@ -86,7 +86,8 @@ export default function NextPendingPage() {
         if (alive) setResult({ tick, outcome: page ? { kind: 'page', id: page.id } : { kind: 'none' } });
       },
       (error: unknown) => {
-        if (alive) setResult({ tick, outcome: { kind: 'error', error } });
+        // 悄悄再找（quiet）没找成时保留原来的结果（例如「都处理完了」），不换成出错页
+        if (alive) setResult((prev) => (prev?.tick === tick && prev.outcome.kind === 'none' ? prev : { tick, outcome: { kind: 'error', error } }));
       },
     );
     return () => {

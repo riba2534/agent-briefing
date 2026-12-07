@@ -117,7 +117,11 @@ export default function ReviewPage() {
   const dismissAdvanced = useCallback(() => setAdvancedFrom(null), []);
   const freshDetail = useCallback((detail: PageDetailResponse, rebuild: boolean) => {
     setState({ status: 'ready', data: detail });
-    if (rebuild) setRebuilds((n) => n + 1);
+    if (rebuild) {
+      setRebuilds((n) => n + 1);
+      // 重建后不再提示「上一份已提交」（和刷新、切版本一样）
+      setAdvancedFrom(null);
+    }
   }, []);
   const goVersion = useCallback(
     (version: number | null) => {
