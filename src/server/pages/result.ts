@@ -204,20 +204,41 @@ function verdictLabel(verdict: ResultVerdict): string {
   return VERDICT_LABEL[verdict];
 }
 
-/** 交出来了、但没选也没填，只写了备注的题（只在按题提交时出现：整页结论里这样的题是 skipped）。 */
+/**
+ * 没选也没填、只写了备注的题。按题提交先交出来的 skipped 为 false；整页结论管的 skipped 为 true（没有选中的选项可以照着做），
+ * 两种都不是「没作答」：用户的意思在备注里。
+ */
 function noteOnly(d: ResultDecision): boolean {
-  return !d.skipped && d.answer === null && d.text === null;
+  return d.answer === null && d.text === null && d.note !== null;
 }
 
-/** 摘要里逐题列出答案（编号从 1 开始）。 */
-function pushDecisionLines(out: string[], decisions: ResultDecision[], recommendedLabels: Record<string, string[]>): void {
+/** 只写了备注的题怎么办（next 里用）：按备注办，不要按推荐。 */
+const NOTE_ONLY_RULE = '只写了备注、没选也没填的题（answer 和 text 为 null，note 有内容）按备注办，不要按推荐';
+
+/** 整页结论下只写了备注的题要照备注办：同意（照着执行）、要求修改（照着改）。否决、不归我管、先放着不执行这些题。 */
+function followsNotes(verdict: ResultVerdict): boolean {
+  return verdict === 'approve' || verdict === 'revise';
+}
+
+/**
+ * 摘要里逐题列出答案（编号从 1 开始）。
+ * followNotes：只写了备注的题要不要写「按备注办」。用户逐题拍板的（先交的题、同意、要求修改）写；否决、不归我管、先放着时
+ * 和答了的题一样只列出来，不写怎么办。推荐只作为参考信息放在最后，写明用户没选。
+ */
+function pushDecisionLines(out: string[], decisions: ResultDecision[], recommendedLabels: Record<string, string[]>, followNotes: boolean): void {
   decisions.forEach((d, i) => {
+    const rec = recommendedLabels[d.id]?.length ? recommendedLabels[d.id]!.map(oneLine).join('、') : '';
+    if (noteOnly(d)) {
+      // 备注紧跟在题目后面，当作这道题的回答；推荐放在最后
+      out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}→ ${d.type === 'text' ? '没填' : '没选'}，只写了备注：`);
+      out.push(quoteBlock(d.note!, '   '));
+      const ref = rec ? `推荐的是「${rec}」，用户没选` : '';
+      if (followNotes) out.push(`   按备注办${ref ? `，不要按推荐（${ref}）` : ''}。`);
+      else if (ref) out.push(`   （${ref}。）`);
+      return;
+    }
     if (d.skipped) {
-      const rec = recommendedLabels[d.id]?.length ? `（推荐：${recommendedLabels[d.id]!.map(oneLine).join('、')}）` : '';
-      out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}→ 未作答${rec}`);
-    } else if (noteOnly(d)) {
-      // 按题提交时只写了备注、没选（没填）的题
-      out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}→ ${d.type === 'text' ? '没填' : '没选选项'}，只写了备注（按备注办，不要按推荐）`);
+      out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}→ 未作答${rec ? `（推荐：${rec}）` : ''}`);
     } else if (d.type === 'text') {
       out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}→ 回答：`);
       out.push(quoteBlock(d.text ?? '', '   '));
@@ -249,7 +270,7 @@ export function buildResultMarkdown(
   out.push('## 决定');
   if (review.decisions.length === 0) out.push('这一版没有选择题。');
   else if (isQuickVerdict(review.verdict)) out.push(`用户选了「${label}」，没有逐题拍板：下面答了的题只供参考，不要照着执行。`);
-  pushDecisionLines(out, review.decisions, recommendedLabels);
+  pushDecisionLines(out, review.decisions, recommendedLabels, followsNotes(review.verdict));
   out.push('');
   pushFeedback(out, version, review, next, placements);
   return out.join('\n') + '\n';
@@ -279,14 +300,14 @@ function buildPartialMarkdown(
   const covered = review.decisions.filter((d) => !pickedIds.has(d.id));
   if (picked.length > 0 || !final) {
     out.push(`## 这次交的决定（${picked.length} 题，用户逐题拍板的，照着做）`);
-    pushDecisionLines(out, picked, recommendedLabels);
+    pushDecisionLines(out, picked, recommendedLabels, true);
     out.push('');
   }
   if (final) {
     out.push(`## 整页结论管的题（${covered.length} 题）`);
     if (covered.length === 0) out.push('之前的题都已经分批交给你了，整页结论没有要管的题。');
     else if (isQuickVerdict(review.verdict)) out.push(`用户选了「${label}」，没有逐题拍板：这几题答了的只供参考，不要照着执行。`);
-    pushDecisionLines(out, covered, recommendedLabels);
+    pushDecisionLines(out, covered, recommendedLabels, followsNotes(review.verdict));
     out.push('');
   }
   const undecided = review.undecided ?? [];
@@ -360,19 +381,25 @@ function pushFeedback(
   out.push(next);
 }
 
+/** decisions：这次给 Agent 的题。有只写了备注的题时，同意、要求修改的 next 写明按备注办（不落进「没作答的题按推荐」）。 */
 export function nextForVerdict(
   verdict: Verdict,
   page: Pick<PageRow, 'id' | 'slug' | 'current_version'>,
   version: number,
+  decisions: readonly ResultDecision[] = [],
 ): string {
   const ref = pageRef(page);
+  const notes = decisions.some(noteOnly);
   let next: string;
   if (verdict === 'approve') {
-    next = '用户同意了方案：按方案和 decisions 里的选择开始执行；没作答的题按推荐或你的判断处理，并在汇报里说明。';
+    next = notes
+      ? `用户同意了方案：按方案和 decisions 里的选择开始执行；${NOTE_ONLY_RULE}；没作答、也没写备注的题按推荐或你的判断处理，并在汇报里说明。`
+      : '用户同意了方案：按方案和 decisions 里的选择开始执行；没作答的题按推荐或你的判断处理，并在汇报里说明。';
   } else if (verdict === 'revise') {
     next =
       `用户要求修改：按 annotations 和 comment 改完后，用 PUT /api/v1/pages/${ref} 发布第 ${page.current_version + 1} 版，` +
-      '并在 front matter 的 replies 里逐条回复批注（annotation 写批注 id）。';
+      '并在 front matter 的 replies 里逐条回复批注（annotation 写批注 id）。' +
+      (notes ? `改的时候，${NOTE_ONLY_RULE}。` : '');
   } else if (verdict === 'not_mine') {
     next =
       '用户表示这件事不归他管，别再跟了：停止跟进，不要再为它发新版本或新页面，把它记进你自己的「不做」清单；' +
@@ -435,7 +462,7 @@ function resultAnnotations(deps: AppDeps, pageId: string, version: number): { an
   return { annotations, placements: Object.fromEntries(built.map((b) => [b.annotation.id, b.placement])) };
 }
 
-/** 摘要里「未作答（推荐：…）」用的各题推荐项文字。 */
+/** 摘要里各题推荐项的文字（没作答的题写「未作答（推荐：…）」，只写了备注的题写「推荐的是「…」，用户没选」）。 */
 function recommendedLabelsOf(decisions: Decision[]): Record<string, string[]> {
   return Object.fromEntries(decisions.map((d) => [d.id, d.recommended.map((id) => d.options.find((o) => o.id === id)?.label ?? id)]));
 }
@@ -466,7 +493,7 @@ export function buildReviewResult(
     const next = nextForReport(result, page, review.version);
     return { review: result, markdown: buildReportMarkdown(review.version, result, next, placements), next };
   }
-  const next = nextForVerdict(verdict, page, review.version);
+  const next = nextForVerdict(verdict, page, review.version, result.decisions);
   return { review: result, markdown: buildResultMarkdown(review.version, result, next, recommendedLabelsOf(decisions), placements), next };
 }
 
@@ -565,7 +592,7 @@ function buildPartialResult(
       `这是整页结论，只管这次交的 ${out.length - picked} 题${picked > 0 ? `（另有 ${picked} 题是这次一起取到的先交的几题，逐题照着做）` : ''}` +
       (earlier.length > 0 ? `；之前分批交过的 ${earlier.length} 题照那时的决定办，不受这个结论影响。` : '。') +
       missedEarlierNote(earlier, page);
-    next = lead + nextForVerdict(verdict, page, version);
+    next = lead + nextForVerdict(verdict, page, version, out);
   }
   return {
     review: result,
@@ -589,7 +616,7 @@ export function nextForPartial(
     `现在照 decisions 里这 ${n} 题去做${earlier > 0 ? `（decided_earlier 里的 ${earlier} 题之前已经交过，这次不重复给）` : ''}；` +
     `undecided 里的 ${m} 题不要按推荐办，也不要当成用户跳过了，等用户决定。` +
     missedEarlierNote(review.decided_earlier ?? [], page);
-  if (review.decisions.some(noteOnly)) next += '没选也没填、只写了备注的题（answer 和 text 为 null）按备注办。';
+  if (review.decisions.some(noteOnly)) next += `${NOTE_ONLY_RULE}。`;
   next +=
     `之后用 GET /api/v1/pages/${ref}/review?wait=50 取下一批或整页结论（批注和总评跟整页结论一起来）。` +
     '这一版之后还会再有可取的结果：轮询 GET /api/v1/pages?status=reviewed 时按 slug + version + batch 去重，只按 slug + version 会漏掉后面的批次和整页结论。';
