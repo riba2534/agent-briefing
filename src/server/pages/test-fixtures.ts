@@ -167,3 +167,61 @@ export async function waitForWaiters(t: TestContext, pageId: string, n = 1): Pro
 }
 
 export { agentRequest, webRequest, makeTestContext };
+
+export const CHECKLIST_SLUG = 'mr-checklist';
+
+/**
+ * 一份 9 道单选题的清单（每个 MR 一题：合入、关掉、先放着），用来测按题提交。题目 id 是 mr1…mr9，选项 o1 合入、o2 关掉、o3 先放着。
+ * edit 可以改某几题的题干（键是题号 1–9），drop 去掉某几题，用来造「题目变了」「题目被删掉」的下一版。
+ */
+export function checklistMd(opts: { summary?: string; edit?: Record<number, string>; drop?: number[] } = {}): string {
+  const lines = [
+    '---',
+    'title: 待处理的 MR 清单',
+    `summary: ${opts.summary ?? '9 个 MR 等你拍板，每个一题。'}`,
+    `slug: ${CHECKLIST_SLUG}`,
+    'path: /清单',
+    '---',
+    '',
+    '## 背景',
+    '这些 MR 都已经过了 CI，等你决定合入、关掉还是先放着。',
+    '',
+    '## 需要你决定',
+  ];
+  for (let i = 1; i <= 9; i++) {
+    if (opts.drop?.includes(i)) continue;
+    lines.push(
+      '```decision',
+      `id: mr${i}`,
+      `question: ${opts.edit?.[i] ?? `MR !${100 + i} 怎么处理？`}`,
+      'type: single',
+      'options: [合入, 关掉, 先放着]',
+      'recommended: 合入',
+      'reason: CI 通过，改动小。',
+      '```',
+      '',
+    );
+  }
+  lines.push('## 风险', '合入后观察一天。', '');
+  return lines.join('\n');
+}
+
+/** mr1…mrN（或指定的题号）都选 option（默认 o1 合入）。 */
+export function checklistAnswers(nums: number[], option = 'o1'): ReviewAnswers {
+  return Object.fromEntries(nums.map((i) => [`mr${i}`, answer([option])]));
+}
+
+/** 按题提交：POST /api/web/pages/:id/review/handover。 */
+export function handOver(
+  t: TestContext,
+  auth: WebAuth,
+  pageId: string,
+  body: { version: number; ids: string[]; answers?: ReviewAnswers; comment?: string },
+) {
+  return call(webRequest(t, auth, 'POST', `/api/web/pages/${pageId}/review/handover`, { answers: {}, comment: '', ...body }));
+}
+
+/** 撤回：POST /api/web/pages/:id/review/reopen。 */
+export function reopen(t: TestContext, auth: WebAuth, pageId: string, version: number) {
+  return call(webRequest(t, auth, 'POST', `/api/web/pages/${pageId}/review/reopen`, { version }));
+}

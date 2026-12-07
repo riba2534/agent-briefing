@@ -190,18 +190,23 @@ function verdictLabel(verdict: ResultVerdict): string {
   return VERDICT_LABEL[verdict];
 }
 
+/** 交出来了、但没选也没填，只写了备注的题（只在按题提交时出现：整页结论里这样的题是 skipped）。 */
+function noteOnly(d: ResultDecision): boolean {
+  return !d.skipped && d.answer === null && d.text === null;
+}
+
 /** 摘要里逐题列出答案（编号从 1 开始）。 */
 function pushDecisionLines(out: string[], decisions: ResultDecision[], recommendedLabels: Record<string, string[]>): void {
   decisions.forEach((d, i) => {
     if (d.skipped) {
       const rec = recommendedLabels[d.id]?.length ? `（推荐：${recommendedLabels[d.id]!.map(oneLine).join('、')}）` : '';
       out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}→ 未作答${rec}`);
+    } else if (noteOnly(d)) {
+      // 按题提交时只写了备注、没选（没填）的题
+      out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}→ ${d.type === 'text' ? '没填' : '没选选项'}，只写了备注（按备注办，不要按推荐）`);
     } else if (d.type === 'text') {
       out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}→ 回答：`);
       out.push(quoteBlock(d.text ?? '', '   '));
-    } else if (d.answer === null) {
-      // 按题提交时只写了备注、没选选项的题
-      out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}→ 没选选项，只写了备注（按备注办，不要按推荐）`);
     } else {
       let line = `${i + 1}. ${d.id} ${oneLine(d.question)}→ ${(d.answer_labels ?? []).map(oneLine).join('、')}`;
       if (d.followed_recommendation === true) line += '［采纳推荐］';
@@ -562,7 +567,7 @@ export function nextForPartial(
     `这只是其中 ${n} 题的决定，还有 ${m} 题用户没定，整页还没有结论。` +
     `现在照 decisions 里这 ${n} 题去做${earlier > 0 ? `（decided_earlier 里的 ${earlier} 题之前已经交给你了，这次不重复给）` : ''}；` +
     `undecided 里的 ${m} 题不要按推荐办，也不要当成用户跳过了，等用户决定。`;
-  if (review.decisions.some((d) => d.answer === null && d.type !== 'text')) next += '没选选项、只写了备注的题（answer 为 null）按备注办。';
+  if (review.decisions.some(noteOnly)) next += '没选也没填、只写了备注的题（answer 和 text 为 null）按备注办。';
   next +=
     `之后用 GET /api/v1/pages/${ref}/review?wait=50 取下一批或整页结论（批注和总评跟整页结论一起来）。` +
     '这一版之后还会再有可取的结果：轮询 GET /api/v1/pages?status=reviewed 时按 slug + version + batch 去重，只按 slug + version 会漏掉后面的批次和整页结论。';
