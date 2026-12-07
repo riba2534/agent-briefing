@@ -25,10 +25,14 @@ export interface PageListProps {
   now?: Date;
 }
 
-/** 「待你决定」一列：方案待批阅且有必答题时显示「n 项必答」（琥珀色）。汇报没有必答题，为 null。 */
-export function decisionText(page: Pick<PageListItemDTO, 'status' | 'requiredCount' | 'type'>): string | null {
-  if (page.type === 'report') return null;
-  return page.status === 'pending' && page.requiredCount > 0 ? `${page.requiredCount} 项必答` : null;
+/**
+ * 「待你决定」一列：方案待批阅且有必答题时显示「n 项必答」（琥珀色）；按题提交过的（已经交给 Agent 一部分）显示「已交 6/9」。
+ * 汇报没有必答题，为 null。
+ */
+export function decisionText(page: Pick<PageListItemDTO, 'status' | 'requiredCount' | 'type' | 'handover'>): string | null {
+  if (page.type === 'report' || page.status !== 'pending') return null;
+  if (page.handover && page.handover.done > 0) return `已交 ${page.handover.done}/${page.handover.total}`;
+  return page.requiredCount > 0 ? `${page.requiredCount} 项必答` : null;
 }
 
 /** 汇报待阅时「待你决定」一列的说法：不用琥珀色，免得和要做决定的方案混在一起；手机上不显示（状态已经写了待阅）。 */

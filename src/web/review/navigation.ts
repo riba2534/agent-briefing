@@ -57,6 +57,25 @@ export interface ReviewQueue {
   prev: QueueEntry | null;
   /** 当前页是待批阅：排在它后面的一份，最后一份时为 null（不绕回）。不是待批阅：见 buildQueue。 */
   next: QueueEntry | null;
+  /**
+   * 提交后自动进入的下一份（批完后的「下一份」也是它）：和 next 一样往后找、到底了绕回队首，但跳过这一版交了一部分的页面
+   * （按题提交过、还有题没定，见 PageListItemDTO.handover），也不算当前页：同一轮里不会马上又碰到它们。没有为 null。
+   * 页头的上一份、下一份（next、prev）不跳过：从那里主动走到交了一部分的页面照样能打开。
+   * 和 next 相同时不带（用 autoNext 取）。
+   */
+  upNext?: QueueEntry | null;
+  /** 这一版交了一部分的页面（不含当前页），按队列顺序：批完了的那一屏给直接去看它们的入口。没有时不带。 */
+  partial?: PartialEntry[];
+}
+
+/** 交了一部分的页面：标题和还剩几题没定。 */
+export interface PartialEntry extends QueueEntry {
+  left: number;
+}
+
+/** 这一版交了一部分（按题提交过、还有题没定）的页面。 */
+export function isPartial(p: Pick<PageListItemDTO, 'handover'>): boolean {
+  return (p.handover?.batches ?? 0) > 0;
 }
 
 /** 队列里的位置锚点：页面 id 和它来到队列的时间（「待处理」列表按这个时间从早到晚、同一时间再按 id 排，最早来的在前）。 */
@@ -89,12 +108,30 @@ export function buildQueue(list: PageListResponse, anchor: QueueAnchor): ReviewQ
   };
   const total = list.counts.pending;
   const mixed = (list.typeCounts?.report ?? 0) > 0 || items.some((p) => p.type === 'report') ? { mixed: true as const } : {};
-  const i = items.findIndex((p) => p.id === anchor.id);
-  if (i >= 0) return { total, ...mixed, position: i + 1, prev: entry(i - 1), next: entry(i + 1) };
-  const after = items.findIndex((p) => sortsAfter(queueAnchorOf(p), anchor));
   // 列表被截断（待批阅超过接口上限）时，后面可能还有没返回的，不绕回第一份
   const complete = items.length >= total;
-  return { total, ...mixed, position: null, prev: null, next: after >= 0 ? entry(after) : complete ? entry(0) : null };
+  // 自动进入的下一份：不算当前页、跳过交了一部分的页面，从当前页来到队列的时间往后找，到底了绕回队首
+  const fresh = items.filter((p) => p.id !== anchor.id && !isPartial(p));
+  const freshAfter = fresh.find((p) => sortsAfter(queueAnchorOf(p), anchor)) ?? (complete ? fresh[0] : undefined);
+  const upNext: QueueEntry | null = freshAfter ? { id: freshAfter.id, title: freshAfter.title } : null;
+  const partial = items
+    .filter((p) => p.id !== anchor.id && isPartial(p))
+    .map((p) => ({ id: p.id, title: p.title, left: (p.handover?.total ?? 0) - (p.handover?.done ?? 0) }));
+  // 和 next 一样、也没有交了一部分的页面时不带这两项（见 autoNext）
+  const extra = (next: QueueEntry | null) => ({
+    ...(upNext?.id !== next?.id ? { upNext } : {}),
+    ...(partial.length > 0 ? { partial } : {}),
+  });
+  const i = items.findIndex((p) => p.id === anchor.id);
+  if (i >= 0) return { total, ...mixed, position: i + 1, prev: entry(i - 1), next: entry(i + 1), ...extra(entry(i + 1)) };
+  const after = items.findIndex((p) => sortsAfter(queueAnchorOf(p), anchor));
+  const next = after >= 0 ? entry(after) : complete ? entry(0) : null;
+  return { total, ...mixed, position: null, prev: null, next, ...extra(next) };
+}
+
+/** 提交后自动进入的下一份（见 ReviewQueue.upNext）：没带 upNext 时和 next 相同。 */
+export function autoNext(queue: Pick<ReviewQueue, 'next' | 'upNext'>): QueueEntry | null {
+  return queue.upNext !== undefined ? queue.upNext : queue.next;
 }
 
 /** 别的空间里还有待批阅的：不含当前空间，按接口返回的顺序（最近更新的空间在前）。 */

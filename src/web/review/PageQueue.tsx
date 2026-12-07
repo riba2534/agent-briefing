@@ -12,7 +12,7 @@ import { IconCaretRight, IconCheck } from '../components/icons';
 import { pageHref, pendingWord, spaceHref } from '../pages/lib/space-view';
 import { StatusMark, VerdictChip } from '../ui/StatusChip';
 import { loadQueue, pausableTimer, type OtherSpace, type QueueData, type SubmittedPage } from './advance';
-import type { QueueAnchor, QueueEntry, ReviewQueue } from './navigation';
+import { autoNext, type QueueAnchor, type QueueEntry, type ReviewQueue } from './navigation';
 import { ackSuffix } from './report';
 
 export type { OtherSpace };
@@ -141,8 +141,9 @@ export interface NextUpProps {
  * 队列里有汇报（或刚处理完的是汇报）时改叫「待处理」，只有方案时文字和以前一样。
  */
 export function NextUp({ queue, others, space, actionRef, report = false }: NextUpProps) {
-  if (queue.next) {
-    const title = queue.next.title || '（无标题）';
+  const upNext = autoNext(queue);
+  if (upNext) {
+    const title = upNext.title || '（无标题）';
     return (
       <section className="banner next-up" aria-label={`下一份${queueWord(queue)}`}>
         <span className="ico" aria-hidden="true">
@@ -155,7 +156,7 @@ export function NextUp({ queue, others, space, actionRef, report = false }: Next
           <div className="nu-title">{title}</div>
         </div>
         <div className="acts">
-          <Link ref={actionRef} className="btn sm primary" to={pageHref(queue.next.id)} state={FROM_QUEUE} aria-label={`打开下一份：${title}`}>
+          <Link ref={actionRef} className="btn sm primary" to={pageHref(upNext.id)} state={FROM_QUEUE} aria-label={`打开下一份：${title}`}>
             打开下一份
             <IconCaretRight />
           </Link>
@@ -167,13 +168,38 @@ export function NextUp({ queue, others, space, actionRef, report = false }: Next
   // 只有方案时照旧说「待批阅都批完了」；有汇报时两类都说得通：「待处理的都处理完了」
   const mixed = report || queue.mixed === true;
   const doneLabel = mixed ? '待处理的都处理完了' : '待批阅都批完了';
+  // 交了一部分的页面不算在「下一份」里（同一轮不再碰到），这里给直接去看它们的入口
+  const partial = queue.partial ?? [];
   return (
     <section className="banner ok next-up" aria-label={doneLabel}>
       <span className="ico" aria-hidden="true">
         <IconCheck />
       </span>
       <div className="grow">
-        <b>{mixed ? `「${space.name}」里待处理的都处理完了。` : `「${space.name}」里的待批阅都批完了。`}</b>
+        <b>
+          {partial.length > 0
+            ? mixed
+              ? `「${space.name}」里待处理的都看过一遍了。`
+              : `「${space.name}」里的待批阅都批过一遍了。`
+            : mixed
+              ? `「${space.name}」里待处理的都处理完了。`
+              : `「${space.name}」里的待批阅都批完了。`}
+        </b>
+        {partial.length > 0 ? (
+          <div className="sub nu-partial">
+            还有 {partial.length} 份交了一部分：
+            {partial.slice(0, 5).map((p, i) => (
+              <span key={p.id}>
+                {i > 0 ? '、' : null}
+                <Link to={pageHref(p.id)} state={FROM_QUEUE} aria-label={`打开交了一部分的「${p.title || '（无标题）'}」，还剩 ${p.left} 题`}>
+                  {p.title || '（无标题）'}
+                </Link>
+                （还剩 {p.left} 题）
+              </span>
+            ))}
+            {partial.length > 5 ? ` 等 ${partial.length} 份` : null}
+          </div>
+        ) : null}
         {first ? (
           <div className="sub">
             别的空间还有：
@@ -307,11 +333,16 @@ export function AdvanceNotice({ from, msgId, onDismiss }: AdvanceNoticeProps) {
   return (
     <div ref={ref} className={`advanced${leaving ? ' leaving' : ''}`}>
       <div className="adv-inner">
-        <section className={`banner ${report ? 'ack' : 'ok'} adv`} aria-label={report ? '上一份已阅' : '上一份已提交'}>
+        <section className={`banner ${report ? 'ack' : 'ok'} adv`} aria-label={from.handed ? '上一份交了一部分' : report ? '上一份已阅' : '上一份已提交'}>
           <span className="ico" aria-hidden="true">
             <IconCheck />
           </span>
-          {report ? (
+          {from.handed ? (
+            <div className="grow" id={msgId}>
+              已交「<b className="adv-title">{title}</b>」里的 {from.handed.count} 题，还剩 {from.handed.left} 题
+              <span className="sr-only">。现在打开的是下一份待批阅。</span>
+            </div>
+          ) : report ? (
             <div className="grow" id={msgId}>
               <VerdictChip verdict={from.verdict} type="report" />「<b className="adv-title">{title}</b>」
               {from.feedback ? ackSuffix(from.feedback) : null}

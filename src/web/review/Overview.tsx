@@ -5,7 +5,9 @@ import { REPORT_OUTCOME_LABEL, type Decision, type FrontMatter, type RelatedLink
 import { IconSparkle } from '../components/icons';
 import { StatusMark, type MarkKind } from '../ui/StatusChip';
 import { useInputModality } from '../ui/viewport';
+import type { HandoverDTO } from '../../shared/web-api';
 import { changedText, goneText, recommendedTargets, type CarryMap } from './carry';
+import { handedLabel, handedOf, handoverProgress } from './handover';
 import { needsDestinationLabel } from './links';
 import { SafeAnchor, webLinkItems } from './note-text';
 import { answerSummary, optionLabels } from './submit';
@@ -24,6 +26,11 @@ export interface OverviewProps {
   lead?: ReactNode;
   /** 「这是什么事」下面的一排结论按钮（不归我管，别跟了；先放着），只在可以批阅时传。 */
   quickActions?: ReactNode;
+  /** 按题提交：这一版已经交给 Agent 的题（见 HandoverDTO）和正在看的版本号；题目清单上标「已交给 Agent」。 */
+  handover?: HandoverDTO | null;
+  version?: number;
+  /** 题目清单下面的「先交已答的 N 题」，能按题提交时才传。 */
+  handoverAction?: ReactNode;
 }
 
 const STEP_STATE_TEXT = { done: '已完成', cur: '当前', next: '未开始' } as const;
@@ -57,8 +64,9 @@ function stageOf(frontMatter: FrontMatter | null): StageInfo | null {
 }
 
 /** 概要卡（整页的主角，色板承载）：这是什么事、阶段条、Agent 推荐、需要你决定（逐题）、全部按推荐。 */
-export function Overview({ frontMatter, decisions, answers, carry, editable, onJump, onAllRecommended, lead, quickActions }: OverviewProps) {
+export function Overview({ frontMatter, decisions, answers, carry, editable, onJump, onAllRecommended, lead, quickActions, handover = null, version = 0, handoverAction }: OverviewProps) {
   const { answered, total } = countRequired(decisions, answers);
+  const progress = handoverProgress(decisions, handover);
   const hasRec = decisions.some((d) => d.recommended.length > 0);
   // 没答的题，以及推荐已改的沿用题
   const canUseRec = recommendedTargets(decisions, answers, carry).length > 0;
@@ -94,11 +102,13 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
         <div className="ov-sec">
           <div className="ov-label">
             需要你决定 · 必答 {answered}/{total}
+            {progress.done > 0 ? ` · 已交 ${progress.done}/${progress.total}` : null}
           </div>
           <div className="todo-list">
             {decisions.map((d, i) => {
               const mine = answerSummary(d, answers[d.id], 18);
-              const c = carry[d.id];
+              const handed = handedOf(handover, d.id);
+              const c = handed ? undefined : carry[d.id];
               // 沿用的答案：「你选」旁边标沿用第几版；推荐已改的另起一行提示，记号换成琥珀点（还要看一眼）。
               // 没沿用的：上一版选的选项没有了、或题目和上一版不同（按没答显示），也另起一行说明
               const from = mine ? (c?.from ?? null) : null;
@@ -111,14 +121,27 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
               else if (changed) flag = changedText(changed, true);
               let mark: MarkKind = 'idle';
               let state = d.required ? '必答，未答' : '可不答，未答';
-              if (mine) {
+              if (handed) {
+                mark = 'done';
+                state = handedLabel(handed, version);
+              } else if (mine) {
                 mark = recChanged ? 'needs' : 'done';
                 state = '已答';
               } else if (d.required && editable) mark = 'needs';
               if (from !== null) state += `，沿用第 ${from} 版`;
               if (flag) state += `，${flag}`;
               let right;
-              if (mine) {
+              if (handed) {
+                // 交给 Agent 的题：答案（只写了备注的写「写了备注」）和「已交」标签
+                right = (
+                  <span className="ans-side">
+                    <span className="ans mine">{mine ? `你选：${mine}` : '写了备注'}</span>
+                    <span className="chip handed-chip" aria-hidden="true">
+                      {handedLabel(handed, version)}
+                    </span>
+                  </span>
+                );
+              } else if (mine) {
                 const pick = <span className="ans mine">你选：{mine}</span>;
                 right =
                   from === null ? (
@@ -141,7 +164,7 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
                 );
               else right = <span className="ans">待填写</span>;
               return (
-                <button type="button" key={d.id} className={`todo glass-row${mine ? ' answered' : ''}`} onClick={(e) => onJump(d.id, e.detail === 0)}>
+                <button type="button" key={d.id} className={`todo glass-row${mine || handed ? ' answered' : ''}${handed ? ' handed' : ''}`} onClick={(e) => onJump(d.id, e.detail === 0)}>
                   <StatusMark kind={mark} />
                   <span className="num" aria-hidden="true">
                     {i + 1}
@@ -163,6 +186,7 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
               );
             })}
           </div>
+          {handoverAction}
         </div>
       ) : null}
       {editable ? (
