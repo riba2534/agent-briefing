@@ -13,6 +13,7 @@ import { StatusMark } from '../ui/StatusChip';
 import { pendingSplit, pendingSummary, SPACE_DESC_MAX, SPACE_NAME_MAX, spaceHref } from './lib/space-view';
 import { InstallHint } from '../pwa/install';
 import { reportPendingSpaces } from '../pwa/badge';
+import { useForegroundRefresh } from '../ui/foreground';
 
 /** 新建空间弹窗：名称、说明。成功后进入新空间。 */
 function NewSpaceDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (space: SpaceDTO) => void }) {
@@ -178,6 +179,8 @@ export default function SpacesPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const spaces = useApiGet<{ items: SpaceDTO[] }>('/api/web/spaces');
+  // 回到前台、恢复联网时重新取（卡片上的数字跟着变）；旧数据留到新数据回来
+  useForegroundRefresh(spaces.reload);
   const [creating, setCreating] = useState(false);
   // 应用角标（只在支持的平台上显示）直接用这份列表的待批阅数
   useEffect(() => {
