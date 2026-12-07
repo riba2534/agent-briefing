@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { countRequired } from '../../shared/briefing';
 import { REPORT_OUTCOME_LABEL, type Decision, type FrontMatter, type RelatedLink, type ReportOutcome, type ReviewAnswers, type StageInfo } from '../../shared/briefing/types';
@@ -19,6 +19,8 @@ export interface OverviewProps {
   /** viaKeyboard：用键盘（Enter/空格）触发的，跳过去后把焦点放进题目 */
   onJump: (decisionId: string, viaKeyboard: boolean) => void;
   onAllRecommended: () => void;
+  /** 卡片最上面的「这一版改了什么」（见 VersionNote）；没有时不传。 */
+  lead?: ReactNode;
 }
 
 const STEP_STATE_TEXT = { done: '已完成', cur: '当前', next: '未开始' } as const;
@@ -52,7 +54,7 @@ function stageOf(frontMatter: FrontMatter | null): StageInfo | null {
 }
 
 /** 概要卡（整页的主角，色板承载）：这是什么事、阶段条、Agent 推荐、需要你决定（逐题）、全部按推荐。 */
-export function Overview({ frontMatter, decisions, answers, carry, editable, onJump, onAllRecommended }: OverviewProps) {
+export function Overview({ frontMatter, decisions, answers, carry, editable, onJump, onAllRecommended, lead }: OverviewProps) {
   const { answered, total } = countRequired(decisions, answers);
   const hasRec = decisions.some((d) => d.recommended.length > 0);
   // 没答的题，以及推荐已改的沿用题
@@ -62,6 +64,7 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
   const touch = useInputModality() === 'touch';
   return (
     <section className="overview plate-soft" aria-label="概要">
+      {lead}
       {frontMatter?.summary ? (
         <div className="ov-sec">
           <div className="ov-label">这是什么事</div>
@@ -237,19 +240,22 @@ export interface ReportOverviewProps {
   editable: boolean;
   /** 当前页面的来源（location.origin）：指向本站应用页面的相关链接在应用里打开，见 appPath。 */
   origin: string | null;
+  /** 卡片最上面的「这一版改了什么」（见 VersionNote）；没有时不传。 */
+  lead?: ReactNode;
 }
 
 /**
  * 汇报的概要卡（代替方案的「需要你决定」）：汇报了什么 + 结果状态、阶段条、相关链接，
  * 能作答时再说清楚这份不用做决定，看完点「已阅」就行。没写结果和链接时，摘要和这句说明撑起卡片。
  */
-export function ReportOverview({ frontMatter, editable, origin }: ReportOverviewProps) {
+export function ReportOverview({ frontMatter, editable, origin, lead }: ReportOverviewProps) {
   const touch = useInputModality() === 'touch';
   const stage = stageOf(frontMatter);
   const outcome = frontMatter?.outcome ?? null;
   const summary = frontMatter?.summary ?? '';
   return (
     <section className="overview plate-soft report-ov" aria-label="概要">
+      {lead}
       {summary || outcome ? (
         <div className="ov-sec">
           <div className="rp-top">

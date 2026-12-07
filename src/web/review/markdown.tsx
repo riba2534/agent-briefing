@@ -17,6 +17,7 @@ import { IconCaretRight, IconCheck, IconPencil } from '../components/icons';
 import { Modal } from '../ui/Modal';
 import { appPath, needsDestinationLabel, safeImage, safeLink } from './links';
 import { NO_QUOTE_ATTR } from './dom-text';
+import { SECTION_MARK_LABEL, type SectionMark } from './version-diff';
 
 /** 代码块超过这个行数默认折叠。 */
 export const CODE_FOLD_LINES = 40;
@@ -324,9 +325,11 @@ interface BlockProps {
   picked: boolean;
   origin: string | null;
   onAnnotate?: (block: BriefingBlock, el: HTMLElement) => void;
+  /** 二级标题旁的记号：这一节和上一版比改过、是新加的（见 version-diff.ts）。 */
+  mark?: SectionMark;
 }
 
-const MarkdownBlock = memo(function MarkdownBlock({ block, annotatable, annotated, flash, picked, origin, onAnnotate }: BlockProps) {
+const MarkdownBlock = memo(function MarkdownBlock({ block, annotatable, annotated, flash, picked, origin, onAnnotate, mark }: BlockProps) {
   const ctx: Ctx = { inLink: false, origin };
   const node = block.node;
   if (node.type === 'definition' || node.type === 'html' || node.type === 'yaml') return null;
@@ -335,6 +338,12 @@ const MarkdownBlock = memo(function MarkdownBlock({ block, annotatable, annotate
       `h${Math.min(6, Math.max(1, node.depth))}`,
       { 'data-block': block.id, id: headingAnchorId(block.id), className: flash ? 'flash' : undefined },
       renderInlines(node.children, ctx),
+      // 记号不算进引文（选字批注的偏移只数标题文字）
+      mark ? (
+        <span key="mark" className={`sec-mark ${mark}`} {...nq}>
+          {SECTION_MARK_LABEL[mark]}
+        </span>
+      ) : null,
     );
   }
   if (node.type === 'thematicBreak') return <hr data-block={block.id} />;
@@ -379,10 +388,21 @@ export interface BriefingDocumentProps {
   pickedBlock?: string | null;
   /** 当前页面的来源（location.origin），用来认出指向本站应用页面的链接；不传时所有链接都在新标签页打开。 */
   origin?: string | null;
+  /** 和上一版比改过、新加的章节：二级标题的块 id → 记号。 */
+  sectionMarks?: ReadonlyMap<string, SectionMark>;
 }
 
 /** 正文：逐个顶层块渲染，每个块的 DOM 上带 data-block。 */
-export function BriefingDocument({ blocks, renderDecision, onBlockAnnotate, annotatedBlocks, flashBlock, pickedBlock, origin = null }: BriefingDocumentProps) {
+export function BriefingDocument({
+  blocks,
+  renderDecision,
+  onBlockAnnotate,
+  annotatedBlocks,
+  flashBlock,
+  pickedBlock,
+  origin = null,
+  sectionMarks,
+}: BriefingDocumentProps) {
   return (
     <>
       {blocks.map((b) => {
@@ -403,6 +423,7 @@ export function BriefingDocument({ blocks, renderDecision, onBlockAnnotate, anno
             picked={pickedBlock === b.id}
             origin={origin}
             onAnnotate={onBlockAnnotate}
+            mark={sectionMarks?.get(b.id)}
           />
         );
       })}

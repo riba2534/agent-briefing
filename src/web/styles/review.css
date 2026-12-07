@@ -89,6 +89,20 @@
 .review-page .rec-label{margin-bottom:3px;font-size:12.5px;font-weight:650;color:var(--accent-ink);letter-spacing:.01em}
 .review-page .rec-text{font-size:15.5px;line-height:1.7;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 
+/* 这一版改了什么：Agent 写的 changes 在前、字大一些；自动标出的改动（总括）跟在后面，章节名可以点 */
+.review-page .vd-changes{margin:0;font-size:16.5px;line-height:1.65;font-weight:500;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;text-wrap:pretty}
+.review-page .vd-auto{margin:6px 0 0;font-size:13.5px;line-height:1.7;color:var(--ink-2);overflow-wrap:anywhere}
+.review-page .vd-auto.solo{margin-top:0;font-size:15px;color:var(--ink)}
+.review-page .vd-sec{color:var(--accent-ink);font-weight:560;text-decoration:underline;text-decoration-color:var(--accent-ring);text-decoration-thickness:1.5px;text-underline-offset:3px;unicode-bidi:isolate}
+.review-page .vd-sec:hover{text-decoration-color:var(--accent)}
+/* 和上一版比的记号：小圆点 + 字，改过、变了 = 强调色，新加、新增 = 绿。二级标题旁、目录里、题目卡片上是同一套 */
+.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag){--vd:var(--accent);--vd-ink:var(--accent-ink)}
+.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag).added{--vd:var(--green);--vd-ink:var(--green-ink)}
+.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag)::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--vd)}
+.review-page :is(.sec-mark, .toc-mark){display:inline-flex;align-items:center;gap:5px;color:var(--vd-ink);font-weight:600;letter-spacing:.01em;white-space:nowrap;-webkit-user-select:none;user-select:none}
+.review-page .sec-mark{height:22px;margin-left:10px;padding:0 9px 0 8px;border-radius:var(--r-pill);background:color-mix(in oklch, var(--vd) 10%, transparent);font-size:12.5px;line-height:1;vertical-align:3px}
+.review-page .dec-tags .chip.vd-tag{background:color-mix(in oklch, var(--vd) 10%, transparent);color:var(--vd-ink)}
+
 /* 需要你决定：色板上的半透明白行 */
 .review-page .todo-list{display:flex;flex-direction:column;gap:6px}
 .review-page .todo{
@@ -390,6 +404,9 @@
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease)
 }
 .review-page .toc a:hover{background:var(--fill);color:var(--ink);box-shadow:inset 2px 0 0 var(--ink)}
+.review-page .toc a.has-mark{display:flex;align-items:center;gap:8px}
+.review-page .toc-t{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.review-page .toc-mark{flex:none;margin-left:auto;font-size:11.5px}
 .review-page .side-empty{padding:2px 2px 0;font-size:13px;line-height:1.65;color:var(--ink-3)}
 .review-page .sheet-head,.review-page .sheet-mask{display:none}
 /* 底部面板顶上的小横条（批注与目录面板、触屏上写批注的面板） */
@@ -623,6 +640,7 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
   .review-page .banner.adv .acts{flex-basis:auto;padding-left:0}
   .review-page .overview{gap:22px;margin-bottom:20px;padding:22px 16px 20px;border-radius:24px}
   .review-page .ov-summary{font-size:17.5px;line-height:1.62}
+  .review-page .vd-changes{font-size:15.5px}
   /* 手机上阶段条改成「记号在上、文字在下」，一行放得下五六步 */
   .review-page .stepper{flex-wrap:nowrap;align-items:flex-start}
   .review-page .step{flex-direction:column;gap:6px;max-width:5.5em;font-size:12.5px;line-height:1.35;text-align:center;white-space:normal}
