@@ -97,8 +97,13 @@ describe('提交「不归我管，别跟了」「先放着」', () => {
     // 查状态、按说明归档
     const status = await call(agentRequest(t, alice.key.secret, 'GET', `/api/v1/pages/${REF}`));
     expect(status.body.review).toMatchObject({ state: 'submitted', verdict: 'not_mine' });
+    expect(status.body.next).toBe('用户说过这件事不归他管、别再跟了（结论 not_mine）：不要再为它发新版本或新页面。');
     const archived = await call(agentRequest(t, alice.key.secret, 'POST', `/api/v1/pages/${REF}/archive`));
     expect(archived.status).toBe(200);
+    // 归档后再查状态，仍然提醒别再发新版本（不是「你也可以发新版本」）
+    const after = await call(agentRequest(t, alice.key.secret, 'GET', `/api/v1/pages/${REF}`));
+    expect(after.body.page.status).toBe('archived');
+    expect(after.body.next).toBe('用户说过这件事不归他管、别再跟了（结论 not_mine）：不要再为它发新版本或新页面。');
     // 归档后结果照样能再读
     expect((await collect(t, alice)).body.review.verdict).toBe('not_mine');
   });
@@ -115,6 +120,8 @@ describe('提交「不归我管，别跟了」「先放着」', () => {
     );
     expect(got.body.markdown).toContain('# 批阅结果：先放着（第 1 版）');
     expect(got.body.markdown).toContain('## 总评\n没有总评。');
+    const status = await call(agentRequest(t, alice.key.secret, 'GET', `/api/v1/pages/${REF}`));
+    expect(status.body.next).toBe(`用户让这件事先放着（结论 on_hold）：不要催；等用户自己回来说，或者事情有了实质变化，再用 PUT /api/v1/pages/${REF} 发布新版本。`);
   });
 
   it('发新版本时 uncollected_review 给真实结论；结果的结构和原来三种一样（字段不增不减）', async () => {
