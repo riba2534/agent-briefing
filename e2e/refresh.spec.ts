@@ -287,3 +287,40 @@ test('在别处归档了、这里批注写了一半：回到前台后变成只�
   await expect(page.locator('.pop')).toHaveCount(0);
   await expect(page.locator('.r-side .anno-item')).toContainText('归档前写的批注');
 });
+
+test('草稿还没存上时在别处提交：页面先不刷新、变成只读，选的答案还在；点「换成提交后的样子」才换', async ({ page, touch, space, account }) => {
+  const p = await space.publish(fixture('long.md', { slug: 'refresh-held-draft' }));
+  await openReview(page, touch, p.id);
+  // 别处先提交了，这一页还不知道；这里再选一个答案，草稿发出去会被服务端以「已提交」拒绝
+  await submitReview(p, 'revise', '在电脑上提交的', account);
+  const rejected = page.waitForResponse((r) => r.url().includes('/review/draft') && r.status() === 409, { timeout: 15_000 });
+  await press(touch, option(page, 'retention', '90 天'));
+  await rejected;
+  const banners = page.locator('.r-banners');
+  await expect(banners).toContainText('这份批阅已经在别处提交');
+  await expect(page.locator('.toast')).toContainText('这里还有没保存的内容，页面先不刷新');
+  // 没有重新加载：选的答案还在，提交栏给出「换成提交后的样子」
+  await expect(option(page, 'retention', '90 天').locator('input')).toBeChecked();
+  await expect(banners).not.toContainText('在电脑上提交的');
+  await expect(page.locator('.dock')).toContainText('换成提交后的样子');
+  await press(touch, banners.getByRole('button', { name: '换成提交后的样子' }));
+  await expect(page.locator('.r-banners')).toContainText('在电脑上提交的');
+});
+
+test('自己提交过的页面回到前台发现新版本：横幅说这一版已经提交过，去新版本时不带交过的总评', async ({ page, touch, space, account }) => {
+  const p = await space.publish(fixture('long.md', { slug: 'refresh-submitted-newer' }));
+  await submitReview(p, 'revise', '第一版的总评', account);
+  await openReview(page, touch, p.id);
+  await expect(page.locator('.r-banners')).toContainText('第一版的总评');
+  await space.update('refresh-submitted-newer', fixture('long.md', { slug: 'refresh-submitted-newer', title: '第二版' }));
+  await toBackground(page);
+  const detail = getDone(page, `/api/web/pages/${p.id}`);
+  await toForeground(page);
+  await detail;
+  const banner = page.locator('.r-banners .banner', { hasText: 'Agent 刚发布了第 2 版' });
+  await expect(banner).toContainText('这一版你已经提交过');
+  await expect(banner).not.toContainText('会带到新版本');
+  await press(touch, banner.getByRole('button', { name: '去第 2 版' }));
+  await expect(page.locator('h1')).toContainText('第二版');
+  expect(await commentValue(page, touch)).toBe('');
+});
