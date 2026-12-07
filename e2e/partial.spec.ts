@@ -271,3 +271,43 @@ test('自动进入下一份时跳过交了一部分的页面；页头「上一�
   await waitPath(page, checklist.id);
   await expect(page.locator('.r-banners .handover-banner')).toContainText('已交 3/9 题给 Agent，还剩 6 题');
 });
+
+test('页面开着时在别处交了一批：回到前台后那几题锁住、横幅出来；这里没交的题上刚选的答案还在', async ({ page, touch, account }, testInfo) => {
+  const { checklist } = await seed(account, `别处交 ${uniq(testInfo)}`, []);
+  await openReview(page, touch, checklist.id);
+  // 这里先在第 7 题上选了「关掉」（等草稿存上）
+  const saved = page.waitForResponse((r) => r.url().includes('/review/draft') && r.request().method() === 'PUT' && r.ok(), { timeout: 10_000 });
+  await pick(page, touch, 7, '关掉');
+  await saved;
+  // 另一台设备交了第 1、2 题
+  const res = await fetch(`${BASE_URL}/api/web/pages/${checklist.id}/review/handover`, {
+    method: 'POST',
+    headers: { cookie: account.cookie, 'x-csrf-token': account.csrf, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      version: 1,
+      ids: ['mr1', 'mr2'],
+      answers: { mr1: { selected: ['o1'], other: null, text: null, note: null }, mr2: { selected: ['o2'], other: null, text: null, note: null }, mr7: { selected: ['o2'], other: null, text: null, note: null } },
+      comment: '',
+    }),
+  });
+  expect(res.status).toBe(200);
+  // 切到后台再回来：重新取详情
+  const got = page.waitForResponse((r) => r.request().method() === 'GET' && new URL(r.url()).pathname === `/api/web/pages/${checklist.id}` && r.ok(), { timeout: 10_000 });
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.evaluate(() => {
+    const doc = document as unknown as Record<string, unknown>;
+    delete doc.visibilityState;
+    delete doc.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await got;
+  await expect(page.locator('.r-banners .handover-banner')).toContainText('已交 2/9 题给 Agent，还剩 7 题');
+  await expect(card(page, 2).locator('label.opt.sel')).toContainText('关掉');
+  await expect(card(page, 2).locator('input.opt-input').first()).toBeDisabled();
+  await expect(card(page, 7).locator('label.opt.sel')).toContainText('关掉');
+  await expect(card(page, 7).locator('input.opt-input').first()).toBeEnabled();
+});

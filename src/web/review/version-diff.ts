@@ -68,11 +68,14 @@ export function decisionChanges(diff: VersionDiff | null | undefined): Map<strin
  * 题目卡片上要标的变化：沿用提示已经说了的不再标——
  * 推荐已改（沿用的答案没采纳新推荐）时不标「推荐变了」；「这道题和第 N 版不同」时不标「题目改了」「选项变了」；
  * 「上一版选的选项没有了」时不标「选项变了」。
+ * handedEarlier：之前的版本已经交给 Agent、这一版仍算已交的题（「已交（第 N 版）」）：用户已经拍过板，不标「推荐变了」。
+ * 这样的题题干和所选选项都没变，所以也不会有「题目改了」「新增」；别的选项变了照样标「选项变了」。
  */
-export function decisionTags(changes: readonly DecisionChange[] | undefined, carry: DecisionCarry | null): DecisionChange[] {
+export function decisionTags(changes: readonly DecisionChange[] | undefined, carry: DecisionCarry | null, handedEarlier = false): DecisionChange[] {
   if (!changes) return [];
   return changes.filter((c) => {
     if (!Object.hasOwn(DECISION_CHANGE_LABEL, c)) return false;
+    if (handedEarlier && c === 'recommended') return false;
     // 答案是从更早的版本沿用来的（例如第 1 版答过、第 2 版删了、第 3 版又加回来），不说「新增」
     if (c === 'added') return !carry?.from;
     if (c === 'recommended') return !carry?.recChanged;

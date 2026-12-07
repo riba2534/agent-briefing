@@ -154,6 +154,21 @@ export function handoverSummaries(db: Db, pages: Pick<PageRow, 'id' | 'current_v
   return out;
 }
 
+/** 一批页面当前版本交过几批、其中几批 Agent 还没取走（只返回交过的页面），列表一次查好。 */
+export function currentBatchStats(db: Db, pageIds: string[]): Map<string, { count: number; open: number }> {
+  const out = new Map<string, { count: number; open: number }>();
+  if (pageIds.length === 0) return out;
+  for (const r of db.all<{ page_id: string; n: number; open: number }>(
+    `SELECT b.page_id, COUNT(*) AS n, SUM(b.collected_at IS NULL) AS open
+     FROM review_batches b JOIN pages p ON p.id = b.page_id AND b.version = p.current_version
+     WHERE b.page_id IN (SELECT value FROM json_each(?)) GROUP BY b.page_id`,
+    JSON.stringify(pageIds),
+  )) {
+    out.set(r.page_id, { count: r.n, open: r.open });
+  }
+  return out;
+}
+
 /**
  * 给 Agent 的批次序号：这一版交过几批（部分批次），整页结论已提交时再加一（整页结论算最后一批）。
  * 这一版没有用按题提交时为 null（返回里不出现 batch，和以前一样）。

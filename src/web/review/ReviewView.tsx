@@ -1421,7 +1421,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
           answer={answers[d.id]}
           editable={editable && oneTap === null}
           carry={carry[d.id] ?? null}
-          changes={decisionTags(decChanges.get(d.id), carry[d.id] ?? null)}
+          changes={decisionTags(decChanges.get(d.id), carry[d.id] ?? null, (handedOf(handover, d.id)?.version ?? version) < version)}
           need={need.has(d.id)}
           onChange={onAnswer}
           next={next}

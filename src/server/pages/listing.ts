@@ -3,13 +3,13 @@
  */
 import type { AppDeps } from '../context';
 import type { Db, SqlParam } from '../db/db';
-import type { FolderRow, PageRow, ReviewRow } from '../auth/rows';
+import type { FolderRow, PageRow } from '../auth/rows';
 import { findFolderByPath } from '../folders';
 import type { PageType } from '../../shared/briefing/types';
 import type { PageListResponse, PageStatusDTO, PageTypeFilter } from '../../shared/web-api';
 import { PAGE_LIST_SELECT, toPageListItem, type PageListRow } from './dto';
-import { agentStatus, effectiveStatus, pageRef, pageUrl } from './common';
-import { handoverSummaries, latestBatchNo } from './batches';
+import { effectiveStatus, pageRef, pageUrl } from './common';
+import { currentBatchStats, handoverSummaries } from './batches';
 import { noteSummaries } from './notes';
 import { currentPageType, reportTypeField } from './page-type';
 
@@ -205,18 +205,21 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
   }
   const hasMore = rows.length > q.limit;
   const page = rows.slice(0, q.limit);
+  // 按题提交过的页面：先交的几题没取走时对 Agent 算 reviewed（见 agentStatus）；多一个 batch：这一版第几批（整页结论算最后一批，
+  // 整页结论提交了页面就不是 pending），每次有新的可取结果都会变，轮询时和 slug、version 一起去重
+  const stats = currentBatchStats(db, page.map((r) => r.id));
   const items = page.map((r) => {
-    // 按题提交过的页面多一个 batch：这一版第几批（整页结论算最后一批），每次有新的可取结果都会变，轮询时和 slug、version 一起去重
-    const batch = latestBatchNo(db, r.id, r.current_version, db.get<Pick<ReviewRow, 'state'>>('SELECT state FROM reviews WHERE page_id = ? AND version = ?', r.id, r.current_version));
+    const s = stats.get(r.id);
+    const status = effectiveStatus(r);
     return {
       id: r.id,
       slug: r.slug,
       title: r.title,
       ...reportTypeField(q.type === 'all' ? currentPageType(db, r) : q.type),
       path: r.folder_path ?? '/',
-      status: agentStatus(db, r),
+      status: status === 'pending' && s && s.open > 0 ? 'reviewed' : status,
       version: r.current_version,
-      ...(batch !== null ? { batch } : {}),
+      ...(s ? { batch: s.count + (r.status === 'pending' ? 0 : 1) } : {}),
       updated_at: r.updated_at,
       url: pageUrl(deps, r.id),
     };

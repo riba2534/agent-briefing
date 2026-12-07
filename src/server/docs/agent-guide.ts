@@ -115,6 +115,8 @@ curl -sS -X POST ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_K
 - 取走之后再交一批，你再取时只拿到新的那一批；你没来得及取时用户又交了几批，一次一起给（\`decisions\` 里各题的 \`batch\` 写着是哪一批）；
 - 整页结论来了：\`verdict\` 是 \`approve\` 等五种之一，\`decisions\` 里是整页结论管的题（加上这次一起取到的先交的题），\`undecided\` 为空数组，批注和总评都在。整页结论只管这次交的题，\`decided_earlier\` 里的照原来的决定办。
 
+**做完了怎么告诉用户**：照先交的几题做完后，写一条进展告诉用户（\`POST /api/v1/pages/{ref}/notes\`，不写 \`reply_to\`，#notes），不用发新版本。题目的备注随那一批交给你，不能单独回复，有话就写在进展里。总评和批注跟整页结论一起来，所以要等整页结论取走后才能回复它们（和 #notes 的规则一样：只能回复已经取走的总评和批注）。
+
 已经交了的都取走了、整页还没有结论时，带 \`wait\` 的请求会挂着等下一批（返回 \`pending\`，\`next\` 说清已经交了几题、还剩几题）；不带 \`wait\` 时把最近一次取到的再给一遍（\`status\` 是 \`collected\`）。
 
 **状态**：用户先交的几题你还没取走时，页面的 \`status\` 是 \`reviewed\`（\`GET /api/v1/pages?status=reviewed\` 能列出来）；取走之后回到 \`pending\`（用户还有题没定）。\`GET /api/v1/pages/{ref}\` 的 \`review\` 里多 \`batch\`、\`decided\`（已经交的题 id）、\`undecided\`（还没定的题 id），整页结论没提交时 \`verdict\` 是 \`partial\`。

@@ -49,7 +49,7 @@ export function handedLabel(h: HandedOverDTO, version: number): string {
 
 /** 题目下面的一句说明：哪一批交的、Agent 取走了没有、还能不能撤回。 */
 export function handedNote(h: HandedOverDTO, version: number): string {
-  if (h.version < version) return `第 ${h.version} 版交给了 Agent，这一版题目没变，不用再答`;
+  if (h.version < version) return `第 ${h.version} 版交给了 Agent，题干和你选的选项这一版都没变，不用再答`;
   return h.collectedAt ? `第 ${h.batch} 批交给了 Agent，Agent 已经取走` : `第 ${h.batch} 批交给了 Agent，Agent 还没取走，取走之前可以撤回`;
 }
 

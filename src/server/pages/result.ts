@@ -411,6 +411,20 @@ export function nextForReport(
   return next + staleNote(page, version);
 }
 
+/** 某一版的批注（给 Agent）和它们在这一版里怎么定位的。按在文档里的位置排列（块编号 b1、b2……），同一块里按写的先后；挂在整页的（块编号为空）排最后。 */
+function resultAnnotations(deps: AppDeps, pageId: string, version: number): { annotations: ResultAnnotation[]; placements: Record<string, AnnotationPlacement | null> } {
+  const built = listAnnotations(deps.db, pageId, version).map(buildAnnotation);
+  const annotations = built.map((b) => b.annotation);
+  const blockNo = (a: ResultAnnotation) => Number(/^b(\d+)$/.exec(a.block)?.[1] ?? Number.MAX_SAFE_INTEGER);
+  annotations.sort((a, b) => blockNo(a) - blockNo(b));
+  return { annotations, placements: Object.fromEntries(built.map((b) => [b.annotation.id, b.placement])) };
+}
+
+/** 摘要里「未作答（推荐：…）」用的各题推荐项文字。 */
+function recommendedLabelsOf(decisions: Decision[]): Record<string, string[]> {
+  return Object.fromEntries(decisions.map((d) => [d.id, d.recommended.map((id) => d.options.find((o) => o.id === id)?.label ?? id)]));
+}
+
 /** 组装某个已提交批阅的结果。按 review 所属版本的类型：汇报的结论是 acknowledged、没有选择题，next 和摘要按汇报写。 */
 export function buildReviewResult(
   deps: AppDeps,
@@ -423,12 +437,7 @@ export function buildReviewResult(
   const type = version && verdict === 'approve' ? pageTypeOfVersion(deps.db, version) : 'plan';
   const decisions = version && type === 'plan' ? parseSource(deps, version.source_md).decisions : [];
   const answers = parseAnswersJson(review.answers);
-  const built = listAnnotations(deps.db, page.id, review.version).map(buildAnnotation);
-  const annotations = built.map((b) => b.annotation);
-  const placements = Object.fromEntries(built.map((b) => [b.annotation.id, b.placement]));
-  // 按在文档里的位置排列（块编号 b1、b2……），同一块里按写的先后；挂在整页的（块编号为空）排最后
-  const blockNo = (a: ResultAnnotation) => Number(/^b(\d+)$/.exec(a.block)?.[1] ?? Number.MAX_SAFE_INTEGER);
-  annotations.sort((a, b) => blockNo(a) - blockNo(b));
+  const { annotations, placements } = resultAnnotations(deps, page.id, review.version);
   const result: ResultReview = {
     id: review.id,
     verdict: agentVerdict(verdict, type),
@@ -443,10 +452,7 @@ export function buildReviewResult(
     return { review: result, markdown: buildReportMarkdown(review.version, result, next, placements), next };
   }
   const next = nextForVerdict(verdict, page, review.version);
-  const recommendedLabels = Object.fromEntries(
-    decisions.map((d) => [d.id, d.recommended.map((id) => d.options.find((o) => o.id === id)?.label ?? id)]),
-  );
-  return { review: result, markdown: buildResultMarkdown(review.version, result, next, recommendedLabels, placements), next };
+  return { review: result, markdown: buildResultMarkdown(review.version, result, next, recommendedLabelsOf(decisions), placements), next };
 }
 
 /** 一次交给 Agent 的内容：这一版的几批（按序号）和整页结论（有的话）。 */
@@ -514,15 +520,8 @@ function buildPartialResult(
   const last = delivery.final ?? delivery.batches.at(-1)!;
   const lastBatch = delivery.batches.at(-1);
   const verdict = delivery.final ? reviewVerdict(delivery.final) ?? 'approve' : null;
-  let annotations: ResultAnnotation[] = [];
-  let placements: Record<string, AnnotationPlacement | null> = {};
-  if (delivery.final) {
-    const built = listAnnotations(deps.db, page.id, version).map(buildAnnotation);
-    annotations = built.map((b) => b.annotation);
-    placements = Object.fromEntries(built.map((b) => [b.annotation.id, b.placement]));
-    const blockNo = (a: ResultAnnotation) => Number(/^b(\d+)$/.exec(a.block)?.[1] ?? Number.MAX_SAFE_INTEGER);
-    annotations.sort((a, b) => blockNo(a) - blockNo(b));
-  }
+  // 批注和总评只随整页结论交
+  const { annotations, placements } = delivery.final ? resultAnnotations(deps, page.id, version) : { annotations: [], placements: {} };
   const result: ResultReview = {
     id: last.id,
     verdict: verdict ?? 'partial',
@@ -547,10 +546,7 @@ function buildPartialResult(
       (earlier.length > 0 ? `；之前分批交给你的 ${earlier.length} 题照那时的决定办，不受这个结论影响。` : '。');
     next = lead + nextForVerdict(verdict, page, version);
   }
-  const recommendedLabels = Object.fromEntries(
-    decisions.map((d) => [d.id, d.recommended.map((id) => d.options.find((o) => o.id === id)?.label ?? id)]),
-  );
-  return { review: result, markdown: buildPartialMarkdown(version, result, next, lead, finalBatch, recommendedLabels, placements), next };
+  return { review: result, markdown: buildPartialMarkdown(version, result, next, lead, finalBatch, recommendedLabelsOf(decisions), placements), next };
 }
 
 /** 只交了一部分题时的 next：第一句先说清只是其中几题、还有几题没定、整页还没有结论，再说怎么做。 */
