@@ -236,7 +236,7 @@ export function NextUp({ queue, others, space, actionRef, report = false }: Next
 
 /**
  * 提交成功后等最新的队列回来，把焦点放到「下一份」的主操作上（键盘一步就能进下一份，读屏也会读出去向）；
- * 队列没拿到时放到 fallback 上，不让焦点落回页面顶层。
+ * 队列没拿到时放到 fallback 上，不让焦点落回页面顶层。等的时候用户自己挪过焦点就不再挪。
  */
 export function useFocusWhenFresh(
   want: boolean,
@@ -247,9 +247,21 @@ export function useFocusWhenFresh(
 ): void {
   const doneRef = useRef(done);
   doneRef.current = done;
+  // 等队列的时候用户自己把焦点放到了别处（按题提交后留在本页，点开总评、在剩下的题里打字）：队列回来后不再抢走，
+  // 否则总评框失焦就收起、手机上键盘也收掉。确认框关掉时把焦点还回去发生在开始等之前，不算
+  const movedRef = useRef(false);
+  useEffect(() => {
+    if (!want) return;
+    movedRef.current = false;
+    const onFocusIn = () => {
+      movedRef.current = true;
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, [want]);
   useEffect(() => {
     if (!want || !fresh) return;
-    (ref.current ?? fallback.current)?.focus({ preventScroll: true });
+    if (!movedRef.current) (ref.current ?? fallback.current)?.focus({ preventScroll: true });
     doneRef.current();
   }, [want, fresh, ref, fallback]);
 }
