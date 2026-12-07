@@ -38,7 +38,8 @@ jobs:
     # 平滑滚动和动画都跟不上；macOS 版也更接近机主用的 Safari 和 iPad。
     name: 浏览器检查（${{ matrix.browser }} ${{ matrix.shard }}/3）
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # macOS 机器快慢差得多：同一片 WebKit 检查，快的 4 分钟跑完，慢的每条都慢 3 倍、15 分钟跑不完
+    timeout-minutes: 25
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/../ms-playwright
     strategy:
