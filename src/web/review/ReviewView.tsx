@@ -1,6 +1,9 @@
 /**
  * 批阅视图主体：页头、横幅、概要卡、正文与选择题、侧栏批注、底部提交栏。
  * 数据由 ReviewPage 加载并解析好后传进来；切换版本时整个组件重新挂载。
+ * 回到前台、恢复联网时重新取详情（refreshDetail，规则见 refresh.ts）：同一版时 ReviewPage 把 data 整体换成新的、不重新挂载，
+ * 直接读 data 的只读字段（版本列表、标题、面包屑，以及以后加进详情的只读字段）跟着更新；拷进 state 的批阅、批注、页面状态
+ * 由 refreshDetail 更新；草稿（答案、总评）只在挂载时按详情初始化一次（init），刷新不重算、不覆盖。
  */
 import {
   Fragment,
@@ -41,6 +44,7 @@ import { MarkLabel, StatusChip, StatusMark, TypeTag, VerdictChip } from '../ui/S
 import { browserStorage } from '../ui/storage';
 import { useToast } from '../ui/toast';
 import { isNetworkError, useOnline, useReconnect } from '../ui/network';
+import { useForegroundRefresh } from '../ui/foreground';
 import { inputModality, useInputModality, type InputModality } from '../ui/viewport';
 import { notifyPendingChanged } from '../pwa/badge';
 import {
@@ -86,7 +90,8 @@ import { applyRecommended, appliedRecommendedMessage, carryByDecision, type Carr
 import { draftSyncNote, OFFLINE_ACTION_MESSAGE, OFFLINE_ANNOTATION_MESSAGE, OFFLINE_SUBMIT_MESSAGE } from './offline';
 import { nextPicked, pendingHighlight, tappedBlock, TOUCH_ACTION_LABEL, TOUCH_SELECTION_SETTLE_MS, touchActionKind } from './touch';
 import { useDraftSync } from './useDraftSync';
-import { conflictNote, versionOptions, type VersionConflict } from './versions';
+import { conflictAnnotationMessage, conflictNote, versionOptions, type VersionConflict } from './versions';
+import { planRefresh, refreshPath } from './refresh';
 
 interface DraftState {
   /** 沿用的题目在答案里带 carriedFrom。 */
@@ -107,6 +112,11 @@ export interface ReviewViewProps {
   advancedFrom?: SubmittedPage | null;
   /** 那条提示到时间收起了。 */
   onAdvancedDismiss?: () => void;
+  /**
+   * 回到前台时重新取到了同一版的详情：rebuild 为 false 时原地换上（不重新挂载）；为 true 时用它重建批阅视图（批阅在别处提交、撤回了），
+   * 不显示整页加载。没传时只更新这个组件自己的状态，重建改用 onReload。
+   */
+  onFreshDetail?: (detail: PageDetailResponse, rebuild: boolean) => void;
 }
 
 /** 提交后找下一份最多等多久；超过了就留在本页，给「下一份」的入口。 */
@@ -186,7 +196,7 @@ function blockPopContent(block: BriefingBlock): { preview: string; anchor: Annot
   return { preview: `整段：${blockSnippet(block)}`, anchor: { type: 'block', block: block.id, section: block.section } };
 }
 
-export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, advancedFrom = null, onAdvancedDismiss }: ReviewViewProps) {
+export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, advancedFrom = null, onAdvancedDismiss, onFreshDetail }: ReviewViewProps) {
   const toast = useToast();
   const { publicUrl } = useSession();
   const pageId = data.page.id;
@@ -214,6 +224,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   /** 已归档的页面不能提交（Agent 那边被告知不要再等），恢复后才能批阅。 */
   const archived = isCurrent && pageStatus === 'archived';
   const editable = isCurrent && !submitted && !conflict && !archived;
+  /** 页面在别处变成只读（发现了新版本、在别处归档）时，已经打开的批注编辑框不收起：写了一半的文字留着。 */
+  const keepEditors = isCurrent && !submitted && (conflict !== null || archived);
   const [busy, setBusy] = useState(false);
   /**
    * 能不能写、改批注。汇报点了「已阅」之后到跳走之前（busy）没有确认弹窗挡着，这时写的批注服务端会拒绝、页面又马上跳走，
@@ -221,8 +233,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
    */
   const annotatable = editable && !(isReport && busy);
 
-  /** 这个空间的待批阅队列（页头的上一份、下一份，提交后的「下一份」）。锚点用打开页面时的更新时间，提交后也按原来的位置找下一份。 */
-  const queueState = useReviewQueue(data.page.space.id, { id: pageId, updatedAt: data.page.updatedAt });
+  /**
+   * 这个空间的待批阅队列（页头的上一份、下一份，提交后的「下一份」）。锚点用打开页面时的更新时间，提交后也按原来的位置找下一份；
+   * 回到前台刷新详情后 data.page.updatedAt 可能变了（例如在别处提交过），锚点不跟着变。
+   */
+  const [openedAt] = useState(data.page.updatedAt);
+  const queueState = useReviewQueue(data.page.space.id, { id: pageId, updatedAt: openedAt });
   const online = useOnline();
   // 断网时没拿到待批阅队列：联网后再取一次
   useReconnect(() => {
@@ -249,6 +265,22 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     return () => {
       aliveRef.current = false;
     };
+  }, []);
+  /**
+   * 本机的写操作（批注、提交、撤回、恢复）：在途的个数，和开始、结束的次数。回到前台刷新时，请求在途期间有过写操作，
+   * 取回来的详情可能比本机的旧（或者已经含有刚写的、本机随后还要再加一遍），不用它。
+   */
+  const writesRef = useRef({ inFlight: 0, count: 0 });
+  const writing = useCallback(async <T,>(request: () => Promise<T>): Promise<T> => {
+    const w = writesRef.current;
+    w.inFlight++;
+    w.count++;
+    try {
+      return await request();
+    } finally {
+      w.inFlight--;
+      w.count++;
+    }
   }, []);
 
   /* ---------------- 草稿 ---------------- */
@@ -512,8 +544,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   useEffect(() => {
     if (!annotatable) {
       setSel(null);
-      setPop(null);
       setPicked(null);
+      // 在别处变成只读（keepEditors）时写了一半的批注留着；自己提交、点了「已阅」时收起
+      if (!keepEditors) setPop(null);
       return;
     }
     let timer = 0;
@@ -549,7 +582,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       document.removeEventListener('selectionchange', onSelChange);
       document.removeEventListener('pointerdown', onPointerDown, true);
     };
-  }, [annotatable, checkSelection]);
+  }, [annotatable, keepEditors, checkSelection]);
 
   const openPopFromSelection = () => {
     if (!sel) return;
@@ -638,9 +671,14 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   const createAnnotation = async (kind: AnnotationKind, body: string): Promise<boolean> => {
     if (!pop) return false;
+    if (conflict) {
+      // 发现新版本后还开着的编辑框：这一版存不进去了（服务端会回 409），文字留在框里
+      toast(conflictAnnotationMessage(conflict));
+      return false;
+    }
     try {
       const req: CreateAnnotationRequest = { version, anchor: pop.anchor, kind, body };
-      const res = await api<AnnotationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/annotations`, req);
+      const res = await writing(() => api<AnnotationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/annotations`, req));
       setAnnotations((list) => [...list, res.annotation]);
       closePop();
       toast('批注已保存，提交时一起发出');
@@ -654,8 +692,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   // 改、删、标为已解决都带上正在看的版本：Agent 已经发了新版本时服务端回 version_conflict，和新建批注一样走 handleWriteError
   const updateAnnotation = async (a: AnnotationDTO, kind: AnnotationKind, body: string): Promise<boolean> => {
+    if (conflict) {
+      toast(conflictAnnotationMessage(conflict));
+      return false;
+    }
     try {
-      const res = await annotationApi.update(a.id, version, kind, body);
+      const res = await writing(() => annotationApi.update(a.id, version, kind, body));
       setAnnotations((list) => list.map((x) => (x.id === a.id ? res.annotation : x)));
       return true;
     } catch (err) {
@@ -666,7 +708,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   const deleteAnnotation = async (a: AnnotationDTO) => {
     try {
-      await annotationApi.remove(a.id, version);
+      await writing(() => annotationApi.remove(a.id, version));
       setAnnotations((list) => list.filter((x) => x.id !== a.id));
       toast('批注已删除');
     } catch (err) {
@@ -678,7 +720,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const toggleResolved = async (a: AnnotationDTO) => {
     setResolving(a.id);
     try {
-      const res = await annotationApi.resolve(a.id, version, a.status !== 'resolved');
+      const res = await writing(() => annotationApi.resolve(a.id, version, a.status !== 'resolved'));
       setPrevAnnotations((list) => list.map((x) => (x.id === a.id ? res.annotation : x)));
     } catch (err) {
       handleWriteError(err);
@@ -849,7 +891,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       await flush();
       const d = draftRef.current;
       const req: SubmitReviewRequest = { version, verdict, answers: d.answers, comment: d.comment };
-      const res = await api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/submit`, req);
+      const res = await writing(() => api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/submit`, req));
       cancel();
       reviewRef.current = res.review;
       if (isReport) {
@@ -879,7 +921,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     // 锚点用打开页面时的更新时间（提交会把它改成现在），和页头的队列一样。
     setAdvancing(true);
     const found = onAdvance
-      ? await within(findNextReview((path) => api('GET', path), data.page.space.id, { id: pageId, updatedAt: data.page.updatedAt }), ADVANCE_TIMEOUT_MS)
+      ? await within(findNextReview((path) => api('GET', path), data.page.space.id, { id: pageId, updatedAt: openedAt }), ADVANCE_TIMEOUT_MS)
       : null;
     if (!aliveRef.current) return;
     const from = isReport
@@ -917,7 +959,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const restore = async () => {
     setBusy(true);
     try {
-      await api('POST', `/api/web/pages/${encodeURIComponent(pageId)}/restore`);
+      await writing(() => api('POST', `/api/web/pages/${encodeURIComponent(pageId)}/restore`));
       notifyPendingChanged();
       toast(isReport ? '已恢复，可以接着看' : '已恢复，可以接着批阅');
       onReload();
@@ -932,7 +974,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     setBusy(true);
     try {
       const req: ReopenReviewRequest = { version };
-      const res = await api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/reopen`, req);
+      const res = await writing(() => api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/reopen`, req));
       // 撤回后接着批：沿用过来、和上一版对不上的答案同样去掉（见 dropChangedCarries）
       const answers = dropChangedCarries(decisions, sanitizeAnswers(decisions, res.review.answers), data.previousReview).answers;
       const next: DraftState = { answers, comment: res.review.comment };
@@ -980,6 +1022,73 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     if (await copyText(text)) toast('已复制，发给 Agent 即可');
     else setPromptFallback(text);
   };
+
+  /* ---------------- 回到前台、恢复联网时刷新 ---------------- */
+
+  /** 刷新时要看的最新状态（请求回来时组件已经重新渲染过）。blocked：正在提交、确认弹窗开着，这时不刷新。 */
+  const liveRef = useRef({ pageStatus, conflict, saveStatus, blocked: false });
+  liveRef.current = { pageStatus, conflict, saveStatus, blocked: busy || confirm !== null };
+  /** 「先不刷新」已经提示过的那次别处的改动：同一次不再提示。 */
+  const heldNoticeRef = useRef<string | null>(null);
+
+  /** 重新取详情，按 refresh.ts 的规则更新。取不到（断网、服务器出错）时保持现状，下次回到前台或联网后再取。 */
+  const refreshDetail = async () => {
+    const w = writesRef.current;
+    if (liveRef.current.blocked || w.inFlight > 0) return;
+    const count = w.count;
+    let fresh: PageDetailResponse;
+    try {
+      fresh = await api<PageDetailResponse>('GET', refreshPath(pageId, version, isCurrent));
+    } catch {
+      return;
+    }
+    const live = liveRef.current;
+    if (!aliveRef.current || live.blocked || w.count !== count) return;
+    const editingNow = popOpenRef.current || !!document.querySelector('.r-side .anno-item.editing');
+    const unsaved = live.saveStatus === 'pending' || live.saveStatus === 'saving' || live.saveStatus === 'error' || live.saveStatus === 'rejected';
+    const plan = planRefresh(
+      { version, isCurrent, conflict: live.conflict, review: reviewRef.current, pageStatus: live.pageStatus, editing: editingNow, draftUnsaved: unsaved, isReport },
+      fresh,
+    );
+    switch (plan.kind) {
+      case 'newer':
+        // 和提交时收到 409 一样（detectConflict）：这一版的草稿不再发出，写的东西都留着，「去第 N 版」时带过去
+        cancel();
+        setConflict(plan.conflict);
+        return;
+      case 'update':
+        onFreshDetail?.(fresh, false);
+        setPageStatus(fresh.page.status);
+        if (plan.takeReview) {
+          reviewRef.current = fresh.review;
+          setReview(fresh.review);
+        }
+        // 正在写、改批注时先不换这一版的批注（侧栏里正在改的那一条不能被换掉），下次刷新再换
+        if (!editingNow) setAnnotations(fresh.annotations);
+        setPrevAnnotations(fresh.previousAnnotations);
+        if (plan.message) toast(plan.message);
+        return;
+      case 'rebuild':
+        toast(plan.message);
+        if (onFreshDetail) onFreshDetail(fresh, true);
+        else onReload();
+        return;
+      case 'hold':
+        if (heldNoticeRef.current !== plan.key) {
+          heldNoticeRef.current = plan.key;
+          toast(plan.message);
+        }
+        return;
+      case 'skip':
+        return;
+    }
+  };
+  useForegroundRefresh(() => {
+    if (liveRef.current.blocked) return;
+    void refreshDetail();
+    // 页头的上一份、下一份和位置，提交后的「批完了」「下一份」：新数据回来之前照旧显示
+    queueState.refresh();
+  });
 
   /* ---------------- 题目之间：下一题、上一题、去提交 ---------------- */
 
@@ -1747,6 +1856,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                     quote={quoteOf(a)}
                     view={annoView}
                     editable={annotatable}
+                    keepEditing={keepEditors}
                     onJump={jumpToAnnotation}
                     onUpdate={updateAnnotation}
                     onDelete={(x) => void deleteAnnotation(x)}
