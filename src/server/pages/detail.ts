@@ -6,6 +6,7 @@ import type { AppDeps } from '../context';
 import type { AnnotationRow, FolderRow, PageRow, PageVersionRow, ReviewRow, SpaceRow } from '../auth/rows';
 import { notFound } from '../lib/errors';
 import type { AnnotationDTO, PageDetailResponse, PreviousReviewDTO } from '../../shared/web-api';
+import { handedOver, toHandoverDTO } from './batches';
 import { pageCarry, type PageCarry } from './carry';
 import { getPageVersion, getReview, listAnnotations, parseAnswersJson, parseStoredAnchor } from './common';
 import { loadPageListItem, toReviewDTO } from './dto';
@@ -100,5 +101,7 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
     versionDiff: versionDiffOf(deps, page.id, versionNo, carry.side),
     // 整页的，不受正在看哪一版影响；打开详情本身不标为已看（缓存的旧前端不显示 notes，不能替它标）
     notes: noteDTOs(db, page.id),
+    // 按题提交：这一版已经交给 Agent 的题（锁住，整页结论只管其余的）；没有时为 null
+    handover: toHandoverDTO(db, page, versionNo, handedOver(db, page.id, versionNo)),
   };
 }

@@ -141,6 +141,20 @@ export interface ReviewRow {
   collected_by_key_name: string | null;
 }
 
+/** 按题提交时先交的一批（review_batches，见 schema.ts 第 4 版）。整页结论不在这里，在 reviews。 */
+export interface ReviewBatchRow {
+  id: string;
+  page_id: string;
+  version: number;
+  seq: number;
+  /** JSON：这一批交出去的题和答案（ReviewAnswers）。 */
+  answers: string;
+  submitted_at: string;
+  collected_at: string | null;
+  collected_by_key_id: string | null;
+  collected_by_key_name: string | null;
+}
+
 export interface AnnotationRow {
   id: string;
   page_id: string;

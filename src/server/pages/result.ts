@@ -3,8 +3,8 @@
  * 以及「取走」标记（状态机：首次非 peek 读取写 collected_at，当前版本的页面变 collected）。
  */
 import type { AppDeps, ApiKeyContext } from '../context';
-import type { AnnotationRow, PageRow, ReviewRow } from '../auth/rows';
-import { followsRecommendation, isDecisionAnswered } from '../../shared/briefing/answers';
+import type { AnnotationRow, PageRow, ReviewBatchRow, ReviewRow } from '../auth/rows';
+import { answerOf, followsRecommendation, isDecisionAnswered } from '../../shared/briefing/answers';
 import { isQuickVerdict, OTHER_OPTION_ID, type Decision, type DecisionAnswer, type PageType, type Verdict } from '../../shared/briefing/types';
 import { ACKNOWLEDGED_LABEL, ANNOTATION_KIND_LABEL, VERDICT_LABEL } from '../../shared/review';
 import type { AnnotationPlacement } from '../../shared/web-api';
@@ -19,6 +19,7 @@ import {
   parseSource,
   parseStoredAnchor,
 } from './common';
+import { batchAnswers, decisionsOfVersion, handedOver, listBatches, type HandedOverMap } from './batches';
 import { agentNotes, notesField, notesMarkdown } from './notes';
 import { pageTypeOfVersion } from './page-type';
 import { reviewVerdict } from './verdict';
@@ -38,6 +39,23 @@ export interface ResultDecision {
   /** 没有推荐、没作答或填空题为 null。 */
   followed_recommendation: boolean | null;
   skipped: boolean;
+  /** 按题提交时：这题是这一版的第几批交的（整页结论管的题是最后一批）。没有用按题提交时不出现。 */
+  batch?: number;
+}
+
+/** 按题提交时还没决定的题。 */
+export interface ResultUndecided {
+  id: string;
+  question: string;
+  required: boolean;
+}
+
+/** 按题提交时之前已经交给 Agent、这次不重复给的题：交在第几版、那一版的第几批。 */
+export interface ResultDecidedEarlier {
+  id: string;
+  question: string;
+  version: number;
+  batch: number;
 }
 
 export interface ResultAnnotation {
@@ -55,7 +73,10 @@ export interface ResultAnnotation {
  * 给 Agent 的结论：方案是 approve / revise / reject / not_mine / on_hold；汇报只有 acknowledged（已阅），库里存的是 approve，
  * 按 review 所属版本的类型换（见 agentVerdict）。not_mine、on_hold 在库里怎么存见 verdict.ts。
  */
-export type ResultVerdict = Verdict | 'acknowledged';
+export type ResultVerdict = Verdict | 'acknowledged' | 'partial';
+
+/** 按题提交时，只交了一部分题、整页还没有结论的那几批，给 Agent 的结论。 */
+export const PARTIAL_LABEL = '只交了一部分题';
 
 /** 库里的结论 → 给 Agent 的结论：汇报那一版的结论一律是 acknowledged。 */
 export function agentVerdict(verdict: Verdict, type: PageType): ResultVerdict;
@@ -73,6 +94,15 @@ export interface ResultReview {
   comment: string;
   decisions: ResultDecision[];
   annotations: ResultAnnotation[];
+  /**
+   * 下面三项只在这一版用了按题提交时出现（没有用时结果和以前一样）。
+   * batch：这次取到的是这一版的第几批（几批一起取到时是最后一批；整页结论算最后一批）。
+   * undecided：还没决定的题（verdict 是 partial 时；整页结论之后为空数组）。
+   * decided_earlier：之前已经交给你、这次不重复给的题。
+   */
+  batch?: number;
+  undecided?: ResultUndecided[];
+  decided_earlier?: ResultDecidedEarlier[];
 }
 
 function buildDecision(d: Decision, answer: DecisionAnswer | undefined): ResultDecision {
@@ -154,28 +184,24 @@ function oneLine(text: string): string {
 /**
  * placements：从更早版本带过来的批注在这一版里怎么定位的（键是批注 id），用来说明原文没找到、挂在同名章节或整页。
  */
-export function buildResultMarkdown(
-  version: number,
-  review: ResultReview,
-  next: string,
-  recommendedLabels: Record<string, string[]> = {},
-  placements: Record<string, AnnotationPlacement | null> = {},
-): string {
-  const out: string[] = [];
-  const label = review.verdict === 'acknowledged' ? ACKNOWLEDGED_LABEL : VERDICT_LABEL[review.verdict];
-  out.push(`# 批阅结果：${label}（第 ${version} 版）`);
-  out.push(MARKDOWN_NOTICE);
-  out.push('');
-  out.push('## 决定');
-  if (review.decisions.length === 0) out.push('这一版没有选择题。');
-  else if (isQuickVerdict(review.verdict)) out.push(`用户选了「${label}」，没有逐题拍板：下面答了的题只供参考，不要照着执行。`);
-  review.decisions.forEach((d, i) => {
+function verdictLabel(verdict: ResultVerdict): string {
+  if (verdict === 'acknowledged') return ACKNOWLEDGED_LABEL;
+  if (verdict === 'partial') return PARTIAL_LABEL;
+  return VERDICT_LABEL[verdict];
+}
+
+/** 摘要里逐题列出答案（编号从 1 开始）。 */
+function pushDecisionLines(out: string[], decisions: ResultDecision[], recommendedLabels: Record<string, string[]>): void {
+  decisions.forEach((d, i) => {
     if (d.skipped) {
       const rec = recommendedLabels[d.id]?.length ? `（推荐：${recommendedLabels[d.id]!.map(oneLine).join('、')}）` : '';
       out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}→ 未作答${rec}`);
     } else if (d.type === 'text') {
       out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}→ 回答：`);
       out.push(quoteBlock(d.text ?? '', '   '));
+    } else if (d.answer === null) {
+      // 按题提交时只写了备注、没选选项的题
+      out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}→ 没选选项，只写了备注（按备注办，不要按推荐）`);
     } else {
       let line = `${i + 1}. ${d.id} ${oneLine(d.question)}→ ${(d.answer_labels ?? []).map(oneLine).join('、')}`;
       if (d.followed_recommendation === true) line += '［采纳推荐］';
@@ -187,7 +213,83 @@ export function buildResultMarkdown(
       out.push(quoteBlock(d.note, '   '));
     }
   });
+}
+
+export function buildResultMarkdown(
+  version: number,
+  review: ResultReview,
+  next: string,
+  recommendedLabels: Record<string, string[]> = {},
+  placements: Record<string, AnnotationPlacement | null> = {},
+): string {
+  const out: string[] = [];
+  const label = verdictLabel(review.verdict);
+  out.push(`# 批阅结果：${label}（第 ${version} 版）`);
+  out.push(MARKDOWN_NOTICE);
   out.push('');
+  out.push('## 决定');
+  if (review.decisions.length === 0) out.push('这一版没有选择题。');
+  else if (isQuickVerdict(review.verdict)) out.push(`用户选了「${label}」，没有逐题拍板：下面答了的题只供参考，不要照着执行。`);
+  pushDecisionLines(out, review.decisions, recommendedLabels);
+  out.push('');
+  pushFeedback(out, version, review, next, placements);
+  return out.join('\n') + '\n';
+}
+
+/**
+ * 按题提交时的摘要。标题和第一段先说清这次是什么：只交了一部分题（还有几题没定、整页还没有结论），或者是整页结论（只管这次交的题）。
+ * 然后分节列出：先交的几题（逐题拍板的）、整页结论管的题、还没决定的题、之前已经交给你的题；批注、总评、下一步和以前一样。
+ */
+function buildPartialMarkdown(
+  version: number,
+  review: ResultReview,
+  next: string,
+  lead: string,
+  finalBatch: number | null,
+  recommendedLabels: Record<string, string[]>,
+  placements: Record<string, AnnotationPlacement | null>,
+): string {
+  const out: string[] = [];
+  const label = verdictLabel(review.verdict);
+  out.push(`# 批阅结果：${label}（第 ${version} 版，第 ${review.batch} 批${finalBatch !== null ? '，整页结论' : ''}）`);
+  out.push(lead);
+  out.push(MARKDOWN_NOTICE);
+  out.push('');
+  const picked = review.decisions.filter((d) => d.batch !== finalBatch);
+  const covered = review.decisions.filter((d) => finalBatch !== null && d.batch === finalBatch);
+  if (picked.length > 0 || finalBatch === null) {
+    out.push(`## 这次交的决定（${picked.length} 题，用户逐题拍板的，照着做）`);
+    pushDecisionLines(out, picked, recommendedLabels);
+    out.push('');
+  }
+  if (finalBatch !== null) {
+    out.push(`## 整页结论管的题（${covered.length} 题）`);
+    if (covered.length === 0) out.push('之前的题都已经分批交给你了，整页结论没有要管的题。');
+    else if (isQuickVerdict(review.verdict)) out.push(`用户选了「${label}」，没有逐题拍板：这几题答了的只供参考，不要照着执行。`);
+    pushDecisionLines(out, covered, recommendedLabels);
+    out.push('');
+  }
+  const undecided = review.undecided ?? [];
+  if (undecided.length > 0) {
+    out.push(`## 还没决定的题（${undecided.length} 题）`);
+    out.push('用户还没决定：不要按推荐办，也不是用户跳过了，等用户决定。');
+    undecided.forEach((d, i) => out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}${d.required ? '' : '（可不答）'}`));
+    out.push('');
+  }
+  const earlier = review.decided_earlier ?? [];
+  if (earlier.length > 0) {
+    out.push(`## 之前已经交给你的题（${earlier.length} 题，这次不重复给）`);
+    earlier.forEach((d, i) => out.push(`${i + 1}. ${d.id} ${oneLine(d.question)}（第 ${d.version} 版第 ${d.batch} 批）`));
+    out.push('');
+  }
+  if (finalBatch === null) {
+    out.push('## 批注和总评');
+    out.push('分批交的时候不带批注和总评，它们跟整页结论一起交。');
+    out.push('');
+    out.push('## 下一步');
+    out.push(next);
+    return out.join('\n') + '\n';
+  }
   pushFeedback(out, version, review, next, placements);
   return out.join('\n') + '\n';
 }
@@ -342,8 +444,156 @@ export function buildReviewResult(
   return { review: result, markdown: buildResultMarkdown(review.version, result, next, recommendedLabels, placements), next };
 }
 
+/** 一次交给 Agent 的内容：这一版的几批（按序号）和整页结论（有的话）。 */
+interface Delivery {
+  batches: ReviewBatchRow[];
+  final: ReviewRow | null;
+}
+
 /**
- * 取某个版本的结果：已提交就返回响应体（不带 peek 时先标记取走），否则返回 null。
+ * 这次 GET …/review 要给的内容。
+ * - 有还没取走的（几批、整页结论）：全部一起给；
+ * - 都取走了、有整页结论：再给一遍最近一次取到的那一组（同一次取走的写同一个时间），和以前「取走后再读」一样；
+ * - 都取走了、还没有整页结论（还有题没定）：partialReread 为 true 时同上，否则返回 null（wait 时要等下一批，不能马上把旧的再给一遍）。
+ * 这一版没有用按题提交时，就是以前的规则：整页提交了就给。
+ */
+function pickDelivery(batches: ReviewBatchRow[], review: ReviewRow | undefined, partialReread: boolean): Delivery | null {
+  const final = review?.state === 'submitted' ? review : null;
+  if (batches.length === 0) return final ? { batches: [], final } : null;
+  const open = batches.filter((b) => b.collected_at === null);
+  if (open.length > 0 || (final && !final.collected_at)) return { batches: open, final: final && !final.collected_at ? final : null };
+  if (!final && !partialReread) return null;
+  const latest = [...batches.map((b) => b.collected_at!), ...(final?.collected_at ? [final.collected_at] : [])].sort().at(-1)!;
+  return { batches: batches.filter((b) => b.collected_at === latest), final: final?.collected_at === latest ? final : null };
+}
+
+/** 这一版有没有用按题提交（交过几批，或者之前版本交的题到这一版还算已交）。 */
+function partialMode(batches: ReviewBatchRow[], held: HandedOverMap): boolean {
+  return batches.length > 0 || held.size > 0;
+}
+
+/**
+ * 按题提交时组装结果：decisions 只放这次交的题（几批里的，加上整页结论管的其余题），各题带 batch；
+ * undecided 是还没决定的题（有整页结论时为空），decided_earlier 是之前已经交给你、这次不重复给的题。
+ */
+function buildPartialResult(
+  deps: AppDeps,
+  page: PageRow,
+  version: number,
+  delivery: Delivery,
+  allBatches: ReviewBatchRow[],
+  held: HandedOverMap,
+): { review: ResultReview; markdown: string; next: string } {
+  const decisions = [...decisionsOfVersion(deps.db, page.id, version).values()];
+  const finalBatch = delivery.final ? allBatches.length + 1 : null;
+  const inDelivery = new Map<string, { answer: DecisionAnswer; batch: number }>();
+  for (const b of delivery.batches) for (const [id, answer] of Object.entries(batchAnswers(b))) inDelivery.set(id, { answer, batch: b.seq });
+  const finalAnswers = delivery.final ? parseAnswersJson(delivery.final.answers) : {};
+
+  const out: ResultDecision[] = [];
+  const undecided: ResultUndecided[] = [];
+  const earlier: ResultDecidedEarlier[] = [];
+  for (const d of decisions) {
+    const mine = inDelivery.get(d.id);
+    if (mine) {
+      // 交出来的题一定是用户拍板的：只写了备注、没选的也不算跳过
+      out.push({ ...buildDecision(d, mine.answer), skipped: false, batch: mine.batch });
+      continue;
+    }
+    const h = held.get(d.id);
+    if (h) earlier.push({ id: d.id, question: d.question, version: h.version, batch: h.batch });
+    else if (finalBatch !== null) out.push({ ...buildDecision(d, answerOf(finalAnswers, d.id)), batch: finalBatch });
+    else undecided.push({ id: d.id, question: d.question, required: d.required });
+  }
+
+  const last = delivery.final ?? delivery.batches.at(-1)!;
+  const lastBatch = delivery.batches.at(-1);
+  const verdict = delivery.final ? reviewVerdict(delivery.final) ?? 'approve' : null;
+  let annotations: ResultAnnotation[] = [];
+  let placements: Record<string, AnnotationPlacement | null> = {};
+  if (delivery.final) {
+    const built = listAnnotations(deps.db, page.id, version).map(buildAnnotation);
+    annotations = built.map((b) => b.annotation);
+    placements = Object.fromEntries(built.map((b) => [b.annotation.id, b.placement]));
+    const blockNo = (a: ResultAnnotation) => Number(/^b(\d+)$/.exec(a.block)?.[1] ?? Number.MAX_SAFE_INTEGER);
+    annotations.sort((a, b) => blockNo(a) - blockNo(b));
+  }
+  const result: ResultReview = {
+    id: last.id,
+    verdict: verdict ?? 'partial',
+    submitted_at: delivery.final ? (delivery.final.submitted_at ?? delivery.final.updated_at) : lastBatch!.submitted_at,
+    collected_at: last.collected_at,
+    comment: delivery.final?.comment ?? '',
+    decisions: out,
+    annotations,
+    batch: finalBatch ?? lastBatch!.seq,
+    undecided,
+    decided_earlier: earlier,
+  };
+  const picked = out.filter((d) => d.batch !== finalBatch).length;
+  let lead: string;
+  let next: string;
+  if (verdict === null) {
+    lead = `这只是其中 ${out.length} 题的决定，还有 ${undecided.length} 题用户没定，整页还没有结论。`;
+    next = nextForPartial(result, page, version);
+  } else {
+    lead =
+      `这是整页结论，只管这次交的 ${out.length - picked} 题${picked > 0 ? `（另有 ${picked} 题是这次一起取到的先交的几题，逐题照着做）` : ''}` +
+      (earlier.length > 0 ? `；之前分批交给你的 ${earlier.length} 题照那时的决定办，不受这个结论影响。` : '。');
+    next = lead + nextForVerdict(verdict, page, version);
+  }
+  const recommendedLabels = Object.fromEntries(
+    decisions.map((d) => [d.id, d.recommended.map((id) => d.options.find((o) => o.id === id)?.label ?? id)]),
+  );
+  return { review: result, markdown: buildPartialMarkdown(version, result, next, lead, finalBatch, recommendedLabels, placements), next };
+}
+
+/** 只交了一部分题时的 next：第一句先说清只是其中几题、还有几题没定、整页还没有结论，再说怎么做。 */
+export function nextForPartial(
+  review: Pick<ResultReview, 'decisions' | 'undecided' | 'decided_earlier'>,
+  page: Pick<PageRow, 'id' | 'slug' | 'current_version'>,
+  version: number,
+): string {
+  const n = review.decisions.length;
+  const m = review.undecided?.length ?? 0;
+  const earlier = review.decided_earlier?.length ?? 0;
+  const ref = pageRef(page);
+  let next =
+    `这只是其中 ${n} 题的决定，还有 ${m} 题用户没定，整页还没有结论。` +
+    `现在照 decisions 里这 ${n} 题去做${earlier > 0 ? `（decided_earlier 里的 ${earlier} 题之前已经交给你了，这次不重复给）` : ''}；` +
+    `undecided 里的 ${m} 题不要按推荐办，也不要当成用户跳过了，等用户决定。`;
+  if (review.decisions.some((d) => d.answer === null && d.type !== 'text')) next += '没选选项、只写了备注的题（answer 为 null）按备注办。';
+  next +=
+    `之后用 GET /api/v1/pages/${ref}/review?wait=50 取下一批或整页结论（批注和总评跟整页结论一起来）。` +
+    '这一版之后还会再有可取的结果：轮询 GET /api/v1/pages?status=reviewed 时按 slug + version + batch 去重，只按 slug + version 会漏掉后面的批次和整页结论。';
+  return next + staleNote(page, version);
+}
+
+/** 组装一次交给 Agent 的内容的响应体。 */
+function deliveryBody(deps: AppDeps, pageId: string, version: number, delivery: Delivery, allBatches: ReviewBatchRow[]): Record<string, unknown> {
+  const { db } = deps;
+  const page = getPage(db, pageId)!;
+  const held = handedOver(deps.db, pageId, version);
+  const built = partialMode(allBatches, held)
+    ? buildPartialResult(deps, page, version, delivery, allBatches, held)
+    : buildReviewResult(deps, page, delivery.final!);
+  const collected = [...delivery.batches.map((b) => b.collected_at), ...(delivery.final ? [delivery.final.collected_at] : [])].every((t) => t !== null);
+  // Agent 写过的回复和进展（整页的）：有才带，摘要末尾也列出来；没有时响应和以前一样
+  const notes = agentNotes(db, pageId);
+  return {
+    status: collected ? 'collected' : 'reviewed',
+    version,
+    review: built.review,
+    markdown: built.markdown + notesMarkdown(notes),
+    ...notesField(notes),
+    next: built.next,
+  };
+}
+
+/**
+ * 取某个版本的结果（见 pickDelivery）：有可给的就返回响应体（不带 peek 时先把还没取走的标记为取走），否则返回 null。
+ * 挑选和标记在同一个写事务里：和用户撤回（也在事务里）只会有一方成功，不会出现撤回了 Agent 却也拿到了。
+ * partialReread：这一版还有题没定、已经交的都取走了时，要不要把最近取到的再给一遍（wait 时传 false，等下一批）。
  * 同步执行，wait 的事件回调里也会调用它。
  */
 export function tryCollect(
@@ -352,23 +602,35 @@ export function tryCollect(
   pageId: string,
   version: number,
   peek: boolean,
+  partialReread = true,
 ): Record<string, unknown> | null {
   const { db } = deps;
   // wait 可能挂了几十秒，期间 key 可能被吊销：读结果、标记取走之前再确认一次
   assertKeyActive(deps, key);
-  const review = getReview(db, pageId, version);
-  if (!review || review.state !== 'submitted') return null;
-  let row = review;
-  if (!peek && !review.collected_at) {
-    row = db.tx(() => {
-      const now = deps.now().toISOString();
+  const picked = db.tx(() => {
+    const batches = listBatches(db, pageId, version);
+    const delivery = pickDelivery(batches, getReview(db, pageId, version), partialReread);
+    if (!delivery) return null;
+    const open = delivery.batches.some((b) => b.collected_at === null) || (delivery.final !== null && !delivery.final.collected_at);
+    if (peek || !open) return { delivery, batches };
+    const now = deps.now().toISOString();
+    for (const b of delivery.batches) {
+      db.run(
+        `UPDATE review_batches SET collected_at = ?, collected_by_key_id = ?, collected_by_key_name = ? WHERE id = ? AND collected_at IS NULL`,
+        now,
+        key.id,
+        key.name,
+        b.id,
+      );
+    }
+    if (delivery.final) {
       db.run(
         `UPDATE reviews SET collected_at = ?, collected_by_key_id = ?, collected_by_key_name = ?
          WHERE id = ? AND state = 'submitted' AND collected_at IS NULL`,
         now,
         key.id,
         key.name,
-        review.id,
+        delivery.final.id,
       );
       db.run(
         `UPDATE pages SET status = 'collected', updated_at = ?
@@ -377,19 +639,14 @@ export function tryCollect(
         pageId,
         version,
       );
-      return db.get<ReviewRow>('SELECT * FROM reviews WHERE id = ?', review.id)!;
-    });
-  }
-  const page = getPage(db, pageId)!;
-  const built = buildReviewResult(deps, page, row);
-  // Agent 写过的回复和进展（整页的）：有才带，摘要末尾也列出来；没有时响应和以前一样
-  const notes = agentNotes(db, pageId);
-  return {
-    status: row.collected_at ? 'collected' : 'reviewed',
-    version,
-    review: built.review,
-    markdown: built.markdown + notesMarkdown(notes),
-    ...notesField(notes),
-    next: built.next,
-  };
+    }
+    // 重新读一遍（取走时间已写上）
+    const fresh = listBatches(db, pageId, version);
+    const ids = new Set(delivery.batches.map((b) => b.id));
+    return {
+      delivery: { batches: fresh.filter((b) => ids.has(b.id)), final: delivery.final ? getReview(db, pageId, version)! : null },
+      batches: fresh,
+    };
+  });
+  return picked ? deliveryBody(deps, pageId, version, picked.delivery, picked.batches) : null;
 }

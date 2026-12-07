@@ -3,12 +3,13 @@
  */
 import type { AppDeps } from '../context';
 import type { Db, SqlParam } from '../db/db';
-import type { FolderRow, PageRow } from '../auth/rows';
+import type { FolderRow, PageRow, ReviewRow } from '../auth/rows';
 import { findFolderByPath } from '../folders';
 import type { PageType } from '../../shared/briefing/types';
 import type { PageListResponse, PageStatusDTO, PageTypeFilter } from '../../shared/web-api';
 import { PAGE_LIST_SELECT, toPageListItem, type PageListRow } from './dto';
-import { effectiveStatus, pageRef, pageUrl } from './common';
+import { agentStatus, effectiveStatus, pageRef, pageUrl } from './common';
+import { handoverSummaries, latestBatchNo } from './batches';
 import { noteSummaries } from './notes';
 import { currentPageType, reportTypeField } from './page-type';
 
@@ -24,6 +25,16 @@ export function isStatusFilter(v: string): v is StatusFilter {
 function matchesStatus(status: PageStatusDTO, filter: StatusFilter): boolean {
   if (filter === 'all') return status !== 'archived';
   return status === filter;
+}
+
+/** 当前版本有 Agent 还没取走的按题提交批次（见 agentStatus）。 */
+const OPEN_BATCH = 'EXISTS (SELECT 1 FROM review_batches b WHERE b.page_id = p.id AND b.version = p.current_version AND b.collected_at IS NULL)';
+
+/** Agent API 的状态筛选：先交的几题还没取走的页面算 reviewed，不算 pending（和 agentStatus 一致）。 */
+function agentStatusCondition(status: StatusFilter): string {
+  if (status === 'reviewed') return `p.archived_at IS NULL AND (p.status = 'reviewed' OR (p.status = 'pending' AND ${OPEN_BATCH}))`;
+  if (status === 'pending') return `p.archived_at IS NULL AND p.status = 'pending' AND NOT ${OPEN_BATCH}`;
+  return statusCondition(status);
 }
 
 function statusCondition(status: StatusFilter): string {
@@ -101,10 +112,11 @@ export function listPagesForWeb(
     ...params,
     ...(type === 'all' ? [] : [JSON.stringify(matched)]),
   );
-  // 回复和进展的摘要：整屏一次查询
+  // 回复和进展的摘要：整屏一次查询；按题提交的「已交 6/9」只查交过题的页面
   const notes = noteSummaries(db, rows.map((r) => r.id));
+  const handovers = handoverSummaries(db, rows);
   return {
-    items: rows.map((r) => toPageListItem(db, r, types.get(r.id), notes.get(r.id) ?? null)),
+    items: rows.map((r) => toPageListItem(db, r, types.get(r.id), notes.get(r.id) ?? null, handovers.get(r.id) ?? null)),
     counts,
     typeCounts,
   };
@@ -167,7 +179,7 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
       }
     }
   }
-  conds.push(statusCondition(q.status));
+  conds.push(agentStatusCondition(q.status));
   if (q.cursor) {
     conds.push('(p.created_at < ? OR (p.created_at = ? AND p.id < ?))');
     params.push(q.cursor.c, q.cursor.c, q.cursor.i);
@@ -193,17 +205,22 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
   }
   const hasMore = rows.length > q.limit;
   const page = rows.slice(0, q.limit);
-  const items = page.map((r) => ({
-    id: r.id,
-    slug: r.slug,
-    title: r.title,
-    ...reportTypeField(q.type === 'all' ? currentPageType(db, r) : q.type),
-    path: r.folder_path ?? '/',
-    status: effectiveStatus(r),
-    version: r.current_version,
-    updated_at: r.updated_at,
-    url: pageUrl(deps, r.id),
-  }));
+  const items = page.map((r) => {
+    // 按题提交过的页面多一个 batch：这一版第几批（整页结论算最后一批），每次有新的可取结果都会变，轮询时和 slug、version 一起去重
+    const batch = latestBatchNo(db, r.id, r.current_version, db.get<Pick<ReviewRow, 'state'>>('SELECT state FROM reviews WHERE page_id = ? AND version = ?', r.id, r.current_version));
+    return {
+      id: r.id,
+      slug: r.slug,
+      title: r.title,
+      ...reportTypeField(q.type === 'all' ? currentPageType(db, r) : q.type),
+      path: r.folder_path ?? '/',
+      status: agentStatus(db, r),
+      version: r.current_version,
+      ...(batch !== null ? { batch } : {}),
+      updated_at: r.updated_at,
+      url: pageUrl(deps, r.id),
+    };
+  });
   // 游标指向这一页最后返回的一条：按类型筛选时，中间跳过的不符合类型的行下一页也不会出现
   const last = page[page.length - 1];
   const nextCursor = hasMore && last ? encodeCursor(last.created_at, last.id) : null;

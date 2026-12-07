@@ -24,6 +24,10 @@ import { EXAMPLE_MD, RECOMMENDED_ANSWERS, annotate, blockIn, call, publish, revi
 import { agentRequest, createUser, sessionFor, webRequest, type TestContext } from '../test/helpers';
 
 const V2 = MIGRATIONS.slice(0, 2);
+/** 只到迁移 3（测迁移 3 本身时用；之后加的迁移另有测试）。 */
+const V3 = MIGRATIONS.slice(0, 3);
+/** 最新程序的结构版本。 */
+const LATEST = MIGRATIONS.length;
 const PASSWORD = 'correct horse battery';
 const NOW = new Date('2026-12-07T02:00:00.000Z');
 
@@ -298,7 +302,7 @@ describe('迁移 3：从结构版本 2 升级', () => {
       expect(fs.existsSync(f)).toBe(true);
       checkSnapshot(f, v);
     };
-    expect(migrate(db, MIGRATIONS, (m) => logs.push(m), REPAIRS, check)).toBe(3);
+    expect(migrate(db, V3, (m) => logs.push(m), REPAIRS, check)).toBe(3);
     expect(userVersion(db.raw)).toBe(3);
     const snaps = snapshots();
     expect(snaps).toHaveLength(1);
@@ -352,7 +356,7 @@ describe('迁移 3：从结构版本 2 升级', () => {
     db.tx(() => db.exec(MIGRATIONS[2]!));
     expect(dump(db.raw)).toEqual(migrated);
     const logs: string[] = [];
-    expect(migrate(db, MIGRATIONS, (m) => logs.push(m))).toBe(3);
+    expect(migrate(db, MIGRATIONS, (m) => logs.push(m))).toBe(LATEST);
     expect(logs).toEqual([]);
     expect(snapshots()).toHaveLength(1);
     expect(dump(db.raw)).toEqual(migrated);
@@ -415,7 +419,7 @@ describe('迁移 3：从结构版本 2 升级', () => {
     }
 
     const db = new Db(file);
-    expect(migrate(db, MIGRATIONS, () => {})).toBe(3);
+    expect(migrate(db, MIGRATIONS, () => {})).toBe(LATEST);
     expect(snapshots()).toHaveLength(1);
     expect(files().filter((f) => f.includes('.tmp'))).toEqual([]);
     db.close();
@@ -449,10 +453,10 @@ describe('迁移 3：从结构版本 2 升级', () => {
     // 上一版程序启动：库的版本比它认识的新，只打警告、不抛错、不留快照
     db = new Db(file);
     const logs: string[] = [];
-    expect(migrate(db, V2, (m) => logs.push(m))).toBe(3);
+    expect(migrate(db, V2, (m) => logs.push(m))).toBe(LATEST);
     expect(logs).toHaveLength(1);
     expect(logs[0]).toContain('警告');
-    expect(userVersion(db.raw)).toBe(3);
+    expect(userVersion(db.raw)).toBe(LATEST);
     expect(snapshots()).toHaveLength(1);
 
     // 上一版的写法照常：发第 3 版、写批阅和批注、取走、归档
@@ -512,7 +516,7 @@ describe('迁移 3：从结构版本 2 升级', () => {
     // 再升级：版本已经是 3，不迁移、不留新快照
     db = new Db(file);
     const again: string[] = [];
-    expect(migrate(db, MIGRATIONS, (m) => again.push(m))).toBe(3);
+    expect(migrate(db, MIGRATIONS, (m) => again.push(m))).toBe(LATEST);
     expect(again).toEqual([]);
     expect(snapshots()).toHaveLength(1);
     db.close();
