@@ -2,7 +2,7 @@
  * 网页接口（/api/web/*，会话 cookie + CSRF）的请求和响应类型。前后端共用，改动由 leader 负责。
  * 路由清单和错误码见 CONTRACT.md。时间字段都是 ISO 8601 UTC 字符串。
  */
-import type { AnnotationAnchor, AnnotationKind, PageType, ReviewAnswers, Verdict } from './briefing/types';
+import type { AnnotationAnchor, AnnotationKind, BaseVerdict, PageType, QuickVerdict, ReviewAnswers, Verdict } from './briefing/types';
 
 /* ---------------- 账号 ---------------- */
 
@@ -314,13 +314,20 @@ export interface PageListItemDTO {
   requiredCount: number;
   /** 当前版本的来源 key 名称 */
   keyName: string | null;
+  /** 页面最近一次变动的时间：发布新版本、提交、撤回、取走、移动、归档、恢复都会改它。 */
   updatedAt: string;
+  /**
+   * Agent 发布当前版本的时间。待处理队列按它从早到晚排（最早来的在前），其他列表按它从新到旧排；取走、移动、归档、恢复都不改它。
+   * 旧服务端不返回，前端用 updatedAt 代替。
+   */
+  publishedAt?: string;
   /** 当前版本的类型：plan 方案、report 汇报。旧服务端不返回，按 plan 处理。 */
   type?: PageType;
 }
 
 /**
  * GET /api/web/spaces/:spaceId/pages?folderId=&status=&type=
+ * 顺序：status=pending 按 publishedAt 从早到晚（最早来的在前，是待处理队列的顺序），其他按 publishedAt 从新到旧；同一时间按 id。
  * - 不传 folderId：整个空间（递归）；folderId=root：只看空间根下直接放的页面；folderId=fd_...：只看这个目录下直接放的页面。
  * - status：all（默认，不含已归档）| pending | reviewed | collected | archived
  * - type：不传为全部；plan 只看方案；report 只看汇报（按当前版本的类型）。其他值 400 invalid_request。
@@ -332,6 +339,14 @@ export interface PageListResponse {
   counts: { all: number; pending: number; reviewed: number; collected: number; archived: number };
   /** 旧服务端不返回。 */
   typeCounts?: { plan: number; report: number };
+}
+
+/**
+ * 页面来到队列的时间：Agent 发布当前版本的时间（publishedAt）。取走、移动、归档、恢复、撤回都不改它。
+ * 旧服务端不返回 publishedAt，用 updatedAt 代替。
+ */
+export function arrivedAt(p: Pick<PageListItemDTO, 'publishedAt' | 'updatedAt'>): string {
+  return p.publishedAt ?? p.updatedAt;
 }
 
 /** 列表的类型筛选：all 为全部，plan 只看方案，report 只看汇报（按当前版本的类型）。 */
@@ -352,13 +367,24 @@ export interface ReviewDTO {
   id: string;
   version: number;
   state: 'draft' | 'submitted';
-  verdict: Verdict | null;
+  /**
+   * 结论里缓存的旧前端认得的三种：「不归我管，别跟了」「先放着」在这里是 reject（旧前端显示成「否决」），
+   * 真实的结论在 exactVerdict。新前端用 verdictOf() 取。
+   */
+  verdict: BaseVerdict | null;
+  /** 结论是 not_mine / on_hold 时才有。旧服务端不返回。 */
+  exactVerdict?: QuickVerdict;
   comment: string;
   answers: ReviewAnswers;
   updatedAt: string;
   submittedAt: string | null;
   collectedAt: string | null;
   collectedByKeyName: string | null;
+}
+
+/** 批阅的结论（五种之一）：not_mine / on_hold 在 exactVerdict 里，其余就是 verdict。草稿、没有批阅为 null。 */
+export function verdictOf(review: Pick<ReviewDTO, 'verdict' | 'exactVerdict'> | null | undefined): Verdict | null {
+  return review?.exactVerdict ?? review?.verdict ?? null;
 }
 
 /**
@@ -454,7 +480,8 @@ export interface SaveDraftRequest {
 
 /**
  * POST /api/web/pages/:pageId/review/submit
- * approve：必答题都要答完；reject：comment 必填；revise：至少一条批注或 comment。
+ * approve：必答题都要答完；reject：comment 必填；revise：至少一条批注或 comment；
+ * not_mine（不归我管，别跟了）、on_hold（先放着）：不要求作答、总评和批注，答了的题照草稿的规则检查。
  * version 不是当前版本时返回 409 version_conflict（Agent 刚发布了新版本）。
  * 汇报（这一版的 type 为 report）：前端传 approve，表示「已阅」，批注和总评都可以为空。服务端对汇报一律按 approve 存
  * （还在用缓存旧前端的浏览器可能传 revise / reject），不检查必答和总评；返回的 review.verdict 也是 approve。

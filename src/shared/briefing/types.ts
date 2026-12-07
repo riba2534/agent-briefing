@@ -218,7 +218,26 @@ export interface DecisionAnswer {
 /** 键是 Decision.id。没作答的题可以不出现。 */
 export type ReviewAnswers = Record<string, DecisionAnswer>;
 
-export type Verdict = 'approve' | 'revise' | 'reject';
+/**
+ * 方案的批阅结论：同意 / 要求修改 / 否决，以及后加的两种「点一下就交出去」的结论（不要求作答和总评）：
+ * not_mine 不归我管，别跟了；on_hold 先放着。汇报只有「已阅」，见 shared/review.ts 的 ACKNOWLEDGED_LABEL。
+ */
+export type Verdict = 'approve' | 'revise' | 'reject' | 'not_mine' | 'on_hold';
+
+/**
+ * 加 not_mine / on_hold 之前就有的三种结论。库里 reviews.verdict 的 CHECK 约束只允许这三种（新的两种存成 reject，
+ * 另在 answers 里记真实的结论，见 server/pages/verdict.ts）；网页接口 ReviewDTO.verdict 也只给这三种，缓存的旧前端认得。
+ */
+export type BaseVerdict = 'approve' | 'revise' | 'reject';
+
+/** 点一下就交出去的两种结论：不检查必答题、总评和批注。 */
+export type QuickVerdict = Extract<Verdict, 'not_mine' | 'on_hold'>;
+
+export const QUICK_VERDICTS: readonly QuickVerdict[] = ['not_mine', 'on_hold'];
+
+export function isQuickVerdict(v: unknown): v is QuickVerdict {
+  return (QUICK_VERDICTS as readonly unknown[]).includes(v);
+}
 
 export type AnnotationKind = 'comment' | 'change_request' | 'question';
 

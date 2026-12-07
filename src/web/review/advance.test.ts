@@ -5,8 +5,8 @@ import type { PageDetailResponse, PageListItemDTO, PageListResponse, PageStatusD
 import { ApiRequestError } from '../api';
 import { findNextReview, loadQueue, MAX_SKIPPED, pausableTimer, within, type Get } from './advance';
 
-function item(id: string, updatedAt: string): PageListItemDTO {
-  return { id, slug: null, title: `页面 ${id}`, summary: '', status: 'pending', version: 1, folderId: null, path: '/', requiredCount: 0, keyName: null, updatedAt };
+function item(id: string, publishedAt: string): PageListItemDTO {
+  return { id, slug: null, title: `页面 ${id}`, summary: '', status: 'pending', version: 1, folderId: null, path: '/', requiredCount: 0, keyName: null, updatedAt: '2026-12-05T00:00:00.000Z', publishedAt };
 }
 
 function space(id: string, name: string, pending: number): SpaceDTO {
@@ -34,7 +34,7 @@ function detail(id: string, status: PageStatusDTO, spaceId = 'sp_1'): PageDetail
 type Detail = PageStatusDTO | 'missing' | 'offline' | 'error' | 'moved';
 
 /**
- * 假的网页接口：空间 sp_1 的待批阅列表（按更新时间倒序，和接口一样）、空间列表、页面详情。
+ * 假的网页接口：空间 sp_1 的待处理列表（按发布时间从早到晚，和接口一样）、空间列表、页面详情。
  * pending 是可变的：测试里可以模拟「拉完列表后那一份被别人批了」。
  */
 function fakeServer(opts: { pending: PageListItemDTO[]; details?: Record<string, Detail>; spaces?: SpaceDTO[]; listFails?: boolean }) {
@@ -65,42 +65,42 @@ function fakeServer(opts: { pending: PageListItemDTO[]; details?: Record<string,
   return { get, calls };
 }
 
-// 和「待批阅」列表一样按更新时间倒序：pg_5 最新
+// 和「待处理」列表一样按发布时间从早到晚：pg_1 最早来
 const t = (h: number) => `2026-12-04T0${h}:00:00.000Z`;
-const queue = [item('pg_5', t(5)), item('pg_4', t(4)), item('pg_3', t(3)), item('pg_2', t(2)), item('pg_1', t(1))];
-/** 刚提交的 pg_4：打开时排在 pg_5 和 pg_3 之间，提交后列表里已经没有它。 */
-const submitted = { id: 'pg_4', updatedAt: t(4) };
-const after4 = queue.filter((p) => p.id !== 'pg_4');
+const queue = [item('pg_1', t(1)), item('pg_2', t(2)), item('pg_3', t(3)), item('pg_4', t(4)), item('pg_5', t(5))];
+/** 刚提交的 pg_2：排在 pg_1 和 pg_3 之间，提交后列表里已经没有它。 */
+const submitted = { id: 'pg_2', arrivedAt: t(2) };
+const after2 = queue.filter((p) => p.id !== 'pg_2');
 
 describe('findNextReview：提交后找下一份能打开的待批阅', () => {
   it('顺序和「下一份」一致：按提交前的位置往后找；详情一并取回，打开时不用再请求', async () => {
-    const { get, calls } = fakeServer({ pending: after4 });
+    const { get, calls } = fakeServer({ pending: after2 });
     const r = await findNextReview(get, 'sp_1', submitted);
     expect(r.kind).toBe('next');
     expect(r.kind === 'next' && r.detail.page.id).toBe('pg_3');
     expect(calls).toEqual(['/api/web/spaces/sp_1/pages?status=pending', '/api/web/pages/pg_3']);
   });
 
-  it('后面没有了就绕回第一份（剩下的都还没批）', async () => {
-    const { get } = fakeServer({ pending: [item('pg_5', t(5)), item('pg_3', t(3))] });
-    const r = await findNextReview(get, 'sp_1', { id: 'pg_1', updatedAt: t(1) });
-    expect(r.kind === 'next' && r.detail.page.id).toBe('pg_5');
+  it('后面没有了就绕回队首（剩下的都还没批）', async () => {
+    const { get } = fakeServer({ pending: [item('pg_1', t(1)), item('pg_3', t(3))] });
+    const r = await findNextReview(get, 'sp_1', { id: 'pg_5', arrivedAt: t(5) });
+    expect(r.kind === 'next' && r.detail.page.id).toBe('pg_1');
   });
 
   it('下一份打不开（已删除或没有权限、已归档、已被批阅、已被取走）：跳过，重新拉队列，去再下一份', async () => {
-    const { get, calls } = fakeServer({ pending: after4, details: { pg_3: 'missing', pg_2: 'archived', pg_1: 'reviewed' } });
+    const { get, calls } = fakeServer({ pending: after2, details: { pg_3: 'missing', pg_4: 'archived', pg_5: 'reviewed' } });
     const r = await findNextReview(get, 'sp_1', submitted);
-    // pg_3、pg_2、pg_1 都打不开，绕回 pg_5
-    expect(r.kind === 'next' && r.detail.page.id).toBe('pg_5');
-    expect(calls.filter((c) => c.startsWith('/api/web/pages/'))).toEqual(['/api/web/pages/pg_3', '/api/web/pages/pg_2', '/api/web/pages/pg_1', '/api/web/pages/pg_5']);
+    // pg_3、pg_4、pg_5 都打不开，绕回队首 pg_1
+    expect(r.kind === 'next' && r.detail.page.id).toBe('pg_1');
+    expect(calls.filter((c) => c.startsWith('/api/web/pages/'))).toEqual(['/api/web/pages/pg_3', '/api/web/pages/pg_4', '/api/web/pages/pg_5', '/api/web/pages/pg_1']);
     expect(calls.filter((c) => c.includes('status=pending'))).toHaveLength(4);
-    const collected = fakeServer({ pending: after4, details: { pg_3: 'collected' } });
+    const collected = fakeServer({ pending: after2, details: { pg_3: 'collected' } });
     const r2 = await findNextReview(collected.get, 'sp_1', submitted);
-    expect(r2.kind === 'next' && r2.detail.page.id).toBe('pg_2');
+    expect(r2.kind === 'next' && r2.detail.page.id).toBe('pg_4');
     // 拉完列表后被挪到别的空间：不跨空间跳过去
-    const moved = fakeServer({ pending: after4, details: { pg_3: 'moved' } });
+    const moved = fakeServer({ pending: after2, details: { pg_3: 'moved' } });
     const r3 = await findNextReview(moved.get, 'sp_1', submitted);
-    expect(r3.kind === 'next' && r3.detail.page.id).toBe('pg_2');
+    expect(r3.kind === 'next' && r3.detail.page.id).toBe('pg_4');
   });
 
   it('都打不开：留在本页，按「这个空间批完了」显示，带上别的空间的待批阅', async () => {
@@ -122,22 +122,22 @@ describe('findNextReview：提交后找下一份能打开的待批阅', () => {
 
   it('下一份断网或服务出错：不跳过（它可能还能打开），留在本页给「下一份」的入口', async () => {
     for (const d of ['offline', 'error'] as const) {
-      const { get } = fakeServer({ pending: after4, details: { pg_3: d } });
+      const { get } = fakeServer({ pending: after2, details: { pg_3: d } });
       const r = await findNextReview(get, 'sp_1', submitted);
       expect(r).toEqual({ kind: 'stay', data: { queue: { total: 4, position: null, prev: null, next: { id: 'pg_3', title: '页面 pg_3' } }, others: [] } });
     }
   });
 
   it('队列都没拉到：留在本页，data 为 null（由页面照原来的方式重新加载）', async () => {
-    const { get } = fakeServer({ pending: after4, listFails: true });
+    const { get } = fakeServer({ pending: after2, listFails: true });
     expect(await findNextReview(get, 'sp_1', submitted)).toEqual({ kind: 'stay', data: null });
   });
 
   it(`连着跳过 ${MAX_SKIPPED} 份之后不再找`, async () => {
-    const many = Array.from({ length: 9 }, (_, i) => item(`pg_${i}`, `2026-12-04T00:00:0${i}.000Z`)).reverse();
+    const many = Array.from({ length: 9 }, (_, i) => item(`pg_${i}`, `2026-12-04T00:00:0${i}.000Z`));
     const details = Object.fromEntries(many.map((p) => [p.id, 'archived' as const]));
     const { get, calls } = fakeServer({ pending: many, details });
-    const r = await findNextReview(get, 'sp_1', { id: 'pg_x', updatedAt: '2026-12-04T00:00:09.500Z' });
+    const r = await findNextReview(get, 'sp_1', { id: 'pg_x', arrivedAt: '2026-12-03T23:59:59.000Z' });
     expect(r.kind).toBe('stay');
     expect(calls.filter((c) => c.startsWith('/api/web/pages/'))).toHaveLength(MAX_SKIPPED);
   });
@@ -145,13 +145,13 @@ describe('findNextReview：提交后找下一份能打开的待批阅', () => {
 
 describe('loadQueue', () => {
   it('跳过的页面不算在队列里（数量跟着减），下一份往后挪', async () => {
-    const { get } = fakeServer({ pending: after4 });
+    const { get } = fakeServer({ pending: after2 });
     const data = await loadQueue(get, 'sp_1', submitted, new Set(['pg_3']));
-    expect(data.queue).toEqual({ total: 3, position: null, prev: null, next: { id: 'pg_2', title: '页面 pg_2' } });
+    expect(data.queue).toEqual({ total: 3, position: null, prev: null, next: { id: 'pg_4', title: '页面 pg_4' } });
   });
 
   it('有下一份时不查别的空间', async () => {
-    const { get, calls } = fakeServer({ pending: after4 });
+    const { get, calls } = fakeServer({ pending: after2 });
     await loadQueue(get, 'sp_1', submitted);
     expect(calls).toEqual(['/api/web/spaces/sp_1/pages?status=pending']);
   });

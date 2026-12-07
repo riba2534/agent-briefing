@@ -19,15 +19,18 @@ interface Seeded {
   pages: { id: string; title: string; slug: string }[];
 }
 
-/** 建一个空间，按顺序发几份待批阅（列表最新的在前：最后发的是第一份）。 */
+/**
+ * 建一个空间，发几份待批阅。待处理最早来的在前，这里从最后一个标题倒着发：最后一个标题最先发、排在队首，
+ * pages 按 titles 的顺序返回（pages 最后一项是第一份）。
+ */
 async function seed(account: Session, name: string, titles: string[]): Promise<Seeded> {
   const space = await createSpace(name, account);
   const pages: Seeded['pages'] = [];
-  for (const [i, title] of titles.entries()) {
+  for (const [i, title] of [...titles.entries()].reverse()) {
     const slug = `p-${i}`;
     const p = await space.publish(md(slug, title));
-    pages.push({ id: p.id, title, slug });
-    // 列表按更新时间排序，隔开一点保证顺序确定
+    pages[i] = { id: p.id, title, slug };
+    // 列表按发布时间排序，隔开一点保证顺序确定
     await new Promise((r) => setTimeout(r, 15));
   }
   return { space, pages };

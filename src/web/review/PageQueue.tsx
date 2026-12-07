@@ -45,19 +45,19 @@ export function useReviewQueue(spaceId: string, anchor: QueueAnchor): QueueState
   tickRef.current = tick;
   /** 每次加载和 adopt 都换一代：adopt 之后，还没回来的那次加载回来了也不再覆盖。 */
   const genRef = useRef(0);
-  const { id, updatedAt } = anchor;
+  const { id, arrivedAt } = anchor;
   useEffect(() => {
     let alive = true;
     const gen = ++genRef.current;
     const current = () => alive && genRef.current === gen;
-    loadQueue(getJson, spaceId, { id, updatedAt }).then(
+    loadQueue(getJson, spaceId, { id, arrivedAt }).then(
       ({ queue, others }) => current() && setData({ tick, queue, others }),
       () => current() && setData({ tick, queue: null, others: [] }),
     );
     return () => {
       alive = false;
     };
-  }, [spaceId, id, updatedAt, tick]);
+  }, [spaceId, id, arrivedAt, tick]);
   const reload = useCallback(() => setTick((t) => t + 1), []);
   const adopt = useCallback((d: QueueData) => {
     genRef.current++;

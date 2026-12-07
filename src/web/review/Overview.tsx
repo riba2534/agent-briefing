@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { countRequired } from '../../shared/briefing';
 import { REPORT_OUTCOME_LABEL, type Decision, type FrontMatter, type RelatedLink, type ReportOutcome, type ReviewAnswers, type StageInfo } from '../../shared/briefing/types';
@@ -19,6 +19,8 @@ export interface OverviewProps {
   /** viaKeyboard：用键盘（Enter/空格）触发的，跳过去后把焦点放进题目 */
   onJump: (decisionId: string, viaKeyboard: boolean) => void;
   onAllRecommended: () => void;
+  /** 「这是什么事」下面的一排结论按钮（不归我管，别跟了；先放着），只在可以批阅时传。 */
+  quickActions?: ReactNode;
 }
 
 const STEP_STATE_TEXT = { done: '已完成', cur: '当前', next: '未开始' } as const;
@@ -52,7 +54,7 @@ function stageOf(frontMatter: FrontMatter | null): StageInfo | null {
 }
 
 /** 概要卡（整页的主角，色板承载）：这是什么事、阶段条、Agent 推荐、需要你决定（逐题）、全部按推荐。 */
-export function Overview({ frontMatter, decisions, answers, carry, editable, onJump, onAllRecommended }: OverviewProps) {
+export function Overview({ frontMatter, decisions, answers, carry, editable, onJump, onAllRecommended, quickActions }: OverviewProps) {
   const { answered, total } = countRequired(decisions, answers);
   const hasRec = decisions.some((d) => d.recommended.length > 0);
   // 没答的题，以及推荐已改的沿用题
@@ -66,6 +68,7 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
         <div className="ov-sec">
           <div className="ov-label">这是什么事</div>
           <p className="ov-summary">{frontMatter.summary}</p>
+          {quickActions}
         </div>
       ) : null}
       {stage ? (

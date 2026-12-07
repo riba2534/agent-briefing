@@ -19,7 +19,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { countRequired, isDecisionAnswered } from '../../shared/briefing';
 import { isAnnotatableBlock } from '../../shared/briefing/markdown';
-import type { AnnotationAnchor, AnnotationKind, BriefingBlock, DecisionAnswer, PageType, ParsedBriefing, ReviewAnswers, Verdict } from '../../shared/briefing/types';
+import { isQuickVerdict, QUICK_VERDICTS, type AnnotationAnchor, type AnnotationKind, type BriefingBlock, type DecisionAnswer, type PageType, type ParsedBriefing, type QuickVerdict, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
 import type {
   AnnotationDTO,
   AnnotationResponse,
@@ -29,15 +29,17 @@ import type {
   ReviewMutationResponse,
   SubmitReviewRequest,
 } from '../../shared/web-api';
+import { verdictOf } from '../../shared/web-api';
 import { api, errorCode, errorField, errorMessage } from '../api';
 import { pageHref, spaceHref } from '../pages/lib/space-view';
 import { useSession } from '../session';
 import { copyText } from '../ui/clipboard';
 import { CancelButton } from '../components/dialogs';
-import { IconCaretRight, IconCheck, IconClose, IconPencil, IconSparkle } from '../components/icons';
+import { Dropdown } from '../components/Dropdown';
+import { IconCaretRight, IconCheck, IconClose, IconMore, IconPencil, IconSparkle } from '../components/icons';
 import { formatDateTime, formatRelative } from '../ui/format';
 import { Modal } from '../ui/Modal';
-import { MarkLabel, StatusChip, StatusMark, TypeTag, VerdictChip } from '../ui/StatusChip';
+import { MARK_GLYPH, MarkLabel, StatusChip, StatusMark, TypeTag, VERDICT_MARK, VerdictChip } from '../ui/StatusChip';
 import { browserStorage } from '../ui/storage';
 import { useToast } from '../ui/toast';
 import { isNetworkError, useOnline, useReconnect } from '../ui/network';
@@ -73,7 +75,7 @@ import {
   writeLocalDraft,
 } from './draft';
 import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR, openDetailsFor } from './markdown';
-import { isTypingTarget, nextUnanswered, previousDecision } from './navigation';
+import { isTypingTarget, nextUnanswered, previousDecision, queueAnchorOf } from './navigation';
 import { findNextReview, within, type QueueData, type SubmittedPage } from './advance';
 import { AdvanceNotice, cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
 import { buildQuote, locateQuote } from './quote';
@@ -81,7 +83,7 @@ import { Overview, ReportOverview } from './Overview';
 import { RecapDecision } from './RecapDecision';
 import { ACKNOWLEDGED_LABEL, VERDICT_LABEL } from '../../shared/review';
 import { ackButtonLabel, ackSuffix, ackToast, feedbackText, type ReportFeedback } from './report';
-import { agentPrompt, COMMENT_MAX_CHARS, submitStep } from './submit';
+import { agentPrompt, COMMENT_MAX_CHARS, isOneTap, submitStep } from './submit';
 import { applyRecommended, appliedRecommendedMessage, carryByDecision, type CarryMap } from './carry';
 import { draftSyncNote, OFFLINE_ACTION_MESSAGE, OFFLINE_ANNOTATION_MESSAGE, OFFLINE_SUBMIT_MESSAGE } from './offline';
 import { nextPicked, pendingHighlight, tappedBlock, TOUCH_ACTION_LABEL, TOUCH_SELECTION_SETTLE_MS, touchActionKind } from './touch';
@@ -111,6 +113,19 @@ export interface ReviewViewProps {
 
 /** 提交后找下一份最多等多久；超过了就留在本页，给「下一份」的入口。 */
 const ADVANCE_TIMEOUT_MS = 4000;
+
+/** 提交后、Agent 取走之前横幅里的一句说明：还能不能改、取走以后会怎样（同意、要求修改、否决是 SUBMITTED_SUB）。 */
+const SUBMITTED_SUB = '等待 Agent 来取。取走之前你还可以修改；取走后页面变为只读，Agent 发布新版本时会回到「待批阅」。';
+const QUICK_SUBMITTED_SUB: Record<QuickVerdict, string> = {
+  not_mine: '等待 Agent 来取。取走之前你还可以撤回；取走后 Agent 停止跟进这件事，并归档这个页面。',
+  on_hold: '等待 Agent 来取。取走之前你还可以撤回；取走后 Agent 先不做也不催，等你回来说或者事情有了变化，再发新版本回到「待批阅」。',
+};
+
+/** 「更多结论」菜单里每种结论下面的一句说明：Agent 会怎么做。 */
+const QUICK_VERDICT_HINT: Record<QuickVerdict, string> = {
+  not_mine: 'Agent 停止跟进，不再发新版本',
+  on_hold: '现在不做也不催，等你回来再说',
+};
 
 /** 接在主语后面的时间短语：「刚刚」「 5 分钟前」「在今天 10:58 」「在 11-20 」。 */
 export function atTime(iso: string | null | undefined): string {
@@ -215,14 +230,17 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const archived = isCurrent && pageStatus === 'archived';
   const editable = isCurrent && !submitted && !conflict && !archived;
   const [busy, setBusy] = useState(false);
+  /** 正在点一下就提交的结论（汇报的「已阅」、方案的「不归我管，别跟了」「先放着」），从点下去到跳走或留在本页；没有为 null。 */
+  const [oneTap, setOneTap] = useState<Verdict | null>(null);
   /**
-   * 能不能写、改批注。汇报点了「已阅」之后到跳走之前（busy）没有确认弹窗挡着，这时写的批注服务端会拒绝、页面又马上跳走，
-   * 所以先关掉批注入口。方案提交时有确认弹窗挡着，和 editable 一样。
+   * 能不能写、改批注。点一下就提交的结论没有确认弹窗挡着，点了之后到跳走之前写的批注服务端会拒绝、页面又马上跳走，
+   * 所以先关掉批注入口。方案的另外三种结论提交时有确认弹窗挡着，和 editable 一样。
    */
-  const annotatable = editable && !(isReport && busy);
+  const annotatable = editable && oneTap === null;
 
-  /** 这个空间的待批阅队列（页头的上一份、下一份，提交后的「下一份」）。锚点用打开页面时的更新时间，提交后也按原来的位置找下一份。 */
-  const queueState = useReviewQueue(data.page.space.id, { id: pageId, updatedAt: data.page.updatedAt });
+  /** 这个空间的待处理队列（页头的上一份、下一份，提交后的「下一份」）。锚点用这一份来到队列的时间（发布当前版本的时间），提交、撤回都不改它。 */
+  const queueAnchor = queueAnchorOf(data.page);
+  const queueState = useReviewQueue(data.page.space.id, queueAnchor);
   const online = useOnline();
   // 断网时没拿到待批阅队列：联网后再取一次
   useReconnect(() => {
@@ -230,6 +248,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   });
   const h1Ref = useRef<HTMLHeadingElement>(null);
   const advancedMsgId = useId();
+  const quickHintId = useId();
   const nextActionRef = useRef<HTMLAnchorElement>(null);
   const [focusNextUp, setFocusNextUp] = useState(false);
   useFocusWhenFresh(focusNextUp, queueState.fresh, nextActionRef, h1Ref, () => setFocusNextUp(false));
@@ -806,11 +825,14 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     commentRef.current?.focus();
   };
 
-  /** 方案：校验后弹确认框。汇报：点一下就提交「已阅」（verdict 一律 approve），不弹确认框（见 submitStep）。 */
+  /**
+   * 方案的同意、要求修改、否决：校验后弹确认框。汇报的「已阅」（verdict 一律 approve）、方案的「不归我管，别跟了」「先放着」：
+   * 点一下就提交，不弹确认框（见 submitStep）。
+   */
   const startSubmit = (verdict: Verdict) => {
-    // 汇报一点就提交、没有确认弹窗：正在写的批注（浮层或侧栏里的编辑框）还没存，先让人保存或取消，免得提交后跟着页面跳走丢掉
-    if (isReport && (pop || document.querySelector('.r-side .anno-item.editing'))) {
-      toast('先保存或取消正在写的批注，再点「已阅」');
+    // 一点就提交、没有确认弹窗：正在写的批注（浮层或侧栏里的编辑框）还没存，先让人保存或取消，免得提交后跟着页面跳走丢掉
+    if (isOneTap(pageType, verdict) && (pop || document.querySelector('.r-side .anno-item.editing'))) {
+      toast(`先保存或取消正在写的批注，再点「${isReport ? ACKNOWLEDGED_LABEL : VERDICT_LABEL[verdict]}」`);
       return;
     }
     const step = submitStep({ type: pageType, online, verdict, decisions, answers: draft.answers, comment: draft.comment, annotationCount: annotations.length });
@@ -828,13 +850,16 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       return;
     }
     if (step.kind === 'confirm') setConfirm(step.verdict);
-    else void doSubmit(step.verdict);
+    else {
+      setOneTap(step.verdict);
+      void doSubmit(step.verdict);
+    }
   };
 
-  /** 提交成功、正在找下一份：确认弹窗留着，按钮写「已提交，正在找下一份…」（汇报没有弹窗：「已阅」按钮写「正在找下一份…」）。 */
+  /** 提交成功、正在找下一份：确认弹窗留着，按钮写「已提交，正在找下一份…」（点一下就提交的没有弹窗：点的那个按钮写「正在找下一份…」）。 */
   const [advancing, setAdvancing] = useState(false);
   /**
-   * 汇报提交成功、还在找下一份时先不换成「已阅」后的样子（没有确认弹窗挡着，换了会先闪一下再跳走）：
+   * 点一下就提交的结论提交成功、还在找下一份时先不换成提交后的样子（没有确认弹窗挡着，换了会先闪一下再跳走）：
    * 结果先放在这里，留在本页时（stayAfterSubmit）再用上。
    */
   const heldRef = useRef<ReviewMutationResponse | null>(null);
@@ -852,7 +877,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       const res = await api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/submit`, req);
       cancel();
       reviewRef.current = res.review;
-      if (isReport) {
+      if (isOneTap(pageType, verdict)) {
         heldRef.current = res;
       } else {
         setReview(res.review);
@@ -861,10 +886,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       clearLocalDraft(storage, pageId, version);
       setNeed(new Set());
       notifyPendingChanged();
-      submittedVerdict = res.review.verdict ?? verdict;
+      submittedVerdict = verdictOf(res.review) ?? verdict;
     } catch (err) {
       setConfirm(null);
       setBusy(false);
+      setOneTap(null);
       if (errorCode(err) === 'required_unanswered') {
         const id = issueDecisionId(errorField(err));
         if (id) {
@@ -875,12 +901,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       handleWriteError(err, OFFLINE_SUBMIT_MESSAGE);
       return;
     }
-    // 批完一份：直接进入同一空间的下一份（顺序和「下一份」一致，打不开的跳过）。
-    // 锚点用打开页面时的更新时间（提交会把它改成现在），和页头的队列一样。
+    // 批完一份：直接进入同一空间的下一份（顺序和「下一份」一致，打不开的跳过）。锚点和页头的队列一样
     setAdvancing(true);
-    const found = onAdvance
-      ? await within(findNextReview((path) => api('GET', path), data.page.space.id, { id: pageId, updatedAt: data.page.updatedAt }), ADVANCE_TIMEOUT_MS)
-      : null;
+    const found = onAdvance ? await within(findNextReview((path) => api('GET', path), data.page.space.id, queueAnchor), ADVANCE_TIMEOUT_MS) : null;
     if (!aliveRef.current) return;
     const from = isReport
       ? { id: pageId, title, verdict: submittedVerdict, type: pageType, feedback: reportFeedback(draftRef.current.comment) }
@@ -905,6 +928,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     }
     setAdvancing(false);
     setBusy(false);
+    setOneTap(null);
     setConfirm(null);
     setFocusNextUp(true);
     if (data) queueState.adopt(data);
@@ -968,12 +992,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   const [promptFallback, setPromptFallback] = useState<string | null>(null);
   const copyPrompt = async () => {
-    if (!review?.verdict) return;
+    const verdict = verdictOf(review);
+    if (!review || !verdict) return;
     const text = agentPrompt({
       publicUrl,
       title,
       version,
-      verdict: review.verdict,
+      verdict,
       ref: data.page.slug ?? pageId,
       report: isReport ? reportFeedback(review.comment) : undefined,
     });
@@ -1116,7 +1141,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   const breadcrumbs = data.page.breadcrumbs;
   const space = data.page.space;
-  const verdict = review?.verdict ?? null;
+  const verdict = verdictOf(review);
+  /** 结论是「不归我管，别跟了」「先放着」：没有要改的，「修改批阅」叫「撤回」。 */
+  const reopenLabel = isQuickVerdict(verdict) ? '撤回' : '修改批阅';
 
   let stateBanner: ReactNode = null;
   if (submitted && verdict && isReport) {
@@ -1180,11 +1207,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       stateBanner = (
         <div className={`banner ${verdict === 'approve' ? 'ok' : verdict}`}>
           <span className="ico" aria-hidden="true">
-            {verdict === 'approve' ? <IconCheck /> : verdict === 'reject' ? <IconClose /> : <IconPencil />}
+            {MARK_GLYPH[VERDICT_MARK[verdict]]}
           </span>
           <div className="grow">
             你{atTime(review.submittedAt)}提交了批阅，结论 <VerdictChip verdict={verdict} />。
-            {isCurrent ? <div className="sub">等待 Agent 来取。取走之前你还可以修改；取走后页面变为只读，Agent 发布新版本时会回到「待批阅」。</div> : null}
+            {isCurrent ? <div className="sub">{isQuickVerdict(verdict) ? QUICK_SUBMITTED_SUB[verdict] : SUBMITTED_SUB}</div> : null}
             {review.comment ? <div className="said">总评：{review.comment}</div> : null}
           </div>
           {isCurrent ? (
@@ -1193,7 +1220,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                 复制给 Agent 的提示
               </button>
               <button type="button" className="btn sm" disabled={busy} onClick={() => void reopen()}>
-                修改批阅
+                {reopenLabel}
               </button>
             </div>
           ) : null}
@@ -1331,6 +1358,41 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         {commentToggle}
         {commentInput}
         <div className="btns">
+          <Dropdown
+            className="more-verdicts"
+            buttonClassName="btn more-btn"
+            menuClassName="up quick-menu"
+            label="更多结论：不归我管，别跟了；先放着"
+            title="更多结论：不归我管，别跟了；先放着"
+            button={
+              <>
+                <IconMore />
+                <span className="more-lbl">更多</span>
+              </>
+            }
+          >
+            {(close) =>
+              QUICK_VERDICTS.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="menuitem"
+                  className="menu-item quick-item"
+                  disabled={busy}
+                  onClick={() => {
+                    close();
+                    startSubmit(v);
+                  }}
+                >
+                  <StatusMark kind={VERDICT_MARK[v]} />
+                  <span className="qi-text">
+                    <span className="qi-label">{VERDICT_LABEL[v]}</span>
+                    <span className="qi-sub">{QUICK_VERDICT_HINT[v]}</span>
+                  </span>
+                </button>
+              ))
+            }
+          </Dropdown>
           <button type="button" className="btn danger" disabled={busy} onClick={() => startSubmit('reject')}>
             否决
           </button>
@@ -1377,7 +1439,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         actions = (
           <>
             <button type="button" className="btn sm" disabled={busy} onClick={() => void reopen()}>
-              {isReport ? '撤回已阅' : '修改批阅'}
+              {isReport ? '撤回已阅' : reopenLabel}
             </button>
             <button type="button" className={`btn sm${nextLink ? '' : ' primary'}`} onClick={() => void copyPrompt()}>
               <span className="lbl-long">复制给 Agent 的提示</span>
@@ -1421,6 +1483,21 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       </div>
     );
   }
+
+  // 概要卡里「这是什么事」下面的两个结论：不用作答，点一下就交出去（和提交栏「更多结论」里的是同一个动作）
+  const quickActions = editable ? (
+    <div className="ov-quick" role="group" aria-label="不用逐题作答的结论">
+      {QUICK_VERDICTS.map((v) => (
+        <button key={v} type="button" className="btn sm quick-btn" disabled={busy} aria-describedby={quickHintId} onClick={() => startSubmit(v)}>
+          <StatusMark kind={VERDICT_MARK[v]} />
+          {oneTap === v ? (advancing ? '正在找下一份…' : '正在提交…') : VERDICT_LABEL[v]}
+        </button>
+      ))}
+      <span className="ov-quick-hint" id={quickHintId}>
+        点一下就交给 Agent，不用作答；取走之前可以撤回
+      </span>
+    </div>
+  ) : null;
 
   const floating = (
     <div className="review-page">
@@ -1638,6 +1715,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               editable={editable}
               onJump={jumpTo}
               onAllRecommended={onAllRecommended}
+              quickActions={quickActions}
             />
           )}
 

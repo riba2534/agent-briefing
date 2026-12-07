@@ -380,8 +380,10 @@ describe('方案不受影响', () => {
     const b = bar(html);
     expect(b).toContain('aria-label="提交批阅"');
     expect(b).toContain('class="ring"');
+    // 三个结论前面多了「更多结论」（不归我管，别跟了；先放着），三个按钮本身不变
+    expect(b).toMatch(/<div class="btns"><div class="dropdown more-verdicts"><button type="button" class="btn more-btn"[^>]*aria-haspopup="menu"/);
     expect(b).toContain(
-      '<div class="btns"><button type="button" class="btn danger">否决</button><button type="button" class="btn warn">要求修改</button><button type="button" class="btn primary">同意并提交</button></div>',
+      '<button type="button" class="btn danger">否决</button><button type="button" class="btn warn">要求修改</button><button type="button" class="btn primary">同意并提交</button></div>',
     );
     expect(b).toContain('placeholder="总评（可选；选「否决」时必填）"');
     expect(b).not.toContain('btns ack');

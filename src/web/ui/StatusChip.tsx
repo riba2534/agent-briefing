@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { PageStatusDTO } from '../../shared/web-api';
 import type { PageType, Verdict } from '../../shared/briefing/types';
 import { ACKNOWLEDGED_LABEL, VERDICT_LABEL } from '../../shared/review';
-import { IconCheck, IconClose, IconPencil } from '../components/icons';
+import { IconCheck, IconClose, IconMinus, IconPause, IconPencil } from '../components/icons';
 
 export const STATUS_LABEL: Record<PageStatusDTO, string> = {
   pending: '待批阅',
@@ -27,20 +27,26 @@ export function statusLabel(status: PageStatusDTO, type?: PageType): string {
 /**
  * 状态记号（设计系统 §状态）：
  * needs 需要你处理（琥珀圆点）、halo 进行中/等 Agent（光环）、done 完成（墨色对勾）、idle 归档（空心圈），
- * 三种结论 ok / revise / reject，以及 conflict 有新版本（橙点）。spin 只给光环加转动，列表里不转。
+ * 结论 ok / revise / reject / drop（不归我管，别跟了）/ hold（先放着），以及 conflict 有新版本（橙点）。spin 只给光环加转动，列表里不转。
  */
-export type MarkKind = 'needs' | 'halo' | 'done' | 'idle' | 'ok' | 'revise' | 'reject' | 'conflict';
+export type MarkKind = 'needs' | 'halo' | 'done' | 'idle' | 'ok' | 'revise' | 'reject' | 'drop' | 'hold' | 'conflict';
+
+/** 记号里画的图形（圆点、光环、空心圈是纯 CSS，没有图形）。提交后横幅左边的图标也用它。 */
+export const MARK_GLYPH: Partial<Record<MarkKind, ReactNode>> = {
+  done: <IconCheck />,
+  ok: <IconCheck />,
+  revise: <IconPencil />,
+  reject: <IconClose />,
+  drop: <IconMinus />,
+  hold: <IconPause />,
+};
 
 export function StatusMark({ kind, spin = false }: { kind: MarkKind; spin?: boolean }) {
   const cls = ['mark', kind === 'ok' ? 'done ok' : kind];
   if (spin && kind === 'halo') cls.push('spin');
-  let glyph = null;
-  if (kind === 'done' || kind === 'ok') glyph = <IconCheck />;
-  else if (kind === 'revise') glyph = <IconPencil />;
-  else if (kind === 'reject') glyph = <IconClose />;
   return (
     <span className={cls.join(' ')} aria-hidden="true">
-      {glyph}
+      {MARK_GLYPH[kind] ?? null}
     </span>
   );
 }
@@ -77,7 +83,7 @@ export function StatusChip({ status, type, spin = false }: { status: PageStatusD
   );
 }
 
-const VERDICT_MARK: Record<Verdict, MarkKind> = { approve: 'ok', revise: 'revise', reject: 'reject' };
+export const VERDICT_MARK: Record<Verdict, MarkKind> = { approve: 'ok', revise: 'revise', reject: 'reject', not_mine: 'drop', on_hold: 'hold' };
 
 /** 批阅结论：彩色记号 + 同色文字。汇报（type=report）只有「已阅」：墨色对勾 + 墨色文字。 */
 export function VerdictChip({ verdict, type }: { verdict: Verdict; type?: PageType }) {

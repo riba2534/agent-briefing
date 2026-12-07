@@ -5,6 +5,8 @@ export const VERDICT_LABEL: Record<Verdict, string> = {
   approve: '同意',
   revise: '要求修改',
   reject: '否决',
+  not_mine: '不归我管，别跟了',
+  on_hold: '先放着',
 };
 
 /** 汇报的结论只有一种：已阅。库里存 approve，给 Agent 的结果里是 acknowledged。 */

@@ -1,5 +1,5 @@
 /**
- * 网页上的批阅：保存草稿、提交（三种结论各自的规则；汇报一律按已阅存）、修改批阅。状态机见 CONTRACT.md 第 2 节。
+ * 网页上的批阅：保存草稿、提交（各种结论各自的规则；汇报一律按已阅存）、修改批阅。状态机见 CONTRACT.md 第 2 节。
  * 调用方先用 access.ts 确认页面属于当前用户。
  */
 import type { AppDeps } from '../context';
@@ -7,12 +7,13 @@ import type { PageRow, ReviewRow } from '../auth/rows';
 import { ApiError, badRequest, conflict } from '../lib/errors';
 import { newId } from '../lib/ids';
 import { unansweredRequired, validateAnswers } from '../../shared/briefing';
-import type { Decision, ReviewAnswers, Verdict } from '../../shared/briefing/types';
+import { isQuickVerdict, type Decision, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
 import type { ReviewDTO, ReviewMutationResponse } from '../../shared/web-api';
 import { moveCarriedAnnotations } from './carry';
-import { getPage, getPageVersion, getReview, parseSource } from './common';
+import { getPage, getPageVersion, getReview, parseAnswersJson, parseSource } from './common';
 import { loadPageListItem, toReviewDTO } from './dto';
 import { versionType } from './page-type';
+import { storedVerdict } from './verdict';
 
 export const COMMENT_MAX_CHARS = 10_000;
 
@@ -124,7 +125,8 @@ export function submitReview(
     const verdict: Verdict = report ? 'approve' : input.verdict;
     const answers: ReviewAnswers = report ? {} : input.answers;
     const decisions = report ? [] : decisionsOf(deps, page, input.version);
-    checkAnswers(decisions, answers, false);
+    // 「不归我管，别跟了」「先放着」点一下就交出去：不要求作答，答了一半的题照草稿的规则查（多选可以少于下限）
+    checkAnswers(decisions, answers, isQuickVerdict(verdict));
     // 更早版本上没随批阅提交过的批注跟着这一版提交（下面「要求修改至少一条批注」也算上它们）；提交不成功时随事务撤回
     moveCarriedAnnotations(deps, page);
 
@@ -146,7 +148,7 @@ export function submitReview(
       if (!hasComment) {
         throw badRequest('comment_required', '否决时请在总评里写明原因', { field: 'comment' });
       }
-    } else {
+    } else if (verdict === 'revise') {
       const annotations =
         db.get<{ n: number }>('SELECT COUNT(*) AS n FROM annotations WHERE page_id = ? AND version = ?', page.id, input.version)?.n ?? 0;
       if (annotations === 0 && !hasComment) {
@@ -157,8 +159,7 @@ export function submitReview(
     const now = deps.now().toISOString();
     const row = upsertReview(deps, page, input.version, {
       state: 'submitted',
-      verdict,
-      answers: JSON.stringify(answers),
+      ...storedVerdict(verdict, answers),
       comment: input.comment,
       submitted_at: now,
     });
@@ -184,7 +185,13 @@ export function reopenReview(deps: AppDeps, pageId: string, input: { version: nu
       });
     }
     const now = deps.now().toISOString();
-    const row = upsertReview(deps, page, input.version, { state: 'draft', verdict: null, submitted_at: null });
+    // 记在 answers 里的结论（见 verdict.ts）随结论一起去掉
+    const row = upsertReview(deps, page, input.version, {
+      state: 'draft',
+      verdict: null,
+      answers: JSON.stringify(parseAnswersJson(review.answers)),
+      submitted_at: null,
+    });
     db.run(`UPDATE pages SET status = 'pending', updated_at = ? WHERE id = ?`, now, page.id);
     return { review: toReviewDTO(row), page: loadPageListItem(db, page.id) };
   });
