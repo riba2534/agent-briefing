@@ -37,7 +37,7 @@ curl -sS -X POST ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_K
 # 4. 等用户批阅：最多挂 50 秒，返回 "status":"pending" 就再调一次；返回 "status":"archived"（页面已归档）就不要再等
 curl -sS "${publicUrl}/api/v1/pages/db-daily-backup/review?wait=50" -H "Authorization: Bearer $BRIEFING_KEY"
 
-# 5. 用户要求修改：改好 plan.md（front matter 里用 replies 回复批注），用同一个 slug 发布新版本
+# 5. 用户要求修改：改好 plan.md（front matter 里用 replies 回复批注、用 changes 写一句这一版改了什么），用同一个 slug 发布新版本
 curl -sS -X PUT ${publicUrl}/api/v1/pages/db-daily-backup -H "Authorization: Bearer $BRIEFING_KEY" \\
   -H "Content-Type: text/markdown" --data-binary @plan.md
 
@@ -106,7 +106,7 @@ links:
 
 - label 里有 \`#\` 或冒号时整个 label 用引号包起来，像上面的 \`"PR #42"\`：不加引号时 \`#\` 后面会被当成注释，「冒号 + 空格」会被当成嵌套的字段。
 - 汇报里写 \`recommendation\` 会被忽略（警告 \`ignored_field\`），接下来的打算写进「## 下一步」；方案里写 \`outcome\`、\`links\` 同样被忽略。
-- \`title\`、\`summary\`、\`stage\`、\`path\`、\`slug\`、\`replies\` 和方案一样用。
+- \`title\`、\`summary\`、\`stage\`、\`path\`、\`slug\`、\`replies\`、\`changes\` 和方案一样用。
 
 **推荐的章节**
 
@@ -319,6 +319,7 @@ reason: 30 天足够发现大多数误删。
 | \`stage\` | 否 | 进度条：\`{ steps: [调研, 出方案, 实施, 验收], current: 出方案 }\`，current 必须是 steps 之一 |
 | \`recommendation\` | 否 | 你的推荐，一两句话，显示在页面顶部。只用于方案 |
 | \`replies\` | 否 | 发布新版本时回复上一版的批注，见 #replies |
+| \`changes\` | 否，发新版本时推荐 | 这一版改了什么，一两句话，最多 300 字，可以多行。显示在页面最上面「这一版改了什么」，见 #update |
 | \`outcome\` | 否 | 只用于汇报：结果状态 \`done\` / \`partial\` / \`blocked\` / \`failed\`，见 #report |
 | \`links\` | 否 | 只用于汇报：相关链接，最多 10 项，见 #report |
 
@@ -631,6 +632,14 @@ curl -sS -X PUT ${publicUrl}/api/v1/pages/db-daily-backup -H "Authorization: Bea
 - slug 和页面现有的不同：页面原来没有 slug 且新 slug 没被占用时设上，否则警告 \`slug_ignored\`。
 - 页面不存在返回 404 \`page_not_found\`，新页面用 POST 创建。
 - 新版本是方案还是汇报，由这一版自己的 front matter 决定。这一版是汇报时，\`next\` 说明不用等结果，之后再取（#report）。
+
+建议每次发新版本都在 front matter 写 \`changes\`：一两句话说明这一版改了什么（最多 300 字），例如：
+
+\`\`\`yaml
+changes: 按你的选择改用对象存储；补了「风险」一节，写了凭据怎么保管
+\`\`\`
+
+页面最上面的「这一版改了什么」先显示你写的 \`changes\`，后面跟着自动标出的改动：和上一版相比改过、新加、删掉的章节（按二级标题比较，正文里的标题和右侧目录旁也有记号），以及变了的选择题（新增、题目改了、选项变了、推荐变了）。用户不用从头再读一遍，\`changes\` 里写清楚为什么改、按哪条意见改的就行，不必逐条列出改动。章节按二级标题的文字配对：没必要时不要改标题，改了会显示成删掉一节、新加一节。
 
 ### 查状态：GET /api/v1/pages/{ref} {#status}
 

@@ -86,6 +86,8 @@ import { applyRecommended, appliedRecommendedMessage, carryByDecision, type Carr
 import { draftSyncNote, OFFLINE_ACTION_MESSAGE, OFFLINE_ANNOTATION_MESSAGE, OFFLINE_SUBMIT_MESSAGE } from './offline';
 import { nextPicked, pendingHighlight, tappedBlock, TOUCH_ACTION_LABEL, TOUCH_SELECTION_SETTLE_MS, touchActionKind } from './touch';
 import { useDraftSync } from './useDraftSync';
+import { decisionChanges, decisionTags, SECTION_MARK_LABEL, sectionMarks } from './version-diff';
+import { VersionNote } from './VersionNote';
 import { conflictNote, versionOptions, type VersionConflict } from './versions';
 
 interface DraftState {
@@ -1075,6 +1077,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     [editable, decisions, answers, previousReview, init.changed],
   );
   const recChangedAny = decisions.some((d) => carry[d.id]?.recChanged);
+  // 和上一版比改了什么（服务端算好的；第 1 版、旧服务端没有）：章节标题和目录旁的记号、题目卡片上的记号
+  const versionDiff = data.versionDiff;
+  const marks = useMemo(() => sectionMarks(parsed.toc, versionDiff), [parsed.toc, versionDiff]);
+  const decChanges = useMemo(() => decisionChanges(versionDiff), [versionDiff]);
   const answeredAll = decisions.filter((d) => isDecisionAnswered(d, answers[d.id])).length;
   // 上一版的批注：已经发给 Agent 的（可标为已解决）和没随批阅提交过、等 Agent 发布下一版时带过去的（只读）
   const { sent: sentPrev, unsent: unsentPrev } = splitPrevious(prevAnnotations);
@@ -1103,6 +1109,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
           answer={answers[d.id]}
           editable={editable}
           carry={carry[d.id] ?? null}
+          changes={decisionTags(decChanges.get(d.id), carry[d.id] ?? null)}
           need={need.has(d.id)}
           onChange={onAnswer}
           next={next}
@@ -1111,7 +1118,20 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         />
       );
     },
-    [decisions, decisionIndex, answers, editable, carry, need, onAnswer, onCardNext, onGoSubmit],
+    [decisions, decisionIndex, answers, editable, carry, decChanges, need, onAnswer, onCardNext, onGoSubmit],
+  );
+
+  /** 跳到某一节的标题（目录、页首总括里的章节名）：滚到顶栏下面，焦点跟到标题上，键盘用户接着往下读，面板收起后焦点也不会丢。 */
+  const goHeading = (blockId: string) => {
+    setSheetOpen(false);
+    const h = document.getElementById(headingAnchorId(blockId));
+    if (!h) return;
+    h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1');
+    h.focus({ preventScroll: true });
+  };
+  const versionNote = (
+    <VersionNote diff={versionDiff} changes={parsed.frontMatter?.changes} toc={parsed.toc} decisions={decisions} onJumpSection={goHeading} />
   );
 
   const breadcrumbs = data.page.breadcrumbs;
@@ -1628,7 +1648,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
           </div>
 
           {isReport ? (
-            <ReportOverview frontMatter={parsed.frontMatter} editable={editable} origin={typeof window === 'undefined' ? null : window.location.origin} />
+            <ReportOverview
+              frontMatter={parsed.frontMatter}
+              editable={editable}
+              origin={typeof window === 'undefined' ? null : window.location.origin}
+              lead={versionNote}
+            />
           ) : (
             <Overview
               frontMatter={parsed.frontMatter}
@@ -1638,6 +1663,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               editable={editable}
               onJump={jumpTo}
               onAllRecommended={onAllRecommended}
+              lead={versionNote}
             />
           )}
 
@@ -1665,6 +1691,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                 flashBlock={flashBlock}
                 pickedBlock={picked}
                 origin={typeof window === 'undefined' ? null : window.location.origin}
+                sectionMarks={marks}
               />
             </div>
           </article>
@@ -1705,24 +1732,29 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
             <section className="side-sec outline-sec">
               <h4 className="side-h">本页</h4>
               <nav className="toc" aria-label="本页目录">
-                {parsed.toc.map((t) => (
-                  <a
-                    key={t.blockId}
-                    href={`#${headingAnchorId(t.blockId)}`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      setSheetOpen(false);
-                      const h = document.getElementById(headingAnchorId(t.blockId));
-                      if (!h) return;
-                      h.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                      // 焦点跟到标题上：键盘用户接着往下读，面板收起后焦点也不会丢
-                      if (!h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1');
-                      h.focus({ preventScroll: true });
-                    }}
-                  >
-                    {t.text}
-                  </a>
-                ))}
+                {parsed.toc.map((t) => {
+                  const mark = marks.get(t.blockId);
+                  return (
+                    <a
+                      key={t.blockId}
+                      href={`#${headingAnchorId(t.blockId)}`}
+                      className={mark ? 'has-mark' : undefined}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        goHeading(t.blockId);
+                      }}
+                    >
+                      {mark ? (
+                        <>
+                          <span className="toc-t">{t.text}</span>
+                          <span className={`toc-mark ${mark}`}>{SECTION_MARK_LABEL[mark]}</span>
+                        </>
+                      ) : (
+                        t.text
+                      )}
+                    </a>
+                  );
+                })}
               </nav>
             </section>
           ) : null}

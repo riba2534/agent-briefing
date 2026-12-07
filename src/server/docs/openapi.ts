@@ -168,7 +168,9 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
         put: {
           operationId: 'publishVersion',
           summary: '发布新版本（或 dry_run 只校验）',
-          description: '内容和当前版本相同时不产生新版本（changed: false）。front matter 的 replies 写回上一版批注的回复。',
+          description:
+            '内容和当前版本相同时不产生新版本（changed: false）。front matter 的 replies 写回上一版批注的回复；' +
+            'changes 写一两句这一版改了什么（最多 300 字），显示在页面最上面，页面还会自动标出和上一版相比改过的章节和选择题。',
           parameters: [refParam, dryRunParam],
           requestBody: publishBody,
           responses: { '200': json(ref('PublishVersionResponse'), '已发布，或内容没变'), ...errors(400, 401, 404, 413, 415, 429) },
