@@ -331,3 +331,38 @@ test('答第一题、答到能交、全部答完：正在答的题在屏幕上�
   }
   expect(results).toEqual([]);
 });
+
+test('交了之后接着写总评、马上点横幅里的「撤回」：写的总评不丢；只写了备注的必答题交出去后，剩下的答完能整页同意', async ({ page, touch, account }, testInfo) => {
+  const { space, checklist } = await seed(account, `撤回不丢 ${uniq(testInfo)}`, []);
+  await openReview(page, touch, checklist.id);
+  // 第 1 题只写备注，第 2 题选合入
+  await press(touch, card(page, 1).locator('.dec-foot button', { hasText: '备注' }));
+  await card(page, 1).locator('textarea.note').fill('先问一下作者');
+  await pick(page, touch, 2);
+  await handOverFromMenu(page, touch, 2);
+  await confirmHandOver(page, touch, 2);
+  const banner = page.locator('.r-banners .handover-banner');
+  await expect(banner).toContainText('已交 2/9 题给 Agent');
+  // 写总评后不等自动保存，马上撤回
+  const input = page.locator('.dock input.comment');
+  if (!(await input.isVisible())) await pressAt(page, touch, page.locator('.dock .comment-toggle'));
+  await input.fill('第 3 题之后再说');
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await press(touch, banner.getByRole('button', { name: '撤回' }));
+  await expect(page.locator('.doc .dec.handed')).toHaveCount(0);
+  if (!(await input.isVisible())) await pressAt(page, touch, page.locator('.dock .comment-toggle'));
+  await expect(input).toHaveValue('第 3 题之后再说');
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+  // 再交一次，剩下的答完，整页同意：只写了备注的第 1 题算答了
+  await handOverFromMenu(page, touch, 2);
+  await confirmHandOver(page, touch, 2);
+  for (const n of [3, 4, 5, 6, 7, 8, 9]) await pick(page, touch, n);
+  await expect(page.locator('.overview .ov-label', { hasText: '需要你决定' })).toContainText('必答 9/9');
+  await press(touch, page.locator('.dock .btn.primary', { hasText: '同意并提交' }));
+  await press(touch, page.getByRole('dialog').getByRole('button', { name: '确认提交' }));
+  await expect(page.locator('.r-banners .banner.ok:not(.next-up)')).toContainText('提交了批阅，结论');
+  const r = await agentReview(space, checklist.slug);
+  expect(r.review?.verdict).toBe('approve');
+  expect(r.review?.decisions.map((d) => d.id)).toEqual(['mr1', 'mr2', 'mr3', 'mr4', 'mr5', 'mr6', 'mr7', 'mr8', 'mr9']);
+});

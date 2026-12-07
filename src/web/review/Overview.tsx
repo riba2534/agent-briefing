@@ -1,13 +1,12 @@
 import { Fragment, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { countRequired } from '../../shared/briefing';
 import { REPORT_OUTCOME_LABEL, type Decision, type FrontMatter, type RelatedLink, type ReportOutcome, type ReviewAnswers, type StageInfo } from '../../shared/briefing/types';
 import { IconSparkle } from '../components/icons';
 import { StatusMark, type MarkKind } from '../ui/StatusChip';
 import { useInputModality } from '../ui/viewport';
 import type { HandoverDTO } from '../../shared/web-api';
 import { changedText, goneText, recommendedTargets, type CarryMap } from './carry';
-import { handedLabel, handedOf, handoverProgress } from './handover';
+import { countRequiredSettled, handedLabel, handedOf, handoverProgress } from './handover';
 import { needsDestinationLabel } from './links';
 import { SafeAnchor, webLinkItems } from './note-text';
 import { answerSummary, optionLabels } from './submit';
@@ -65,7 +64,7 @@ function stageOf(frontMatter: FrontMatter | null): StageInfo | null {
 
 /** 概要卡（整页的主角，色板承载）：这是什么事、阶段条、Agent 推荐、需要你决定（逐题）、全部按推荐。 */
 export function Overview({ frontMatter, decisions, answers, carry, editable, onJump, onAllRecommended, lead, quickActions, handover = null, version = 0, handoverAction }: OverviewProps) {
-  const { answered, total } = countRequired(decisions, answers);
+  const { answered, total } = countRequiredSettled(decisions, answers, handover);
   const progress = handoverProgress(decisions, handover);
   const hasRec = decisions.some((d) => d.recommended.length > 0);
   // 没答的题，以及推荐已改的沿用题

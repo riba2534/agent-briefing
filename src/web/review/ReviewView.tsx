@@ -20,7 +20,7 @@ import {
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { countRequired, isDecisionAnswered } from '../../shared/briefing';
+import { isDecisionAnswered } from '../../shared/briefing';
 import { effectivePageType } from '../../shared/briefing/front-matter';
 import { isAnnotatableBlock } from '../../shared/briefing/markdown';
 import { isQuickVerdict, QUICK_VERDICTS, type AnnotationAnchor, type AnnotationKind, type BriefingBlock, type DecisionAnswer, type PageType, type ParsedBriefing, type QuickVerdict, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
@@ -99,7 +99,7 @@ import { applyRecommended, appliedRecommendedMessage, carryByDecision, type Carr
 import { draftSyncNote, OFFLINE_ACTION_MESSAGE, OFFLINE_ANNOTATION_MESSAGE, OFFLINE_SUBMIT_MESSAGE } from './offline';
 import { nextPicked, pendingHighlight, tappedBlock, TOUCH_ACTION_LABEL, TOUCH_SELECTION_SETTLE_MS, touchActionKind } from './touch';
 import { useDraftSync } from './useDraftSync';
-import { HANDOVER_HINT, handedOf, handedToast, handoverActionHint, handoverActionLabel, handoverPlan, handoverProgress, withHanded } from './handover';
+import { HANDOVER_HINT, countRequiredSettled, handedIds, handedOf, handedToast, handoverActionHint, handoverActionLabel, handoverPlan, handoverProgress, withHanded } from './handover';
 import { decisionChanges, decisionTags, SECTION_MARK_LABEL, sectionMarks } from './version-diff';
 import { VersionNote } from './VersionNote';
 import { conflictAnnotationMessage, conflictFromDetail, conflictNote, heldMessage, submittedElsewhereMessage, versionOptions, type VersionConflict } from './versions';
@@ -917,7 +917,16 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       toast(`先保存或取消正在写的批注，再点「${isReport ? ACKNOWLEDGED_LABEL : VERDICT_LABEL[verdict]}」`);
       return;
     }
-    const step = submitStep({ type: pageType, online, verdict, decisions, answers: draft.answers, comment: draft.comment, annotationCount: annotations.length });
+    const step = submitStep({
+      type: pageType,
+      online,
+      verdict,
+      decisions,
+      answers: draft.answers,
+      comment: draft.comment,
+      annotationCount: annotations.length,
+      settled: handedIds(handoverRef.current),
+    });
     if (step.kind === 'invalid') {
       const { check } = step;
       toast(check.message);
@@ -1116,6 +1125,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const reopen = async () => {
     setBusy(true);
     try {
+      // 撤回的是先交的几批（整页还没提交）时页面还能编辑：先把还没存的草稿存上，免得下面换成服务端的草稿时丢掉
+      if (reviewRef.current?.state !== 'submitted') await flush();
       const req: ReopenReviewRequest = { version };
       const wasSubmitted = reviewRef.current?.state === 'submitted';
       const res = await writing(() => api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/reopen`, req));
@@ -1310,7 +1321,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   /** 下一题：下一道还没答的题（必答优先），全部答完就去提交。 */
   const goNext = (focus: boolean | 'choice') => {
-    const target = nextUnanswered(decisions, draftRef.current.answers, currentDecision());
+    const target = nextUnanswered(decisions, draftRef.current.answers, currentDecision(), handedIds(handoverRef.current));
     if (target) jumpTo(target.id, focus);
     else goSubmit();
   };
@@ -1358,7 +1369,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const actKind = touchActionKind({ touch, editable, writing: pop !== null, textSelected: sel?.via === 'touch', picked });
 
   const { answers, comment } = draft;
-  const required = countRequired(decisions, answers);
+  const required = countRequiredSettled(decisions, answers, handover);
+  const settled = useMemo(() => handedIds(handover), [handover]);
   // 按题提交：已交几题、还剩几题，现在能不能「先交已答的 N 题」（方案、两道题以上、至少留一题不交）
   const progress = handoverProgress(decisions, handover);
   const handPlan = handoverPlan(decisions, answers, handover);
@@ -1408,7 +1420,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     (block: BriefingBlock) => {
       const d = decisions.find((x) => x.id === block.decisionId);
       if (!d) return null;
-      const n = editable ? nextUnanswered(decisions, answers, d.id) : null;
+      const n = editable ? nextUnanswered(decisions, answers, d.id, settled) : null;
       const next: NextTarget | null = n ? { id: n.id, index: (decisionIndex.get(n.id) ?? 0) + 1, question: n.question, required: n.required } : null;
       return (
         <DecisionCard
@@ -1427,7 +1439,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         />
       );
     },
-    [decisions, decisionIndex, answers, editable, carry, decChanges, need, onAnswer, onCardNext, onGoSubmit, handover, version],
+    [decisions, decisionIndex, answers, editable, carry, decChanges, need, onAnswer, onCardNext, onGoSubmit, handover, version, settled],
   );
 
   /** 跳到某一节的标题（目录、页首总括里的章节名）：滚到顶栏下面，焦点跟到标题上，键盘用户接着往下读，面板收起后焦点也不会丢。 */
@@ -1620,7 +1632,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     );
   } else if (editable) {
     const pct = required.total === 0 ? 100 : Math.round((required.answered / required.total) * 100);
-    const hasOpen = nextUnanswered(decisions, answers, null) !== null;
+    const hasOpen = nextUnanswered(decisions, answers, null, settled) !== null;
     // 有推荐已改的沿用题时不给「都好了」的暗示：进度照算，但不画对勾、「同意并提交」不突出
     const ready = required.total > 0 && required.answered === required.total && !recChangedAny;
     bar = (

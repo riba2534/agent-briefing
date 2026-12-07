@@ -145,7 +145,7 @@ describe('按题提交：交一部分、取走、再交一批、整页结论', (
     expect(last.body.review.id).toMatch(/^rv_/);
     expect(last.body.review.decisions.map((d: { id: string; batch: number }) => `${d.id}#${d.batch}`)).toEqual(['mr9#3']);
     expect(last.body.review.decided_earlier).toHaveLength(8);
-    expect(last.body.next).toMatch(/^这是整页结论，只管这次交的 1 题；之前分批交给你的 8 题照那时的决定办，不受这个结论影响。用户同意了方案/);
+    expect(last.body.next).toMatch(/^这是整页结论，只管这次交的 1 题；之前分批交过的 8 题照那时的决定办，不受这个结论影响。用户同意了方案/);
     expect(last.body.markdown).toMatch(/^# 批阅结果：同意（第 1 版，第 3 批，整页结论）\n这是整页结论/);
     expect((await status(t, alice)).body.page.status).toBe('collected');
     expect(await listItem(t, alice, '?status=collected')).toMatchObject({ batch: 3 });
@@ -404,10 +404,14 @@ describe('交了一部分之后 Agent 发新版本', () => {
     expect(fin.status, JSON.stringify(fin.body)).toBe(200);
     const got = await collect(t, alice);
     expect(got.body.version).toBe(2);
-    expect(got.body.review).toMatchObject({ verdict: 'approve', batch: 1, undecided: [] });
-    expect(got.body.review.decided_earlier).toEqual([{ id: 'mr1', question: 'MR !101 怎么处理？', version: 1, batch: 1 }]);
+    // 第 2 版自己没交过：不带批次号（和列表、查状态一致）
+    expect(got.body.review).toMatchObject({ verdict: 'approve', undecided: [] });
+    expect(got.body.review.batch).toBeUndefined();
+    expect(got.body.review.decisions.every((d: { batch?: number }) => d.batch === undefined)).toBe(true);
+    expect(got.body.markdown).toMatch(/^# 批阅结果：同意（第 2 版，整页结论）/);
+    expect(got.body.review.decided_earlier).toEqual([{ id: 'mr1', question: 'MR !101 怎么处理？', version: 1, batch: 1, collected: true }]);
     expect(got.body.review.decisions.map((d: { id: string }) => d.id)).toEqual(ids([2, 4, 5, 6, 7, 8, 9]));
-    expect(got.body.next).toContain('之前分批交给你的 1 题照那时的决定办');
+    expect(got.body.next).toContain('之前分批交过的 1 题照那时的决定办');
   });
 
   it('选项文字变了也不算同一题；只是推荐变了仍算已交；第 2 版又被改掉、第 3 版改回去时不再算已交', async () => {
@@ -441,6 +445,32 @@ describe('交了一部分之后 Agent 发新版本', () => {
     // 第 2 版里这两题仍算已交（第 1 版）
     const detail = await call(webRequest(t, alice.auth, 'GET', `/api/web/pages/${pageId}`));
     expect(Object.keys(detail.body.handover.decisions)).toEqual(['mr1', 'mr2']);
+  });
+});
+
+describe('审查后补的情况', () => {
+  it('只写了备注的必答题交出去之后，整页同意不再说它没答（锁住改不了）', async () => {
+    const { t, alice } = await setup();
+    const pageId = await checklist(t, alice);
+    const noteOnly = { mr1: answer([], { note: '这个先问一下作者' }) };
+    expect((await handOver(t, alice.auth, pageId, { version: 1, ids: ['mr1'], answers: noteOnly })).status).toBe(200);
+    const fin = await submit(t, alice.auth, pageId, { version: 1, verdict: 'approve', answers: checklistAnswers([2, 3, 4, 5, 6, 7, 8, 9]) });
+    expect(fin.status, JSON.stringify(fin.body)).toBe(200);
+  });
+
+  it('第 1 版先交的几题没取走、第 2 版整页同意：decided_earlier 里标 collected false，next 说去第 1 版取', async () => {
+    const { t, alice } = await setup();
+    const pageId = await checklist(t, alice);
+    await handOver(t, alice.auth, pageId, { version: 1, ids: ids([1, 2]), answers: checklistAnswers([1, 2]) });
+    await call(agentRequest(t, alice.key.secret, 'PUT', `/api/v1/pages/${REF}`, checklistMd({ summary: '第 2 版' })));
+    await submit(t, alice.auth, pageId, { version: 2, verdict: 'approve', answers: checklistAnswers([3, 4, 5, 6, 7, 8, 9]) });
+    const got = await collect(t, alice);
+    expect(got.body.review.decided_earlier.map((d: { id: string; collected: boolean }) => [d.id, d.collected])).toEqual([
+      ['mr1', false],
+      ['mr2', false],
+    ]);
+    expect(got.body.next).toContain(`其中 2 题是第 1 版先交的、你还没取走：用 GET /api/v1/pages/${REF}/review?version=1 取`);
+    expect(got.body.markdown).toContain('（第 1 版第 1 批，你还没取走）');
   });
 });
 

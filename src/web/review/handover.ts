@@ -2,7 +2,7 @@
  * 按题提交（一页多题时先交已答的几题）在批阅页上的纯函数：哪些题已经交给 Agent（锁住）、现在能交哪几题、进度和说法。
  * 已交的题来自服务端的 handover（见 shared/web-api.ts 的 HandoverDTO），换设备也一样。
  */
-import { answerOf, canHandOver } from '../../shared/briefing/answers';
+import { answerOf, canHandOver, isDecisionAnswered } from '../../shared/briefing/answers';
 import type { Decision, ReviewAnswers } from '../../shared/briefing/types';
 import type { HandedOverDTO, HandoverDTO } from '../../shared/web-api';
 
@@ -34,6 +34,17 @@ export function handoverPlan(decisions: Decision[], answers: ReviewAnswers, hand
   const open = decisions.filter((d) => !handedOf(handover, d.id));
   const ready = open.filter((d) => canHandOver(d, answerOf(answers, d.id)));
   return { open, ready, available: decisions.length >= 2 && ready.length > 0 && ready.length < open.length };
+}
+
+/** 已经交给 Agent 的题 id（算答了：只写了备注、没选的也是）。 */
+export function handedIds(handover: HandoverDTO | null | undefined): ReadonlySet<string> {
+  return new Set(Object.keys(handover?.decisions ?? {}));
+}
+
+/** 必答题的数量和已答数量（「必答 x/y」）：已经交给 Agent 的题算答了。 */
+export function countRequiredSettled(decisions: Decision[], answers: ReviewAnswers, handover: HandoverDTO | null | undefined): { answered: number; total: number } {
+  const required = decisions.filter((d) => d.required);
+  return { answered: required.filter((d) => isDecisionAnswered(d, answerOf(answers, d.id)) || handedOf(handover, d.id)).length, total: required.length };
 }
 
 /** 交了几题、一共几题、还剩几题（「已交 6/9 题，还剩 3 题」）。 */

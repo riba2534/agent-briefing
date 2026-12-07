@@ -110,7 +110,7 @@ curl -sS -X POST ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_K
 - 只交了一部分时 \`review.verdict\` 是 \`partial\`，\`next\` 第一句写「这只是其中 N 题的决定，还有 M 题用户没定，整页还没有结论」；
 - \`decisions\` 只放这次交的题（每题带 \`batch\`），照着做；
 - \`undecided\` 列出还没决定的题（\`id\`、\`question\`、\`required\`）：不要按推荐办，也不要当成用户跳过了，等用户决定；
-- \`decided_earlier\` 列出之前已经交给你、这次不重复给的题（\`id\`、\`question\`、交在第几版、第几批）；
+- \`decided_earlier\` 列出之前已经交过、这次不重复给的题（\`id\`、\`question\`、交在第几版、第几批，\`collected\` 是你取走了没有）。\`collected\` 为 false 的是之前版本先交、你还没取走的，用 \`?version=N\` 取（\`next\` 里会写）；
 - \`review.id\` 每批不同（分批的是 \`rb_\` 开头，整页结论是 \`rv_\` 开头）；
 - 取走之后再交一批，你再取时只拿到新的那一批；你没来得及取时用户又交了几批，一次一起给（\`decisions\` 里各题的 \`batch\` 写着是哪一批）；
 - 整页结论来了：\`verdict\` 是 \`approve\` 等五种之一，\`decisions\` 里是整页结论管的题（加上这次一起取到的先交的题），\`undecided\` 为空数组，批注和总评都在。整页结论只管这次交的题，\`decided_earlier\` 里的照原来的决定办。
@@ -129,7 +129,7 @@ curl -sS -X POST ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_K
 
 同时有很多页面在等用户时，不用每个页面都挂着 \`wait\`：隔一段时间（例如 10 分钟）扫一次 \`GET /api/v1/pages?status=reviewed\`，对列出来的页面逐个 \`GET /api/v1/pages/{ref}/review\` 取结果，处理完记下来，避免重复处理。
 
-**去重的规则**：用 \`slug + version + batch\` 作为一次结果的标识（列表项里没有 \`batch\` 字段时按 1）。\`batch\` 只在用户按题提交过的页面上出现，每次有新的可取结果（又交了一批、或者给了整页结论）都会变。**只按 slug + version 去重会漏掉同一版后面的批次和整页结论**，整页结论漏掉最糟。取到结果后以响应里的 \`review.batch\` 为准记下来（没有时按 1）：扫列表和取结果之间用户可能又交了一批，响应里的会比列表里的新。
+**去重的规则**：用 \`slug + version + batch\` 作为一次结果的标识（列表项里没有 \`batch\` 字段时按 1）。\`batch\` 只在用户按题提交过的页面上出现，每次有新的可取结果（又交了一批、或者给了整页结论）都会变。**只按 slug + version 去重会漏掉同一版后面的批次和整页结论**，整页结论漏掉最糟。取到结果后以响应里的 \`review.batch\` 为准记下来（没有时按 1）：扫列表和取结果之间用户可能又交了一批，响应里的会比列表里的新。只在取到之后记，不要扫到就记：你取走之前用户可以撤回，撤回的那一批你没取到过，它的序号会给用户下一次交的那一批用。
 
 \`\`\`bash
 # 每 10 分钟扫一次有结果可取的页面

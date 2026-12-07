@@ -466,7 +466,16 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
                 decided_earlier: {
                   type: 'array',
                   description: '只在用户按题提交过时出现：之前已经交给你、这次不重复给的题（交在第几版、那一版第几批），照那时的决定办',
-                  items: { type: 'object', properties: { id: str(), question: str(), version: { type: 'integer' }, batch: { type: 'integer' } } },
+                  items: {
+                    type: 'object',
+                    properties: {
+                      id: str(),
+                      question: str(),
+                      version: { type: 'integer' },
+                      batch: { type: 'integer' },
+                      collected: { type: 'boolean', description: '你取走了没有；false 是之前版本先交、你还没取走的，用 ?version=N 取' },
+                    },
+                  },
                 },
               },
             },

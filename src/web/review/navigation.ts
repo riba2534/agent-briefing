@@ -10,14 +10,15 @@ import { arrivedAt, type PageListItemDTO, type PageListResponse, type SpaceDTO }
 /**
  * 「下一题」（题目卡片上的按钮、提交栏的按钮、快捷键 J）要去的那道题：从 fromId 往后找还没答的题，
  * 先找必答题，必答都答了再找可不答的；往后找不到就从头绕回来，fromId 自己排在最后。
- * fromId 为 null（还没到过任何题）时从第一题找起。全部答完返回 null，表示该去提交了。
+ * fromId 为 null（还没到过任何题）时从第一题找起。全部答完返回 null，表示该去提交了。settled 里的题（已经交给 Agent）算答了。
  */
-export function nextUnanswered(decisions: Decision[], answers: ReviewAnswers, fromId: string | null): Decision | null {
+export function nextUnanswered(decisions: Decision[], answers: ReviewAnswers, fromId: string | null, settled?: ReadonlySet<string>): Decision | null {
   const n = decisions.length;
   const from = fromId === null ? -1 : decisions.findIndex((d) => d.id === fromId);
   // 从 from 的下一题开始绕一圈：from+1 … n-1, 0 … from
   const order = Array.from({ length: n }, (_, i) => decisions[(from + 1 + i + n) % n]!);
-  const open = order.filter((d) => !isDecisionAnswered(d, answers[d.id]));
+  // settled：已经交给 Agent 的题（按题提交），算答了
+  const open = order.filter((d) => !isDecisionAnswered(d, answers[d.id]) && !settled?.has(d.id));
   return open.find((d) => d.required) ?? open[0] ?? null;
 }
 

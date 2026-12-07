@@ -138,7 +138,8 @@ export function submitReview(
 
     const hasComment = input.comment.trim().length > 0;
     if (verdict === 'approve') {
-      const missing = unansweredRequired(decisions, answers);
+      // 已经交给 Agent 的题算答了（只写了备注、没选的也是：用户已经对它表过态，而且锁住改不了）
+      const missing = unansweredRequired(decisions, answers).filter((d) => !held.has(d.id));
       if (missing.length > 0) {
         const errors = missing.map((d) => ({
           code: 'required_unanswered',
