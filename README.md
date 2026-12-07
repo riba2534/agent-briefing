@@ -496,7 +496,7 @@ docs/              # 部署手册、设计方案、第一版范围
 | `notes.spec.ts` | Agent 不发新版本写的回复和进展：列表行和空间卡片上的记号、批阅页的卡片（在提交栏之外、标「新」、回复总评引用原文）、批注下面的回复（窄屏从「查看」打开批注面板）、打开后标为已看（回到列表记号消失）、汇报页面；带卡片时悬浮元素不挡内容、没有横向溢出 |
 | `version-diff.spec.ts` | 新版本标出和上一版相比改了什么：页首的「这一版改了什么」、点章节名跳到标题、标题和目录旁的「改过」「新加」、题目卡片上的「新增」「推荐变了」；记号没被挡住、没有横向溢出 |
 | `refresh.spec.ts` | 回到前台时刷新：列表、状态标签、侧栏和空间卡片上的数字跟着变；批阅页上 Agent 发了新版本马上出冲突横幅，答案、总评、写了一半的批注都还在；同一版刷新时滚动位置、展开的折叠块、焦点不变，这里的草稿不被别处的覆盖；在别处提交、归档时的提示，有没保存的批注时先不刷新 |
-| `partial.spec.ts` | 一页多题时按题提交：提交栏「更多」和概要卡里的「先交已答的 N 题」、确认框列出这几题、进入下一份的提示、返回查看时的横幅和锁住的题、撤回、剩下的整页同意；入口和已交的题不让提交栏变高、菜单整个在视口里；自动进入下一份跳过交了一部分的页面，页头「上一份」能走到它，批完了那一屏给入口 |
+| `partial.spec.ts` | 一页多题时按题提交：提交栏「更多」和概要卡里的「先交已答的 N 题」、确认框列出这几题、进入下一份的提示、返回查看时的横幅和锁住的题、撤回、剩下的整页同意；入口和已交的题不让提交栏变高、菜单整个在视口里；自动进入下一份跳过交了一部分的页面，页头「上一份」能走到它，批完了那一屏给入口；交完留在本页、队列回来得慢时，正在写的总评不被抢走焦点 |
 | `verdicts.spec.ts` | 「不归我管，别跟了」「先放着」：概要卡和提交栏「更多」里都点得到、点一下就交出去并进入下一份、撤回、Agent 取到的值和 next；待处理最早来的在前，取走、移动、归档后恢复、撤回不改位置 |
 
 在容器里跑：`npm run e2e:docker`（`scripts/e2e-docker.sh`）在 Playwright 官方镜像里构建并跑检查，`--` 后面的参数原样交给 `playwright test`。
@@ -505,7 +505,7 @@ docs/              # 部署手册、设计方案、第一版范围
 npm run e2e:docker                                                    # 构建后跑 Chromium、Firefox 的全部检查
 npm run e2e:docker -- --project='chromium-*'                          # 只跑一种引擎
 npm run e2e:docker -- --project=chromium-phone e2e/review-typing.spec.ts
-npm run e2e:docker -- e2e/partial.spec.ts:42                          # 只跑这一行上的检查
+npm run e2e:docker -- e2e/partial.spec.ts:115                         # 只跑这一行上的检查
 npm run e2e:docker -- -g '总评框' --repeat-each 3 --workers 2         # 按标题筛、每个跑 3 遍
 npm run e2e:docker -- --project='webkit-*' e2e/notes.spec.ts          # WebKit 要显式指定，结果只作参考
 E2E_DOCKER_BUILD=0 npm run e2e:docker -- e2e/notes.spec.ts            # 不重新构建，用仓库里现有的 dist/
@@ -521,7 +521,7 @@ npx playwright show-report                                            # 看上�
 - **中断**：Ctrl-C 或者命令被杀掉时，脚本会停掉容器。万一留下了，用 `docker ps --filter label=agent-briefing-e2e=1` 查、`docker stop` 停。
 - **macOS 本机直接跑会被拦住**：`playwright.config.ts` 在 macOS 上（不在 CI 里）直接报错退出，`npm run e2e`、`npx playwright test` 都一样。确实要在本机跑时设 `E2E_ALLOW_MACOS=1`，风险自担。Linux 机器上可以直接跑：`npx playwright install --with-deps chromium webkit firefox` 装浏览器，`npm run e2e` 构建后跑三种引擎，参数和上面一样（把 `npm run e2e:docker --` 换成 `npx playwright test`）。
 
-加一条新的检查：在 `e2e/` 下对应的文件里加一个 `test(...)`，或者新建 `*.spec.ts`，从 `./support/test` 引入 `test`、`expect`。每个测试用 `longPage()` 或 `space.publish(markdown)` 在自己的空间里发页面（测试之间并行跑，不共享数据），用 `openReview(page, touch, id)` 打开批阅页。`window.__ab`（`e2e/support/in-page.ts`）量悬浮元素挡住了哪里：`cover()`、`reveal(el)`、`card(id)`、`unobscured(el)`。只在某些尺寸上有意义的检查用 `test.skip(touch, '原因')` 或按 `size` 跳过，并写明原因。写之前先看 `e2e/support/test.ts` 开头的三条注意事项（页面要可见、量滚动时按坐标点、CSP 拦注入的样式），都是踩过的坑。
+加一条新的检查：在 `e2e/` 下对应的文件里加一个 `test(...)`，或者新建 `*.spec.ts`，从 `./support/test` 引入 `test`、`expect`。每个测试用 `longPage()` 或 `space.publish(markdown)` 在自己的空间里发页面（测试之间并行跑，不共享数据），用 `openReview(page, touch, id)` 打开批阅页，别的页面用 `openPage(page, url)`（页面请求 10 秒没有响应时重开一次，并在测试结果上记一条）。`window.__ab`（`e2e/support/in-page.ts`）量悬浮元素挡住了哪里：`cover()`、`reveal(el)`、`card(id)`、`unobscured(el)`。只在某些尺寸上有意义的检查用 `test.skip(touch, '原因')` 或按 `size` 跳过，并写明原因。写之前先看 `e2e/support/test.ts` 开头的四条注意事项（页面要可见、量滚动时按坐标点、CSP 拦注入的样式、提交后留在本页时等确认框关掉），都是踩过的坑。
 
 **规矩：macOS 本机只用 `npm run e2e:docker` 跑浏览器检查，或者交给 CI；不要直接跑 Playwright。** 复现偶发失败在 CI 上加重复次数（临时加一个 `--repeat-each` 的任务，合并前删掉），不要在本机加压；容器里的 `--repeat-each` 只用来跑几遍确认。给编码 Agent 的同一条规定写在 [AGENTS.md](AGENTS.md)。
 

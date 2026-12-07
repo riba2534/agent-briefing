@@ -2,8 +2,8 @@
 # 在 Docker 容器里跑浏览器检查（e2e/）。macOS 本机不要直接跑 npx playwright test，原因见 README「浏览器检查」。
 #
 #   npm run e2e:docker                                          # 构建后跑 Chromium、Firefox 的全部检查
-#   npm run e2e:docker -- e2e/partial.spec.ts                   # 只跑一个文件；file:行号 只跑那一行的检查
-#   npm run e2e:docker -- --project=chromium-phone --repeat-each 5 --workers 2
+#   npm run e2e:docker -- e2e/partial.spec.ts                   # 只跑一个文件；文件:行号 只跑那一行上的检查
+#   npm run e2e:docker -- --project=chromium-phone --repeat-each 3 --workers 2
 #   npm run e2e:docker -- --project='webkit-*' e2e/notes.spec.ts   # WebKit 只在显式指定时跑，结果只作参考
 #
 # 其余参数原样交给 npx playwright test。环境变量：

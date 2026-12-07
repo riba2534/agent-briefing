@@ -38,7 +38,8 @@ jobs:
     # 平滑滚动和动画都跟不上；macOS 版也更接近机主用的 Safari 和 iPad。
     name: 浏览器检查（${{ matrix.browser }} ${{ matrix.shard }}/3）
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # macOS 机器快慢差得多：同一片 WebKit 检查，快的 4 分钟跑完，慢的每条都慢 3 倍、15 分钟跑不完
+    timeout-minutes: 25
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/../ms-playwright
     strategy:
@@ -87,6 +88,16 @@ jobs:
           path: |
             test-results/
             playwright-report/
+          retention-days: 14
+          if-no-files-found: ignore
+      # WebKit 偶尔把页面请求发出去以后一直等不到响应（e2e/support/test.ts 的 openPage 会重开一次并在日志里写「页面请求没有响应」）。
+      # 本机同一个 WebKit 常写下网络进程的 ExcUserFault 报告，留下来和那条日志的时间对照
+      - name: 留下 WebKit 进程的故障报告
+        if: always() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: webkit-reports-${{ matrix.shard }}
+          path: ~/Library/Logs/DiagnosticReports/*WebKit*
           retention-days: 14
           if-no-files-found: ignore
 

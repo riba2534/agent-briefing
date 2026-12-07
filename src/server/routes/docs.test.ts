@@ -332,6 +332,8 @@ describe('说明文档', () => {
     expect((await submit(t, alice.auth, pageId, { version: 1, verdict: 'revise', answers, comment: '再想想' })).status).toBe(200);
     const result = await call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/db-daily-backup/review'));
     expect(result.body.review.decisions).toEqual(decisions);
+    // next 也和真实结果一致（示例是第 2 版的结果，这里提交的是第 1 版）
+    expect((jsonExamples(text).get('review')![1].next as string).replace('第 3 版', '第 2 版')).toBe(result.body.next);
     const byId = Object.fromEntries(decisions.map((d) => [d.id, d]));
     expect(byId.notify).toMatchObject({ answer: null, skipped: true });
     expect(byId.notify.note).toBeTruthy();
