@@ -20,6 +20,33 @@ import {
 
 export const EXAMPLE_MD = fs.readFileSync(new URL('../../shared/briefing/fixtures/example.md', import.meta.url), 'utf8');
 
+export const REPORT_SLUG = 'report-pages';
+
+/** 一份汇报（type: report），slug 是 REPORT_SLUG，放在 /汇报 下。 */
+export const REPORT_MD = [
+  '---',
+  'type: report',
+  'title: 汇报页面上线',
+  'summary: 给 Agent Briefing 加了「汇报」类页面，已经上线。',
+  `slug: ${REPORT_SLUG}`,
+  'path: /汇报',
+  'outcome: done',
+  'links:',
+  '  - { label: "PR #13", url: https://github.com/riba2534/agent-briefing/pull/13 }',
+  '---',
+  '',
+  '## 做了什么',
+  '- [x] 服务端按类型返回结果',
+  '- [x] 网页上加了「已阅」按钮',
+  '',
+  '## 结果',
+  '全部测试通过，首屏只增长了 3 KB。',
+  '',
+  '## 下一步',
+  '观察一周，没有问题就关掉旧入口。',
+  '',
+].join('\n');
+
 /** 改一下摘要，得到内容不同、结构相同的下一版。 */
 export function revised(md: string, tag: string): string {
   return md.replace(/^summary: (.*)$/m, (_m, s: string) => `summary: ${s}（${tag}）`);

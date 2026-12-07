@@ -1,10 +1,12 @@
 import { Fragment } from 'react';
+import { Link } from 'react-router';
 import { countRequired } from '../../shared/briefing';
-import type { Decision, FrontMatter, ReviewAnswers } from '../../shared/briefing/types';
+import { REPORT_OUTCOME_LABEL, type Decision, type FrontMatter, type RelatedLink, type ReportOutcome, type ReviewAnswers, type StageInfo } from '../../shared/briefing/types';
 import { IconSparkle } from '../components/icons';
 import { StatusMark, type MarkKind } from '../ui/StatusChip';
 import { useInputModality } from '../ui/viewport';
-import { goneText, recommendedTargets, type CarryMap } from './carry';
+import { changedText, goneText, recommendedTargets, type CarryMap } from './carry';
+import { appPath, needsDestinationLabel, safeLink } from './links';
 import { answerSummary, optionLabels } from './submit';
 
 export interface OverviewProps {
@@ -44,13 +46,18 @@ function Stepper({ steps, current }: { steps: string[]; current: string | null }
   );
 }
 
+/** 阶段条（front matter 的 stage）；没写或没有步骤时为 null。 */
+function stageOf(frontMatter: FrontMatter | null): StageInfo | null {
+  return frontMatter?.stage && frontMatter.stage.steps.length > 0 ? frontMatter.stage : null;
+}
+
 /** 概要卡（整页的主角，色板承载）：这是什么事、阶段条、Agent 推荐、需要你决定（逐题）、全部按推荐。 */
 export function Overview({ frontMatter, decisions, answers, carry, editable, onJump, onAllRecommended }: OverviewProps) {
   const { answered, total } = countRequired(decisions, answers);
   const hasRec = decisions.some((d) => d.recommended.length > 0);
   // 没答的题，以及推荐已改的沿用题
   const canUseRec = recommendedTargets(decisions, answers, carry).length > 0;
-  const stage = frontMatter?.stage && frontMatter.stage.steps.length > 0 ? frontMatter.stage : null;
+  const stage = stageOf(frontMatter);
   // 触屏上没有悬停和实体键盘：说手指的用法，不提快捷键
   const touch = useInputModality() === 'touch';
   return (
@@ -85,13 +92,16 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
             {decisions.map((d, i) => {
               const mine = answerSummary(d, answers[d.id], 18);
               const c = carry[d.id];
-              // 沿用的答案：「你选」旁边标沿用第几版；推荐已改的另起一行提示，记号换成琥珀点（还要看一眼）
+              // 沿用的答案：「你选」旁边标沿用第几版；推荐已改的另起一行提示，记号换成琥珀点（还要看一眼）。
+              // 没沿用的：上一版选的选项没有了、或题目和上一版不同（按没答显示），也另起一行说明
               const from = mine ? (c?.from ?? null) : null;
               const recChanged = !!mine && !!c?.recChanged;
               const gone = !mine && c?.gone?.whole ? c.gone : null;
+              const changed = !mine ? (c?.changed ?? null) : null;
               let flag: string | null = null;
               if (recChanged) flag = `推荐已改为 ${optionLabels(d, d.recommended)}`;
               else if (gone) flag = goneText(gone);
+              else if (changed) flag = changedText(changed, true);
               let mark: MarkKind = 'idle';
               let state = d.required ? '必答，未答' : '可不答，未答';
               if (mine) {
@@ -164,6 +174,115 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
               <kbd>J</kbd> 下一题 <kbd>K</kbd> 上一题
             </span>
           ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * 结果状态的记号：完成 = 绿底对勾，失败 = 红底叉（和同意、否决同一套记号）；
+ * 部分完成 = 橙色半满的圆，受阻 = 橙底一道横杠（禁行），图形见 review.css。
+ */
+export function OutcomeMark({ outcome }: { outcome: ReportOutcome }) {
+  if (outcome === 'done') return <StatusMark kind="ok" />;
+  if (outcome === 'failed') return <StatusMark kind="reject" />;
+  return <span className={`mark oc-${outcome}`} aria-hidden="true" />;
+}
+
+/**
+ * 相关链接：只放行 http(s)（safeLink，不接受带用户名密码的地址）；label 没写时用域名；
+ * 文字不是域名时，照正文链接的方式在旁边标出真实去向。指向本站应用页面的在应用里打开（appPath），其余在新标签页打开。
+ */
+function RelatedLinks({ links, origin }: { links: RelatedLink[]; origin: string | null }) {
+  const items = links.flatMap((l, i) => {
+    const link = safeLink(l.url);
+    if (!link || link.kind !== 'web') return [];
+    return [{ key: i, link, text: l.label?.trim() || link.display, inApp: appPath(link.href, origin) }];
+  });
+  if (items.length === 0) return null;
+  return (
+    <div className="ov-sec">
+      <div className="ov-label">相关链接</div>
+      <ul className="rp-links">
+        {items.map(({ key, link, text, inApp }) => {
+          const body = (
+            <>
+              <span className="rp-link-text">{text}</span>
+              {needsDestinationLabel(text, link) ? <span className="link-domain">（{link.display}）</span> : null}
+            </>
+          );
+          return (
+            <li key={key}>
+              {inApp ? (
+                <Link className="rp-link glass-row" to={inApp}>
+                  {body}
+                </Link>
+              ) : (
+                <a className="rp-link glass-row" href={link.href} target="_blank" rel="noopener noreferrer">
+                  {body}
+                </a>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+export interface ReportOverviewProps {
+  frontMatter: FrontMatter | null;
+  /** 能点「已阅」时才说「不需要你做决定，看完点已阅」。 */
+  editable: boolean;
+  /** 当前页面的来源（location.origin）：指向本站应用页面的相关链接在应用里打开，见 appPath。 */
+  origin: string | null;
+}
+
+/**
+ * 汇报的概要卡（代替方案的「需要你决定」）：汇报了什么 + 结果状态、阶段条、相关链接，
+ * 能作答时再说清楚这份不用做决定，看完点「已阅」就行。没写结果和链接时，摘要和这句说明撑起卡片。
+ */
+export function ReportOverview({ frontMatter, editable, origin }: ReportOverviewProps) {
+  const touch = useInputModality() === 'touch';
+  const stage = stageOf(frontMatter);
+  const outcome = frontMatter?.outcome ?? null;
+  const summary = frontMatter?.summary ?? '';
+  return (
+    <section className="overview plate-soft report-ov" aria-label="概要">
+      {summary || outcome ? (
+        <div className="ov-sec">
+          <div className="rp-top">
+            <div className="ov-label">汇报了什么</div>
+            {outcome ? (
+              <span className={`rp-outcome oc-${outcome}`}>
+                <span className="rp-k">结果</span>
+                <OutcomeMark outcome={outcome} />
+                {REPORT_OUTCOME_LABEL[outcome]}
+              </span>
+            ) : null}
+          </div>
+          {summary ? <p className="ov-summary">{summary}</p> : null}
+        </div>
+      ) : null}
+      {stage ? (
+        <div className="ov-sec">
+          <div className="ov-label">进行到哪一步</div>
+          <Stepper steps={stage.steps} current={stage.current} />
+        </div>
+      ) : null}
+      <RelatedLinks links={frontMatter?.links ?? []} origin={origin} />
+      {editable ? (
+        <div className="rp-ask">
+          <StatusMark kind="done" />
+          <div className="rp-ask-body">
+            <div className="rp-ask-title">不需要你做决定</div>
+            <div className="rp-ask-text">
+              {touch
+                ? '看完点「已阅」就行。有意见可以长按选中文字、或点一下段落写批注，会和「已阅」一起交给 Agent。'
+                : '看完点「已阅」就行。有意见可以选中正文文字写批注（悬停段落右侧也有批注按钮），会和「已阅」一起交给 Agent。'}
+            </div>
+          </div>
         </div>
       ) : null}
     </section>

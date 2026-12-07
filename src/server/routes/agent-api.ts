@@ -6,13 +6,16 @@ import type { PageRow, PageVersionRow, ReviewRow, SpaceRow } from '../auth/rows'
 import { ApiError, badRequest, notFound } from '../lib/errors';
 import { RateLimiter } from '../lib/rate-limit';
 import { normalizeFolderPath } from '../../shared/folder-path';
+import { isPageTypeFilter } from '../../shared/web-api';
+import type { PageType } from '../../shared/briefing/types';
 import { readPublishInput } from '../pages/body';
-import { archivePage, assertKeyActive, getPageVersion, getReview, pageRef, pageSummary, parsePositiveInt } from '../pages/common';
+import { archivePage, assertKeyActive, reportCollectHint, getPageVersion, getReview, pageRef, pageSummary, parsePositiveInt } from '../pages/common';
 import { guideUrl } from '../context';
 import { findIdempotent, readIdempotencyKey, saveIdempotent } from '../pages/idempotency';
 import { decodeCursor, folderTreeForAgent, isStatusFilter, listPagesForAgent } from '../pages/listing';
+import { versionType } from '../pages/page-type';
 import { createPage, preparePublish, publishVersion } from '../pages/publish';
-import { tryCollect } from '../pages/result';
+import { agentVerdict, tryCollect } from '../pages/result';
 import { MAX_WAIT_SECONDS, ReviewWaiters } from '../pages/wait';
 
 export const WRITE_LIMIT_PER_MINUTE = 60;
@@ -50,8 +53,18 @@ function boolParam(deps: AppDeps, name: string, value: string | undefined, fallb
   });
 }
 
-function pageStatusNext(page: PageRow, review: ReviewRow | undefined): string {
+/** type 是当前版本的类型：汇报只说「看没看」，不让 Agent 挂着 wait 等。 */
+function pageStatusNext(page: PageRow, review: ReviewRow | undefined, type: PageType): string {
   const ref = pageRef(page);
+  if (type === 'report') {
+    if (page.archived_at) {
+      if (page.status === 'reviewed') return `页面已归档，但用户归档前点的「已阅」还没取走，用 GET /api/v1/pages/${ref}/review 取结果，看有没有批注。`;
+      return '页面已归档。用户可以在网站上恢复；你也可以用 PUT 发布新版本，发布后会自动取消归档。';
+    }
+    if (page.status === 'reviewed') return `用户已阅，用 GET /api/v1/pages/${ref}/review 取结果，看有没有批注。`;
+    if (page.status === 'collected') return `批阅结果已经取走。需要修改时用 PUT /api/v1/pages/${ref} 发布新版本。`;
+    return `用户还没看这份汇报（待阅）。汇报不用等：之后再用 GET /api/v1/pages/${ref}/review 取结果。`;
+  }
   if (page.archived_at) {
     // 归档前已提交、还没取走的批阅照样能取
     if (page.status === 'reviewed') return `页面已归档，但用户归档前提交的批阅还没取走，用 GET /api/v1/pages/${ref}/review 取。`;
@@ -152,18 +165,19 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
   app.get('/pages/:ref', auth, (c) => {
     const page = requirePage(c.get('apiKey'), c.req.param('ref'));
     const review = getReview(db, page.id, page.current_version);
+    const type = versionType(db, page.id, page.current_version);
     return c.json({
-      page: { ...pageSummary(deps, page), updated_at: page.updated_at },
+      page: { ...pageSummary(deps, page, type), updated_at: page.updated_at },
       review: review
         ? {
             version: review.version,
             state: review.state,
-            verdict: review.verdict,
+            verdict: agentVerdict(review.verdict, type),
             submitted_at: review.submitted_at,
             collected_at: review.collected_at,
           }
         : null,
-      next: pageStatusNext(page, review),
+      next: pageStatusNext(page, review, type),
     });
   });
 
@@ -185,6 +199,18 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const { version } = requireVersion(page, c.req.query('version'));
     const peek = boolParam(deps, 'peek', c.req.query('peek'), false);
     const ref = pageRef(page);
+    // 按请求的这一版的类型说话：汇报不用等，也不要挂着 wait
+    const report = versionType(db, page.id, version) === 'report';
+
+    /** 请求的不是最新版本：这一版不会再有结果，按最新版本的类型说接下来怎么取。 */
+    const staleNext = (fresh: PageRow): string => {
+      const head = report
+        ? `第 ${version} 版已经不是最新版本（现在是第 ${fresh.current_version} 版），这一版不会再有结果。`
+        : `第 ${version} 版已经不是最新版本（现在是第 ${fresh.current_version} 版），用户只能批阅最新版本，这一版不会再有新的结果。`;
+      return versionType(db, fresh.id, fresh.current_version) === 'report'
+        ? `${head}最新版本是汇报，不用等：之后用 ${reportCollectHint(page)}。`
+        : `${head}改用 GET /api/v1/pages/${ref}/review?wait=50 等最新版本。`;
+    };
 
     /**
      * 取不到结果时的响应。页面已归档返回 archived（不会再有结果，让 Agent 别再等，多带 archived_at），优先于「这一版不是最新」；
@@ -203,10 +229,14 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
         waited_seconds: waitedSeconds,
         ...(archivedAt ? { archived_at: archivedAt } : {}),
         next: archivedAt
-          ? `这个页面已经归档了（一般是用户在网站上归档的，通常表示这份不需要了），归档期间用户不能提交批阅，不会有结果。不要再等，也不要再轮询这个接口；需要时先问用户怎么处理（用户恢复页面并批完后会让你来取）。如果还要推进，用 PUT /api/v1/pages/${ref} 发布新版本，发布后会自动取消归档、回到待批阅。`
+          ? report
+            ? `这个页面已经归档了（一般是用户在网站上归档的，通常表示这份不需要了），归档期间用户不能点「已阅」，不会有结果。不要再等，也不要再轮询这个接口；需要时先问用户怎么处理（用户恢复页面并看完后会让你来取）。如果还要推进，用 PUT /api/v1/pages/${ref} 发布新版本，发布后会自动取消归档、回到待阅。`
+            : `这个页面已经归档了（一般是用户在网站上归档的，通常表示这份不需要了），归档期间用户不能提交批阅，不会有结果。不要再等，也不要再轮询这个接口；需要时先问用户怎么处理（用户恢复页面并批完后会让你来取）。如果还要推进，用 PUT /api/v1/pages/${ref} 发布新版本，发布后会自动取消归档、回到待批阅。`
           : stale
-            ? `第 ${version} 版已经不是最新版本（现在是第 ${fresh.current_version} 版），用户只能批阅最新版本，这一版不会再有新的结果。改用 GET /api/v1/pages/${ref}/review?wait=50 等最新版本。`
-            : `用户还没提交。可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50 继续等（wait 最多 50），或者先做别的事，等用户说批完了再来取。不要高频轮询。`,
+            ? staleNext(fresh)
+            : report
+              ? `用户还没看这份汇报。汇报不用等：先做别的事，之后再用 ${reportCollectHint(page)}。不要高频轮询。`
+              : `用户还没提交。可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50 继续等（wait 最多 50），或者先做别的事，等用户说批完了再来取。不要高频轮询。`,
       };
       if (stale) body.current_version = fresh.current_version;
       return body;
@@ -273,6 +303,14 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
         docs: guideUrl(deps, 'list'),
       });
     }
+    const type = c.req.query('type') || 'all';
+    if (!isPageTypeFilter(type)) {
+      throw badRequest('invalid_request', 'type 只能是 report 或 plan', {
+        field: 'type',
+        hint: 'type 只能是 report 或 plan；不传为全部',
+        docs: guideUrl(deps, 'list'),
+      });
+    }
     const cursorRaw = c.req.query('cursor');
     const cursor = cursorRaw ? decodeCursor(cursorRaw) : null;
     if (cursorRaw && !cursor) {
@@ -291,7 +329,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
       }
       limit = Math.min(n, 200);
     }
-    return c.json(listPagesForAgent(deps, key.spaceId, { path, recursive, status, cursor, limit }));
+    return c.json(listPagesForAgent(deps, key.spaceId, { path, recursive, status, type, cursor, limit }));
   });
 
   app.get('/folders', auth, (c) => {

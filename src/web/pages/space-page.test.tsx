@@ -1,0 +1,216 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { FolderTreeResponse, PageListItemDTO, PageListResponse, SpaceDTO, UserDTO } from '../../shared/web-api';
+
+// 空间页的静态渲染：按地址里的 status、type 请求列表，类型筛选的数字和链接，状态标签页的说法。
+// useApiGet 换成按路径取假数据，并记下请求了哪些路径（effect 不执行，不发真请求）。
+const mocks = vi.hoisted(() => ({
+  responses: new Map<string, unknown>(),
+  requested: [] as string[],
+  session: {
+    status: 'ready' as const,
+    user: { id: 'us_1', username: 'alice', email: null, isAdmin: false, createdAt: '2026-12-01T00:00:00Z' } as UserDTO,
+    publicUrl: 'https://briefing.example.com',
+    version: 'abc1234',
+    inviteRequestsOpen: true,
+    setInviteRequestsOpen: () => {},
+    adminPending: 0,
+    setAdminPending: () => {},
+    refresh: async () => {},
+    setAuth: () => {},
+    logout: async () => {},
+  },
+}));
+vi.mock('../session', () => ({ useSession: () => mocks.session }));
+vi.mock('../components/hooks', async (orig) => ({
+  ...(await orig<typeof import('../components/hooks')>()),
+  usePageTitle: () => {},
+  useApiGet: (path: string | null) => {
+    if (path !== null) mocks.requested.push(path);
+    const data = path === null ? null : (mocks.responses.get(path) ?? null);
+    return { data, error: null, loading: data === null, reload: () => {} };
+  },
+}));
+
+const SpacePage = (await import('./SpacePage')).default;
+
+function space(pending: number, pendingReports?: number): SpaceDTO {
+  return {
+    id: 'sp_1',
+    name: '工作',
+    description: '',
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+    counts: { pages: 10, pending, pendingReports, reviewed: 2, archived: 0, folders: 0, keys: 1 },
+  };
+}
+
+function item(id: string, over: Partial<PageListItemDTO> = {}): PageListItemDTO {
+  return {
+    id,
+    slug: null,
+    title: `页面 ${id}`,
+    summary: '',
+    status: 'pending',
+    version: 1,
+    folderId: null,
+    path: '/',
+    requiredCount: 0,
+    keyName: null,
+    updatedAt: '2026-12-04T00:00:00Z',
+    ...over,
+  };
+}
+
+const TREE: FolderTreeResponse = { folders: [], rootPageCount: 10 };
+
+function setup(spaceDto: SpaceDTO, lists: Record<string, PageListResponse>): void {
+  mocks.responses.set('/api/web/spaces/sp_1', { space: spaceDto });
+  mocks.responses.set('/api/web/spaces/sp_1/folders', TREE);
+  for (const [path, list] of Object.entries(lists)) mocks.responses.set(path, list);
+}
+
+function render(url: string): string {
+  return renderToStaticMarkup(
+    <MemoryRouter initialEntries={[url]}>
+      <Routes>
+        <Route path="/s/:spaceId" element={<SpacePage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+/** 分段控件（role=tablist 的状态标签页、role=group 的类型筛选）里每一项：[文字, 数字, 地址, 是否选中]。 */
+function segItems(html: string, label: string): [string, string, string, boolean][] {
+  const start = html.indexOf(`aria-label="${label}"`);
+  if (start === -1) return [];
+  const end = html.indexOf('</div>', start);
+  const seg = html.slice(start, end);
+  return [...seg.matchAll(/<a([^>]*)>([^<]*)<span class="n[^"]*">(\d+)<\/span><\/a>/g)].map((m) => [
+    m[2],
+    m[3],
+    (m[1].match(/href="([^"]*)"/)?.[1] ?? '').replaceAll('&amp;', '&'),
+    /class="on"/.test(m[1]),
+  ]);
+}
+
+afterEach(() => {
+  mocks.responses.clear();
+  mocks.requested.length = 0;
+});
+
+describe('空间页：方案和汇报都有', () => {
+  const counts = { all: 7, pending: 5, reviewed: 2, collected: 0, archived: 0 };
+
+  it('不筛类型：请求不带 type；类型筛选显示全部 / 方案 / 汇报的数字；状态标签页用待处理 / 已处理', () => {
+    setup(space(5, 2), {
+      '/api/web/spaces/sp_1/pages': { items: [item('pg_1'), item('pg_2', { type: 'report' })], counts, typeCounts: { plan: 4, report: 3 } },
+    });
+    const html = render('/s/sp_1');
+    expect(mocks.requested).toContain('/api/web/spaces/sp_1/pages');
+    expect(segItems(html, '按类型筛选')).toEqual([
+      ['全部', '7', '/s/sp_1', true],
+      ['方案', '4', '/s/sp_1?type=plan', false],
+      ['汇报', '3', '/s/sp_1?type=report', false],
+    ]);
+    expect(segItems(html, '按状态筛选').map((t) => t[0])).toEqual(['全部', '待处理', '已处理', '已被取走']);
+    // 左侧视图和目录：待处理是方案和汇报的总数，title 分开写
+    expect(html).toMatch(/<span class="label">待处理<\/span><span class="count hot" title="3 份待批阅 · 2 份待阅">5<\/span>/);
+    expect(html).toContain('pane-bar has-type');
+  });
+
+  it('筛汇报：请求带 type=report，状态标签页用待阅 / 已阅，数字随类型变，链接保留 type', () => {
+    setup(space(5, 2), {
+      '/api/web/spaces/sp_1/pages?status=pending&type=report': {
+        items: [item('pg_2', { type: 'report' })],
+        counts: { all: 3, pending: 2, reviewed: 1, collected: 0, archived: 0 },
+        typeCounts: { plan: 3, report: 2 },
+      },
+    });
+    const html = render('/s/sp_1?status=pending&type=report');
+    expect(mocks.requested).toContain('/api/web/spaces/sp_1/pages?status=pending&type=report');
+    expect(segItems(html, '按状态筛选')).toEqual([
+      ['全部', '3', '/s/sp_1?type=report', false],
+      ['待阅', '2', '/s/sp_1?status=pending&type=report', true],
+      ['已阅', '1', '/s/sp_1?status=reviewed&type=report', false],
+      ['已被取走', '0', '/s/sp_1?status=collected&type=report', false],
+    ]);
+    // 类型筛选：数字是同一状态范围内的，切换类型时保留状态
+    expect(segItems(html, '按类型筛选')).toEqual([
+      ['全部', '5', '/s/sp_1?status=pending', false],
+      ['方案', '3', '/s/sp_1?status=pending&type=plan', false],
+      ['汇报', '2', '/s/sp_1?status=pending&type=report', true],
+    ]);
+    expect(html).toMatch(/<a aria-current="true" class="on" href="\/s\/sp_1\?status=pending&amp;type=report"[^>]*>汇报/);
+    expect(html).toContain('chip type-tag');
+  });
+
+  it('筛方案：请求带 type=plan，状态标签页用待批阅 / 已批阅', () => {
+    setup(space(5, 2), {
+      '/api/web/spaces/sp_1/pages?type=plan': { items: [item('pg_1')], counts: { all: 4, pending: 3, reviewed: 1, collected: 0, archived: 0 }, typeCounts: { plan: 4, report: 3 } },
+    });
+    const html = render('/s/sp_1?type=plan');
+    expect(mocks.requested).toContain('/api/web/spaces/sp_1/pages?type=plan');
+    expect(segItems(html, '按状态筛选').map((t) => t.slice(0, 2))).toEqual([
+      ['全部', '4'],
+      ['待批阅', '3'],
+      ['已批阅', '1'],
+      ['已被取走', '0'],
+    ]);
+  });
+
+  it('筛汇报、列表为空：说「没有待阅的汇报」', () => {
+    setup(space(3, 0), {
+      '/api/web/spaces/sp_1/pages?status=pending&type=report': {
+        items: [],
+        counts: { all: 2, pending: 0, reviewed: 2, collected: 0, archived: 0 },
+        typeCounts: { plan: 3, report: 0 },
+      },
+    });
+    const html = render('/s/sp_1?status=pending&type=report');
+    expect(html).toContain('没有待阅的汇报。');
+    // 正在筛类型：即使这个范围里没有汇报也留着筛选，能切回去
+    expect(segItems(html, '按类型筛选').map((t) => t[0])).toEqual(['全部', '方案', '汇报']);
+  });
+
+  it('这个范围里没有汇报、但空间里有待阅的汇报：仍然显示筛选', () => {
+    setup(space(4, 1), {
+      '/api/web/spaces/sp_1/pages?status=reviewed': { items: [item('pg_1', { status: 'reviewed' })], counts, typeCounts: { plan: 2, report: 0 } },
+    });
+    const html = render('/s/sp_1?status=reviewed');
+    expect(segItems(html, '按类型筛选').map((t) => t.slice(0, 2))).toEqual([
+      ['全部', '2'],
+      ['方案', '2'],
+      ['汇报', '0'],
+    ]);
+  });
+});
+
+describe('空间页：只用方案', () => {
+  const counts = { all: 6, pending: 2, reviewed: 1, collected: 3, archived: 0 };
+
+  it('没有汇报：不显示类型筛选，说法和以前一样', () => {
+    setup(space(2, 0), {
+      '/api/web/spaces/sp_1/pages': { items: [item('pg_1', { type: 'plan', requiredCount: 1 })], counts, typeCounts: { plan: 6, report: 0 } },
+    });
+    const html = render('/s/sp_1');
+    expect(html).not.toContain('按类型筛选');
+    expect(html).not.toContain('has-type');
+    expect(html).toContain('<div class="pane-bar"><div class="seg status-seg"');
+    expect(segItems(html, '按状态筛选').map((t) => t[0])).toEqual(['全部', '待批阅', '已批阅', '已被取走']);
+    expect(html).toMatch(/<span class="label">待批阅<\/span><span class="count hot" title="2 份待批阅">2<\/span>/);
+    expect(html).not.toContain('type-tag');
+  });
+
+  it('旧服务端（没有 type、typeCounts、pendingReports）：照旧', () => {
+    setup(space(2), {
+      '/api/web/spaces/sp_1/pages?status=pending': { items: [item('pg_1', { requiredCount: 2 })], counts },
+    });
+    const html = render('/s/sp_1?status=pending');
+    expect(html).not.toContain('按类型筛选');
+    expect(segItems(html, '按状态筛选').map((t) => t[0])).toEqual(['全部', '待批阅', '已批阅', '已被取走']);
+    expect(html).toContain('<h1>待批阅</h1>');
+    expect(html).toContain('2 项必答');
+  });
+});

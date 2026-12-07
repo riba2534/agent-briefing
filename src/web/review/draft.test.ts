@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import type { Decision, DecisionAnswer } from '../../shared/briefing/types';
-import type { ReviewDTO } from '../../shared/web-api';
+import type { Decision, DecisionAnswer, ReviewAnswers } from '../../shared/briefing/types';
+import type { PreviousReviewDTO, ReviewDTO } from '../../shared/web-api';
 import {
   answersForDraftSave,
   carryAnswers,
+  carryMismatch,
+  changedCarry,
   clearLocalDraft,
   draftStorageKey,
+  dropChangedCarries,
   initialDraft,
   markDraftSaved,
   normalizeAnswer,
   olderUnsyncedDraft,
   patchAnswer,
   readLocalDraft,
+  normText,
   readLocalDrafts,
   sanitizeAnswers,
   sameAnswer,
@@ -444,6 +448,7 @@ describe('断网时在旧版本填的草稿：联网前 Agent 发了新版本', 
       fromVersion: 2,
       source: 'older-local',
       needsSync: true,
+      changed: {},
     });
   });
 
@@ -469,5 +474,141 @@ describe('断网时在旧版本填的草稿：联网前 Agent 发了新版本', 
       [3, true],
     ]);
     expect(readLocalDrafts(null, 'pg_1', [1])).toEqual([]);
+  });
+});
+
+describe('题目换了、id 没变：沿用前比较题干和所选选项的文字', () => {
+  const [storage, notify, extra] = decisions as [Decision, Decision, Decision];
+  const names = { a: 'A', b: 'B', c: 'C' };
+  const text = (t: string, extra: Partial<DecisionAnswer> = {}): DecisionAnswer => ({ selected: [], other: null, text: t, note: null, ...extra });
+  type PrevDecision = PreviousReviewDTO['decisions'][string];
+  /** 上一版（默认第 1 版）：题干和选项名默认和这一版一样，over 改其中几道题。 */
+  function prevReview(answers: ReviewAnswers, over: Record<string, Partial<PrevDecision>> = {}, version = 1): PreviousReviewDTO {
+    const one = (id: string, options: Record<string, string>): PrevDecision => ({ question: `${id}？`, recommended: [], options, ...over[id] });
+    return { version, answers, comment: '', submitted: true, decisions: { storage: one('storage', names), notify: one('notify', names), extra: one('extra', {}) } };
+  }
+
+  it('normText：去掉首尾空白，连续空白（含换行、全角空格）合成一个空格', () => {
+    expect(normText('  备份\n  存到   哪里？　')).toBe('备份 存到 哪里？');
+  });
+
+  it('carryMismatch：题干或所选选项的文字变了才算；没选的选项改名、空白不同不算', () => {
+    const same = prevReview({});
+    expect(carryMismatch(storage, ans(['a']), same)).toBe(false);
+    expect(carryMismatch(storage, ans(['a']), prevReview({}, { storage: { question: '日志保留多久？' } }))).toBe(true);
+    expect(carryMismatch(storage, ans(['a']), prevReview({}, { storage: { question: ' \n storage？  ' } }))).toBe(false);
+    // 所选的选项改了名；没选的改名不算；名字只差空白不算
+    expect(carryMismatch(storage, ans(['a']), prevReview({}, { storage: { options: { ...names, a: '甲' } } }))).toBe(true);
+    expect(carryMismatch(storage, ans(['a']), prevReview({}, { storage: { options: { ...names, b: '乙' } } }))).toBe(false);
+    expect(carryMismatch(storage, ans(['a']), prevReview({}, { storage: { options: { ...names, a: ' A ' } } }))).toBe(false);
+    // 这一版有、上一版没有的选项：算不同
+    expect(carryMismatch(storage, ans(['c']), prevReview({}, { storage: { options: { a: 'A', b: 'B' } } }))).toBe(true);
+    // 「其他」不比；这一版已经没有的选项不在这里算（另有「已经没有了」的说明）
+    expect(carryMismatch(storage, ans(['_other'], { other: '放 U 盘' }), same)).toBe(false);
+    expect(carryMismatch(storage, ans(['zz']), same)).toBe(false);
+    // 多选：任一所选选项改了名就算
+    expect(carryMismatch(notify, ans(['a', 'b']), prevReview({}, { notify: { options: { ...names, b: '乙' } } }))).toBe(true);
+    expect(carryMismatch(notify, ans(['a', 'c']), prevReview({}, { notify: { options: { ...names, b: '乙' } } }))).toBe(false);
+    // 填空只比题干
+    expect(carryMismatch(extra, text('/etc/caddy'), prevReview({}, { extra: { question: '还要备份什么？' } }))).toBe(true);
+    expect(carryMismatch(extra, text('/etc/caddy'), same)).toBe(false);
+  });
+
+  it('carryMismatch：拿不到上一版这道题的题干（没有上一版、上一版没有这道题、旧服务端没给 question）时按对得上处理', () => {
+    expect(carryMismatch(storage, ans(['a']), null)).toBe(false);
+    expect(carryMismatch(storage, ans(['a']), { ...prevReview({}), decisions: {} })).toBe(false);
+    const oldServer = prevReview({});
+    const { question: _q, ...noQuestion } = oldServer.decisions.storage!;
+    oldServer.decisions.storage = noQuestion as PrevDecision;
+    expect(carryMismatch(storage, ans(['a']), oldServer)).toBe(false);
+  });
+
+  it('changedCarry：对不上时说明答的是什么——选项用上一版的名字、「其他：…」、填空写填的内容；只有备注时为 null', () => {
+    const p = prevReview({}, { storage: { question: '存储放哪里？', options: { ...names, a: '旧的 A' } }, extra: { question: '还要备份什么？' } });
+    expect(changedCarry(storage, ans(['a']), p)).toEqual({ version: 1, kind: 'choice', items: ['旧的 A'] });
+    expect(changedCarry(storage, ans(['_other'], { other: ' 放 U 盘 ' }), p)).toEqual({ version: 1, kind: 'choice', items: ['其他：放 U 盘'] });
+    expect(changedCarry(extra, text(' /etc/caddy '), p)).toEqual({ version: 1, kind: 'text', items: ['/etc/caddy'] });
+    expect(changedCarry(storage, ans([], { note: '备注' }), p)).toBeNull();
+    expect(changedCarry(storage, ans(['a']), prevReview({}))).toBeNull();
+    expect(changedCarry(storage, undefined, p)).toBeNull();
+  });
+
+  // 浏览器当前时间：本机草稿的 12 小时新鲜期已过
+  const base = { decisions, editable: true, now: Date.parse('2026-12-05T12:00:00.000Z') };
+  /** 第 1 版：storage 换了题干，notify 选的 b 改了名，extra 换了题干。 */
+  const changedPrev = (answers: ReviewAnswers, version = 1) =>
+    prevReview(answers, { storage: { question: '存储放哪里？' }, notify: { options: { ...names, b: '旧的 B' } }, extra: { question: '还要备份什么？' } }, version);
+
+  it('预填：题干变了、所选选项改了名的题不预填，changed 记下上一版答的是什么；其余照常预填', () => {
+    const p = changedPrev({ storage: ans(['_other'], { other: '放 U 盘' }), notify: ans(['a', 'b']), extra: text('/etc/caddy') });
+    const r = initialDraft({ ...base, review: null, local: null, previousReview: p });
+    expect(r.answers).toEqual({});
+    expect(r.changed).toEqual({
+      storage: { version: 1, kind: 'choice', items: ['其他：放 U 盘'] },
+      notify: { version: 1, kind: 'choice', items: ['A', '旧的 B'] },
+      extra: { version: 1, kind: 'text', items: ['/etc/caddy'] },
+    });
+    // 都没预填、也没有总评：按空白处理
+    expect(r).toMatchObject({ source: 'empty', fromVersion: null });
+    // 多选里没改名的选项（a、c）照常预填
+    const ok = initialDraft({ ...base, review: null, local: null, previousReview: changedPrev({ notify: ans(['a', 'c']) }) });
+    expect(ok).toMatchObject({ answers: { notify: ans(['a', 'c'], { carriedFrom: 1 }) }, changed: {}, source: 'previous', fromVersion: 1 });
+  });
+
+  it('预填：只是补充说明、推荐理由、推荐项变了，照常沿用', () => {
+    const now = [
+      decision({ id: 'storage', type: 'single', options: [{ id: 'a', label: 'A', detail: '新的补充说明' }, { id: 'b', label: 'B', detail: null }], recommended: ['b'], reason: '新的推荐理由' }),
+    ];
+    const p = prevReview({ storage: ans(['a']) }, { storage: { recommended: ['a'] } });
+    const r = initialDraft({ ...base, decisions: now, review: null, local: null, previousReview: p });
+    expect(r.answers).toEqual({ storage: ans(['a'], { carriedFrom: 1 }) });
+    expect(r.changed).toEqual({});
+  });
+
+  it('载入：服务端草稿里带 carriedFrom、和上一版对不上的答案按没答处理；这一版亲手改过的（没有 carriedFrom）不动', () => {
+    const p = changedPrev({ storage: ans(['a']), notify: ans(['b']) });
+    const r = initialDraft({
+      ...base,
+      review: review({ answers: { storage: ans(['a'], { carriedFrom: 1 }), notify: ans(['b']), extra: text('mine') } }),
+      local: null,
+      previousReview: p,
+    });
+    expect(r.source).toBe('server');
+    expect(r.answers).toEqual({ notify: ans(['b']), extra: text('mine') });
+    expect(r.changed).toEqual({ storage: { version: 1, kind: 'choice', items: ['A'] } });
+    expect(r.needsSync).toBe(false);
+    // 链式沿用（第 1 版的答案经第 2 版带到第 3 版，上一版是第 2 版）：照样和上一版比
+    const chain = initialDraft({ ...base, review: review({ version: 3, answers: { storage: ans(['a'], { carriedFrom: 1 }) } }), local: null, previousReview: changedPrev({}, 2) });
+    expect(chain.answers).toEqual({});
+    expect(chain.changed.storage?.version).toBe(2);
+  });
+
+  it('载入：本机没同步的草稿同样去掉对不上的沿用答案，并照常同步', () => {
+    const p = changedPrev({ storage: ans(['a']) });
+    const r = initialDraft({ ...base, review: null, local: local({ answers: { storage: ans(['a'], { carriedFrom: 1 }), notify: ans(['c'], { carriedFrom: 1 }) } }), previousReview: p });
+    expect(r).toMatchObject({ source: 'local', needsSync: true, answers: { notify: ans(['c'], { carriedFrom: 1 }) } });
+    expect(Object.keys(r.answers)).toEqual(['notify']);
+  });
+
+  it('去掉的题：这一版写的备注留下（不再算沿用），上一版带过来的备注一起去掉', () => {
+    const p = changedPrev({ storage: ans(['a'], { note: '上一版的备注' }) });
+    const mine = initialDraft({ ...base, review: review({ answers: { storage: ans(['a'], { carriedFrom: 1, note: '这一版写的' }) } }), local: null, previousReview: p });
+    expect(mine.answers).toEqual({ storage: ans([], { note: '这一版写的' }) });
+    const carried = initialDraft({ ...base, review: review({ answers: { storage: ans(['a'], { carriedFrom: 1, note: '上一版的备注' }) } }), local: null, previousReview: p });
+    expect(carried.answers).toEqual({});
+  });
+
+  it('沿用自比上一版还新的版本（本机没同步的旧草稿，那一版没有批阅记录）：拿不到那一版的题目，不比', () => {
+    const p = changedPrev({ storage: ans(['b']) });
+    const offline = local({ answers: { storage: ans(['a']) }, comment: '' });
+    const r = initialDraft({ ...base, review: null, local: null, previousReview: p, olderLocal: { version: 2, draft: offline } });
+    expect(r.answers).toEqual({ storage: ans(['a'], { carriedFrom: 2 }) });
+    expect(dropChangedCarries(decisions, { storage: ans(['a'], { carriedFrom: 2 }) }, p).answers).toEqual({ storage: ans(['a'], { carriedFrom: 2 }) });
+  });
+
+  it('只读（已提交、旧版本）：原样显示，不比', () => {
+    const r = initialDraft({ ...base, editable: false, review: review({ state: 'submitted', answers: { storage: ans(['a'], { carriedFrom: 1 }) } }), local: null, previousReview: changedPrev({}) });
+    expect(r.answers).toEqual({ storage: ans(['a'], { carriedFrom: 1 }) });
+    expect(r.changed).toEqual({});
   });
 });

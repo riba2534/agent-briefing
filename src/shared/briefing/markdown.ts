@@ -105,6 +105,87 @@ export function extractAlert(node: Blockquote): AlertKind | undefined {
   return m[1]!.toLowerCase() as AlertKind;
 }
 
+/** 折叠块没写标题时用的标题。 */
+export const DETAILS_DEFAULT_TITLE = '详情';
+
+const DETAILS_RE = /^\[!details\][ \t]*/i;
+/** 折叠块标题最多收多少个字（再长的部分不进标题，也不留在内容里）。 */
+const DETAILS_TITLE_MAX = 200;
+
+/**
+ * 折叠块：引用的第一段以 [!DETAILS] 开头（不区分大小写），同一行后面的文字是标题（纯文本，去首尾空白，没写用「详情」）。
+ * 识别到时原地删掉标记和标题这一行（含紧跟的换行或 break），剩下的是折叠起来的内容；否则返回 undefined、不改动节点。
+ * 标题行里有加粗、行内代码、链接等时取它们的纯文本；跨到下一行的行内格式不算标题，留在内容里。
+ */
+export function extractDetails(node: Blockquote): { title: string } | undefined {
+  const paragraph = node.children[0];
+  if (paragraph?.type !== 'paragraph') return undefined;
+  const first = paragraph.children[0];
+  if (first?.type !== 'text') return undefined;
+  const m = DETAILS_RE.exec(first.value);
+  if (!m) return undefined;
+
+  first.value = first.value.slice(m[0].length);
+  // 按下标往后走、最后一次删掉标题占的节点（逐个 shift 在行内节点很多时是 O(n²)）；标题最多收 DETAILS_TITLE_MAX 个字
+  let title = '';
+  const kids = paragraph.children;
+  let titleChars = 0;
+  const add = (text: string) => {
+    // 按码点数，不会截出半个 emoji
+    for (const ch of text) {
+      if (titleChars >= DETAILS_TITLE_MAX) return;
+      title += ch;
+      titleChars++;
+    }
+  };
+  let k = 0;
+  while (k < kids.length) {
+    const child = kids[k]!;
+    if (child.type === 'break') {
+      k++;
+      break;
+    }
+    if (child.type === 'text') {
+      const nl = child.value.indexOf('\n');
+      if (nl < 0) {
+        add(child.value);
+        k++;
+        continue;
+      }
+      add(child.value.slice(0, nl));
+      child.value = child.value.slice(nl + 1);
+      if (child.value === '') k++;
+      break;
+    }
+    const text = toString(child);
+    if (text.includes('\n')) break;
+    add(text);
+    k++;
+  }
+  kids.splice(0, k);
+  if (kids.length === 0) node.children.shift();
+  return { title: title.replace(/\s+/g, ' ').trim() || DETAILS_DEFAULT_TITLE };
+}
+
+/** 嵌在折叠块里的提示框：类型记在引用节点的 data 上（顶层提示框记在 BriefingBlock.alert 上）。 */
+const NESTED_ALERT_KEY = 'alert';
+
+/** 折叠块内容里直接写的提示框（> > [!NOTE]）：删掉标记，把类型记在节点上，渲染时用 nestedAlertOf 取。 */
+export function markNestedAlerts(node: Blockquote): void {
+  for (const child of node.children) {
+    if (child.type !== 'blockquote') continue;
+    const kind = extractAlert(child);
+    if (kind) ((child.data ??= {}) as Record<string, unknown>)[NESTED_ALERT_KEY] = kind;
+  }
+}
+
+export function nestedAlertOf(node: Blockquote): AlertKind | undefined {
+  const v = (node.data as Record<string, unknown> | undefined)?.[NESTED_ALERT_KEY];
+  return typeof v === 'string' && v in ALERT_KINDS ? (v as AlertKind) : undefined;
+}
+
+const ALERT_KINDS: Record<AlertKind, true> = { note: true, tip: true, important: true, warning: true, caution: true };
+
 const NOT_ANNOTATABLE_TYPES: ReadonlySet<string> = new Set(['heading', 'thematicBreak', 'definition', 'html', 'yaml']);
 
 /**

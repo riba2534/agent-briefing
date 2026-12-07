@@ -3,9 +3,10 @@
  */
 import type { Db } from '../db/db';
 import type { AnnotationRow, PageRow, ReviewRow } from '../auth/rows';
-import type { AnnotationAnchor } from '../../shared/briefing/types';
+import type { AnnotationAnchor, PageType } from '../../shared/briefing/types';
 import type { AnnotationDTO, AnnotationPlacement, PageListItemDTO, ReviewDTO } from '../../shared/web-api';
 import { effectiveStatus, parseAnswersJson, parseStoredAnchor } from './common';
+import { currentPageType } from './page-type';
 
 /** 页面行加上所在目录路径、当前版本的必答数和来源 key。 */
 export interface PageListRow extends PageRow {
@@ -21,7 +22,8 @@ FROM pages p
 LEFT JOIN folders f ON f.id = p.folder_id
 JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version`;
 
-export function toPageListItem(row: PageListRow): PageListItemDTO {
+/** type 不传时按当前版本查（见 page-type.ts）。 */
+export function toPageListItem(db: Db, row: PageListRow, type: PageType = currentPageType(db, row)): PageListItemDTO {
   return {
     id: row.id,
     slug: row.slug,
@@ -34,13 +36,14 @@ export function toPageListItem(row: PageListRow): PageListItemDTO {
     requiredCount: row.required_count,
     keyName: row.key_name,
     updatedAt: row.updated_at,
+    type,
   };
 }
 
 export function loadPageListItem(db: Db, pageId: string): PageListItemDTO {
   const row = db.get<PageListRow>(`${PAGE_LIST_SELECT} WHERE p.id = ?`, pageId);
   if (!row) throw new Error(`页面 ${pageId} 不存在`);
-  return toPageListItem(row);
+  return toPageListItem(db, row);
 }
 
 export function toReviewDTO(row: ReviewRow): ReviewDTO {

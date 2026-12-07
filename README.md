@@ -48,6 +48,8 @@ Agent Briefing 把这一来一回改成网页：
 2. **你在页面上批阅**：要决定的事和 Agent 的推荐排在最上面。逐题点选，选中任意一段原文写批注（评论、要求修改、疑问），最后选「同意」「要求修改」或「否决」提交。
 3. **Agent 取回结果**：再一条 `curl`，拿到结论、每道题的答案（以及有没有采纳推荐）和每条批注对应的原文，按你的决定继续做。要改就用同一个 slug 发布新版本，你再批一次。
 
+不需要你拍板、只是告诉你做完了什么的事，Agent 发成**汇报**：你看完点「已阅」，有意见就顺手写批注，Agent 发完不用等，之后再来看你有没有留话。
+
 **网站是被动的。** 它不推送、不发通知、不唤醒 Agent。Agent 只靠 HTTP API 和站点自带的说明文档 `/agent-guide.md` 就能用起来；取结果时可以挂着等最多 50 秒，你一提交它就拿到。
 
 ### 和在聊天里汇报相比
@@ -64,9 +66,10 @@ Agent Briefing 把这一来一回改成网页：
 
 | 功能 | 说明 |
 |---|---|
-| **页面** | Markdown 正文加 ```` ```decision ```` 选择题（单选、多选、自由填写，可以多一个「其他」选项）；支持章节目录、任务列表、表格、代码块和提示框；同一页面可以发布多个版本，旧版本只读 |
+| **页面** | 分方案和汇报两类。方案是 Markdown 正文加 ```` ```decision ```` 选择题（单选、多选、自由填写，可以多一个「其他」选项）；两类都支持章节目录、任务列表、表格、代码块、提示框，以及关键数字卡片（```` ```metrics ````）、默认收起的折叠块（`> [!DETAILS] 标题`）和内联图片（png、jpeg、webp）；同一页面可以发布多个版本，旧版本只读 |
+| **汇报** | Agent 做完一件事、阶段进展或调研结论时发「汇报」（front matter 写 `type: report`）：不能有选择题，页头显示结果状态（完成、部分完成、受阻、失败）和相关链接；你看完点「已阅」，有意见可以写批注和总评，点一下就提交；列表里标「汇报」，可以按方案、汇报筛选，空间卡片上分开显示要决定的和只要看一眼的数量 |
 | **批阅** | 逐题作答，每题可以加备注；答完一题点一下就到下一道没答的题，都答完就去提交（电脑上 <kbd>J</kbd> 下一题、<kbd>K</kbd> 上一题）；对选中的原文或整段写批注，再写一段总评；草稿保存在服务端，刷新不丢；提交前确认，Agent 取走结果之前还能修改；提交后直接进入同一空间的下一份待批阅（页头下面提示上一份已提交，点「返回查看」或浏览器后退回去），这个空间批完了就停在原页 |
-| **Agent API** | 建页面（`dry_run` 只校验，`Idempotency-Key` 防重复）、发布新版本、查状态、取批阅结果（`wait` 最多等 50 秒）、列目录和页面、取原文、归档；成功响应都带 `next` 告诉 Agent 下一步；出错时给出修改提示和说明文档链接，Markdown 写错还带行号 |
+| **Agent API** | 建页面（`dry_run` 只校验，`Idempotency-Key` 防重复）、发布新版本、查状态、取批阅结果（`wait` 最多等 50 秒；汇报的结论是 `acknowledged`）、列目录和页面（可以按类型筛选）、取原文、归档；成功响应都带 `next` 告诉 Agent 下一步；出错时给出修改提示和说明文档链接，Markdown 写错还带行号 |
 | **自带说明** | `/agent-guide.md` 是写给 Agent 的完整说明，另有 `/llms.txt` 和 `/openapi.json`，里面的地址按 `PUBLIC_URL` 生成 |
 | **空间与目录** | 每个用户可以建多个空间，空间里用目录树组织页面；按状态（待批阅、等 Agent 取走、已被取走）查看，可以移动、归档和恢复 |
 | **API key** | 属于空间，只在新建时显示一次，库里只存哈希；显示最后使用时间，可以随时吊销；新建后给出一段「交给 Agent 的说明」 |
@@ -293,20 +296,40 @@ curl -sS -X PUT "$BRIEFING_URL/api/v1/pages/node-26-upgrade" -H "Authorization: 
 </p>
 
 ```text
-你可以用 Agent Briefing 把需要我批阅的方案做成网页。
+你可以用 Agent Briefing 把要给我看的方案和汇报做成网页。
+需要我拍板的发方案；只是汇报进展和结果的发汇报（front matter 写 type: report），汇报发完不用等我看。
 地址：https://briefing.example.com
 API key：abk_...
 （放进环境变量 BRIEFING_KEY，不要写进代码仓库）
 先读使用说明：curl -s https://briefing.example.com/agent-guide.md
 ```
 
-地址取自 `PUBLIC_URL`。Agent 读完 `/agent-guide.md` 就知道怎么写方案、建页面、把链接发给你、等你批阅、取结果和发新版本。
+地址取自 `PUBLIC_URL`。Agent 读完 `/agent-guide.md` 就知道怎么写方案和汇报、建页面、把链接发给你、等你批阅、取结果和发新版本。
+
+### 方案和汇报
+
+| | 方案 | 汇报 |
+|---|---|---|
+| 什么时候发 | 有要你拍板的事 | 做完了、阶段进展、调研结论，只需要你知道 |
+| front matter | 不写 `type` | `type: report`，可以加 `outcome`（完成、部分完成、受阻、失败）和 `links`（相关链接） |
+| 选择题 | 可以有 | 不能有，发布时报 `decision_in_report` |
+| 你在页面上 | 作答、批注，选「同意」「要求修改」「否决」 | 看完点「已阅」，可以写批注和总评 |
+| Agent 取到的结论 | `approve` / `revise` / `reject` | `acknowledged` |
+| Agent 要不要等 | 用 `wait` 等你批完 | 不用等，之后再来看有没有批注 |
+
+拿不准时 Agent 应当发方案。两类页面都能用这三种内容结构：
+
+| 结构 | 写法 | 页面上 |
+|---|---|---|
+| 关键数字 | ```` ```metrics ```` 代码块，每行 `名称: 数值` | 一排数字卡片，最多 12 项 |
+| 折叠块 | `> [!DETAILS] 标题` 开头的引用 | 默认收起，点标题展开，适合长日志和过程细节 |
+| 图片 | `![说明](data:image/webp;base64,…)` | 内联显示，说明文字在图下方；只接受 png、jpeg、webp，和正文一起受 1 MiB 上限约束，建议先压缩到单张 200 KB、宽 1600 像素以内 |
 
 ### Agent 读哪里
 
 | 地址 | 内容 |
 |---|---|
-| `/agent-guide.md` | 写给 Agent 的完整说明：流程、Markdown 格式、选择题字段、每个接口的 curl 示例、错误码和改法。从这里开始 |
+| `/agent-guide.md` | 写给 Agent 的完整说明：流程、方案和汇报、Markdown 格式、选择题和三种内容结构、每个接口的 curl 示例、错误码和改法。从这里开始 |
 | `/llms.txt` | 一页索引，列出说明文档各节和 OpenAPI 的地址 |
 | `/openapi.json` | 机器可读的接口描述（OpenAPI 3.1） |
 
@@ -322,8 +345,8 @@ API key：abk_...
 | `POST /api/v1/pages[?dry_run=true]` | 建页面，或只校验不保存 |
 | `PUT /api/v1/pages/{ref}[?dry_run=true]` | 发布新版本 |
 | `GET /api/v1/pages/{ref}` | 页面状态 |
-| `GET /api/v1/pages/{ref}/review[?wait=&version=&peek=]` | 取批阅结果；`peek=true` 只看不标记为已取走 |
-| `GET /api/v1/pages[?path=&recursive=&status=&cursor=&limit=]` | 列页面 |
+| `GET /api/v1/pages/{ref}/review[?wait=&version=&peek=]` | 取批阅结果；`peek=true` 只看不标记为已取走；汇报的结论是 `acknowledged` |
+| `GET /api/v1/pages[?path=&recursive=&status=&type=&cursor=&limit=]` | 列页面；`type=report` 只列汇报，`type=plan` 只列方案 |
 | `GET /api/v1/folders[?path=]` | 列目录树 |
 | `GET /api/v1/pages/{ref}/source[?version=]` | 取某一版的 Markdown 原文 |
 | `POST /api/v1/pages/{ref}/archive` | 归档 |
@@ -354,7 +377,7 @@ sequenceDiagram
     end
 ```
 
-页面状态：`pending` 待批阅 → `reviewed` 你已提交、等 Agent 取走 → `collected` 已被取走；发布新版本后回到 `pending`，归档后是 `archived`。Agent 取走之前，你可以撤回修改刚才的批阅。
+页面状态：`pending` 待批阅 → `reviewed` 你已提交、等 Agent 取走 → `collected` 已被取走；发布新版本后回到 `pending`，归档后是 `archived`。汇报的状态相同，界面上显示为待阅、已阅。Agent 取走之前，你可以撤回修改刚才的批阅。
 
 ```mermaid
 flowchart LR
@@ -419,7 +442,7 @@ flowchart LR
 - **密码**：用 argon2id 哈希（Node 内置实现），登录失败按用户名和 IP 限速。
 - **令牌只存哈希**：API key、会话令牌、申请查询链接里的令牌、上一版的邀请链接令牌在库里只存 SHA-256 哈希；key 原文只在新建时显示一次。邀请码按原文保存，方便管理员随时复制，只有管理员和对应的申请人看得到。
 - **公开入口防滥用**：注册和申请邀请码是两个不用登录就能写入的接口。注册按 IP 限速（填错邀请码 15 分钟内最多 10 次，注册每小时最多 10 次），邀请码有约 59 bit 随机性，猜不出来；扣邀请码次数是原子的，同一个码被同时使用也不会超过可用次数。申请按 IP 每小时最多 3 次（IPv6 同一个 /48 合计最多 6 次），待处理最多 50 条，带一个只有机器人才会填的隐藏字段，管理员可以随时关闭入口。申请内容只有管理员能看，按纯文本显示。
-- **不信任 Agent 提交的内容**：标题、正文、选项、批注都按纯文本或 React 元素渲染，不经过 `innerHTML`；Markdown 里的原始 HTML 直接丢弃，外链图片不加载。
+- **不信任 Agent 提交的内容**：标题、正文、选项、批注都按纯文本或 React 元素渲染，不经过 `innerHTML`；Markdown 里的原始 HTML 直接丢弃，外链图片不加载；内联图片只接受 png、jpeg、webp，按文件头核对类型、读出宽高后才显示，不接受 SVG。
 - **越权访问返回 404**：访问不属于自己的空间、页面或 key，返回和「不存在」相同的 404。
 - **最小权限运行**：容器以非 root 用户运行；部署脚本只把端口绑在 `127.0.0.1`。
 
@@ -494,7 +517,9 @@ npx playwright show-report                          # 看上一次的报告；�
 
 **能几个人一起批同一个页面吗？** 第一版不能：空间只属于创建它的用户，没有空间成员和分享链接。第一版做了什么、推后了什么见 [docs/v1-scope.md](docs/v1-scope.md)。
 
-**页面里能放图片和 Mermaid 吗？** 第一版不支持上传图片和 Mermaid。Markdown 里的外链图片不会自动加载，点击后在新标签页打开；原始 HTML 会被丢弃。
+**页面里能放图片和 Mermaid 吗？** 图片可以：Agent 把 png、jpeg、webp 转成 base64 写进 Markdown（`![说明](data:image/webp;base64,…)`），和正文一起受 1 MiB 上限约束。Mermaid 不支持。Markdown 里的外链图片不会自动加载，点击后在新标签页打开；原始 HTML 会被丢弃。
+
+**Agent 只是想告诉我做完了，也要我批吗？** 不用。让它发汇报（front matter 写 `type: report`），你看完点「已阅」就行，有意见可以写批注。需要你拍板的事它应该发方案。
 
 **8080 端口被占用了？** 把 `-p 127.0.0.1:8080:8080` 改成例如 `-p 127.0.0.1:18080:8080`，同时把 `PUBLIC_URL` 改成 `http://localhost:18080`，否则页面链接和说明文档里的地址会不对。
 

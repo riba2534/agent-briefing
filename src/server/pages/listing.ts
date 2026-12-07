@@ -3,17 +3,26 @@
  */
 import type { AppDeps } from '../context';
 import type { Db, SqlParam } from '../db/db';
-import type { FolderRow } from '../auth/rows';
+import type { FolderRow, PageRow } from '../auth/rows';
 import { findFolderByPath } from '../folders';
-import type { PageListResponse } from '../../shared/web-api';
+import type { PageType } from '../../shared/briefing/types';
+import type { PageListResponse, PageStatusDTO, PageTypeFilter } from '../../shared/web-api';
 import { PAGE_LIST_SELECT, toPageListItem, type PageListRow } from './dto';
 import { effectiveStatus, pageRef, pageUrl } from './common';
+import { currentPageType, reportTypeField } from './page-type';
 
 export const STATUS_FILTERS = ['all', 'pending', 'reviewed', 'collected', 'archived'] as const;
 export type StatusFilter = (typeof STATUS_FILTERS)[number];
 
 export function isStatusFilter(v: string): v is StatusFilter {
   return (STATUS_FILTERS as readonly string[]).includes(v);
+}
+
+
+/** 页面的有效状态（已归档优先）是否落在状态筛选里。和 statusCondition 的 SQL 条件一致。 */
+function matchesStatus(status: PageStatusDTO, filter: StatusFilter): boolean {
+  if (filter === 'all') return status !== 'archived';
+  return status === filter;
 }
 
 function statusCondition(status: StatusFilter): string {
@@ -31,8 +40,18 @@ function statusCondition(status: StatusFilter): string {
 
 export const WEB_LIST_LIMIT = 500;
 
-/** folder：undefined 为整个空间，null 为空间根下直接放的页面，字符串为某个目录下直接放的页面。 */
-export function listPagesForWeb(db: Db, spaceId: string, folder: string | null | undefined, status: StatusFilter): PageListResponse {
+/**
+ * folder：undefined 为整个空间，null 为空间根下直接放的页面，字符串为某个目录下直接放的页面。
+ * 类型不在库里（见 page-type.ts），所以先取出范围内每个页面的状态和当前版本号，在这里算
+ * counts（同一个 type 范围内各状态的数量）和 typeCounts（同一个 status 范围内方案和汇报各多少），再按筛选取列表项。
+ */
+export function listPagesForWeb(
+  db: Db,
+  spaceId: string,
+  folder: string | null | undefined,
+  status: StatusFilter,
+  type: PageTypeFilter = 'all',
+): PageListResponse {
   const conds = ['p.space_id = ?'];
   const params: SqlParam[] = [spaceId];
   if (folder === null) conds.push('p.folder_id IS NULL');
@@ -41,29 +60,41 @@ export function listPagesForWeb(db: Db, spaceId: string, folder: string | null |
     params.push(folder);
   }
   const where = conds.join(' AND ');
-  const counts = db.get<{ all_n: number | null; pending: number | null; reviewed: number | null; collected: number | null; archived: number | null }>(
-    `SELECT
-       SUM(CASE WHEN p.archived_at IS NULL THEN 1 ELSE 0 END) AS all_n,
-       SUM(CASE WHEN p.archived_at IS NULL AND p.status = 'pending' THEN 1 ELSE 0 END) AS pending,
-       SUM(CASE WHEN p.archived_at IS NULL AND p.status = 'reviewed' THEN 1 ELSE 0 END) AS reviewed,
-       SUM(CASE WHEN p.archived_at IS NULL AND p.status = 'collected' THEN 1 ELSE 0 END) AS collected,
-       SUM(CASE WHEN p.archived_at IS NOT NULL THEN 1 ELSE 0 END) AS archived
-     FROM pages p WHERE ${where}`,
+  const scope = db.all<{ id: string; status: PageRow['status']; archived_at: string | null; current_version: number }>(
+    `SELECT p.id, p.status, p.archived_at, p.current_version FROM pages p WHERE ${where}`,
     ...params,
   );
+  const counts = { all: 0, pending: 0, reviewed: 0, collected: 0, archived: 0 };
+  const typeCounts = { plan: 0, report: 0 };
+  const types = new Map<string, PageType>();
+  const matched: string[] = [];
+  for (const row of scope) {
+    const rowType = currentPageType(db, row);
+    types.set(row.id, rowType);
+    const rowStatus = effectiveStatus(row);
+    const typeOk = type === 'all' || rowType === type;
+    const statusOk = matchesStatus(rowStatus, status);
+    if (typeOk) {
+      if (rowStatus === 'archived') counts.archived++;
+      else {
+        counts.all++;
+        counts[rowStatus]++;
+      }
+    }
+    if (statusOk) typeCounts[rowType]++;
+    if (typeOk && statusOk) matched.push(row.id);
+  }
+  // 按类型筛选时，把这次算出的页面 id 交给 SQL，排序和条数上限照旧在 SQL 里做
+  const typeCond = type === 'all' ? '' : ' AND p.id IN (SELECT value FROM json_each(?))';
   const rows = db.all<PageListRow>(
-    `${PAGE_LIST_SELECT} WHERE ${where} AND ${statusCondition(status)} ORDER BY p.updated_at DESC, p.id DESC LIMIT ${WEB_LIST_LIMIT}`,
+    `${PAGE_LIST_SELECT} WHERE ${where} AND ${statusCondition(status)}${typeCond} ORDER BY p.updated_at DESC, p.id DESC LIMIT ${WEB_LIST_LIMIT}`,
     ...params,
+    ...(type === 'all' ? [] : [JSON.stringify(matched)]),
   );
   return {
-    items: rows.map(toPageListItem),
-    counts: {
-      all: counts?.all_n ?? 0,
-      pending: counts?.pending ?? 0,
-      reviewed: counts?.reviewed ?? 0,
-      collected: counts?.collected ?? 0,
-      archived: counts?.archived ?? 0,
-    },
+    items: rows.map((r) => toPageListItem(db, r, types.get(r.id))),
+    counts,
+    typeCounts,
   };
 }
 
@@ -74,6 +105,8 @@ export interface AgentListQuery {
   path: string | undefined;
   recursive: boolean;
   status: StatusFilter;
+  /** 按当前版本的类型筛选；all 为全部。 */
+  type: PageTypeFilter;
   cursor: { c: string; i: string } | null;
   limit: number;
 }
@@ -127,25 +160,39 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
     conds.push('(p.created_at < ? OR (p.created_at = ? AND p.id < ?))');
     params.push(q.cursor.c, q.cursor.c, q.cursor.i);
   }
+  const where = conds.join(' AND ');
   // 按创建时间倒序：排序键不随取走、发版、归档变化，游标翻页不会漏项
-  const rows = missingFolder
-    ? []
-    : db.all<PageListRow>(
-        `${PAGE_LIST_SELECT} WHERE ${conds.join(' AND ')} ORDER BY p.created_at DESC, p.id DESC LIMIT ${q.limit + 1}`,
-        ...params,
-      );
+  const order = 'ORDER BY p.created_at DESC, p.id DESC';
+  let rows: PageListRow[] = [];
+  if (missingFolder) {
+    /* 目录不存在：空列表 */
+  } else if (q.type === 'all') rows = db.all<PageListRow>(`${PAGE_LIST_SELECT} WHERE ${where} ${order} LIMIT ${q.limit + 1}`, ...params);
+  else {
+    // 类型不在库里：先只扫 pages 表（不连大字段所在的 page_versions），在内存里按类型挑出 limit + 1 条
+    // （多的一条只用来判断还有没有下一页），再一次取出这些行的完整数据
+    const ids: string[] = [];
+    for (const r of db.all<{ id: string; current_version: number }>(`SELECT p.id, p.current_version FROM pages p WHERE ${where} ${order}`, ...params)) {
+      if (currentPageType(db, r) === q.type) ids.push(r.id);
+      if (ids.length > q.limit) break;
+    }
+    if (ids.length > 0) {
+      rows = db.all<PageListRow>(`${PAGE_LIST_SELECT} WHERE p.id IN (SELECT value FROM json_each(?)) ${order}`, JSON.stringify(ids));
+    }
+  }
   const hasMore = rows.length > q.limit;
   const page = rows.slice(0, q.limit);
   const items = page.map((r) => ({
     id: r.id,
     slug: r.slug,
     title: r.title,
+    ...reportTypeField(q.type === 'all' ? currentPageType(db, r) : q.type),
     path: r.folder_path ?? '/',
     status: effectiveStatus(r),
     version: r.current_version,
     updated_at: r.updated_at,
     url: pageUrl(deps, r.id),
   }));
+  // 游标指向这一页最后返回的一条：按类型筛选时，中间跳过的不符合类型的行下一页也不会出现
   const last = page[page.length - 1];
   const nextCursor = hasMore && last ? encodeCursor(last.created_at, last.id) : null;
 

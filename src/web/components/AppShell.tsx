@@ -6,6 +6,7 @@ import { useToast } from '../ui/toast';
 import { isNetworkError } from '../ui/network';
 import { countUnsyncedDrafts } from '../pwa/user-data';
 import type { SpaceDTO } from '../../shared/web-api';
+import { pendingShort, pendingSummary } from '../pages/lib/space-view';
 import { ConfirmDialog } from './dialogs';
 import { Dropdown } from './Dropdown';
 import { adminHref, pendingLabel } from './admin/nav';
@@ -20,6 +21,28 @@ export interface AppShellProps {
   /** 顶栏左侧额外的按钮（手机上打开目录抽屉）。 */
   leading?: ReactNode;
   children: ReactNode;
+}
+
+/**
+ * 菜单里一个空间的待处理数：只有方案（或旧服务端）时照旧只写数字；有汇报时分开写「3 · 2 待阅」，
+ * 完整说法（「3 份待批阅 · 2 份待阅」）放 title 和读屏文字里。没有待处理时不显示。
+ */
+export function SpacePendingCount({ counts }: { counts: SpaceDTO['counts'] }) {
+  if (counts.pending <= 0) return null;
+  if (!counts.pendingReports) {
+    return (
+      <span className="menu-count hot" title={`待批阅 ${counts.pending} 个`}>
+        {counts.pending}
+      </span>
+    );
+  }
+  const full = pendingSummary(counts);
+  return (
+    <span className="menu-count hot" title={full}>
+      <span aria-hidden="true">{pendingShort(counts)}</span>
+      <span className="sr-only">{full}</span>
+    </span>
+  );
 }
 
 /** 顶栏的空间切换（fill 药丸）：打开时拉一次自己的空间列表。 */
@@ -71,11 +94,7 @@ function SpaceSwitch({ space }: { space: { id: string; name: string } }) {
                 >
                   <span className="menu-check">{on ? <IconCheck /> : null}</span>
                   <span className="menu-label">{s.name}</span>
-                  {s.counts.pending > 0 ? (
-                    <span className="menu-count hot" title={`待批阅 ${s.counts.pending} 个`}>
-                      {s.counts.pending}
-                    </span>
-                  ) : null}
+                  <SpacePendingCount counts={s.counts} />
                 </button>
               );
             })}

@@ -14,6 +14,7 @@ import type {
   ReviewDTO,
   ReviewMutationResponse,
 } from '../../shared/web-api';
+import { isPageTypeFilter } from '../../shared/web-api';
 import type { ReviewAnswers } from '../../shared/briefing/types';
 import { archivePage, parsePositiveInt } from '../pages/common';
 import { loadPageListItem } from '../pages/dto';
@@ -63,9 +64,17 @@ const anchorSchema = z.discriminatedUnion('type', [
   }),
 ]);
 const createAnnotationSchema = z.object({ version: versionSchema, anchor: anchorSchema, kind: kindSchema, body: z.string().max(20_000) });
-const updateAnnotationSchema = z.object({ kind: kindSchema.optional(), body: z.string().max(20_000).optional() });
-const resolveSchema = z.object({ resolved: z.boolean() });
+// pageVersion：页面所在的版本，传了且不是当前版本时 409 version_conflict；缓存的旧前端不传，不查（见 annotations.ts）
+const updateAnnotationSchema = z.object({ kind: kindSchema.optional(), body: z.string().max(20_000).optional(), pageVersion: versionSchema.optional() });
+const resolveSchema = z.object({ resolved: z.boolean(), pageVersion: versionSchema.optional() });
 const moveSchema = z.object({ folderId: z.string().max(100).nullable() });
+
+/** DELETE 没有请求体，页面所在的版本放在查询参数 ?pageVersion= 里；不传（或为空）时不查。 */
+function pageVersionQuery(value: string | undefined): number | undefined {
+  const v = parsePositiveInt(value);
+  if (v === null) throw badRequest('invalid_request', 'pageVersion 必须是正整数', { field: 'pageVersion' });
+  return v;
+}
 
 /** 页面列表、页面详情、批阅草稿与提交、批注、移动归档恢复的网页接口（子项 B2）。 */
 export function webPageRoutes(deps: AppDeps): Hono<AppEnv> {
@@ -88,7 +97,11 @@ export function webPageRoutes(deps: AppDeps): Hono<AppEnv> {
     if (!isStatusFilter(status)) {
       throw badRequest('invalid_request', 'status 只能是 all、pending、reviewed、collected、archived 之一', { field: 'status' });
     }
-    return c.json<PageListResponse>(listPagesForWeb(db, space.id, folder, status));
+    const type = c.req.query('type') || 'all';
+    if (!isPageTypeFilter(type)) {
+      throw badRequest('invalid_request', 'type 只能是 plan 或 report', { field: 'type', hint: '不传为全部' });
+    }
+    return c.json<PageListResponse>(listPagesForWeb(db, space.id, folder, status, type));
   });
 
   app.get('/pages/:pageId', requireUser, (c) => {
@@ -131,14 +144,14 @@ export function webPageRoutes(deps: AppDeps): Hono<AppEnv> {
 
   app.delete('/annotations/:annotationId', requireUser, (c) => {
     const annotation = getOwnedAnnotation(db, currentUser(c), c.req.param('annotationId'));
-    deleteAnnotation(deps, annotation);
+    deleteAnnotation(deps, annotation, pageVersionQuery(c.req.query('pageVersion')));
     return c.json<OkResponse>({ ok: true });
   });
 
   app.post('/annotations/:annotationId/resolve', requireUser, async (c) => {
     const annotation = getOwnedAnnotation(db, currentUser(c), c.req.param('annotationId'));
     const body = await readJson(c, resolveSchema);
-    return c.json<AnnotationResponse>({ annotation: resolveAnnotation(deps, annotation, body.resolved) });
+    return c.json<AnnotationResponse>({ annotation: resolveAnnotation(deps, annotation, body.resolved, body.pageVersion) });
   });
 
   app.post('/pages/:pageId/move', requireUser, async (c) => {

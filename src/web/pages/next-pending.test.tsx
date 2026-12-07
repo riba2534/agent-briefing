@@ -78,6 +78,14 @@ describe('findNextPending', () => {
       '/api/web/spaces/sp_3/pages?status=pending',
     ]);
   });
+  it('汇报也在队列里：最近更新的是汇报就打开汇报', async () => {
+    const report = { ...page('pg_r', '2026-12-05T00:00:00.000Z'), type: 'report' as const };
+    const get = vi.fn(async (path: string) => {
+      if (path === '/api/web/spaces') return { items: [{ ...space('sp_1', 2), counts: { ...space('sp_1', 2).counts, pendingReports: 1 } }] };
+      return list(page('pg_p', '2026-12-04T00:00:00.000Z'), report);
+    });
+    expect((await findNextPending(get as never))?.id).toBe('pg_r');
+  });
   it('没有空间有待批阅时不再请求列表', async () => {
     const get = vi.fn(async () => ({ items: [space('sp_1', 0)] }));
     await expect(findNextPending(get as never)).resolves.toBeNull();
@@ -96,16 +104,17 @@ describe('NextPendingView', () => {
         <NextPendingView outcome={outcome} onRetry={() => {}} />
       </MemoryRouter>,
     );
-  it('都批完了：一句话和回到空间列表', () => {
+  it('都处理完了：一句话（方案和汇报都通顺）和回到空间列表', () => {
     const html = render({ kind: 'none' });
-    expect(html).toContain('待批阅都批完了');
+    expect(html).toContain('都处理完了');
+    expect(html).toContain('所有空间里都没有待批阅的方案或待阅的汇报。');
     expect(html).toContain('href="/"');
     expect(html).toContain('回到空间列表');
     expect(html).not.toContain('重试');
   });
   it('出错：说明原因，可以重试，也能回到空间列表', () => {
     const html = render({ kind: 'error', error: new ApiRequestError(500, null, '请求失败（HTTP 500）') });
-    expect(html).toContain('没能找到下一份待批阅');
+    expect(html).toContain('没能找到下一份待处理');
     expect(html).toContain('请求失败（HTTP 500）');
     expect(html).toContain('重试');
     expect(html).toContain('href="/"');

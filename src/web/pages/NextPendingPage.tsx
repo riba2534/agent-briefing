@@ -13,7 +13,7 @@ import { StatusMark } from '../ui/StatusChip';
 import { pageHref, pageListPath } from './lib/space-view';
 
 /**
- * 几个空间各自的「待批阅」列表里，最近更新的一份。每个列表本身按更新时间倒序、同一时间再按 id 倒序
+ * 几个空间各自的待处理列表（待批阅的方案和待阅的汇报）里，最近更新的一份。每个列表本身按更新时间倒序、同一时间再按 id 倒序
  * （和批阅视图的「上一份、下一份」同一个顺序），所以只比较各列表的第一项。
  */
 export function latestPending(lists: readonly PageListResponse[]): PageListItemDTO | null {
@@ -26,7 +26,7 @@ export function latestPending(lists: readonly PageListResponse[]): PageListItemD
   return best;
 }
 
-/** 找下一份待批阅：先拉空间列表，再拉有待批阅的空间各自的待批阅列表。都批完了返回 null。 */
+/** 找下一份待处理：先拉空间列表，再拉有待处理的空间各自的待处理列表。都处理完了返回 null。 */
 export async function findNextPending(get: <T>(path: string) => Promise<T>): Promise<PageListItemDTO | null> {
   const spaces = await get<{ items: SpaceDTO[] }>('/api/web/spaces');
   const hot = spaces.items.filter((s) => s.counts.pending > 0);
@@ -36,7 +36,7 @@ export async function findNextPending(get: <T>(path: string) => Promise<T>): Pro
 
 type Outcome = { kind: 'page'; id: string } | { kind: 'none' } | { kind: 'error'; error: unknown };
 
-/** 都批完了、或者没找成：一句话 + 回到空间列表（出错时另有重试）。 */
+/** 都处理完了、或者没找成：一句话 + 回到空间列表（出错时另有重试）。方案和汇报都在这个队列里，文字两类都通顺。 */
 export function NextPendingView({ outcome, onRetry }: { outcome: Exclude<Outcome, { kind: 'page' }>; onRetry: () => void }) {
   const home = (
     <Link to="/" className={outcome.kind === 'none' ? 'btn primary' : 'btn'}>
@@ -45,8 +45,8 @@ export function NextPendingView({ outcome, onRetry }: { outcome: Exclude<Outcome
   );
   if (outcome.kind === 'none') {
     return (
-      <EmptyState className="is-page" icon={<StatusMark kind="done" />} title="待批阅都批完了" actions={home}>
-        所有空间里都没有等你批阅的页面。
+      <EmptyState className="is-page" icon={<StatusMark kind="done" />} title="都处理完了" actions={home}>
+        所有空间里都没有待批阅的方案或待阅的汇报。
       </EmptyState>
     );
   }
@@ -54,7 +54,7 @@ export function NextPendingView({ outcome, onRetry }: { outcome: Exclude<Outcome
     <EmptyState
       className="is-page is-error"
       icon={<IconAlert />}
-      title="没能找到下一份待批阅"
+      title="没能找到下一份待处理"
       actions={
         <>
           <button type="button" className="btn primary" onClick={onRetry}>
@@ -70,11 +70,11 @@ export function NextPendingView({ outcome, onRetry }: { outcome: Exclude<Outcome
 }
 
 /**
- * /next：打开下一份待批阅（Manifest 快捷方式「下一份待批阅」的目标）。
- * 有待批阅时直接打开最近更新的一份；都批完了显示一句话和回到空间列表的入口。
+ * /next：打开下一份待处理（Manifest 快捷方式「下一份待批阅」的目标），方案和汇报一起按更新时间排。
+ * 有待处理时直接打开最近更新的一份；都处理完了显示一句话和回到空间列表的入口。
  */
 export default function NextPendingPage() {
-  usePageTitle('下一份待批阅');
+  usePageTitle('下一份待处理');
   const [tick, setTick] = useState(0);
   const [result, setResult] = useState<{ tick: number; outcome: Outcome } | null>(null);
   useEffect(() => {
@@ -107,7 +107,7 @@ export default function NextPendingPage() {
           <NextPendingView outcome={outcome} onRetry={retry} />
         </div>
       ) : (
-        <Loading text="正在找下一份待批阅…" block />
+        <Loading text="正在找下一份待处理…" block />
       )}
     </AppShell>
   );

@@ -112,11 +112,11 @@ describe('manifest.webmanifest', () => {
     }
   });
 
-  it('快捷方式「下一份待批阅」：打开 /next，图标 192 的 PNG', () => {
+  it('快捷方式「下一份待处理」：打开 /next，图标 192 的 PNG', () => {
     expect(manifest.shortcuts.length).toBeGreaterThan(0);
     expect(manifest.shortcuts.length).toBeLessThanOrEqual(3);
     const next = manifest.shortcuts.find((s) => s.url === '/next');
-    expect(next?.name).toBe('下一份待批阅');
+    expect(next?.name).toBe('下一份待处理');
     for (const s of manifest.shortcuts) {
       expect(s.icons.some((i) => i.sizes === '192x192')).toBe(true);
       for (const icon of s.icons) expect([readPng(icon.src).width, readPng(icon.src).height]).toEqual(sizeOf(icon));

@@ -10,7 +10,7 @@ import { FormFooter, useGuardedClose, useInitialFocus } from '../components/dial
 import { IconPlus } from '../components/icons';
 import { Loading, LoadError } from '../components/StateViews';
 import { StatusMark } from '../ui/StatusChip';
-import { SPACE_DESC_MAX, SPACE_NAME_MAX, spaceHref } from './lib/space-view';
+import { pendingSplit, pendingSummary, SPACE_DESC_MAX, SPACE_NAME_MAX, spaceHref } from './lib/space-view';
 import { InstallHint } from '../pwa/install';
 import { reportPendingSpaces } from '../pwa/badge';
 
@@ -77,10 +77,16 @@ function NewSpaceDialog({ onClose, onCreated }: { onClose: () => void; onCreated
   );
 }
 
-/** 空间卡片：上面一小块色板承载待批阅数（琥珀点 + 大数字），下面是名称、说明和统计。 */
+/**
+ * 空间卡片：上面一小块色板承载待处理数（琥珀点 + 大数字），下面是名称、说明和统计。
+ * 只有方案时写「待批阅」，只有汇报时写「待阅」，两类都有时小字分开写「3 份待批阅 · 2 份待阅」、大数字是合计。
+ * 旧服务端没有 pendingReports 时照旧只写「待批阅」和总数。
+ */
 export function SpaceCard({ space }: { space: SpaceDTO }) {
   const c = space.counts;
   const hot = c.pending > 0;
+  const split = pendingSplit(c);
+  const label = !split || split.reports === 0 ? '待批阅' : split.plans === 0 ? '待阅' : pendingSummary(c);
   const quiet = c.reviewed > 0 ? `${c.reviewed} 份等 Agent 取走` : c.pages > 0 ? '都处理完了' : '还没有页面';
   return (
     <Link to={spaceHref(space.id, { kind: 'all' })} className="space-card">
@@ -89,7 +95,7 @@ export function SpaceCard({ space }: { space: SpaceDTO }) {
           <>
             <span className="sc-label">
               <StatusMark kind="needs" />
-              待批阅
+              {label}
             </span>
             <span className="sc-big">
               <span className="sc-num">{c.pending}</span>

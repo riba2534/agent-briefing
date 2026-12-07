@@ -7,7 +7,7 @@
 | `src/web/styles/base.css` | 设计变量和基础组件（按钮、输入框、分段控件、标签、状态记号、纸面、色板、空状态、提示条、弹窗、菜单、轻提示） |
 | `src/web/styles/app.css` | 应用页面：顶栏（含头像上的待处理数）、登录注册、申请邀请码和申请查询、空间列表、目录树和页面列表、空间设置、用户设置、空状态 |
 | `src/web/styles/admin.css` | 管理后台（申请、邀请码、用户）、账号页的管理后台入口 |
-| `src/web/styles/review.css` | 批阅视图：概要卡、正文、选择题、批注、提交栏，规则都挂在 `.review-page` 下 |
+| `src/web/styles/review.css` | 批阅视图：概要卡（含汇报概要卡）、正文（含关键数字、折叠块、图片）、选择题、批注、提交栏，规则都挂在 `.review-page` 下 |
 
 页面 CSS 只用设计变量，不写十六进制颜色。视觉语言参考了 [Kaze](https://kaze.build/) 的做法（色相驱动的颜色、颗粒背板、白纸面、墨色药丸按钮、克制的状态记号），样式和组件都是本项目自己实现的。
 
@@ -62,7 +62,14 @@
 | 分段控件 | `.seg` + 子元素 `.on` 或 `aria-pressed/selected/checked/current` | 代替下划线 tab |
 | 键盘按键 | `<kbd>` | 只标真实可用的按键；按钮里的键帽不加底色，触屏上不显示 |
 | 标签 | `.chip`、`.chip.rec`（Agent 推荐）、`.chip.revise`、`.chip.outline` | 外层可用 `--chip-bg` 换默认底色 |
-| 状态记号 | `StatusMark`、`MarkLabel`（记号 + 文字）、`StatusChip`、`VerdictChip`（`src/web/ui/StatusChip.tsx`） | 待批阅=琥珀点，已批阅（等 Agent 取走）=光环，已被取走=对勾，已归档=空心圈，有新版本=橙点；记号里的图形用 `icons.tsx`。光环 `spin` 转 4 圈后停住，只有加载中一直转 |
+| 状态记号 | `StatusMark`、`MarkLabel`（记号 + 文字）、`StatusChip`、`VerdictChip`（`src/web/ui/StatusChip.tsx`） | 待批阅=琥珀点，已批阅（等 Agent 取走）=光环，已被取走=对勾，已归档=空心圈，有新版本=橙点；记号里的图形用 `icons.tsx`。光环 `spin` 转 4 圈后停住，只有加载中一直转。汇报的记号相同，文字用 `statusLabel(status, type)`：待阅、已阅 |
+| 已阅（汇报的结论） | `VerdictChip({ verdict, type: 'report' })`，`.verdict.v-ack` | 墨色对勾 + 墨色文字「已阅」；方案的同意、要求修改、否决照旧是绿、橙、红 |
+| 页面类型记号 | `TypeTag`（`.chip.type-tag`） | 汇报显示「汇报」小标签：强调色描边、透明底，和琥珀色的「需要你处理」分开；方案不显示，现有页面的样子不变。用在列表、页头、手机卡片上 |
+| 汇报的结果状态记号 | `OutcomeMark`（`src/web/review/Overview.tsx`）、`.rp-outcome.oc-*`、`.mark.oc-*` | 汇报概要卡右上角的 `outcome`：完成=绿底对勾，部分完成=橙色半满圆，受阻=橙底一道横杠，失败=红底叉；语义色只用于记号和文字 |
+| 汇报概要卡 | `.overview.report-ov`、`.rp-links` / `.rp-link`、`.rp-ask` | 代替方案的「需要你决定」：摘要 + 结果状态、阶段条、相关链接（每条一行，显示域名）、「不需要你做决定」一条白纸提示 |
+| 关键数字卡片 | `dl.metrics.cols-N` > `.metric`（`dt.m-label`、`dd.m-value`、`dd.m-detail`） | ```` ```metrics ```` 渲染成一排数字卡片：名称、数值，数值下面可以有一行小字（detail） |
+| 折叠块 | `details.fold` > `summary`（`.fold-chev`、`.fold-title`）+ `.fold-body` | `> [!DETAILS] 标题` 渲染成默认收起的折叠块；侧栏点批注跳到折叠块里的内容时先展开 |
+| 正文图片 | `figure.fig`（`<figcaption>`）、`button.img-zoom` > `img` | 内联图片：`max-width:100%; height:auto`，带 `width`、`height`、`loading="lazy"`，手机上不横向溢出；一个段落里只有这张图时显示成 figure，说明文字不进选字批注；点图在弹窗里看原尺寸 |
 | 纸面、色板 | `.card`、`.paper`、`.plate`、`.plate-soft`、`.glass-row` | |
 | 空状态 | `.empty`（`.is-page` 整页、`.compact` 白纸版）、`.empty-tile`、`.empty-title`、`.empty-text`、`.empty-acts` | 小色板记号 + 标题 + 一句话 + 按钮 |
 | 提示条 | `.banner` + `.info` / `.ok` / `.warn` / `.revise` / `.reject`，左侧 `.ico` | 白纸 + 彩色记号块 |

@@ -2,6 +2,7 @@
  * 链接与图片地址的安全过滤（方案 §4.4）：只放行 http(s) 和 mailto，
  * 其他协议（javascript:、data:、vbscript:、相对地址等）一律当纯文本处理。
  */
+import { isSafeWebUrl } from '../../shared/safe-url';
 
 export interface SafeLink {
   /** 规范化后的地址（URL.href），渲染时只用它。 */
@@ -31,7 +32,7 @@ export function safeLink(raw: string | null | undefined): SafeLink | null {
   }
   const protocol = url.protocol.toLowerCase();
   if (WEB_PROTOCOLS.has(protocol)) {
-    if (!url.host || url.username || url.password) return null;
+    if (!isSafeWebUrl(url)) return null;
     return { href: url.href, kind: 'web', display: url.host };
   }
   if (protocol === 'mailto:') {

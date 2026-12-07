@@ -6,6 +6,7 @@ import type { ApiKeyRow, SpaceRow, UserRow } from '../auth/rows';
 import { badRequest, conflict } from '../lib/errors';
 import { newId } from '../lib/ids';
 import type { ApiKeyDTO, CreateApiKeyResponse, SpaceDTO } from '../../shared/web-api';
+import { currentPageType } from '../pages/page-type';
 import { toApiKeyDTO } from './dto';
 
 type SpaceWithCounts = SpaceRow & {
@@ -26,7 +27,24 @@ const SPACE_SELECT = `SELECT s.*,
   (SELECT COUNT(*) FROM api_keys k WHERE k.space_id = s.id AND k.revoked_at IS NULL) AS c_keys
 FROM spaces s`;
 
-function toSpaceDTO(row: SpaceWithCounts): SpaceDTO {
+/**
+ * 各空间待处理（未归档、pending）的页面里当前版本是汇报的有多少。类型不在库里（见 pages/page-type.ts），
+ * 取出这些页面逐个查（按 (页面, 版本) 缓存）。where 限定空间范围（条件里只有一个参数）。
+ */
+function pendingReportCounts(db: Db, where: string, param: string): Map<string, number> {
+  const rows = db.all<{ space_id: string; id: string; current_version: number }>(
+    `SELECT p.space_id, p.id, p.current_version FROM pages p
+     WHERE ${where} AND p.archived_at IS NULL AND p.status = 'pending'`,
+    param,
+  );
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    if (currentPageType(db, row) === 'report') counts.set(row.space_id, (counts.get(row.space_id) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function toSpaceDTO(row: SpaceWithCounts, pendingReports: number): SpaceDTO {
   return {
     id: row.id,
     name: row.name,
@@ -36,6 +54,7 @@ function toSpaceDTO(row: SpaceWithCounts): SpaceDTO {
     counts: {
       pages: row.c_pages,
       pending: row.c_pending,
+      pendingReports,
       reviewed: row.c_reviewed,
       archived: row.c_archived,
       folders: row.c_folders,
@@ -47,16 +66,17 @@ function toSpaceDTO(row: SpaceWithCounts): SpaceDTO {
 /* ---------------- 空间 ---------------- */
 
 export function listSpaces(db: Db, owner: UserRow): SpaceDTO[] {
+  const reports = pendingReportCounts(db, 'p.space_id IN (SELECT id FROM spaces WHERE owner_id = ?)', owner.id);
   return db
     .all<SpaceWithCounts>(`${SPACE_SELECT} WHERE s.owner_id = ? ORDER BY s.updated_at DESC, s.rowid DESC`, owner.id)
-    .map(toSpaceDTO);
+    .map((row) => toSpaceDTO(row, reports.get(row.id) ?? 0));
 }
 
 /** 空间 DTO（带计数）。调用前必须已经用 getOwnedSpace 做过归属检查。 */
 export function spaceDTO(db: Db, space: SpaceRow): SpaceDTO {
   const row = db.get<SpaceWithCounts>(`${SPACE_SELECT} WHERE s.id = ?`, space.id);
   if (!row) throw new Error(`空间 ${space.id} 在归属检查之后消失了`);
-  return toSpaceDTO(row);
+  return toSpaceDTO(row, pendingReportCounts(db, 'p.space_id = ?', space.id).get(space.id) ?? 0);
 }
 
 export function createSpace(deps: AppDeps, owner: UserRow, input: { name: string; description?: string }): SpaceDTO {

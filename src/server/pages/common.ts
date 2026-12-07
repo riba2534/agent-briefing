@@ -9,8 +9,9 @@ import { folderPath } from '../folders';
 import { unauthorized } from '../lib/errors';
 import { parseBriefing } from '../../shared/briefing';
 import { validCarriedFrom } from '../../shared/briefing/answers';
-import type { AnnotationAnchor, ParsedBriefing, ReviewAnswers } from '../../shared/briefing/types';
+import type { AnnotationAnchor, PageType, ParsedBriefing, ReviewAnswers } from '../../shared/briefing/types';
 import type { AnnotationPlacement, PageStatusDTO } from '../../shared/web-api';
+import { reportTypeField } from './page-type';
 
 /**
  * 重新确认 key 仍然有效（没被吊销、空间所有者没被停用，条件同 requireApiKey）。
@@ -52,12 +53,18 @@ export function pageRef(page: Pick<PageRow, 'id' | 'slug'>): string {
   return page.slug ?? page.id;
 }
 
-/** Agent API 响应里的 page 对象。 */
-export function pageSummary(deps: AppDeps, page: PageRow) {
+/** 汇报不用等结果：之后用不带 wait 的 review 取。 */
+export function reportCollectHint(page: Pick<PageRow, 'id' | 'slug'>): string {
+  return `GET /api/v1/pages/${pageRef(page)}/review 取（不带 wait）`;
+}
+
+/** Agent API 响应里的 page 对象。type 是当前版本的类型，汇报时多一个 type: report。 */
+export function pageSummary(deps: AppDeps, page: PageRow, type: PageType) {
   return {
     id: page.id,
     slug: page.slug,
     title: page.title,
+    ...reportTypeField(type),
     path: folderPath(deps.db, page.folder_id),
     status: effectiveStatus(page),
     version: page.current_version,

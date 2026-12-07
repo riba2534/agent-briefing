@@ -275,7 +275,7 @@ async function main() {
     }
     // iOS 主屏幕图标：满版不透明，系统自己裁圆角
     await shot('icons/apple-touch-icon.png', page1(iconSvg(180, fullBleed(logo, 1))), 180, 180);
-    // 快捷方式「下一份待批阅」：同一个 logo，圆章里的对勾换成向右的箭头
+    // 快捷方式「下一份待处理」：同一个 logo，圆章里的对勾换成向右的箭头
     const arrow = logo.check.replace(/ d="[^"]*"/, ' d="M19.6 22.5h5.2M22.6 20.2l2.3 2.3-2.3 2.3"');
     await shot('icons/shortcut-next-192.png', page1(favicon.replace(logo.check, arrow).replace('<svg ', '<svg width="192" height="192" ')), 192, 192, { opaque: false });
 
@@ -329,9 +329,9 @@ async function main() {
       ],
       shortcuts: [
         {
-          name: '下一份待批阅',
-          short_name: '待批阅',
-          description: '打开最近更新的一份待批阅',
+          name: '下一份待处理',
+          short_name: '待处理',
+          description: '打开最近更新的一份待处理（待批阅的方案或待阅的汇报）',
           url: '/next',
           icons: [png('/icons/shortcut-next-192.png', 192)],
         },

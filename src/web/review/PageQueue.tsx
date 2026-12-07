@@ -9,10 +9,11 @@ import { flushSync } from 'react-dom';
 import { Link } from 'react-router';
 import { api } from '../api';
 import { IconCaretRight, IconCheck } from '../components/icons';
-import { pageHref, spaceHref } from '../pages/lib/space-view';
+import { pageHref, pendingWord, spaceHref } from '../pages/lib/space-view';
 import { StatusMark, VerdictChip } from '../ui/StatusChip';
 import { loadQueue, pausableTimer, type OtherSpace, type QueueData, type SubmittedPage } from './advance';
 import type { QueueAnchor, QueueEntry, ReviewQueue } from './navigation';
+import { ackSuffix } from './report';
 
 export type { OtherSpace };
 
@@ -65,7 +66,12 @@ export function useReviewQueue(spaceId: string, anchor: QueueAnchor): QueueState
   return { queue: data?.queue ?? null, others: data?.others ?? [], fresh: data?.tick === tick, reload, adopt };
 }
 
-function QueueLink({ dir, entry }: { dir: 'prev' | 'next'; entry: QueueEntry | null }) {
+/** 队列里只有方案时叫「待批阅」（和以前一样）；有汇报时叫「待处理」。 */
+function queueWord(queue: Pick<ReviewQueue, 'mixed'>): string {
+  return pendingWord(queue.mixed ? 'mixed' : 'plan');
+}
+
+function QueueLink({ dir, entry, noun }: { dir: 'prev' | 'next'; entry: QueueEntry | null; noun: string }) {
   const word = dir === 'prev' ? '上一份' : '下一份';
   const body = (
     <>
@@ -82,7 +88,7 @@ function QueueLink({ dir, entry }: { dir: 'prev' | 'next'; entry: QueueEntry | n
   }
   const title = entry.title || '（无标题）';
   return (
-    <Link className={`btn sm q-btn ${dir}`} to={pageHref(entry.id)} state={FROM_QUEUE} aria-label={`${word}待批阅：${title}`} title={title}>
+    <Link className={`btn sm q-btn ${dir}`} to={pageHref(entry.id)} state={FROM_QUEUE} aria-label={`${word}${noun}：${title}`} title={title}>
       {body}
     </Link>
   );
@@ -92,24 +98,25 @@ function QueueLink({ dir, entry }: { dir: 'prev' | 'next'; entry: QueueEntry | n
 export function QueueNav({ queue }: { queue: ReviewQueue | null }) {
   if (!queue || queue.total === 0) return null;
   const { position, total, prev, next } = queue;
+  const noun = queueWord(queue);
   return (
-    <nav className="queue-nav" aria-label="待批阅的页面">
+    <nav className="queue-nav" aria-label={`${noun}的页面`}>
       {position !== null ? (
         <span className="q-pos">
           <span aria-hidden="true">
-            待批阅 <b>{position}</b>/{total}
+            {noun} <b>{position}</b>/{total}
           </span>
           <span className="sr-only">
-            第 {position} 份待批阅，共 {total} 份
+            第 {position} 份{noun}，共 {total} 份
           </span>
         </span>
       ) : (
         <span className="q-pos">
-          还有 <b>{total}</b> 份待批阅
+          还有 <b>{total}</b> 份{noun}
         </span>
       )}
-      {position !== null ? <QueueLink dir="prev" entry={prev} /> : null}
-      <QueueLink dir="next" entry={next} />
+      {position !== null ? <QueueLink dir="prev" entry={prev} noun={noun} /> : null}
+      <QueueLink dir="next" entry={next} noun={noun} />
     </nav>
   );
 }
@@ -120,19 +127,26 @@ export interface NextUpProps {
   space: { id: string; name: string };
   /** 主操作（打开下一份；没有时去别的空间或回到列表）的引用：提交成功后把焦点放过去。 */
   actionRef: RefObject<HTMLAnchorElement | null>;
+  /** 刚处理完的这一份是汇报：「都批完了」改说「待处理的都处理完了」（队列空了时 queue.mixed 认不出来）。 */
+  report?: boolean;
 }
 
-/** 批完之后：下一份待批阅；这个空间批完了就说清楚，给回到列表的入口，别的空间还有待批阅时也给入口。 */
-export function NextUp({ queue, others, space, actionRef }: NextUpProps) {
+/**
+ * 批完之后：下一份待批阅；这个空间批完了就说清楚，给回到列表的入口，别的空间还有待批阅时也给入口。
+ * 队列里有汇报（或刚处理完的是汇报）时改叫「待处理」，只有方案时文字和以前一样。
+ */
+export function NextUp({ queue, others, space, actionRef, report = false }: NextUpProps) {
   if (queue.next) {
     const title = queue.next.title || '（无标题）';
     return (
-      <section className="banner next-up" aria-label="下一份待批阅">
+      <section className="banner next-up" aria-label={`下一份${queueWord(queue)}`}>
         <span className="ico" aria-hidden="true">
           <StatusMark kind="needs" />
         </span>
         <div className="grow">
-          <div className="nu-label">下一份待批阅 · 还有 {queue.total} 份</div>
+          <div className="nu-label">
+            下一份{queueWord(queue)} · 还有 {queue.total} 份
+          </div>
           <div className="nu-title">{title}</div>
         </div>
         <div className="acts">
@@ -145,13 +159,16 @@ export function NextUp({ queue, others, space, actionRef }: NextUpProps) {
     );
   }
   const first = others[0];
+  // 只有方案时照旧说「待批阅都批完了」；有汇报时两类都说得通：「待处理的都处理完了」
+  const mixed = report || queue.mixed === true;
+  const doneLabel = mixed ? '待处理的都处理完了' : '待批阅都批完了';
   return (
-    <section className="banner ok next-up" aria-label="待批阅都批完了">
+    <section className="banner ok next-up" aria-label={doneLabel}>
       <span className="ico" aria-hidden="true">
         <IconCheck />
       </span>
       <div className="grow">
-        <b>「{space.name}」里的待批阅都批完了。</b>
+        <b>{mixed ? `「${space.name}」里待处理的都处理完了。` : `「${space.name}」里的待批阅都批完了。`}</b>
         {first ? (
           <div className="sub">
             别的空间还有：
@@ -171,7 +188,7 @@ export function NextUp({ queue, others, space, actionRef }: NextUpProps) {
             <Link className="btn sm" to={spaceHref(space.id, { kind: 'all' })}>
               回到页面列表
             </Link>
-            <Link ref={actionRef} className="btn sm primary" to={spaceHref(first.id, { kind: 'all' }, 'pending')} aria-label={`去「${first.name}」的待批阅`}>
+            <Link ref={actionRef} className="btn sm primary" to={spaceHref(first.id, { kind: 'all' }, 'pending')} aria-label={`去「${first.name}」的${pendingWord(mixed ? 'mixed' : 'plan')}`}>
               去「{first.name}」
               <IconCaretRight />
             </Link>
@@ -231,6 +248,7 @@ export interface AdvanceNoticeProps {
 
 /**
  * 提交后自动进入下一份时，新页面页头下面的一条提示：上一份的标题和结论，「返回查看」回到上一份（提交后的状态和操作都还在）。
+ * 上一份是汇报时写「已阅「标题」」，有批注、总评时接「，提交了 N 条批注」。
  * 在正文流里，不浮在内容上；到时间自己收起，已经滚出屏幕时直接移除并补回滚动位置。标题按纯文本显示。
  */
 export function AdvanceNotice({ from, msgId, onDismiss }: AdvanceNoticeProps) {
@@ -280,17 +298,26 @@ export function AdvanceNotice({ from, msgId, onDismiss }: AdvanceNoticeProps) {
     };
   }, []);
   const title = from.title || '（无标题）';
+  const report = from.type === 'report';
   return (
     <div ref={ref} className={`advanced${leaving ? ' leaving' : ''}`}>
       <div className="adv-inner">
-        <section className="banner ok adv" aria-label="上一份已提交">
+        <section className={`banner ${report ? 'ack' : 'ok'} adv`} aria-label={report ? '上一份已阅' : '上一份已提交'}>
           <span className="ico" aria-hidden="true">
             <IconCheck />
           </span>
-          <div className="grow" id={msgId}>
-            已提交「<b className="adv-title">{title}</b>」，结论 <VerdictChip verdict={from.verdict} />
-            <span className="sr-only">。现在打开的是下一份待批阅。</span>
-          </div>
+          {report ? (
+            <div className="grow" id={msgId}>
+              <VerdictChip verdict={from.verdict} type="report" />「<b className="adv-title">{title}</b>」
+              {from.feedback ? ackSuffix(from.feedback) : null}
+              <span className="sr-only">。现在打开的是下一份待处理的页面。</span>
+            </div>
+          ) : (
+            <div className="grow" id={msgId}>
+              已提交「<b className="adv-title">{title}</b>」，结论 <VerdictChip verdict={from.verdict} />
+              <span className="sr-only">。现在打开的是下一份待批阅。</span>
+            </div>
+          )}
           <div className="acts">
             <Link className="btn sm" to={pageHref(from.id)} state={FROM_QUEUE} aria-label={`返回查看上一份：${title}`}>
               返回查看

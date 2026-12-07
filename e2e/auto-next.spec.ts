@@ -319,9 +319,14 @@ test.describe('不该跳、跳过打不开的、太慢时留在本页', () => {
         await new Promise((res) => setTimeout(res, 6000));
         await r.continue().catch(() => {});
       });
+      const submitted = page.waitForResponse((r) => r.url().includes('/review/submit') && r.request().method() === 'POST');
       await submit(page, touch, '同意并提交');
-      await page.waitForTimeout(4600);
-      expect(await state(page)).toMatchObject({ path: `/p/${e3.id}`, modalOpen: false });
+      // 4 秒从提交成功算起：CI 上慢的机器先存草稿、再提交，要一两秒（实测 1.6 秒）；4 秒到了以后，macOS 上的 WebKit
+      // 回到顶部、画「批完了」、弹窗收起又要两三秒（实测 2.8 秒）。所以等提交返回后，最多轮询 9 秒到弹窗关掉。
+      // 不会因此放过「没按时放弃」：队列请求拖了 6 秒，没按时放弃的话 6 秒时就跳走了，下面核对地址会失败
+      await submitted;
+      await expect.poll(async () => (await state(page)).modalOpen, { timeout: 9000 }).toBe(false);
+      expect((await state(page)).path).toBe(`/p/${e3.id}`);
       await page.waitForTimeout(6500);
       expect((await state(page)).path).toBe(`/p/${e3.id}`);
       await expect(page.locator('section.next-up')).toBeVisible();

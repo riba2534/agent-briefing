@@ -16,6 +16,11 @@ function rule(selector: string): string {
 }
 
 describe('review.css：手机和平板', () => {
+  it('链接文字和标出的真实域名各自隔离双向文本（文字里没闭合的 RLO 不能把域名倒过来）', () => {
+    expect(css).toMatch(/\.review-page :is\(\.doc a, \.doc \.link-plain, \.rp-link-text\)\{unicode-bidi:isolate\}/);
+    expect(css).toMatch(/\.review-page \.link-domain\{unicode-bidi:isolate;direction:ltr\}/);
+  });
+
   it('视口高度不用裸的 100vh：每个 100vh 后面紧跟同一属性的 dvh 写法', () => {
     const decls = [...css.matchAll(/([a-z-]+):([^;{}]*\b100vh\b[^;{}]*);\s*([a-z-]+):([^;{}]*)/g)];
     const total = css.match(/\b100vh\b/g)?.length ?? 0;

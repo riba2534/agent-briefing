@@ -19,18 +19,15 @@ import { createPortal, flushSync } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { countRequired, isDecisionAnswered } from '../../shared/briefing';
 import { isAnnotatableBlock } from '../../shared/briefing/markdown';
-import type { AnnotationAnchor, AnnotationKind, BriefingBlock, DecisionAnswer, ParsedBriefing, ReviewAnswers, Verdict } from '../../shared/briefing/types';
+import type { AnnotationAnchor, AnnotationKind, BriefingBlock, DecisionAnswer, PageType, ParsedBriefing, ReviewAnswers, Verdict } from '../../shared/briefing/types';
 import type {
   AnnotationDTO,
   AnnotationResponse,
   CreateAnnotationRequest,
-  OkResponse,
   PageDetailResponse,
   ReopenReviewRequest,
-  ResolveAnnotationRequest,
   ReviewMutationResponse,
   SubmitReviewRequest,
-  UpdateAnnotationRequest,
 } from '../../shared/web-api';
 import { api, errorCode, errorField, errorMessage } from '../api';
 import { pageHref, spaceHref } from '../pages/lib/space-view';
@@ -40,13 +37,14 @@ import { CancelButton } from '../components/dialogs';
 import { IconCaretRight, IconCheck, IconClose, IconPencil, IconSparkle } from '../components/icons';
 import { formatDateTime, formatRelative } from '../ui/format';
 import { Modal } from '../ui/Modal';
-import { MarkLabel, StatusChip, StatusMark, VerdictChip } from '../ui/StatusChip';
+import { MarkLabel, StatusChip, StatusMark, TypeTag, VerdictChip } from '../ui/StatusChip';
 import { browserStorage } from '../ui/storage';
 import { useToast } from '../ui/toast';
 import { isNetworkError, useOnline, useReconnect } from '../ui/network';
 import { inputModality, useInputModality, type InputModality } from '../ui/viewport';
 import { notifyPendingChanged } from '../pwa/badge';
 import {
+  annotationApi,
   annotationCountText,
   AnnotationItem,
   AnnotationPopover,
@@ -64,6 +62,7 @@ import {
   answersForDraftSave,
   carryAnswers,
   clearLocalDraft,
+  dropChangedCarries,
   initialDraft,
   issueDecisionId,
   markDraftSaved,
@@ -73,15 +72,16 @@ import {
   sanitizeAnswers,
   writeLocalDraft,
 } from './draft';
-import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR } from './markdown';
+import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR, openDetailsFor } from './markdown';
 import { isTypingTarget, nextUnanswered, previousDecision } from './navigation';
 import { findNextReview, within, type QueueData, type SubmittedPage } from './advance';
 import { AdvanceNotice, cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
 import { buildQuote, locateQuote } from './quote';
-import { Overview } from './Overview';
+import { Overview, ReportOverview } from './Overview';
 import { RecapDecision } from './RecapDecision';
-import { VERDICT_LABEL } from '../../shared/review';
-import { agentPrompt, checkSubmit, COMMENT_MAX_CHARS } from './submit';
+import { ACKNOWLEDGED_LABEL, VERDICT_LABEL } from '../../shared/review';
+import { ackButtonLabel, ackSuffix, ackToast, feedbackText, type ReportFeedback } from './report';
+import { agentPrompt, COMMENT_MAX_CHARS, submitStep } from './submit';
 import { applyRecommended, appliedRecommendedMessage, carryByDecision, type CarryMap } from './carry';
 import { draftSyncNote, OFFLINE_ACTION_MESSAGE, OFFLINE_ANNOTATION_MESSAGE, OFFLINE_SUBMIT_MESSAGE } from './offline';
 import { nextPicked, pendingHighlight, tappedBlock, TOUCH_ACTION_LABEL, TOUCH_SELECTION_SETTLE_MS, touchActionKind } from './touch';
@@ -194,6 +194,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const isCurrent = data.version.isCurrent;
   const { decisions, blocks } = parsed;
   const title = parsed.frontMatter?.title || data.page.title;
+  /** 看的这一版的类型：汇报（看完点「已阅」）或方案。同一页面不同版本可以不同。 */
+  // 带选择题的一律按方案（和服务端 page-type.ts 同一条规则）：上线前旧程序存下的、front matter 里恰好写了 type: report 的方案照旧当方案
+  // 已经给过「要求修改」「否决」的也按方案（新程序给汇报存的结论只有同意 = 已阅，那只可能是旧数据）
+  const storedVerdict = data.review?.verdict;
+  const pageType: PageType =
+    parsed.frontMatter?.type === 'report' && parsed.decisions.length === 0 && (!storedVerdict || storedVerdict === 'approve') ? 'report' : 'plan';
+  const isReport = pageType === 'report';
   const blockById = useMemo(() => new Map(blocks.map((b) => [b.id, b])), [blocks]);
   const decisionIndex = useMemo(() => new Map(decisions.map((d, i) => [d.id, i])), [decisions]);
 
@@ -207,6 +214,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   /** 已归档的页面不能提交（Agent 那边被告知不要再等），恢复后才能批阅。 */
   const archived = isCurrent && pageStatus === 'archived';
   const editable = isCurrent && !submitted && !conflict && !archived;
+  const [busy, setBusy] = useState(false);
+  /**
+   * 能不能写、改批注。汇报点了「已阅」之后到跳走之前（busy）没有确认弹窗挡着，这时写的批注服务端会拒绝、页面又马上跳走，
+   * 所以先关掉批注入口。方案提交时有确认弹窗挡着，和 editable 一样。
+   */
+  const annotatable = editable && !(isReport && busy);
 
   /** 这个空间的待批阅队列（页头的上一份、下一份，提交后的「下一份」）。锚点用打开页面时的更新时间，提交后也按原来的位置找下一份。 */
   const queueState = useReviewQueue(data.page.space.id, { id: pageId, updatedAt: data.page.updatedAt });
@@ -340,7 +353,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   /** 全部按推荐：改没答的题和推荐已改的沿用题（见 recommendedTargets），这一版亲手改过的不动。 */
   const onAllRecommended = () => {
     const current = draftRef.current.answers;
-    const { answers, touched, changed } = applyRecommended(decisions, current, carryByDecision(decisions, current, data.previousReview));
+    const { answers, touched, changed } = applyRecommended(decisions, current, carryByDecision(decisions, current, data.previousReview, init.changed));
     toast(appliedRecommendedMessage(touched.length, changed));
     if (touched.length === 0) return;
     commit({ answers });
@@ -380,24 +393,24 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       if (code === 'review_submitted') {
         // 自己刚提交时在途的草稿请求会收到这个错误，忽略。
         if (reviewRef.current?.state === 'submitted') return;
-        toast('这份批阅已经在别处提交，页面已刷新');
+        toast(isReport ? '这份汇报已经在别处点了「已阅」，页面已刷新' : '这份批阅已经在别处提交，页面已刷新');
         onReload();
         return;
       }
       if (code === 'already_collected') {
-        toast('Agent 已经取走了批阅结果，不能再修改');
+        toast(isReport ? 'Agent 已经取走了结果，不能再撤回' : 'Agent 已经取走了批阅结果，不能再修改');
         onReload();
         return;
       }
       if (code === 'page_archived') {
         // 在别处归档了：页面刷新成只读，草稿还在，恢复后接着批
-        toast('这个页面已经归档，恢复后才能提交；填的内容都还在');
+        toast(isReport ? '这个页面已经归档，恢复后才能点「已阅」；写的批注和总评都还在' : '这个页面已经归档，恢复后才能提交；填的内容都还在');
         onReload();
         return;
       }
       toast(errorMessage(err));
     },
-    [detectConflict, onReload, toast],
+    [detectConflict, onReload, toast, isReport],
   );
   handleWriteErrorRef.current = handleWriteError;
 
@@ -497,7 +510,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const dismissTapRef = useRef(false);
 
   useEffect(() => {
-    if (!editable) {
+    if (!annotatable) {
       setSel(null);
       setPop(null);
       setPicked(null);
@@ -536,7 +549,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       document.removeEventListener('selectionchange', onSelChange);
       document.removeEventListener('pointerdown', onPointerDown, true);
     };
-  }, [editable, checkSelection]);
+  }, [annotatable, checkSelection]);
 
   const openPopFromSelection = () => {
     if (!sel) return;
@@ -587,7 +600,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     }
     const dismissed = dismissTapRef.current;
     dismissTapRef.current = false;
-    if (!editable || pop || dismissed || inputModality() !== 'touch') return;
+    if (!annotatable || pop || dismissed || inputModality() !== 'touch') return;
     const tapped = tappedBlock(target, isAnnotatableId);
     setPicked((cur) => nextPicked(cur, tapped));
   };
@@ -639,10 +652,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     }
   };
 
+  // 改、删、标为已解决都带上正在看的版本：Agent 已经发了新版本时服务端回 version_conflict，和新建批注一样走 handleWriteError
   const updateAnnotation = async (a: AnnotationDTO, kind: AnnotationKind, body: string): Promise<boolean> => {
     try {
-      const req: UpdateAnnotationRequest = { kind, body };
-      const res = await api<AnnotationResponse>('PATCH', `/api/web/annotations/${encodeURIComponent(a.id)}`, req);
+      const res = await annotationApi.update(a.id, version, kind, body);
       setAnnotations((list) => list.map((x) => (x.id === a.id ? res.annotation : x)));
       return true;
     } catch (err) {
@@ -653,7 +666,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   const deleteAnnotation = async (a: AnnotationDTO) => {
     try {
-      await api<OkResponse>('DELETE', `/api/web/annotations/${encodeURIComponent(a.id)}`);
+      await annotationApi.remove(a.id, version);
       setAnnotations((list) => list.filter((x) => x.id !== a.id));
       toast('批注已删除');
     } catch (err) {
@@ -665,11 +678,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const toggleResolved = async (a: AnnotationDTO) => {
     setResolving(a.id);
     try {
-      const req: ResolveAnnotationRequest = { resolved: a.status !== 'resolved' };
-      const res = await api<AnnotationResponse>('POST', `/api/web/annotations/${encodeURIComponent(a.id)}/resolve`, req);
+      const res = await annotationApi.resolve(a.id, version, a.status !== 'resolved');
       setPrevAnnotations((list) => list.map((x) => (x.id === a.id ? res.annotation : x)));
     } catch (err) {
-      toast(isNetworkError(err) ? OFFLINE_ACTION_MESSAGE : errorMessage(err));
+      handleWriteError(err);
     } finally {
       setResolving(null);
     }
@@ -728,6 +740,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     window.clearTimeout(flashTimer.current);
     const range = rangesRef.current.get(a.id);
     if (range) {
+      openDetailsFor(range.startContainer);
       scrollIntoClearView(range, 'center');
       setHighlight('anno-flash', [range]);
       flashTimer.current = window.setTimeout(() => setHighlight('anno-flash', []), 1200);
@@ -744,6 +757,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       toast(isPageAnchor(a) ? '这条批注挂在整页，没有对应的段落' : '正文里找不到这条批注对应的段落');
       return;
     }
+    openDetailsFor(el);
     scrollIntoClearView(el, 'center');
     setFlashBlock(a.anchor.block);
     flashTimer.current = window.setTimeout(() => setFlashBlock(null), 1200);
@@ -764,7 +778,6 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   /* ---------------- 提交、修改批阅、复制提示 ---------------- */
 
   const [confirm, setConfirm] = useState<Verdict | null>(null);
-  const [busy, setBusy] = useState(false);
   const commentRef = useRef<HTMLInputElement>(null);
   /**
    * 总评框展开着（平板和手机上提交栏放不下一直摆着的总评框，点「总评」才换出来；电脑上总评框一直在，这个状态不起作用）。
@@ -793,43 +806,62 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     commentRef.current?.focus();
   };
 
+  /** 方案：校验后弹确认框。汇报：点一下就提交「已阅」（verdict 一律 approve），不弹确认框（见 submitStep）。 */
   const startSubmit = (verdict: Verdict) => {
-    const check = checkSubmit({ verdict, decisions, answers: draft.answers, comment: draft.comment, annotationCount: annotations.length });
-    if (!check.ok) {
+    // 汇报一点就提交、没有确认弹窗：正在写的批注（浮层或侧栏里的编辑框）还没存，先让人保存或取消，免得提交后跟着页面跳走丢掉
+    if (isReport && (pop || document.querySelector('.r-side .anno-item.editing'))) {
+      toast('先保存或取消正在写的批注，再点「已阅」');
+      return;
+    }
+    const step = submitStep({ type: pageType, online, verdict, decisions, answers: draft.answers, comment: draft.comment, annotationCount: annotations.length });
+    if (step.kind === 'invalid') {
+      const { check } = step;
       toast(check.message);
       if (check.code === 'required_unanswered') setNeed(new Set(check.missing));
       if (check.decisionId) scrollToDecision(check.decisionId);
       else openComment();
       return;
     }
-    if (!online) {
+    if (step.kind === 'offline') {
       // 不打开确认弹窗：草稿已经在本机，什么都不会丢
       toast(OFFLINE_SUBMIT_MESSAGE);
       return;
     }
-    setConfirm(verdict);
+    if (step.kind === 'confirm') setConfirm(step.verdict);
+    else void doSubmit(step.verdict);
   };
 
-  /** 提交成功、正在找下一份：确认弹窗留着，按钮写「已提交，正在找下一份…」。 */
+  /** 提交成功、正在找下一份：确认弹窗留着，按钮写「已提交，正在找下一份…」（汇报没有弹窗：「已阅」按钮写「正在找下一份…」）。 */
   const [advancing, setAdvancing] = useState(false);
+  /**
+   * 汇报提交成功、还在找下一份时先不换成「已阅」后的样子（没有确认弹窗挡着，换了会先闪一下再跳走）：
+   * 结果先放在这里，留在本页时（stayAfterSubmit）再用上。
+   */
+  const heldRef = useRef<ReviewMutationResponse | null>(null);
 
-  const doSubmit = async () => {
-    if (!confirm) return;
+  /** 随「已阅」交给 Agent 的批注和总评（N 和确认框的条数算法一致，含从更早版本带过来的）。 */
+  const reportFeedback = (comment: string | null | undefined): ReportFeedback => ({ annotations: annotations.length, comment: !!comment?.trim() });
+
+  const doSubmit = async (verdict: Verdict) => {
     setBusy(true);
     let submittedVerdict: Verdict;
     try {
       await flush();
       const d = draftRef.current;
-      const req: SubmitReviewRequest = { version, verdict: confirm, answers: d.answers, comment: d.comment };
+      const req: SubmitReviewRequest = { version, verdict, answers: d.answers, comment: d.comment };
       const res = await api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/submit`, req);
       cancel();
       reviewRef.current = res.review;
-      setReview(res.review);
-      setPageStatus(res.page.status);
+      if (isReport) {
+        heldRef.current = res;
+      } else {
+        setReview(res.review);
+        setPageStatus(res.page.status);
+      }
       clearLocalDraft(storage, pageId, version);
       setNeed(new Set());
       notifyPendingChanged();
-      submittedVerdict = res.review.verdict ?? confirm;
+      submittedVerdict = res.review.verdict ?? verdict;
     } catch (err) {
       setConfirm(null);
       setBusy(false);
@@ -850,7 +882,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       ? await within(findNextReview((path) => api('GET', path), data.page.space.id, { id: pageId, updatedAt: data.page.updatedAt }), ADVANCE_TIMEOUT_MS)
       : null;
     if (!aliveRef.current) return;
-    if (found?.kind === 'next' && onAdvance?.({ id: pageId, title, verdict: submittedVerdict }, found.detail)) {
+    const from = isReport
+      ? { id: pageId, title, verdict: submittedVerdict, type: pageType, feedback: reportFeedback(draftRef.current.comment) }
+      : { id: pageId, title, verdict: submittedVerdict };
+    if (found?.kind === 'next' && onAdvance?.(from, found.detail)) {
       // 正常情况下马上换页、这个组件随之卸载；换页被打断（例如同时按了后退）时别让确认弹窗一直卡着
       window.setTimeout(() => {
         if (aliveRef.current) stayAfterSubmit(null);
@@ -862,6 +897,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   /** 提交后留在本页（这个空间批完了，或者下一份没取到）：回到顶部看「批完了」或「下一份」，焦点放到它的主操作上。 */
   const stayAfterSubmit = (data: QueueData | null) => {
+    const held = heldRef.current;
+    heldRef.current = null;
+    if (held) {
+      setReview(held.review);
+      setPageStatus(held.page.status);
+    }
     setAdvancing(false);
     setBusy(false);
     setConfirm(null);
@@ -869,7 +910,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     if (data) queueState.adopt(data);
     else queueState.reload();
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    toast('已提交批阅');
+    toast(isReport ? ackToast(reportFeedback(held?.review.comment ?? draftRef.current.comment)) : '已提交批阅');
   };
 
   /** 恢复已归档的页面，回到待批阅；重新载入后接着批（草稿还在）。 */
@@ -878,7 +919,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     try {
       await api('POST', `/api/web/pages/${encodeURIComponent(pageId)}/restore`);
       notifyPendingChanged();
-      toast('已恢复，可以接着批阅');
+      toast(isReport ? '已恢复，可以接着看' : '已恢复，可以接着批阅');
       onReload();
     } catch (err) {
       handleWriteError(err);
@@ -892,7 +933,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     try {
       const req: ReopenReviewRequest = { version };
       const res = await api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/reopen`, req);
-      const next: DraftState = { answers: sanitizeAnswers(decisions, res.review.answers), comment: res.review.comment };
+      // 撤回后接着批：沿用过来、和上一版对不上的答案同样去掉（见 dropChangedCarries）
+      const answers = dropChangedCarries(decisions, sanitizeAnswers(decisions, res.review.answers), data.previousReview).answers;
+      const next: DraftState = { answers, comment: res.review.comment };
       draftRef.current = next;
       setDraft(next);
       reviewRef.current = res.review;
@@ -903,7 +946,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       setFocusNextUp(false);
       queueState.reload();
       notifyPendingChanged();
-      toast('已撤回提交，可以继续修改；改完需要重新提交');
+      toast(isReport ? '已撤回「已阅」，可以接着写批注；看完再点「已阅」' : '已撤回提交，可以继续修改；改完需要重新提交');
       // 更早版本上没随批阅提交过的批注，这一版提交着时只能挂在「上一版没发出的批注」里；撤回后它们带进这一版，重新取一次批注
       if (prevAnnotations.some((a) => !a.submitted)) {
         try {
@@ -926,7 +969,14 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const [promptFallback, setPromptFallback] = useState<string | null>(null);
   const copyPrompt = async () => {
     if (!review?.verdict) return;
-    const text = agentPrompt({ publicUrl, title, version, verdict: review.verdict, ref: data.page.slug ?? pageId });
+    const text = agentPrompt({
+      publicUrl,
+      title,
+      version,
+      verdict: review.verdict,
+      ref: data.page.slug ?? pageId,
+      report: isReport ? reportFeedback(review.comment) : undefined,
+    });
     if (await copyText(text)) toast('已复制，发给 Agent 即可');
     else setPromptFallback(text);
   };
@@ -1018,9 +1068,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   const { answers, comment } = draft;
   const required = countRequired(decisions, answers);
-  // 沿用的题：沿用第几版、推荐已改、上一版的选项已经没有了。只在能作答时标
+  // 沿用的题：沿用第几版、推荐已改、上一版的选项已经没有了、题目和上一版不同。只在能作答时标
   const previousReview = data.previousReview;
-  const carry = useMemo<CarryMap>(() => (editable ? carryByDecision(decisions, answers, previousReview) : {}), [editable, decisions, answers, previousReview]);
+  const carry = useMemo<CarryMap>(
+    () => (editable ? carryByDecision(decisions, answers, previousReview, init.changed) : {}),
+    [editable, decisions, answers, previousReview, init.changed],
+  );
   const recChangedAny = decisions.some((d) => carry[d.id]?.recChanged);
   const answeredAll = decisions.filter((d) => isDecisionAnswered(d, answers[d.id])).length;
   // 上一版的批注：已经发给 Agent 的（可标为已解决）和没随批阅提交过、等 Agent 发布下一版时带过去的（只读）
@@ -1066,7 +1119,50 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const verdict = review?.verdict ?? null;
 
   let stateBanner: ReactNode = null;
-  if (submitted && verdict) {
+  if (submitted && verdict && isReport) {
+    // 汇报：结论只有「已阅」，说清楚随它交出去了几条批注、有没有总评
+    const what = feedbackText(reportFeedback(review.comment));
+    const said = review.comment ? <div className="said">总评：{review.comment}</div> : null;
+    if (collected) {
+      stateBanner = (
+        <div className="banner collected">
+          <span className="ico" aria-hidden="true">
+            <IconCheck />
+          </span>
+          <div className="grow">
+            <b>{review.collectedByKeyName ?? 'Agent'}</b> {atTime(review.collectedAt).trimStart()}取走了结果（<VerdictChip verdict={verdict} type="report" />
+            {what ? `，${what}` : null}）。
+            <div className="sub">页面已只读。如需补充意见，请让 Agent 发布新版本。</div>
+            {said}
+          </div>
+        </div>
+      );
+    } else {
+      stateBanner = (
+        <div className="banner ack">
+          <span className="ico" aria-hidden="true">
+            <IconCheck />
+          </span>
+          <div className="grow">
+            你{atTime(review.submittedAt)}标为 <VerdictChip verdict={verdict} type="report" />
+            {ackSuffix(reportFeedback(review.comment))}。
+            {isCurrent ? <div className="sub">Agent 取走之前你还可以撤回；取走后页面变为只读，Agent 发布新版本时会回到「待阅」。</div> : null}
+            {said}
+          </div>
+          {isCurrent ? (
+            <div className="acts">
+              <button type="button" className="btn sm" onClick={() => void copyPrompt()}>
+                复制给 Agent 的提示
+              </button>
+              <button type="button" className="btn sm" disabled={busy} onClick={() => void reopen()}>
+                撤回已阅
+              </button>
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+  } else if (submitted && verdict) {
     if (collected) {
       stateBanner = (
         <div className="banner collected">
@@ -1121,7 +1217,77 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       </span>
     </button>
   );
-  if (editable) {
+  // 总评开关和总评框：方案和汇报共用（汇报的总评可选；方案选「否决」时必填）
+  const commentToggle = (
+    <button
+      type="button"
+      className={`btn sm fill comment-toggle${comment.trim() ? ' filled' : ''}`}
+      aria-expanded={commentOpen}
+      aria-controls="review-comment"
+      aria-label={commentOpen ? '收起总评' : comment.trim() ? '总评（已填写）' : '总评'}
+      title={!commentOpen && comment.trim() ? comment.trim() : undefined}
+      // 按下时不让总评框失焦：点「收起」由 onClick 收起
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => {
+        if (!commentOpen) {
+          openComment();
+          return;
+        }
+        setCommentOpen(false);
+        commentRef.current?.blur();
+      }}
+    >
+      {commentOpen ? <IconClose /> : '总评'}
+    </button>
+  );
+  const commentInput = (
+    <input
+      id="review-comment"
+      ref={commentRef}
+      className="input comment"
+      aria-label="总评"
+      placeholder={isReport ? '总评（可选）' : '总评（可选；选「否决」时必填）'}
+      value={comment}
+      maxLength={COMMENT_MAX_CHARS}
+      // 汇报点了「已阅」、还在提交或找下一份时不再改（没有确认弹窗挡着）
+      readOnly={isReport && busy}
+      onChange={(e) => commit({ comment: e.target.value })}
+      onBlur={() => {
+        // 离开总评框就收回去（切到别的应用时也会失焦，那时不收）
+        if (document.hasFocus()) setCommentOpen(false);
+      }}
+    />
+  );
+  if (editable && isReport) {
+    // 汇报：没有题，不显示进度环和「必答」；只有一个「已阅」，有批注、总评时写明一起提交（手机窄屏上用短说法，读屏名称写全）
+    const label = ackButtonLabel(reportFeedback(comment), advancing ? 'advancing' : busy ? 'submitting' : 'idle');
+    bar = (
+      <>
+        {syncNote?.kind === 'unsynced' ? (
+          <div className="progress">
+            <div className="progress-text">
+              <span className="unsaved" title={syncNote.title}>
+                {syncNote.text}
+              </span>
+            </div>
+          </div>
+        ) : null}
+        {/* 离线、或草稿被服务器拒绝时单独一行说清楚（一直挂着，读屏才会播报内容的变化） */}
+        <div className="sync-note" role="status">
+          {syncNote && syncNote.kind !== 'unsynced' ? syncNote.text : null}
+        </div>
+        {annoBtn}
+        {commentToggle}
+        {commentInput}
+        <div className="btns ack">
+          <button type="button" ref={submitBtnRef} className="btn primary" disabled={busy} aria-label={label.long} onClick={() => startSubmit('approve')}>
+            <span className="lbl-long">{label.long}</span>
+            <span className="lbl-short">{label.short}</span>
+          </button>
+        </div>
+      </>
+    );
+  } else if (editable) {
     const pct = required.total === 0 ? 100 : Math.round((required.answered / required.total) * 100);
     const hasOpen = nextUnanswered(decisions, answers, null) !== null;
     // 有推荐已改的沿用题时不给「都好了」的暗示：进度照算，但不画对勾、「同意并提交」不突出
@@ -1162,40 +1328,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
           </button>
         ) : null}
         {annoBtn}
-        <button
-          type="button"
-          className={`btn sm fill comment-toggle${comment.trim() ? ' filled' : ''}`}
-          aria-expanded={commentOpen}
-          aria-controls="review-comment"
-          aria-label={commentOpen ? '收起总评' : comment.trim() ? '总评（已填写）' : '总评'}
-          title={!commentOpen && comment.trim() ? comment.trim() : undefined}
-          // 按下时不让总评框失焦：点「收起」由 onClick 收起
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            if (!commentOpen) {
-              openComment();
-              return;
-            }
-            setCommentOpen(false);
-            commentRef.current?.blur();
-          }}
-        >
-          {commentOpen ? <IconClose /> : '总评'}
-        </button>
-        <input
-          id="review-comment"
-          ref={commentRef}
-          className="input comment"
-          aria-label="总评"
-          placeholder="总评（可选；选「否决」时必填）"
-          value={comment}
-          maxLength={COMMENT_MAX_CHARS}
-          onChange={(e) => commit({ comment: e.target.value })}
-          onBlur={() => {
-            // 离开总评框就收回去（切到别的应用时也会失焦，那时不收）
-            if (document.hasFocus()) setCommentOpen(false);
-          }}
-        />
+        {commentToggle}
+        {commentInput}
         <div className="btns">
           <button type="button" className="btn danger" disabled={busy} onClick={() => startSubmit('reject')}>
             否决
@@ -1210,21 +1344,21 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       </>
     );
   } else {
-    const summary = `已答 ${answeredAll}/${decisions.length} 题 · 批注 ${annotations.length} 条`;
+    const summary = isReport ? `批注 ${annotations.length} 条` : `已答 ${answeredAll}/${decisions.length} 题 · 批注 ${annotations.length} 条`;
     let chip: ReactNode;
     let text: string;
     let actions: ReactNode = null;
     if (submitted && verdict) {
-      chip = <StatusChip status={collected ? 'collected' : 'reviewed'} spin={!collected && isCurrent && !conflict} />;
-      text = collected
-        ? `${review.collectedByKeyName ?? 'Agent'} ${formatRelative(review.collectedAt)}取走 · 结论：${VERDICT_LABEL[verdict]} · ${summary}`
-        : `结论：${VERDICT_LABEL[verdict]} · ${summary}`;
+      chip = <StatusChip status={collected ? 'collected' : 'reviewed'} type={pageType} spin={!collected && isCurrent && !conflict} />;
+      // 方案：「结论：同意 · 已答 x/y 题 · 批注 N 条」。汇报：没取走时左边的状态已经写了「已阅」，只写「批注 N 条」；取走后状态是「已被取走」，补上「已阅」
+      const result = isReport ? (collected ? `${ACKNOWLEDGED_LABEL} · ${summary}` : summary) : `结论：${VERDICT_LABEL[verdict]} · ${summary}`;
+      text = collected ? `${review.collectedByKeyName ?? 'Agent'} ${formatRelative(review.collectedAt)}取走 · ${result}` : result;
       const nextLink = nextPage ? (
         <Link
           className="btn sm primary"
           to={pageHref(nextPage.id)}
           state={FROM_QUEUE}
-          aria-label={`下一份待批阅：${nextPage.title || '（无标题）'}`}
+          aria-label={`${isReport ? '下一份待处理' : '下一份待批阅'}：${nextPage.title || '（无标题）'}`}
           title={nextPage.title || undefined}
         >
           下一份
@@ -1243,7 +1377,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         actions = (
           <>
             <button type="button" className="btn sm" disabled={busy} onClick={() => void reopen()}>
-              修改批阅
+              {isReport ? '撤回已阅' : '修改批阅'}
             </button>
             <button type="button" className={`btn sm${nextLink ? '' : ' primary'}`} onClick={() => void copyPrompt()}>
               <span className="lbl-long">复制给 Agent 的提示</span>
@@ -1261,7 +1395,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       text = conflict.latest ? `Agent 刚发布了第 ${conflict.latest} 版，这一版不能再提交` : 'Agent 刚发布了新版本，这一版不能再提交';
     } else if (archived) {
       chip = <MarkLabel kind="idle">已归档</MarkLabel>;
-      text = '页面已归档，恢复后才能批阅';
+      text = isReport ? '页面已归档，恢复后才能点「已阅」' : '页面已归档，恢复后才能批阅';
       actions = (
         <button type="button" className="btn sm primary" disabled={busy} onClick={() => void restore()}>
           恢复
@@ -1269,7 +1403,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       );
     } else {
       chip = <MarkLabel kind="idle">只读</MarkLabel>;
-      text = `第 ${version} 版是旧版本，没有提交过批阅`;
+      text = isReport ? `第 ${version} 版是旧版本，没有点过「已阅」` : `第 ${version} 版是旧版本，没有提交过批阅`;
     }
     if (!isCurrent || conflict) {
       actions = (
@@ -1324,7 +1458,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                 {title}
               </h1>
               <div className="r-status">
-                {isCurrent ? <StatusChip status={pageStatus} /> : <MarkLabel kind="idle">旧版本 · 只读</MarkLabel>}
+                <TypeTag type={pageType} />
+                {isCurrent ? <StatusChip status={pageStatus} type={pageType} /> : <MarkLabel kind="idle">旧版本 · 只读</MarkLabel>}
               </div>
             </div>
             <div className="r-meta">
@@ -1374,7 +1509,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                   !
                 </span>
                 <div className="grow">
-                  <b>Agent 刚发布了{conflict.latest ? `第 ${conflict.latest} 版` : '新版本'}。</b>这一版已不能再批阅。
+                  <b>Agent 刚发布了{conflict.latest ? `第 ${conflict.latest} 版` : '新版本'}。</b>
+                  {isReport ? '这一版不能再点「已阅」了。' : '这一版已不能再批阅。'}
                   <div className="sub">{conflictNote(conflict, annotations.length > 0)}</div>
                 </div>
                 <div className="acts">
@@ -1408,7 +1544,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                 </span>
                 <div className="grow">
                   这个页面已归档。
-                  {submitted ? null : <div className="sub">归档后不能提交批阅，Agent 也不会再等结果。要接着批，先恢复；填过的内容都还在。</div>}
+                  {submitted ? null : (
+                    <div className="sub">
+                      {isReport
+                        ? '归档后不能点「已阅」，Agent 也不会再等结果。要接着看，先恢复；写过的批注和总评都还在。'
+                        : '归档后不能提交批阅，Agent 也不会再等结果。要接着批，先恢复；填过的内容都还在。'}
+                    </div>
+                  )}
                 </div>
                 {submitted ? null : (
                   <div className="acts">
@@ -1423,10 +1565,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
             {stateBanner}
 
             {submitted && isCurrent && !conflict && !advancing && queueState.fresh && queueState.queue ? (
-              <NextUp queue={queueState.queue} others={queueState.others} space={space} actionRef={nextActionRef} />
+              <NextUp queue={queueState.queue} others={queueState.others} space={space} actionRef={nextActionRef} report={isReport} />
             ) : null}
 
-            {editable && init.source === 'older-local' ? (
+            {editable && init.source === 'older-local' && !isReport ? (
               <div className="banner warn older-draft">
                 <span className="ico" aria-hidden="true">
                   <IconPencil />
@@ -1437,6 +1579,18 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                 </div>
               </div>
             ) : null}
+            {editable && init.source === 'older-local' && isReport && init.comment.trim() ? (
+              // 汇报没有题，带过来的只有总评
+              <div className="banner warn older-draft">
+                <span className="ico" aria-hidden="true">
+                  <IconPencil />
+                </span>
+                <div className="grow">
+                  你在第 {init.fromVersion} 版写的总评还没同步到服务器，Agent 就发了第 {version} 版。
+                  <div className="sub">这份草稿存在这台设备上，已带到这一版的总评里，看一遍再点「已阅」。</div>
+                </div>
+              </div>
+            ) : null}
 
             {carriedAnnos.count > 0 ? (
               <div className="banner info carried-banner">
@@ -1444,7 +1598,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                   <IconPencil />
                 </span>
                 <div className="grow">
-                  你在{carriedAnnos.from !== null ? `第 ${carriedAnnos.from} 版` : '更早版本上'}写的 <b>{carriedAnnos.count} 条批注</b>还没发给 Agent，已带到这一版，提交时一起发出。
+                  你在{carriedAnnos.from !== null ? `第 ${carriedAnnos.from} 版` : '更早版本上'}写的 <b>{carriedAnnos.count} 条批注</b>还没发给 Agent，已带到这一版，
+                  {isReport ? '点「已阅」时一起发出。' : '提交时一起发出。'}
                 </div>
                 <div className="acts">
                   <button type="button" className="btn sm" onClick={() => showSidebarSection(annoCardRef)}>
@@ -1472,15 +1627,19 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
             ) : null}
           </div>
 
-          <Overview
-            frontMatter={parsed.frontMatter}
-            decisions={decisions}
-            answers={answers}
-            carry={carry}
-            editable={editable}
-            onJump={jumpTo}
-            onAllRecommended={onAllRecommended}
-          />
+          {isReport ? (
+            <ReportOverview frontMatter={parsed.frontMatter} editable={editable} origin={typeof window === 'undefined' ? null : window.location.origin} />
+          ) : (
+            <Overview
+              frontMatter={parsed.frontMatter}
+              decisions={decisions}
+              answers={answers}
+              carry={carry}
+              editable={editable}
+              onJump={jumpTo}
+              onAllRecommended={onAllRecommended}
+            />
+          )}
 
           <article
             className="doc"
@@ -1501,7 +1660,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               <BriefingDocument
                 blocks={blocks}
                 renderDecision={renderDecision}
-                onBlockAnnotate={editable ? onBlockAnnotate : undefined}
+                onBlockAnnotate={annotatable ? onBlockAnnotate : undefined}
                 annotatedBlocks={annotatedBlocks}
                 flashBlock={flashBlock}
                 pickedBlock={picked}
@@ -1527,7 +1686,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               ref={barRef}
               className={`submit-bar${editable ? '' : ' ro'}${syncNote && syncNote.kind !== 'unsynced' ? ' has-note' : ''}${editable && commentOpen ? ' comment-open' : ''}`}
               role="region"
-              aria-label={editable ? '提交批阅' : '批阅状态'}
+              aria-label={isReport ? (editable ? '标为已阅' : '汇报状态') : editable ? '提交批阅' : '批阅状态'}
             >
               {bar}
             </div>
@@ -1576,8 +1735,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                 {!editable
                   ? '这一版没有批注。'
                   : touch
-                    ? '长按选中正文里的文字，或点一下某一段，再点屏幕下方出现的按钮写批注。批注会和你的选择一起提交。'
-                    : '选中正文里的文字，点「批注」写下意见；也可以给整段加批注。批注会和你的选择一起提交。'}
+                    ? `长按选中正文里的文字，或点一下某一段，再点屏幕下方出现的按钮写批注。${isReport ? '批注会和「已阅」一起交给 Agent。' : '批注会和你的选择一起提交。'}`
+                    : `选中正文里的文字，点「批注」写下意见；也可以给整段加批注。${isReport ? '批注会和「已阅」一起交给 Agent。' : '批注会和你的选择一起提交。'}`}
               </div>
             ) : (
               <div className="anno-list">
@@ -1587,7 +1746,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                     annotation={a}
                     quote={quoteOf(a)}
                     view={annoView}
-                    editable={editable}
+                    editable={annotatable}
                     onJump={jumpToAnnotation}
                     onUpdate={updateAnnotation}
                     onDelete={(x) => void deleteAnnotation(x)}
@@ -1636,7 +1795,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
           footer={
             <>
               <CancelButton label="再看看" aria-label="再看看" aria-keyshortcuts="Escape" disabled={busy} onClick={() => setConfirm(null)} />
-              <button type="button" className="btn primary" disabled={busy} onClick={() => void doSubmit()}>
+              <button type="button" className="btn primary" disabled={busy} onClick={() => void doSubmit(confirm)}>
                 {advancing ? '已提交，正在找下一份…' : busy ? '提交中…' : '确认提交'}
               </button>
             </>

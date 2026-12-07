@@ -49,6 +49,8 @@ export interface QueueEntry {
 export interface ReviewQueue {
   /** 这个空间里待批阅的页面数（和「待批阅」列表上的数字一致）。 */
   total: number;
+  /** 队列里有汇报（待阅）时为 true：界面上把「待批阅」叫成「待处理」。只有方案时不设。 */
+  mixed?: true;
   /** 当前页是待批阅队列里的第几份（从 1 开始）；当前页不是待批阅时为 null。 */
   position: number | null;
   /** 队列里排在当前页前面的一份；当前页不是待批阅时为 null。 */
@@ -81,12 +83,13 @@ export function buildQueue(list: PageListResponse, anchor: QueueAnchor): ReviewQ
     return p ? { id: p.id, title: p.title } : null;
   };
   const total = list.counts.pending;
+  const mixed = (list.typeCounts?.report ?? 0) > 0 || items.some((p) => p.type === 'report') ? { mixed: true as const } : {};
   const i = items.findIndex((p) => p.id === anchor.id);
-  if (i >= 0) return { total, position: i + 1, prev: entry(i - 1), next: entry(i + 1) };
+  if (i >= 0) return { total, ...mixed, position: i + 1, prev: entry(i - 1), next: entry(i + 1) };
   const after = items.findIndex((p) => sortsAfter(p, anchor));
   // 列表被截断（待批阅超过接口上限）时，后面可能还有没返回的，不绕回第一份
   const complete = items.length >= total;
-  return { total, position: null, prev: null, next: after >= 0 ? entry(after) : complete ? entry(0) : null };
+  return { total, ...mixed, position: null, prev: null, next: after >= 0 ? entry(after) : complete ? entry(0) : null };
 }
 
 /** 别的空间里还有待批阅的：不含当前空间，按接口返回的顺序（最近更新的空间在前）。 */

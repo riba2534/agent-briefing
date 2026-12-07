@@ -2,7 +2,7 @@
  * 网页接口（/api/web/*，会话 cookie + CSRF）的请求和响应类型。前后端共用，改动由 leader 负责。
  * 路由清单和错误码见 CONTRACT.md。时间字段都是 ISO 8601 UTC 字符串。
  */
-import type { AnnotationAnchor, AnnotationKind, ReviewAnswers, Verdict } from './briefing/types';
+import type { AnnotationAnchor, AnnotationKind, PageType, ReviewAnswers, Verdict } from './briefing/types';
 
 /* ---------------- 账号 ---------------- */
 
@@ -248,8 +248,10 @@ export interface SpaceDTO {
   counts: {
     /** 未归档页面数 */
     pages: number;
-    /** 待批阅（status=pending，未归档） */
+    /** 待处理（status=pending，未归档），方案和汇报都算 */
     pending: number;
+    /** pending 里当前版本是汇报的（待阅）；pending - pendingReports 是要做决定的方案。旧服务端不返回 */
+    pendingReports?: number;
     /** 已批阅、等 Agent 取走（status=reviewed，未归档） */
     reviewed: number;
     archived: number;
@@ -313,17 +315,31 @@ export interface PageListItemDTO {
   /** 当前版本的来源 key 名称 */
   keyName: string | null;
   updatedAt: string;
+  /** 当前版本的类型：plan 方案、report 汇报。旧服务端不返回，按 plan 处理。 */
+  type?: PageType;
 }
 
 /**
- * GET /api/web/spaces/:spaceId/pages?folderId=&status=
+ * GET /api/web/spaces/:spaceId/pages?folderId=&status=&type=
  * - 不传 folderId：整个空间（递归）；folderId=root：只看空间根下直接放的页面；folderId=fd_...：只看这个目录下直接放的页面。
  * - status：all（默认，不含已归档）| pending | reviewed | collected | archived
- * counts 是同一个 folderId 范围内各状态的数量，用于标签页上的数字。
+ * - type：不传为全部；plan 只看方案；report 只看汇报（按当前版本的类型）。其他值 400 invalid_request。
+ * counts 是同一个 folderId、同一个 type 范围内各状态的数量，用于状态标签页上的数字。
+ * typeCounts 是同一个 folderId、同一个 status 范围内方案和汇报各有多少，用于类型筛选上的数字。
  */
 export interface PageListResponse {
   items: PageListItemDTO[];
   counts: { all: number; pending: number; reviewed: number; collected: number; archived: number };
+  /** 旧服务端不返回。 */
+  typeCounts?: { plan: number; report: number };
+}
+
+/** 列表的类型筛选：all 为全部，plan 只看方案，report 只看汇报（按当前版本的类型）。 */
+export const PAGE_TYPE_FILTERS = ['all', 'plan', 'report'] as const satisfies readonly ('all' | PageType)[];
+export type PageTypeFilter = (typeof PAGE_TYPE_FILTERS)[number];
+
+export function isPageTypeFilter(v: string): v is PageTypeFilter {
+  return (PAGE_TYPE_FILTERS as readonly string[]).includes(v);
 }
 
 export interface PageVersionInfoDTO {
@@ -423,10 +439,10 @@ export interface PreviousReviewDTO {
   /** 那一版的批阅提交了没有。 */
   submitted: boolean;
   /**
-   * 那一版各题的推荐和选项名，键是题目 id：用来判断推荐有没有变（「推荐已改为 …」），
-   * 以及说明沿用的选项在这一版已经不存在。options 的键是选项 id，值是选项名。
+   * 那一版各题的题干、推荐和选项名，键是题目 id：用来判断题目有没有换（题干或所选选项的文字变了就不沿用答案）、
+   * 推荐有没有变（「推荐已改为 …」），以及说明沿用的选项在这一版已经不存在。options 的键是选项 id，值是选项名。
    */
-  decisions: Record<string, { recommended: string[]; options: Record<string, string> }>;
+  decisions: Record<string, { question: string; recommended: string[]; options: Record<string, string> }>;
 }
 
 /** PUT /api/web/pages/:pageId/review/draft：自动保存草稿。只能保存当前版本、未提交的批阅。 */
@@ -440,6 +456,9 @@ export interface SaveDraftRequest {
  * POST /api/web/pages/:pageId/review/submit
  * approve：必答题都要答完；reject：comment 必填；revise：至少一条批注或 comment。
  * version 不是当前版本时返回 409 version_conflict（Agent 刚发布了新版本）。
+ * 汇报（这一版的 type 为 report）：前端传 approve，表示「已阅」，批注和总评都可以为空。服务端对汇报一律按 approve 存
+ * （还在用缓存旧前端的浏览器可能传 revise / reject），不检查必答和总评；返回的 review.verdict 也是 approve。
+ * 给 Agent 的结果里，汇报这一版的 approve 显示为 acknowledged（已阅）。
  */
 export interface SubmitReviewRequest {
   version: number;
@@ -466,15 +485,29 @@ export interface CreateAnnotationRequest {
   body: string;
 }
 
-/** PATCH /api/web/annotations/:annotationId */
+/**
+ * PATCH /api/web/annotations/:annotationId。
+ * 删除（DELETE 同一地址）没有请求体，页面所在的版本放在查询参数 `?pageVersion=` 里，规则和这里的 pageVersion 一样。
+ */
 export interface UpdateAnnotationRequest {
   kind?: AnnotationKind;
   body?: string;
+  /**
+   * 页面所在的版本（正在看的那一版）。传了且不是当前版本（Agent 已经发了新版本）时 409 `version_conflict`，
+   * 和新建批注、存草稿、提交的版本冲突一样（currentVersion 是最新版本号），不管这条批注写在哪一版、是不是从更早版本带过来的。
+   * 不传时不查（缓存的旧前端），按批注本身能不能改判断。
+   */
+  pageVersion?: number;
 }
 
 /** POST /api/web/annotations/:annotationId/resolve */
 export interface ResolveAnnotationRequest {
   resolved: boolean;
+  /**
+   * 页面所在的版本，规则同 UpdateAnnotationRequest.pageVersion：在最新版本的侧栏里操作，
+   * 页面停在旧版本时 409 `version_conflict`（先刷新，看到 Agent 在新版本里的回复再决定）。
+   */
+  pageVersion?: number;
 }
 
 export interface AnnotationResponse {
