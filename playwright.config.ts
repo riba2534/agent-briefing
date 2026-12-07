@@ -1,13 +1,23 @@
 /**
  * 浏览器检查（e2e/）：生产构建 + 临时数据目录，三种引擎 × 机主实际用的 7 个尺寸。用法见 README「开发与测试」。
  *
- *   npm run e2e                                  # 构建后跑全部
+ *   npm run e2e:docker                           # macOS 本机：在 Docker 容器里构建并跑 Chromium、Firefox（scripts/e2e-docker.sh）
+ *   npm run e2e                                  # Linux 和 CI：构建后跑全部
  *   npx playwright test --project='chromium-*'   # 只跑一种引擎（已经构建过）
  *   E2E_BUILD=/path/to/dist npx playwright test  # 拿别的构建跑（例如旧提交）
  */
 import net from 'node:net';
 import { defineConfig, type Project } from '@playwright/test';
 import type { Options } from './e2e/support/test';
+
+// macOS 本机直接起浏览器跑检查，两次把系统的窗口服务（WindowServer）搞崩、整个登录会话被登出。
+// 本机只在容器里跑（npm run e2e:docker）；CI（GitHub 的 macOS 机器跑 WebKit）不受影响
+if (process.platform === 'darwin' && !process.env.CI && process.env.E2E_ALLOW_MACOS !== '1') {
+  throw new Error(
+    '不要在 macOS 本机直接跑浏览器检查：会把系统的窗口服务搞崩。用 npm run e2e:docker 在容器里跑（参数和 playwright test 一样），' +
+      'WebKit 看 GitHub CI 的 macOS 任务。确实要在本机跑时设 E2E_ALLOW_MACOS=1。',
+  );
+}
 
 /** 找一个空闲端口：同一台机器上可能有别的会话也在跑检查。 */
 async function freePort(): Promise<number> {

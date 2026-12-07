@@ -459,9 +459,10 @@ ADMIN_USERNAME=admin ADMIN_PASSWORD=dev-password npm run dev:server   # 后端�
 npm run dev:web     # 前端，http://localhost:5173，接口转发到 8787
 npm test            # 测试
 npm run check       # 类型检查 + 测试 + 构建
-npx playwright install --with-deps chromium webkit firefox   # 第一次跑浏览器检查前装浏览器
-npm run e2e         # 构建后跑浏览器检查（三种引擎 × 7 个尺寸）
+npm run e2e:docker  # 浏览器检查：在 Docker 容器里构建，跑 Chromium、Firefox × 7 个尺寸
 ```
+
+**macOS 本机不要直接跑 `npx playwright test`（也不要跑 `npm run e2e`），只用 `npm run e2e:docker`**：在 macOS 上直接起 Playwright 的浏览器跑检查，曾两次把系统的窗口服务（WindowServer）搞崩，登录会话被登出、所有程序被关掉。容器里的浏览器跑在 Docker 的 Linux 虚拟机里、用软件渲染，不经过 macOS 的窗口服务。详见下面的「浏览器检查」。
 
 `npm run build` 把前端打到 `dist/web`（含 Service Worker `sw.js`，入口 HTML 里写构建号），服务端打成 `dist/server/main.js` 和 `dist/server/cli.js` 两个单文件，运行时不需要 `node_modules`。`PWA=off npm run build` 不生成 Service Worker，部署这样的构建会让所有设备注销已装的 Service Worker（应急用，见部署手册）。
 
@@ -473,6 +474,7 @@ src/
 e2e/               # 浏览器检查（Playwright）：批阅页的遮挡、跳转落点、输入时页面不动、提交后进入下一份
 deploy/            # 部署、回滚、快照脚本和它们的测试
 scripts/
+├── e2e-docker.sh  # 在 Docker 容器里跑浏览器检查（npm run e2e:docker）
 ├── readme-shots/  # 重新生成 README 截图和动图
 └── pwa-assets/    # 重新生成图标、iOS 启动画面和安装界面用的截图
 docs/              # 部署手册、设计方案、第一版范围
@@ -480,7 +482,7 @@ docs/              # 部署手册、设计方案、第一版范围
 
 ### 浏览器检查
 
-`e2e/` 下是用 [Playwright Test](https://playwright.dev/docs/intro) 写的浏览器检查，CI 在每个 PR 和主干上都跑：Chromium、Firefox 在 Linux 上，WebKit 在 macOS 上（Linux 版 WebKit 用 CPU 画阴影，这个页面滚动时每秒只有几帧），每种引擎分 3 片并行；失败时截图、trace 和报告留在任务的 Artifacts 里。本机 `npm run e2e` 一条命令跑完：先构建，再用生产构建在 127.0.0.1 的空闲端口上起服务，数据放在临时目录，通过网页接口和 Agent API 灌数据，不连线上，也不需要外网。
+`e2e/` 下是用 [Playwright Test](https://playwright.dev/docs/intro) 写的浏览器检查，CI 在每个 PR 和主干上都跑：Chromium、Firefox 在 Linux 上，WebKit 在 macOS 上（Linux 版 WebKit 用 CPU 画阴影，这个页面滚动时每秒只有几帧），每种引擎分 3 片并行；失败时截图、trace 和报告留在任务的 Artifacts 里。本机 `npm run e2e:docker` 一条命令跑完：在 Docker 容器里先构建，再用生产构建在容器内 127.0.0.1 的空闲端口上起服务，数据放在临时目录，通过网页接口和 Agent API 灌数据，不连线上，也不需要外网（第一次在容器里装依赖时要连 npm）。
 
 每个检查在机主实际用的 7 个尺寸上跑：手机 390×844、iPad mini 竖屏 744×1133、平板竖屏 820×1180、iPad Pro 竖屏 1024×1366、平板横屏 1180×820、电脑 1440×900、机主的电脑窗口 2050×1100。前 5 个开触摸模拟，打开页面后先点一下空白处，让站点进入触屏输入方式（`html[data-input="touch"]`）。
 
@@ -497,17 +499,31 @@ docs/              # 部署手册、设计方案、第一版范围
 | `partial.spec.ts` | 一页多题时按题提交：提交栏「更多」和概要卡里的「先交已答的 N 题」、确认框列出这几题、进入下一份的提示、返回查看时的横幅和锁住的题、撤回、剩下的整页同意；入口和已交的题不让提交栏变高、菜单整个在视口里；自动进入下一份跳过交了一部分的页面，页头「上一份」能走到它，批完了那一屏给入口；交完留在本页、队列回来得慢时，正在写的总评不被抢走焦点 |
 | `verdicts.spec.ts` | 「不归我管，别跟了」「先放着」：概要卡和提交栏「更多」里都点得到、点一下就交出去并进入下一份、撤回、Agent 取到的值和 next；待处理最早来的在前，取走、移动、归档后恢复、撤回不改位置 |
 
-常用：
+在容器里跑：`npm run e2e:docker`（`scripts/e2e-docker.sh`）在 Playwright 官方镜像里构建并跑检查，`--` 后面的参数原样交给 `playwright test`。
 
 ```bash
-npx playwright test --project='chromium-*'          # 只跑一种引擎（已经 npm run build 过）
-npx playwright test --project=webkit-phone e2e/review-typing.spec.ts
-npx playwright test -g '总评框'                      # 按标题筛
-E2E_BUILD=/path/to/dist npx playwright test         # 拿另一份构建跑（例如旧提交），不重新构建
-npx playwright show-report                          # 看上一次的报告；失败的检查带截图和 trace
+npm run e2e:docker                                                    # 构建后跑 Chromium、Firefox 的全部检查
+npm run e2e:docker -- --project='chromium-*'                          # 只跑一种引擎
+npm run e2e:docker -- --project=chromium-phone e2e/review-typing.spec.ts
+npm run e2e:docker -- e2e/partial.spec.ts:115                         # 只跑这一行上的检查
+npm run e2e:docker -- -g '总评框' --repeat-each 3 --workers 2         # 按标题筛、每个跑 3 遍
+npm run e2e:docker -- --project='webkit-*' e2e/notes.spec.ts          # WebKit 要显式指定，结果只作参考
+E2E_DOCKER_BUILD=0 npm run e2e:docker -- e2e/notes.spec.ts            # 不重新构建，用仓库里现有的 dist/
+E2E_BUILD=/path/to/dist npm run e2e:docker                            # 拿另一份构建跑（例如旧提交），只读挂进容器
+npx playwright show-report                                            # 看上一次的报告；失败的检查带截图和 trace
 ```
 
+- **镜像和 Node**：用 `mcr.microsoft.com/playwright:v<版本>-noble`，版本取 `package-lock.json` 里 `@playwright/test` 的版本，浏览器和测试库对得上；本机没有时自动拉取（约 3.6 GB）。1.65.2 的镜像自带 Node 26.14，满足 `engines`；脚本每次在容器里核对 Node 主版本不低于 `engines`，以后镜像跟不上时会报错停下。
+- **依赖**：仓库挂到容器的 `/work`，但容器里的 `node_modules` 不用本机那份（原生模块是 macOS 的），放在 Docker 卷 `agent-briefing-e2e-node-modules-<锁文件和镜像的哈希>` 里，第一次跑时 `npm ci`；锁文件没变的 worktree 共用一份，变了另装一份。npm 缓存在卷 `agent-briefing-e2e-npm-cache`。旧卷用 `docker volume ls --filter name=agent-briefing-e2e` 查、`docker volume rm` 删。
+- **产物**：构建（`dist/`）、HTML 报告（`playwright-report/`）、失败的截图和 trace（`test-results/`）都写回仓库，这几个目录已被 `.gitignore` 忽略。`npx playwright show-report` 只在本机起一个静态服务、用平时的浏览器打开报告，不起 Playwright 的浏览器。
+- **资源上限**：容器最多用 6 个 CPU 核、5 GB 内存（不用 swap）、1 GB 的 `/dev/shm`，跑完自动删除；`--workers` 默认 4、最多 4，只接受整数。Docker 虚拟机还跑着别的容器，不要把它吃满；别的机器上可以用 `E2E_DOCKER_CPUS`、`E2E_DOCKER_MEMORY` 调整。`--ui`、`--headed`、`--debug` 要开窗口，容器里会直接拒绝。
+- **WebKit**：默认只跑 Chromium、Firefox。WebKit 用 `--project='webkit-*'` 显式指定时能跑，但 Linux 版 WebKit 没有 GPU、用 CPU 画大块模糊阴影，这个页面滚动时每秒只有几帧，平滑滚动、动画和计时相关的检查会假失败。WebKit 的结果以 GitHub CI 的 macOS 任务为准。
+- **中断**：Ctrl-C 或者命令被杀掉时，脚本会停掉容器。万一留下了，用 `docker ps --filter label=agent-briefing-e2e=1` 查、`docker stop` 停。
+- **macOS 本机直接跑会被拦住**：`playwright.config.ts` 在 macOS 上（不在 CI 里）直接报错退出，`npm run e2e`、`npx playwright test` 都一样。确实要在本机跑时设 `E2E_ALLOW_MACOS=1`，风险自担。Linux 机器上可以直接跑：`npx playwright install --with-deps chromium webkit firefox` 装浏览器，`npm run e2e` 构建后跑三种引擎，参数和上面一样（把 `npm run e2e:docker --` 换成 `npx playwright test`）。
+
 加一条新的检查：在 `e2e/` 下对应的文件里加一个 `test(...)`，或者新建 `*.spec.ts`，从 `./support/test` 引入 `test`、`expect`。每个测试用 `longPage()` 或 `space.publish(markdown)` 在自己的空间里发页面（测试之间并行跑，不共享数据），用 `openReview(page, touch, id)` 打开批阅页，别的页面用 `openPage(page, url)`（页面请求 10 秒没有响应时重开一次，并在测试结果上记一条）。`window.__ab`（`e2e/support/in-page.ts`）量悬浮元素挡住了哪里：`cover()`、`reveal(el)`、`card(id)`、`unobscured(el)`。只在某些尺寸上有意义的检查用 `test.skip(touch, '原因')` 或按 `size` 跳过，并写明原因。写之前先看 `e2e/support/test.ts` 开头的四条注意事项（页面要可见、量滚动时按坐标点、CSP 拦注入的样式、提交后留在本页时等确认框关掉），都是踩过的坑。
+
+**规矩：macOS 本机只用 `npm run e2e:docker` 跑浏览器检查，或者交给 CI；不要直接跑 Playwright。** 复现偶发失败在 CI 上加重复次数（临时加一个 `--repeat-each` 的任务，合并前删掉），不要在本机加压；容器里的 `--repeat-each` 只用来跑几遍确认。给编码 Agent 的同一条规定写在 [AGENTS.md](AGENTS.md)。
 
 **规矩：改到批阅页、提交栏、软键盘、断点（媒体查询里的宽度）时，要补对应的浏览器检查**，写成「不该挡的没挡、不该动的没动」这样的通用判定，不要只针对这一次的 bug；PR 里写明新增了哪些检查、在哪些尺寸和引擎上跑过。悬浮元素的遮挡门槛（`review-layout.spec.ts` 的 `MAX_COVER`）需要调高时，在 PR 里写明量到的新值和原因。
 
