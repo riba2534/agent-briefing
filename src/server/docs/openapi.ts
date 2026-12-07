@@ -1,4 +1,7 @@
-/** /openapi.json：OpenAPI 3.1 描述 Agent API 的 10 个接口、Bearer 鉴权和统一的错误格式；页面分方案和汇报两类。 */
+/**
+ * /openapi.json：OpenAPI 3.1 描述 Agent API 的各个接口、Bearer 鉴权和统一的错误格式；页面分方案和汇报两类，
+ * Agent 不发新版本时可以写回复和进展（notes）。
+ */
 
 type Schema = Record<string, unknown>;
 
@@ -57,11 +60,13 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
       '请求或 Markdown 不合法（errors 一次列出全部问题），例如 invalid_front_matter、invalid_decision、decision_in_report（汇报里放了选择题）、invalid_request。' +
       '关键数字块写错（invalid_metrics）、内联图片不合格（invalid_image）不拒收，只出现在成功响应的 warnings 里',
     401: '缺少 key（missing_key）、key 无效（invalid_key）或已吊销（key_revoked）',
-    404: '页面或版本不存在（page_not_found / version_not_found）；不属于这个 key 所在空间的页面也是 404',
-    409: 'slug_taken 或 idempotency_conflict',
+    404:
+      '页面或版本不存在（page_not_found / version_not_found）；不属于这个 key 所在空间的页面也是 404。' +
+      '写回复时要回复的总评或批注不存在：reply_target_not_found',
+    409: 'slug_taken、idempotency_conflict，或页面的回复和进展已满 100 条（too_many_notes）',
     413: 'too_large：内容超过 1 MiB（按解压后计算，内联图片也算在内；有内联图片时错误信息里写图片张数、合计大小，line 指向最大的一张）',
-    415: 'unsupported_media_type：不支持的 Content-Type 或 Content-Encoding',
-    429: 'rate_limited（写操作每个 key 每分钟 60 次）或 too_many_waits（每个 key 同时最多 5 个等待）；带 Retry-After',
+    415: 'unsupported_media_type：不支持的 Content-Type 或 Content-Encoding（写回复和进展只接受 application/json）',
+    429: 'rate_limited（写操作每个 key 每分钟 60 次，含写回复和进展）或 too_many_waits（每个 key 同时最多 5 个等待）；带 Retry-After',
   };
   const errors = (...codes: number[]) => Object.fromEntries(codes.map((c) => [String(c), { $ref: `#/components/responses/E${c}` }]));
 
@@ -231,6 +236,29 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           },
         },
       },
+      '/api/v1/pages/{ref}/notes': {
+        post: {
+          operationId: 'createNote',
+          summary: '写一条回复或进展（不发新版本，不改页面状态，网站不会通知用户）',
+          description:
+            '回复总评（reply_to: "comment"，可带 version）、回复批注（reply_to: 批注 id）或写进展（不写 reply_to）。' +
+            '用于不需要用户重新决定的事，例如回答疑问、告诉用户已按他的选择做完；需要用户重新决定或正文要改时发新版本。' +
+            '同一目标已有一字不差的同样文字时不重复写，返回 200 和那一条（replayed: true）。每个页面最多 100 条。',
+          parameters: [refParam],
+          requestBody: { required: true, content: { 'application/json': { schema: ref('NoteRequest') } } },
+          responses: {
+            '201': json(ref('NoteResponse'), '已写入'),
+            '200': json(ref('NoteResponse'), '同一目标已有同样的文字，没有重复写（replayed: true）'),
+            ...errors(400, 401, 404, 409, 413, 415, 429),
+          },
+        },
+        get: {
+          operationId: 'listNotes',
+          summary: '列出已经写过的回复和进展（整页的，按写的先后）',
+          parameters: [refParam],
+          responses: { '200': json(ref('NotesResponse'), '回复和进展'), ...errors(401, 404) },
+        },
+      },
       '/api/v1/pages/{ref}/archive': {
         post: {
           operationId: 'archivePage',
@@ -333,7 +361,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             page: ref('PageSummary'),
             changed: { type: 'boolean' },
             annotations_carried: { type: 'object', properties: { open: { type: 'integer' } } },
-            replies_applied: { type: 'integer' },
+            replies_applied: { type: 'integer', description: 'front matter 的 replies 写入了几条（回复批注和回复总评合计）' },
             uncollected_review: nullable({
               type: 'object',
               properties: { version: { type: 'integer' }, verdict: { type: 'string', enum: verdictEnum, description: verdictText }, submitted_at: str() },
@@ -358,6 +386,11 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
                 collected_at: nullable(str()),
               },
             }),
+            notes: {
+              type: 'array',
+              items: ref('AgentNote'),
+              description: '你写过的回复和进展（整页的，按写的先后）；页面没有回复和进展时没有这个字段',
+            },
             next,
           },
         },
@@ -410,7 +443,12 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
                 annotations: { type: 'array', items: ref('ReviewAnnotation') },
               },
             },
-            markdown: str('给模型读的摘要；汇报的标题是「# 汇报已阅（第 N 版）」，没有「## 决定」一节'),
+            markdown: str('给模型读的摘要；汇报的标题是「# 汇报已阅（第 N 版）」，没有「## 决定」一节；有回复和进展时末尾多一节「## 你已经写过的回复和进展」'),
+            notes: {
+              type: 'array',
+              items: ref('AgentNote'),
+              description: '你写过的回复和进展（整页的，按写的先后）；页面没有回复和进展时没有这个字段',
+            },
             next,
           },
         },
@@ -422,6 +460,11 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             review: { type: 'null' },
             waited_seconds: { type: 'integer' },
             current_version: { type: 'integer', description: '请求的版本已经不是最新时给出' },
+            notes: {
+              type: 'array',
+              items: ref('AgentNote'),
+              description: '你写过的回复和进展（整页的，按写的先后）；页面没有回复和进展时没有这个字段',
+            },
             next,
           },
         },
@@ -435,6 +478,11 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             waited_seconds: { type: 'integer' },
             archived_at: str('归档时间（ISO 8601）'),
             current_version: { type: 'integer', description: '请求的版本已经不是最新时给出' },
+            notes: {
+              type: 'array',
+              items: ref('AgentNote'),
+              description: '你写过的回复和进展（整页的，按写的先后）；页面没有回复和进展时没有这个字段',
+            },
             next,
           },
         },
@@ -460,6 +508,69 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
         FoldersResponse: {
           type: 'object',
           properties: { path: str(), pages: { type: 'integer' }, folders: { type: 'array', items: ref('FolderNode') }, next },
+        },
+        NoteLink: {
+          type: 'object',
+          required: ['url', 'label'],
+          properties: { url: str('http(s) 地址'), label: nullable(str('没写时为 null，网页上显示域名')) },
+        },
+        NoteRequest: {
+          type: 'object',
+          required: ['text'],
+          properties: {
+            text: { type: 'string', minLength: 1, description: '去掉首尾空白后 1–1000 字（按码点），可以多行；按纯文本显示' },
+            reply_to: nullable({
+              type: 'string',
+              description: '不写为进展；"comment" 回复总评；批注 id（an_ 开头）回复这条批注',
+            }),
+            version: nullable({
+              type: 'integer',
+              minimum: 1,
+              description: '只和 reply_to: "comment" 一起用：回复第几版的总评；不写时回复最近一个已提交、总评不为空的版本',
+            }),
+            links: {
+              type: 'array',
+              maxItems: 5,
+              description: '每项是地址字符串，或 { label, url }；只接受 http(s) 完整地址，不带用户名密码，label 最多 60 字',
+              items: {
+                oneOf: [
+                  { type: 'string' },
+                  { type: 'object', required: ['url'], properties: { url: str(), label: nullable(str()) } },
+                ],
+              },
+            },
+          },
+        },
+        AgentNote: {
+          type: 'object',
+          properties: {
+            id: str('nt_ 开头'),
+            kind: { type: 'string', enum: ['progress', 'comment_reply', 'annotation_reply'] },
+            version: { type: 'integer', description: '写的时候页面是第几版' },
+            text: str(),
+            links: { type: 'array', items: ref('NoteLink') },
+            reply_to: nullable({
+              oneOf: [
+                { type: 'object', required: ['comment'], properties: { comment: { type: 'integer', description: '回复第几版的总评' } } },
+                { type: 'object', required: ['annotation'], properties: { annotation: str('批注 id') } },
+              ],
+            }),
+            created_at: str(),
+            seen: { type: 'boolean', description: '用户在网页上看过' },
+          },
+        },
+        NoteResponse: {
+          type: 'object',
+          properties: {
+            note: ref('AgentNote'),
+            page: { allOf: [ref('PageSummary'), { type: 'object', properties: { updated_at: str() } }] },
+            replayed: { type: 'boolean', description: '同一目标已有同样的文字，没有重复写' },
+            next,
+          },
+        },
+        NotesResponse: {
+          type: 'object',
+          properties: { notes: { type: 'array', items: ref('AgentNote') }, next },
         },
         ArchiveResponse: {
           type: 'object',

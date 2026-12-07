@@ -350,6 +350,8 @@ API key：abk_...
 | `GET /api/v1/folders[?path=]` | 列目录树 |
 | `GET /api/v1/pages/{ref}/source[?version=]` | 取某一版的 Markdown 原文 |
 | `POST /api/v1/pages/{ref}/archive` | 归档 |
+| `POST /api/v1/pages/{ref}/notes` | 不发新版本，回复总评、回复批注或写进展（例如「已按你的选择做完」）；不改页面状态，网站也不会通知你 |
+| `GET /api/v1/pages/{ref}/notes` | 列出 Agent 已经写过的回复和进展 |
 
 ### Agent 没在等的时候
 
