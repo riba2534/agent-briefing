@@ -473,3 +473,21 @@ describe('没用按题提交时一切照旧', () => {
     expect(detail.body.page.handover).toBeUndefined();
   });
 });
+
+describe('说明文档', () => {
+  it('/agent-guide.md 有按题提交和同时管很多页面两节，写明去重规则；/llms.txt 链过去；/openapi.json 的结论有 partial、列表项有 batch', async () => {
+    const { t } = await setup();
+    const guide = await call(t.app.request('/agent-guide.md'));
+    expect(guide.body).toContain('## 一页多题、按题提交 {#partial}');
+    expect(guide.body).toContain('## 同时管很多页面 {#many-pages}');
+    expect(guide.body).toContain('只按 slug + version 去重会漏掉同一版后面的批次和整页结论');
+    expect(guide.body).toContain('`id` 要稳定');
+    const llms = await call(t.app.request('/llms.txt'));
+    expect(llms.body).toContain('agent-guide.md#partial');
+    expect(llms.body).toContain('agent-guide.md#many-pages');
+    const api = await call(t.app.request('/openapi.json'));
+    const schemas = api.body.components.schemas;
+    expect(schemas.ReviewResultResponse.properties.review.properties.verdict.enum).toContain('partial');
+    expect(schemas.ListPagesResponse.properties.items.items.allOf[1].properties.batch.type).toBe('integer');
+  });
+});

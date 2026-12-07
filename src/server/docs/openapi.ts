@@ -11,10 +11,14 @@ const nullable = (s: Schema): Schema => ({ anyOf: [s, { type: 'null' }] });
 const strArray: Schema = { type: 'array', items: { type: 'string' } };
 
 const next = str('一句话说明下一步该做什么');
-const verdictEnum = ['approve', 'revise', 'reject', 'not_mine', 'on_hold', 'acknowledged'];
+const verdictEnum = ['approve', 'revise', 'reject', 'not_mine', 'on_hold', 'acknowledged', 'partial'];
 const verdictText =
   'approve 同意 / revise 要求修改 / reject 否决 / not_mine 不归我管，别跟了（停止跟进，归档页面）/ on_hold 先放着（现在不做也不催，等用户或实质变化）；' +
-  '这一版是汇报（type: report）时是 acknowledged（已阅）。具体怎么做看响应里的 next';
+  '这一版是汇报（type: report）时是 acknowledged（已阅）；partial：用户按题提交、只交了一部分题，整页还没有结论（只照 decisions 里的题做，undecided 里的继续等，见说明文档 #partial）。具体怎么做看响应里的 next';
+const batchProp = {
+  type: 'integer',
+  description: '只在用户按题提交过时出现：这一版的第几批（整页结论算最后一批），每次有新的可取结果都会变；定时扫列表时按 slug + version + batch 去重（说明文档 #many-pages）',
+};
 
 function json(schema: Schema, description: string) {
   return { description, content: { 'application/json': { schema } } };
@@ -368,7 +372,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             replies_applied: { type: 'integer', description: 'front matter 的 replies 写入了几条（回复批注和回复总评合计）' },
             uncollected_review: nullable({
               type: 'object',
-              properties: { version: { type: 'integer' }, verdict: { type: 'string', enum: verdictEnum, description: verdictText }, submitted_at: str() },
+              properties: { version: { type: 'integer' }, verdict: { type: 'string', enum: verdictEnum, description: verdictText }, submitted_at: str(), batch: batchProp },
             }),
             warnings: { type: 'array', items: ref('ErrorItem') },
             dry_run: { type: 'boolean' },
@@ -388,6 +392,9 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
                 verdict: nullable({ type: 'string', enum: verdictEnum, description: verdictText }),
                 submitted_at: nullable(str()),
                 collected_at: nullable(str()),
+                batch: batchProp,
+                decided: { ...strArray, description: '只在用户按题提交过时出现：已经交给你的题 id' },
+                undecided: { ...strArray, description: '只在用户按题提交过时出现：还没定的题 id（整页结论提交后为空数组）' },
               },
             }),
             notes: {
@@ -412,6 +419,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             recommended: strArray,
             followed_recommendation: nullable({ type: 'boolean' }),
             skipped: { type: 'boolean' },
+            batch: { type: 'integer', description: '只在用户按题提交过时出现：这题是这一版的第几批交的（整页结论管的题是最后一批）' },
           },
         },
         ReviewAnnotation: {
@@ -443,8 +451,23 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
                 submitted_at: str(),
                 collected_at: nullable(str()),
                 comment: str(),
-                decisions: { type: 'array', items: ref('ReviewDecision'), description: '每道选择题一项；汇报为空数组' },
+                decisions: {
+                  type: 'array',
+                  items: ref('ReviewDecision'),
+                  description: '每道选择题一项；汇报为空数组。用户按题提交过时只有这次交的题（之前交过的在 decided_earlier，还没定的在 undecided）',
+                },
                 annotations: { type: 'array', items: ref('ReviewAnnotation') },
+                batch: batchProp,
+                undecided: {
+                  type: 'array',
+                  description: '只在用户按题提交过时出现：还没决定的题，不要按推荐办，也不是用户跳过了；整页结论之后为空数组',
+                  items: { type: 'object', properties: { id: str(), question: str(), required: { type: 'boolean' } } },
+                },
+                decided_earlier: {
+                  type: 'array',
+                  description: '只在用户按题提交过时出现：之前已经交给你、这次不重复给的题（交在第几版、那一版第几批），照那时的决定办',
+                  items: { type: 'object', properties: { id: str(), question: str(), version: { type: 'integer' }, batch: { type: 'integer' } } },
+                },
               },
             },
             markdown: str('给模型读的摘要；汇报的标题是「# 汇报已阅（第 N 版）」，没有「## 决定」一节；有回复和进展时末尾多一节「## 你已经写过的回复和进展」'),
@@ -485,7 +508,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           properties: {
             items: {
               type: 'array',
-              items: { allOf: [ref('PageSummary'), { type: 'object', properties: { updated_at: str() } }] },
+              items: { allOf: [ref('PageSummary'), { type: 'object', properties: { updated_at: str(), batch: batchProp } }] },
             },
             next_cursor: nullable(str()),
             next,
