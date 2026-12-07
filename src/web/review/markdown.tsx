@@ -93,7 +93,7 @@ function renderImage(url: string, alt: string | null | undefined, ctx: Ctx, key:
     return (
       <span key={key} className="img-link plain" {...nq}>
         {label}
-        {img ? `（${img.display}）` : null}
+        {img ? <span className="link-domain">（{img.display}）</span> : null}
       </span>
     );
   }

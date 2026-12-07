@@ -665,3 +665,19 @@ describe('带内联图片的页面', () => {
     }
   });
 });
+
+describe('上线前旧程序存下的方案，front matter 恰好写了 type: report', () => {
+  it('没有选择题、用户当时给了「否决」：结论照旧是 reject，next 和摘要按方案写', async () => {
+    const { t, alice } = await setup();
+    const p = await publish(t, alice.key.secret, smallPlan(1));
+    expect((await submit(t, alice.auth, p.page.id, { version: 1, verdict: 'reject', comment: '不做了' })).status).toBe(200);
+    // 旧程序把 type 当成不认识的字段：模拟库里那一版写了 type: report
+    t.deps.db.run("UPDATE page_versions SET source_md = replace(source_md, 'title:', 'type: report\ntitle:') WHERE page_id = ?", p.page.id);
+    pageTypeCacheForTest.clear(t.deps.db);
+    const r = await get(t, alice, '/api/v1/pages/plan-1/review?peek=true');
+    expect(r.body.review.verdict).toBe('reject');
+    expect(r.body.markdown).toContain('# 批阅结果：否决');
+    expect(r.body.next).toContain('用户否决了方案');
+    expect((await get(t, alice, '/api/v1/pages/plan-1')).body.review.verdict).toBe('reject');
+  });
+});

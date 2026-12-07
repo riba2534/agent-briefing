@@ -42,6 +42,8 @@ export function validateInlineImages(nodes: readonly RootContent[], issues: Issu
       if (/^\s*data:/i.test(node.url)) checkImage(node, issues, page);
       return;
     }
+    // 链接里的图片渲染端只显示成文字（不生成 img），不校验、也不占整页的像素额度
+    if (node.type === 'link' || node.type === 'linkReference') return;
     if ('children' in node) for (const child of node.children) visit(child);
   };
   for (const node of nodes) visit(node);

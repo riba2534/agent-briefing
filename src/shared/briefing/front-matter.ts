@@ -101,6 +101,8 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
   let outcome: ReportOutcome | null = null;
   let links: RelatedLink[] = [];
   if (type === 'report') {
+    // 汇报不显示 recommendation，只给警告；值照样读出来：上线前旧程序存下的「type: report + 选择题」按方案显示时还要用它
+    recommendation = readOptionalString(fields.get('recommendation'), 'recommendation', issues, true);
     const rec = fields.get('recommendation');
     if (rec && !isEmptyValue(rec.value)) {
       issues.warn('ignored_field', '汇报不显示 recommendation，已忽略', 'report', {

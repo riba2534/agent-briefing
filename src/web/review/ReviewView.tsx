@@ -196,7 +196,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const title = parsed.frontMatter?.title || data.page.title;
   /** 看的这一版的类型：汇报（看完点「已阅」）或方案。同一页面不同版本可以不同。 */
   // 带选择题的一律按方案（和服务端 page-type.ts 同一条规则）：上线前旧程序存下的、front matter 里恰好写了 type: report 的方案照旧当方案
-  const pageType: PageType = parsed.frontMatter?.type === 'report' && parsed.decisions.length === 0 ? 'report' : 'plan';
+  // 已经给过「要求修改」「否决」的也按方案（新程序给汇报存的结论只有同意 = 已阅，那只可能是旧数据）
+  const storedVerdict = data.review?.verdict;
+  const pageType: PageType =
+    parsed.frontMatter?.type === 'report' && parsed.decisions.length === 0 && (!storedVerdict || storedVerdict === 'approve') ? 'report' : 'plan';
   const isReport = pageType === 'report';
   const blockById = useMemo(() => new Map(blocks.map((b) => [b.id, b])), [blocks]);
   const decisionIndex = useMemo(() => new Map(decisions.map((d, i) => [d.id, i])), [decisions]);
@@ -805,6 +808,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   /** 方案：校验后弹确认框。汇报：点一下就提交「已阅」（verdict 一律 approve），不弹确认框（见 submitStep）。 */
   const startSubmit = (verdict: Verdict) => {
+    // 汇报一点就提交、没有确认弹窗：正在写的批注（浮层或侧栏里的编辑框）还没存，先让人保存或取消，免得提交后跟着页面跳走丢掉
+    if (isReport && (pop || document.querySelector('.r-side .anno-item.editing'))) {
+      toast('先保存或取消正在写的批注，再点「已阅」');
+      return;
+    }
     const step = submitStep({ type: pageType, online, verdict, decisions, answers: draft.answers, comment: draft.comment, annotationCount: annotations.length });
     if (step.kind === 'invalid') {
       const { check } = step;

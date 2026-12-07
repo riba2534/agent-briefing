@@ -59,7 +59,8 @@ export type ResultVerdict = Verdict | 'acknowledged';
 export function agentVerdict(verdict: Verdict, type: PageType): ResultVerdict;
 export function agentVerdict(verdict: Verdict | null, type: PageType): ResultVerdict | null;
 export function agentVerdict(verdict: Verdict | null, type: PageType): ResultVerdict | null {
-  return verdict !== null && type === 'report' ? 'acknowledged' : verdict;
+  // 新程序给汇报存的结论一律是 approve；revise / reject 只可能是上线前旧程序存下的方案（front matter 恰好写了 type: report），照旧给
+  return verdict === 'approve' && type === 'report' ? 'acknowledged' : verdict;
 }
 
 export interface ResultReview {
@@ -299,7 +300,8 @@ export function buildReviewResult(
   review: ReviewRow,
 ): { review: ResultReview; markdown: string; next: string } {
   const version = getPageVersion(deps.db, page.id, review.version);
-  const type = version ? pageTypeOfVersion(deps.db, version) : 'plan';
+  // 结论不是 approve 的按方案组装（只可能是旧程序存下的方案，见 agentVerdict）
+  const type = version && review.verdict === 'approve' ? pageTypeOfVersion(deps.db, version) : 'plan';
   const decisions = version && type === 'plan' ? parseSource(deps, version.source_md).decisions : [];
   const answers = parseAnswersJson(review.answers);
   const built = listAnnotations(deps.db, page.id, review.version).map(buildAnnotation);

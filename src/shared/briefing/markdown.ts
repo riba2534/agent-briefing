@@ -129,8 +129,14 @@ export function extractDetails(node: Blockquote): { title: string } | undefined 
   // 按下标往后走、最后一次删掉标题占的节点（逐个 shift 在行内节点很多时是 O(n²)）；标题最多收 DETAILS_TITLE_MAX 个字
   let title = '';
   const kids = paragraph.children;
+  let titleChars = 0;
   const add = (text: string) => {
-    if (title.length < DETAILS_TITLE_MAX) title += text.slice(0, DETAILS_TITLE_MAX - title.length);
+    // 按码点数，不会截出半个 emoji
+    for (const ch of text) {
+      if (titleChars >= DETAILS_TITLE_MAX) return;
+      title += ch;
+      titleChars++;
+    }
   };
   let k = 0;
   while (k < kids.length) {

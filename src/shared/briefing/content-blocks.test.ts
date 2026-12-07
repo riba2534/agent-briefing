@@ -313,7 +313,7 @@ describe('内联图片：合格的', () => {
     expect(inline!.src).toBe(`data:image/png;base64,${padded}`);
   });
 
-  it('列表、表格、引用、脚注、链接里的图片和引用式图片都校验', () => {
+  it('列表、表格、引用、脚注里的图片和引用式图片都校验；链接里的图片只显示成文字，不校验、不占像素额度', () => {
     const ok = `data:image/png;base64,${b64(png(2, 2))}`;
     const bad = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
     const body = [
@@ -345,7 +345,7 @@ describe('内联图片：合格的', () => {
       ['e', true],
       ['f', false],
       ['g', false],
-      ['h', true],
+      ['h', false],
       ['i', true],
     ]);
     expect(r.errors).toEqual([]);
@@ -535,5 +535,15 @@ describe('方案和汇报都能用关键数字、折叠块、内联图片', () =
     const r = parseBriefing(source);
     expect(codes(r.errors)).toEqual([]);
     expect(codes(r.warnings)).toEqual([]);
+  });
+});
+
+describe('折叠块标题的长度', () => {
+  it('最多 200 个字，按码点截，不会截出半个 emoji', () => {
+    const r = parse(`> [!DETAILS] ${'a'.repeat(199)}😀😀\n> 内容`);
+    const title = r.blocks.at(-1)!.details!.title;
+    expect([...title]).toHaveLength(200);
+    expect(title.endsWith('😀')).toBe(true);
+    expect(title.isWellFormed()).toBe(true);
   });
 });

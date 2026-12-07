@@ -214,7 +214,7 @@ describe('恶意 Markdown', () => {
     expect(html).toContain('图片：s');
     expect(html).toContain('图片：d');
     // 链接里的图片不再嵌套 <a>
-    expect(html).toContain('<span class="img-link plain" data-nq="">图片：嵌套（evil.example.net）</span>');
+    expect(html).toContain('<span class="img-link plain" data-nq="">图片：嵌套<span class="link-domain">（evil.example.net）</span></span>');
   });
 });
 

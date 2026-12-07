@@ -348,11 +348,20 @@ describe('提交后：自动进入下一份时的提示', () => {
 });
 
 describe('方案不受影响', () => {
+  it('上线前旧程序存下的「type: report」方案，用户当时给了「否决」：照旧按方案显示结论', () => {
+    const legacy = REPORT.replace(/^title:/m, 'recommendation: 先迁移再切流量\ntitle:');
+    const data = detail({ review: { ...detail().review!, state: 'submitted', verdict: 'reject', submittedAt: '2026-12-04T03:00:00.000Z' } } as Partial<PageDetailResponse>, legacy);
+    const html = wrap(<ReviewView data={data} parsed={parseBriefing(legacy)} onReload={() => {}} onGoVersion={() => {}} />);
+    expect(html).not.toContain('type-tag');
+    expect(html).toContain('否决');
+  });
+
   it('上线前旧程序存下的「front matter 写了 type: report、又带选择题」的页面照旧按方案显示', () => {
     const legacy = planSource.replace('title:', 'type: report\ntitle:');
     const html = wrap(<ReviewView data={detail({}, legacy)} parsed={parseBriefing(legacy)} onReload={() => {}} onGoVersion={() => {}} />);
     expect(html).not.toContain('type-tag');
     expect(overview(html)).toContain('需要你决定');
+    expect(overview(html)).toContain('每天 03:00 用 VACUUM INTO');
     expect(bar(html)).toContain('同意并提交');
   });
 

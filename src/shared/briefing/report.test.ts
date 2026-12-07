@@ -56,7 +56,8 @@ describe('汇报的 front matter', () => {
     const a = parseBriefing(report('title: a\nsummary: b\ntype: report\nrecommendation: 建议'));
     expect(a.errors).toEqual([]);
     expect(a.warnings).toMatchObject([{ code: 'ignored_field', field: 'recommendation' }]);
-    expect(a.frontMatter?.recommendation).toBeNull();
+    // 值照样读出来（汇报不显示它；旧程序存下的「type: report + 选择题」按方案显示时要用）
+    expect(a.frontMatter?.recommendation).toBe('建议');
     const b = parseBriefing(report('title: a\nsummary: b\noutcome: done\nlinks: [https://example.com]'));
     expect(b.errors).toEqual([]);
     expect(b.warnings.filter((w) => w.code === 'ignored_field').map((w) => w.field)).toEqual(['outcome', 'links']);
