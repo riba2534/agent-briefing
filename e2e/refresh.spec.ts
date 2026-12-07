@@ -109,7 +109,8 @@ test.describe('列表', () => {
     await toForeground(page);
     await listed;
     await expect(rows).toHaveCount(2);
-    await expect(rows.first()).toContainText('刷新检查 2');
+    // 待批阅最早来的在前：新来的排在最后
+    await expect(rows.last()).toContainText('刷新检查 2');
     await expect(tab).toHaveText('2');
     await expect(side).toHaveText('2');
     await expect(folder).toHaveText('2');
@@ -171,7 +172,7 @@ test('批阅页：填了答案、写了总评、批注写了一半时 Agent 发�
 test('同一版刷新时页面不动：滚动位置、展开的折叠块、焦点都不变，页头的队列跟着更新', async ({ page, touch, account }) => {
   const withFold = (slug: string) =>
     fixture('long.md', { slug }).replace('## 风险', '> [!DETAILS] 过程日志\n> 第一行日志\n> 第二行日志\n\n## 风险');
-  // 空间名短一些：面包屑很长时，页头的队列从「1/1」变成「2/2」（多了「上一份」的链接）可能折行，那是数据变了带来的变化，不是这里要查的
+  // 空间名短一些：面包屑很长时，页头的队列从「1/1」变成「1/2」（多了「下一份」的链接）可能折行，那是数据变了带来的变化，不是这里要查的
   const space = await createSpace('刷新', account);
   const p = await space.publish(withFold('refresh-still'));
   await openReview(page, touch, p.id);
@@ -196,7 +197,8 @@ test('同一版刷新时页面不动：滚动位置、展开的折叠块、焦�
   const detail = getDone(page, `/api/web/pages/${p.id}`);
   await toForeground(page);
   await detail;
-  await expect(queue).toContainText('2/2');
+  // 待批阅最早来的在前：这一份还是第 1 份，共 2 份
+  await expect(queue).toContainText('1/2');
   const after = await page.evaluate(async () => {
     await window.__ab.frame();
     await window.__ab.frame();
