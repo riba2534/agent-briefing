@@ -6,6 +6,9 @@ import { annotateBlock, BASE_URL, createSpace, fixture, submitReview, type PageR
 import { MAX_COVER } from './support/limits';
 import { expect, note, openReview, press, test, type Page } from './support/test';
 
+// 用自己的账号：管理员账号下有并行的其他测试建的空间，「批完了」里列出的别的空间会一直变，页面跟着动
+test.use({ ownAccount: true });
+
 const uniq = (testInfo: { project: { name: string }; testId: string }) => `${testInfo.project.name} ${testInfo.testId.slice(0, 6)}`;
 
 /** Agent 用 API 写一条回复或进展（POST /api/v1/pages/{ref}/notes）。 */
@@ -47,14 +50,14 @@ const COMMENT = '备份要放异地，保留期改成 14 天。\n恢复演练每
 const ANNO = '这一段的数字是从哪来的？';
 const PROGRESS = '已按你的选择执行，PR #123 已合并：https://github.com/example/infra/pull/123 ，今晚 03:00 第一次跑。';
 
-test('已被取走的方案：进展、回复总评、回复批注在列表和空间卡片上有记号；打开页面看到卡片和批注下面的回复，回到列表记号消失', async ({ page, touch }, testInfo) => {
+test('已被取走的方案：进展、回复总评、回复批注在列表和空间卡片上有记号；打开页面看到卡片和批注下面的回复，回到列表记号消失', async ({ page, touch, account }, testInfo) => {
   const name = `回复和进展 ${uniq(testInfo)}`;
-  const space = await createSpace(name);
+  const space = await createSpace(name, account);
   const title = '回复和进展：备份方案';
   const p = await space.publish(fixture('long.md', { slug: 'notes-plan', title }));
   const block = await firstParagraph(page, p);
-  const { annotation } = (await annotateBlock(p, block, ANNO)) as { annotation: { id: string } };
-  await submitReview(p, 'revise', COMMENT);
+  const { annotation } = (await annotateBlock(p, block, ANNO, account)) as { annotation: { id: string } };
+  await submitReview(p, 'revise', COMMENT, account);
   await collect(space, 'notes-plan');
 
   await writeNote(space, 'notes-plan', { reply_to: 'comment', text: '收到：已经改成异地备份，保留 14 天；演练排在每月第一个周日。' });
@@ -121,10 +124,10 @@ test('已被取走的方案：进展、回复总评、回复批注在列表和�
   await expect(page.locator('.space-card', { hasText: name }).locator('.sc-notes')).toHaveCount(0);
 });
 
-test('汇报：已阅、被取走后 Agent 回复总评、写进展，页面上同样显示，在汇报概要卡之前', async ({ page, touch }, testInfo) => {
-  const space = await createSpace(`回复和进展汇报 ${uniq(testInfo)}`);
+test('汇报：已阅、被取走后 Agent 回复总评、写进展，页面上同样显示，在汇报概要卡之前', async ({ page, touch, account }, testInfo) => {
+  const space = await createSpace(`回复和进展汇报 ${uniq(testInfo)}`, account);
   const report = await space.publish(fixture('report.md', { slug: 'notes-report' }));
-  await submitReview(report, 'approve', '看过了。异地备份什么时候做？');
+  await submitReview(report, 'approve', '看过了。异地备份什么时候做？', account);
   await collect(space, 'notes-report');
   await writeNote(space, 'notes-report', { reply_to: 'comment', text: '排在下周三，NAS 的网络修好后开始。' });
   await writeNote(space, 'notes-report', { text: '异地备份已经开始跑了，第一份快照 3.1 GB。' });
@@ -142,10 +145,10 @@ test('汇报：已阅、被取走后 Agent 回复总评、写进展，页面上�
   await expect(reply.locator('.an-quote')).toContainText('异地备份什么时候做？');
 });
 
-test('带卡片时（可作答的新版本，front matter 回复了上一版的总评，另有一条长进展）：悬浮元素挡住的不超过门槛，卡片里每块内容、每个链接和按钮都能滑到悬浮元素之外，没有横向溢出', async ({ page, touch, size }, testInfo) => {
-  const space = await createSpace(`回复和进展布局 ${uniq(testInfo)}`);
+test('带卡片时（可作答的新版本，front matter 回复了上一版的总评，另有一条长进展）：悬浮元素挡住的不超过门槛，卡片里每块内容、每个链接和按钮都能滑到悬浮元素之外，没有横向溢出', async ({ page, touch, size, account }, testInfo) => {
+  const space = await createSpace(`回复和进展布局 ${uniq(testInfo)}`, account);
   const v1 = await space.publish(fixture('long.md', { slug: 'notes-layout' }));
-  await submitReview(v1, 'revise', '保留期改成 14 天，理由写清楚。');
+  await submitReview(v1, 'revise', '保留期改成 14 天，理由写清楚。', account);
   const v2md = fixture('long.md', { slug: 'notes-layout' }).replace(/^slug: .*$/m, (l) => `${l}\nreplies:\n  - { comment: 1, reply: "已改成 14 天，理由写在「方案」里。" }`);
   const v2 = await space.update('notes-layout', v2md);
   expect(v2.version).toBe(2);
