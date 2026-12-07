@@ -319,8 +319,11 @@ test.describe('不该跳、跳过打不开的、太慢时留在本页', () => {
         await new Promise((res) => setTimeout(res, 6000));
         await r.continue().catch(() => {});
       });
+      const submitted = page.waitForResponse((r) => r.url().includes('/review/submit') && r.request().method() === 'POST');
       await submit(page, touch, '同意并提交');
-      // 4 秒从提交成功算起：CI 上慢的机器提交本身要几百毫秒，轮询到弹窗关掉（队列请求拖了 6 秒，没按时放弃的话会先跳走）
+      // 4 秒从提交成功算起：CI 上慢的机器先存草稿、再提交，要一两秒（实测 1.6 秒）。等提交返回后再轮询到弹窗关掉
+      // （队列请求拖了 6 秒，没按时放弃的话会先跳走）
+      await submitted;
       await expect.poll(async () => (await state(page)).modalOpen, { timeout: 5500 }).toBe(false);
       expect((await state(page)).path).toBe(`/p/${e3.id}`);
       await page.waitForTimeout(6500);
