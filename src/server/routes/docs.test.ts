@@ -155,6 +155,18 @@ describe('说明文档', () => {
     expect(sectionOf(text, 'list')).toContain('`type`');
   });
 
+  it('changes（这一版改了什么）：字段表里有，#update 建议每次发新版本都写，示例能通过解析', async () => {
+    const { text } = await getGuide();
+    expect(sectionOf(text, 'front-matter')).toContain('| `changes` |');
+    const update = sectionOf(text, 'update');
+    expect(update).toContain('建议每次发新版本都在 front matter 写 `changes`');
+    const example = /```yaml\n(changes: .*)\n```/.exec(update);
+    expect(example).not.toBeNull();
+    const r = parseBriefing(`---\ntitle: t\nsummary: s\n${example![1]}\n---\n\n## 背景\n正文\n`);
+    expect(r.errors).toEqual([]);
+    expect(r.frontMatter?.changes).toBe(example![1]!.slice('changes: '.length));
+  });
+
   it('解析器给出的 docs 链接都指向说明文档里存在的锚点', async () => {
     const { text } = await getGuide();
     const anchors = anchorsOf(text);
@@ -364,5 +376,95 @@ describe('说明文档', () => {
     expect(schemas.PageStatusResponse.properties.review.anyOf[0].properties.verdict.anyOf[0].enum).toContain('acknowledged');
     const raw = JSON.stringify(doc);
     for (const code of ['decision_in_report', 'invalid_metrics', 'invalid_image']) expect(raw, code).toContain(code);
+  });
+
+  it('#notes：curl 示例的写法、请求体能被真实接口接受，响应示例和真实响应的字段一致；#replies、接口表、错误表、/llms.txt、/openapi.json 同步', async () => {
+    const { t, alice } = await setup();
+    const { text } = await getGuide(t);
+    const notes = sectionOf(text, 'notes');
+
+    // curl：每个 POST …/notes 都带 JSON 的 Content-Type，请求体用 --data-binary @note.json 从文件读
+    const bash = [...notes.matchAll(/```bash\n([\s\S]*?)\n```/g)].map((m) => m[1]!).join('\n');
+    const curls = bash.replace(/\\\n\s*/g, ' ').split('\n').filter((l) => l.startsWith('curl '));
+    const posts = curls.filter((l) => l.includes('-X POST'));
+    expect(posts).toHaveLength(3);
+    for (const l of posts) {
+      expect(l).toContain(`${BASE}/api/v1/pages/db-daily-backup/notes -H "Authorization: Bearer $BRIEFING_KEY"`);
+      expect(l).toContain('-H "Content-Type: application/json" --data-binary @note.json');
+    }
+    expect(curls.filter((l) => !l.includes('-X POST'))).toEqual([
+      `curl -sS ${BASE}/api/v1/pages/db-daily-backup/notes -H "Authorization: Bearer $BRIEFING_KEY"`,
+    ]);
+    // heredoc 写的请求体：引号不转义（<<'EOF'），每个都是合法的 JSON
+    const bodies = [...bash.matchAll(/cat > note\.json <<'EOF'\n([\s\S]*?)\nEOF\n/g)].map((m) => JSON.parse(m[1]!) as Json);
+    expect(bodies.map((b) => b.reply_to ?? null)).toEqual([null, 'comment', 'an_7k3m9x2q4w8e1r5t']);
+
+    // 按示例造出页面：第 1 版带批注和总评要求修改，第 2 版带总评要求修改
+    const created = await publish(t, alice.key.secret);
+    const pageId = created.page.id as string;
+    const an = await annotate(t, alice.auth, pageId, { version: 1, block: blockIn(EXAMPLE_MD, '背景'), body: '凭据怎么轮换？', kind: 'question' });
+    await submit(t, alice.auth, pageId, { version: 1, verdict: 'revise', answers: RECOMMENDED_ANSWERS, comment: '先补恢复演练' });
+    await call(agentRequest(t, alice.key.secret, 'PUT', '/api/v1/pages/db-daily-backup', revised(EXAMPLE_MD, 'v2')));
+    await submit(t, alice.auth, pageId, { version: 2, verdict: 'revise', answers: RECOMMENDED_ANSWERS, comment: '改成每周一次' });
+    // 照文档：先取走结果（取走后用户改不了总评和批注），再回复
+    expect((await call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/db-daily-backup/review'))).status).toBe(200);
+    const responses: Json[] = [];
+    for (const body of bodies) {
+      const payload = body.reply_to?.startsWith('an_') ? { ...body, reply_to: an.body.annotation.id } : body;
+      const r = await call(agentRequest(t, alice.key.secret, 'POST', '/api/v1/pages/db-daily-backup/notes', payload));
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      responses.push(r.body);
+    }
+    expect(responses.map((r) => r.note.kind)).toEqual(['progress', 'comment_reply', 'annotation_reply']);
+    expect(responses[1].note.reply_to).toEqual({ comment: 2 });
+
+    // 响应示例：写入、列出
+    const ex = jsonExamples(text).get('notes')!;
+    expect(ex).toHaveLength(2);
+    const [created201, listed] = ex;
+    expect(keys(created201)).toEqual(keys(responses[0]));
+    expect(keys(created201.note)).toEqual(keys(responses[0].note));
+    expect(keys(created201.note.links[0])).toEqual(keys(responses[0].note.links[0]));
+    expect(keys(created201.page)).toEqual(keys(responses[0].page));
+    expect(created201.next).toBe(responses[0].next);
+    expect(created201.note.text).toBe(bodies[0].text);
+    const list = await call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/db-daily-backup/notes'));
+    expect(keys(listed)).toEqual(keys(list.body));
+    for (const n of listed.notes) expect(keys(n)).toEqual(keys(list.body.notes[0]));
+    expect(listed.notes.map((n: Json) => n.kind)).toEqual(['comment_reply', 'progress']);
+
+    // #replies 的 front matter 片段合法：两条回复批注、一条回复总评
+    const yaml = /```yaml\n([\s\S]*?)\n```/.exec(sectionOf(text, 'replies'))![1]!;
+    const fm = parseBriefing(`---\ntitle: t\nsummary: s\n${yaml}\n---\n\n## 背景\nx\n`);
+    expect(fm.errors).toEqual([]);
+    expect(fm.frontMatter!.replies.map((r) => r.annotation)).toEqual(['an_7k3m9x2q4w8e1r5t', 'an_2b8n4c6v1x3z5m7k']);
+    expect(fm.frontMatter!.commentReplies).toEqual([{ version: 2, reply: '按你的总评改成每周备份，理由写在「方案」里。', index: 2 }]);
+
+    // 接口表、查状态、取结果、错误表、限制
+    const api = sectionOf(text, 'api');
+    expect(api).toContain('| `POST /api/v1/pages/{ref}/notes` |');
+    expect(api).toContain('| `GET /api/v1/pages/{ref}/notes` |');
+    expect(sectionOf(text, 'status')).toContain('`notes`');
+    expect(sectionOf(text, 'review')).toContain('「## 你已经写过的回复和进展」');
+    const errors = sectionOf(text, 'errors');
+    expect(errors).toMatch(/\| 404 \| `reply_target_not_found` \|.*#notes/);
+    expect(errors).toMatch(/\| 409 \| `too_many_notes` \|.*#notes/);
+    expect(sectionOf(text, 'limits')).toContain('每个页面最多 100 条');
+    expect(notes).toContain('网站不会通知用户');
+
+    const llms = await (await t.app.request('/llms.txt')).text();
+    expect(llms).toContain(`${BASE}/agent-guide.md#notes`);
+    const doc = JSON.parse(await (await t.app.request('/openapi.json')).text()) as Json;
+    expect(Object.keys(doc.paths['/api/v1/pages/{ref}/notes']).sort()).toEqual(['get', 'post']);
+    const schemas = doc.components.schemas;
+    expect(Object.keys(schemas.AgentNote.properties).sort()).toEqual(keys(responses[0].note));
+    expect(Object.keys(schemas.NoteResponse.properties).sort()).toEqual([...keys(responses[0]), 'replayed'].sort());
+    for (const name of ['PageStatusResponse', 'ReviewResultResponse']) {
+      expect(schemas[name].properties.notes, name).toMatchObject({ type: 'array', items: { $ref: '#/components/schemas/AgentNote' } });
+    }
+    // 等结果的 pending、archived 不带（Agent 会反复轮询）
+    for (const name of ['ReviewPendingResponse', 'ReviewArchivedResponse']) expect(schemas[name].properties.notes, name).toBeUndefined();
+    const raw = JSON.stringify(doc);
+    for (const code of ['reply_target_not_found', 'too_many_notes']) expect(raw, code).toContain(code);
   });
 });

@@ -4,9 +4,11 @@ import { ANSWER_TEXT_MAX_CHARS, isDecisionAnswered } from '../../shared/briefing
 import { IconCaretRight, IconCheck, IconSparkle } from '../components/icons';
 import { StatusMark } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
+import type { DecisionChange } from '../../shared/briefing/version-diff';
 import { changedText, goneText, type DecisionCarry } from './carry';
 import { patchAnswer } from './draft';
 import { optionLabels } from './submit';
+import { DECISION_CHANGE_LABEL } from './version-diff';
 
 const TYPE_LABEL: Record<Decision['type'], string> = { single: '单选', multi: '多选', text: '填空' };
 
@@ -28,6 +30,8 @@ export interface DecisionCardProps {
   editable: boolean;
   /** 沿用情况（沿用第几版、推荐已改、上一版的选项已经没有了、题目和上一版不同）；只读时为 null。 */
   carry: DecisionCarry | null;
+  /** 和上一版比的变化（新增、题目改了、选项变了、推荐变了），已去掉沿用提示说过的（见 decisionTags）；没有时不传。 */
+  changes?: readonly DecisionChange[];
   /** 提交「同意」时还没答：琥珀色环 + 一句提示。 */
   need: boolean;
   onChange: (decisionId: string, answer: DecisionAnswer | null) => void;
@@ -76,7 +80,7 @@ function NextStep({ next, onNext, onGoSubmit }: Pick<DecisionCardProps, 'next' |
 }
 
 /** 选择题卡片：单选 / 多选 / 自由填写，推荐项、推荐理由、「其他」、备注。 */
-export function DecisionCard({ decision: d, index, answer, editable, carry, need, onChange, next, onNext, onGoSubmit }: DecisionCardProps) {
+export function DecisionCard({ decision: d, index, answer, editable, carry, changes, need, onChange, next, onNext, onGoSubmit }: DecisionCardProps) {
   const toast = useToast();
   const [noteOpen, setNoteOpen] = useState(false);
   const selected = answer?.selected ?? [];
@@ -132,6 +136,11 @@ export function DecisionCard({ decision: d, index, answer, editable, carry, need
         ) : null}
         {carriedFrom !== null ? <span className="chip outline carried">沿用第 {carriedFrom} 版</span> : null}
         {carry?.recChanged ? <span className="chip rec-changed">推荐已改</span> : null}
+        {changes?.map((c) => (
+          <span key={c} className={`chip vd-tag ${c === 'added' ? 'added' : 'changed'}`}>
+            {DECISION_CHANGE_LABEL[c]}
+          </span>
+        ))}
       </div>
 
       {gone?.whole ? (

@@ -67,6 +67,7 @@
 | 页面类型记号 | `TypeTag`（`.chip.type-tag`） | 汇报显示「汇报」小标签：强调色描边、透明底，和琥珀色的「需要你处理」分开；方案不显示，现有页面的样子不变。用在列表、页头、手机卡片上 |
 | 汇报的结果状态记号 | `OutcomeMark`（`src/web/review/Overview.tsx`）、`.rp-outcome.oc-*`、`.mark.oc-*` | 汇报概要卡右上角的 `outcome`：完成=绿底对勾，部分完成=橙色半满圆，受阻=橙底一道横杠，失败=红底叉；语义色只用于记号和文字 |
 | 汇报概要卡 | `.overview.report-ov`、`.rp-links` / `.rp-link`、`.rp-ask` | 代替方案的「需要你决定」：摘要 + 结果状态、阶段条、相关链接（每条一行，显示域名）、「不需要你做决定」一条白纸提示 |
+| Agent 的回复和进展 | `AgentNotesCard`（`src/web/review/AgentNotes.tsx`，`.agent-notes`、`.an-item`、`.an-quote`、`.chip.an-new`）、批注下面的 `.reply`、列表的 `NotesHint`（`.notes-hint`）、空间卡片的 `.sc-notes` | 批阅页提示条和概要卡之间一张白纸卡，在文档流里，新的在前，默认展开最近 3 条和所有新的；回复总评的先引用「你在第 N 版的总评」。强调色 + ✦，没看过的标强调色「新」，不用琥珀点（那是「需要你处理」）。文字是纯文本，地址显示成链接、旁边标域名 |
 | 关键数字卡片 | `dl.metrics.cols-N` > `.metric`（`dt.m-label`、`dd.m-value`、`dd.m-detail`） | ```` ```metrics ```` 渲染成一排数字卡片：名称、数值，数值下面可以有一行小字（detail） |
 | 折叠块 | `details.fold` > `summary`（`.fold-chev`、`.fold-title`）+ `.fold-body` | `> [!DETAILS] 标题` 渲染成默认收起的折叠块；侧栏点批注跳到折叠块里的内容时先展开 |
 | 正文图片 | `figure.fig`（`<figcaption>`）、`button.img-zoom` > `img` | 内联图片：`max-width:100%; height:auto`，带 `width`、`height`、`loading="lazy"`，手机上不横向溢出；一个段落里只有这张图时显示成 figure，说明文字不进选字批注；点图在弹窗里看原尺寸 |

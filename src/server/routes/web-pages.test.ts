@@ -52,6 +52,7 @@ describe('GET /api/web/spaces/:spaceId/pages', () => {
       updatedAt: t.clock.now.toISOString(),
       publishedAt: bPublishedAt,
       type: 'plan',
+      notes: null,
     });
 
     expect((await list('?status=archived')).items.map((i) => i.id)).toEqual([a.page.id]);

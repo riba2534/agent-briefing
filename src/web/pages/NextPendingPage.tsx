@@ -8,7 +8,7 @@ import { EmptyState, Loading } from '../components/StateViews';
 import { IconAlert } from '../components/icons';
 import { queueAnchorOf, sortsAfter } from '../review/navigation';
 import { FROM_QUEUE } from '../review/PageQueue';
-import { useReconnect } from '../ui/network';
+import { useForegroundRefresh } from '../ui/foreground';
 import { StatusMark } from '../ui/StatusChip';
 import { pageHref, pageListPath } from './lib/space-view';
 
@@ -76,6 +76,8 @@ export function NextPendingView({ outcome, onRetry }: { outcome: Exclude<Outcome
 export default function NextPendingPage() {
   usePageTitle('下一份待处理');
   const [tick, setTick] = useState(0);
+  /** 回到前台时悄悄再找一次：tick 不变，新结果回来之前照旧显示「都处理完了」或出错，不闪「正在找」。 */
+  const [quiet, setQuiet] = useState(0);
   const [result, setResult] = useState<{ tick: number; outcome: Outcome } | null>(null);
   useEffect(() => {
     let alive = true;
@@ -84,17 +86,18 @@ export default function NextPendingPage() {
         if (alive) setResult({ tick, outcome: page ? { kind: 'page', id: page.id } : { kind: 'none' } });
       },
       (error: unknown) => {
-        if (alive) setResult({ tick, outcome: { kind: 'error', error } });
+        // 悄悄再找（quiet）没找成时保留原来的结果（例如「都处理完了」），不换成出错页
+        if (alive) setResult((prev) => (prev?.tick === tick && prev.outcome.kind === 'none' ? prev : { tick, outcome: { kind: 'error', error } }));
       },
     );
     return () => {
       alive = false;
     };
-  }, [tick]);
+  }, [tick, quiet]);
   const retry = useCallback(() => setTick((t) => t + 1), []);
-  // 离线时没找成：联网后自己再找一次
-  useReconnect(() => {
-    if (result?.outcome.kind === 'error') retry();
+  // 停在「都处理完了」或没找成时，回到前台、恢复联网（离线时没找成）就再找一次；找到了直接打开
+  useForegroundRefresh(() => {
+    if (result && result.tick === tick && result.outcome.kind !== 'page') setQuiet((q) => q + 1);
   });
 
   const outcome = result?.tick === tick ? result.outcome : null;

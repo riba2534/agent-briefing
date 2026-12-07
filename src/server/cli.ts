@@ -7,15 +7,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { DatabaseSync } from 'node:sqlite';
 import { loadConfig } from './config';
-import { Db } from './db/db';
+import { Db, quickCheck, vacuumSnapshot } from './db/db';
 import { resetPassword } from './accounts/reset-password';
 
 /** 快照文件名：agent-briefing-<UTC 时间戳>.db。保留策略只认这个格式，其他文件一律不动。 */
 export const SNAPSHOT_RE = /^agent-briefing-\d{8}T\d{6}Z\.db$/;
-/** VACUUM INTO 的临时文件。超过一小时还在，说明那次备份被中断了（例如部署时容器被停掉）。 */
-export const PARTIAL_RE = /^agent-briefing-\d{8}T\d{6}Z\.db\.partial$/;
+/** VACUUM INTO 的临时文件（以及中途失败时 SQLite 留下的 -journal）。超过一小时还在，说明那次备份被中断了（例如部署时容器被停掉）。 */
+export const PARTIAL_RE = /^agent-briefing-\d{8}T\d{6}Z\.db\.partial(?:-journal)?$/;
 const PARTIAL_MAX_AGE_MS = 60 * 60 * 1000;
 export const DEFAULT_KEEP = 7;
 const MAX_KEEP = 1000;
@@ -54,18 +53,6 @@ export interface BackupResult {
   removed: string[];
   /** 本次清理掉的中断残留（.partial 文件）。 */
   stalePartials: string[];
-}
-
-/** 只读打开快照做 quick_check，返回 null 表示通过，否则返回问题描述。 */
-function quickCheck(file: string): string | null {
-  const snapshot = new DatabaseSync(file, { readOnly: true });
-  try {
-    const rows = snapshot.prepare('PRAGMA quick_check').all() as Array<Record<string, unknown>>;
-    const messages = rows.map((row) => String(Object.values(row)[0]));
-    return messages.length === 1 && messages[0] === 'ok' ? null : messages.join('; ');
-  } finally {
-    snapshot.close();
-  }
 }
 
 /** 按文件名（时间戳）从新到旧排序，只保留最新 keep 份。只处理符合命名规则的普通文件。 */
@@ -116,21 +103,14 @@ export function runBackup(options: BackupOptions): BackupResult {
   const partial = `${target}.partial`;
   if (fs.existsSync(partial)) throw new Error(`另一个备份正在写同名的临时文件：${partial}`);
 
+  const db = new Db(dbPath);
   try {
-    const db = new Db(dbPath);
-    try {
-      db.run('VACUUM INTO ?', partial);
-    } finally {
-      db.close();
-    }
-    // 快照里有密码哈希等数据，只给属主读写
-    fs.chmodSync(partial, 0o600);
-    const problem = quickCheck(partial);
-    if (problem) throw new Error(`快照没有通过 quick_check：${problem}`);
-    fs.renameSync(partial, target);
-  } catch (err) {
-    fs.rmSync(partial, { force: true });
-    throw err;
+    vacuumSnapshot(db, target, partial, (file) => {
+      const problem = quickCheck(file);
+      if (problem) throw new Error(`快照没有通过 quick_check：${problem}`);
+    });
+  } finally {
+    db.close();
   }
 
   const bytes = fs.statSync(target).size;

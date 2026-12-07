@@ -1,6 +1,8 @@
 import { isSafeWebUrl } from '../safe-url';
 import { charCount, forbiddenChar, type DocsAnchor, type IssueCollector } from './issues';
 import {
+  CHANGES_MAX_CHARS,
+  NOTE_TEXT_MAX_CHARS,
   RELATED_LINK_LABEL_MAX,
   RELATED_LINKS_MAX,
   REPORT_OUTCOMES,
@@ -8,7 +10,9 @@ import {
   SUMMARY_MAX_CHARS,
   TITLE_MAX_CHARS,
   type AnnotationReply,
+  type CommentReply,
   type FrontMatter,
+  type ParsedBriefing,
   type PageType,
   type RelatedLink,
   type ReportOutcome,
@@ -16,7 +20,7 @@ import {
 } from './types';
 import { entriesOf, isEmptyValue, parseYaml, scalarString, type YEntry, type YValue } from './yaml';
 
-const KNOWN_FIELDS = ['title', 'summary', 'type', 'stage', 'recommendation', 'path', 'slug', 'replies', 'outcome', 'links'];
+const KNOWN_FIELDS = ['title', 'summary', 'type', 'stage', 'recommendation', 'path', 'slug', 'replies', 'outcome', 'links', 'changes'];
 
 /** 只用于汇报的字段：方案里写了只给警告、忽略。 */
 const REPORT_ONLY_FIELDS = ['outcome', 'links'];
@@ -39,7 +43,7 @@ const TYPE_HINT = 'type 写 report（汇报：做完的事，用户看完点「�
 const OUTCOME_HINT = 'outcome 写 done（完成）、partial（部分完成）、blocked（受阻）、failed（失败）之一，例如：outcome: done';
 const LINKS_EXAMPLE = 'links:\n  - { label: "PR #13", url: https://github.com/owner/repo/pull/13 }\n  - https://example.com/docs';
 const SLUG_HINT = 'slug 只能用小写字母、数字和连字符，1–80 位，不能以连字符开头或结尾，例如：slug: db-daily-backup';
-const REPLIES_EXAMPLE = 'replies:\n  - { annotation: an_xxx, reply: 已按你的意见修改 }';
+const REPLIES_EXAMPLE = 'replies:\n  - { annotation: an_xxx, reply: 已按你的意见修改 }\n  - { comment: 2, reply: 已按你的总评改成每周一次 }';
 
 /** 文件里完全没有 front matter。 */
 export function reportMissingFrontMatter(issues: IssueCollector, startsWithFence: boolean): void {
@@ -127,6 +131,7 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
     }
   }
 
+  const replies = readReplies(fields.get('replies'), issues);
   return {
     title: title ?? '',
     summary: summary ?? '',
@@ -135,16 +140,45 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
     recommendation,
     path: readPath(fields.get('path'), issues),
     slug: readSlug(fields.get('slug'), issues),
-    replies: readReplies(fields.get('replies'), issues),
+    replies: replies.annotations,
+    commentReplies: replies.comments,
     outcome,
     links,
+    changes: readChanges(fields.get('changes'), issues),
   };
+}
+
+/** changes：这一版改了什么，可选，可多行，最多 CHANGES_MAX_CHARS 字。 */
+function readChanges(entry: YEntry | undefined, issues: IssueCollector): string | null {
+  const text = readOptionalString(entry, 'changes', issues, true);
+  if (text === null || !entry) return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  if (charCount(trimmed) > CHANGES_MAX_CHARS) {
+    typeError(
+      issues,
+      entry,
+      'changes',
+      `changes 最多 ${CHANGES_MAX_CHARS} 字，现在是 ${charCount(trimmed)} 字`,
+      `changes 只写一两句话说明这一版改了什么，例如：changes: 按你的选择改用对象存储，补了「风险」一节；细节写进正文`,
+    );
+    return null;
+  }
+  return trimmed;
 }
 
 /**
  * 只读出页面类型，不做其他校验：列表、计数这些地方要知道很多页面的类型，又不想整份解析。
  * 和 parseBriefing 的 frontMatter.type 一致（入库前服务端会核对）；front matter 缺失、写错时按 plan。
  */
+/**
+ * 解析好的一版是方案还是汇报：front matter 写了 type: report、且没有选择题才是汇报。带选择题的一律按方案
+ * （服务端 src/server/pages/page-type.ts 按 decision_count 用同一条规则）。
+ */
+export function effectivePageType(parsed: Pick<ParsedBriefing, 'frontMatter' | 'decisions'>): PageType {
+  return parsed.frontMatter?.type === 'report' && parsed.decisions.length === 0 ? 'report' : 'plan';
+}
+
 export function pageTypeOf(source: string): PageType {
   const m = FRONT_MATTER_RE.exec(source);
   if (!m) return 'plan';
@@ -201,6 +235,32 @@ function readOutcome(entry: YEntry | undefined, issues: IssueCollector): ReportO
 }
 
 /** http(s) 地址，不带用户名密码；不合法返回 null。 */
+/** 相关链接地址不能用时的说明（接在「links 第 N 项」后面）。front matter 的 links 和回复、进展的 links 共用。 */
+export const LINK_URL_PROBLEM = '的地址不能用：只接受 http:// 或 https:// 开头的完整地址，不能带用户名密码';
+
+/**
+ * 相关链接的 label（已去掉首尾空白）有什么问题：超过 RELATED_LINK_LABEL_MAX 字、有换行或控制字符。
+ * 返回接在「links 第 N 项的」后面的说明和改法；没问题为 null。front matter 的 links 和回复、进展的 links 共用。
+ */
+export function linkLabelProblem(label: string): { message: string; hint: string } | null {
+  if (charCount(label) > RELATED_LINK_LABEL_MAX) return { message: `label 最多 ${RELATED_LINK_LABEL_MAX} 字`, hint: '把 label 缩短；不写 label 时显示域名' };
+  const bad = forbiddenChar(label, false);
+  return bad === null ? null : { message: `label 含有不允许的字符 ${bad}`, hint: 'label 只能写一行可见文字' };
+}
+
+/**
+ * Agent 的回复和进展的文字（已去掉首尾空白，POST …/notes 的 text、replies 里回复总评的 reply）有什么问题：
+ * 超过 NOTE_TEXT_MAX_CHARS 字、有换行和制表符以外的控制字符。name 是字段名，返回说明和改法；没问题为 null。
+ */
+export function noteTextProblem(text: string, name: string): { message: string; hint: string } | null {
+  const n = charCount(text);
+  if (n > NOTE_TEXT_MAX_CHARS) {
+    return { message: `${name} 最多 ${NOTE_TEXT_MAX_CHARS} 字，现在是 ${n} 字`, hint: '只写结论和关键信息，细节放进链接或正文；内容多到要用户重新看一遍时，发新版本' };
+  }
+  const bad = forbiddenChar(text, true);
+  return bad === null ? null : { message: `${name} 含有不允许的字符 ${bad}`, hint: `${name} 里只能有可见文字、换行和制表符，去掉其他控制字符` };
+}
+
 export function relatedLinkUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 2000) return null;
@@ -210,7 +270,8 @@ export function relatedLinkUrl(raw: string): string | null {
   } catch {
     return null;
   }
-  return isSafeWebUrl(url) ? url.href : null;
+  // 按规范化后的地址再查一次长度：非 ASCII 字符百分号编码后会变长，存进去的是 href
+  return isSafeWebUrl(url) && url.href.length <= 2000 ? url.href : null;
 }
 
 function readLinks(entry: YEntry | undefined, issues: IssueCollector): RelatedLink[] {
@@ -253,13 +314,9 @@ function readLinks(entry: YEntry | undefined, issues: IssueCollector): RelatedLi
           fail(`links 第 ${i + 1} 项的 label 要写成一段文字`, `例如：\n${LINKS_EXAMPLE}`, labelEntry.value.line);
           return;
         }
-        if (charCount(text) > RELATED_LINK_LABEL_MAX) {
-          fail(`links 第 ${i + 1} 项的 label 最多 ${RELATED_LINK_LABEL_MAX} 字`, '把 label 缩短，细节写进正文', labelEntry.value.line);
-          return;
-        }
-        const bad = forbiddenChar(text, false);
-        if (bad !== null) {
-          fail(`links 第 ${i + 1} 项的 label 含有不允许的字符 ${bad}`, 'label 只能写一行可见文字', labelEntry.value.line);
+        const problem = linkLabelProblem(text);
+        if (problem) {
+          fail(`links 第 ${i + 1} 项的 ${problem.message}`, problem.hint, labelEntry.value.line);
           return;
         }
         label = text;
@@ -274,10 +331,7 @@ function readLinks(entry: YEntry | undefined, issues: IssueCollector): RelatedLi
     }
     const url = relatedLinkUrl(rawUrl);
     if (!url) {
-      fail(
-        `links 第 ${i + 1} 项的地址不能用：只接受 http:// 或 https:// 开头的完整地址，不能带用户名密码`,
-        `例如：url: https://github.com/owner/repo/pull/13；label 里有 # 或冒号时用引号包起来`,
-      );
+      fail(`links 第 ${i + 1} 项${LINK_URL_PROBLEM}`, `例如：url: https://github.com/owner/repo/pull/13；label 里有 # 或冒号时用引号包起来`);
       return;
     }
     out.push({ url, label, line: item.line });
@@ -438,18 +492,19 @@ function readStringList(v: YValue): string[] | undefined {
   return out;
 }
 
-function readReplies(entry: YEntry | undefined, issues: IssueCollector): AnnotationReply[] {
-  if (!entry || isEmptyValue(entry.value)) return [];
+function readReplies(entry: YEntry | undefined, issues: IssueCollector): { annotations: AnnotationReply[]; comments: CommentReply[] } {
+  const annotations: AnnotationReply[] = [];
+  const comments: CommentReply[] = [];
+  if (!entry || isEmptyValue(entry.value)) return { annotations, comments };
   const v = entry.value;
   if (v.kind !== 'seq') {
     typeError(issues, entry, 'replies', 'replies 要写成列表', `例如：\n${REPLIES_EXAMPLE}`);
-    return [];
+    return { annotations, comments };
   }
-  const out: AnnotationReply[] = [];
   v.items.forEach((item, i) => {
     const field = `replies[${i}]`;
     if (item.kind !== 'map') {
-      issues.error('invalid_front_matter', `replies 第 ${i + 1} 项要写成 { annotation, reply }`, 'format', {
+      issues.error('invalid_front_matter', `replies 第 ${i + 1} 项要写成 { annotation, reply } 或 { comment, reply }`, 'format', {
         line: item.line,
         field,
         hint: `例如：\n${REPLIES_EXAMPLE}`,
@@ -458,27 +513,83 @@ function readReplies(entry: YEntry | undefined, issues: IssueCollector): Annotat
     }
     const fields = entriesOf(item);
     for (const e of item.entries) {
-      if (e.key !== 'annotation' && e.key !== 'reply') {
+      if (e.key !== 'annotation' && e.key !== 'comment' && e.key !== 'reply') {
         issues.warn('unknown_field', `replies 第 ${i + 1} 项的字段 ${e.key} 不认识，已忽略`, 'format', {
           line: e.line,
           field: `${field}.${e.key}`,
-          hint: 'replies 的每一项只支持 annotation 和 reply',
+          hint: 'replies 的每一项只支持 annotation 和 reply（回复批注），或 comment 和 reply（回复总评）',
         });
       }
     }
     const annotationEntry = fields.get('annotation');
+    const commentEntry = fields.get('comment');
     const replyEntry = fields.get('reply');
-    const annotation = annotationEntry ? scalarString(annotationEntry.value) : undefined;
-    const reply = replyEntry ? scalarString(replyEntry.value) : undefined;
-    if (!annotation || !reply) {
-      issues.error('invalid_front_matter', `replies 第 ${i + 1} 项要同时写 annotation（批注 id）和 reply（回复内容）`, 'format', {
+    if (annotationEntry && commentEntry) {
+      issues.error('invalid_front_matter', `replies 第 ${i + 1} 项同时写了 annotation 和 comment，只能写一个`, 'replies', {
         line: item.line,
-        field: !annotation ? `${field}.annotation` : `${field}.reply`,
-        hint: `例如：\n${REPLIES_EXAMPLE}`,
+        field: `${field}.comment`,
+        hint: '回复批注写 annotation（批注 id），回复总评写 comment（第几版的总评），分成两项写',
       });
       return;
     }
-    out.push({ annotation, reply });
+    if (commentEntry) {
+      const reply = readCommentReply(item.line, i, commentEntry, replyEntry, issues);
+      if (reply) comments.push(reply);
+      return;
+    }
+    const annotation = annotationEntry ? scalarString(annotationEntry.value) : undefined;
+    const reply = replyEntry ? scalarString(replyEntry.value) : undefined;
+    if (!annotation || !reply) {
+      issues.error(
+        'invalid_front_matter',
+        annotationEntry
+          ? `replies 第 ${i + 1} 项要同时写 annotation（批注 id）和 reply（回复内容）`
+          : `replies 第 ${i + 1} 项要写 annotation（批注 id）或 comment（回复第几版的总评），以及 reply（回复内容）`,
+        'format',
+        {
+          line: item.line,
+          field: !annotation ? `${field}.annotation` : `${field}.reply`,
+          hint: `例如：\n${REPLIES_EXAMPLE}`,
+        },
+      );
+      return;
+    }
+    annotations.push({ annotation, reply, index: i });
   });
-  return out;
+  return { annotations, comments };
+}
+
+/** replies 里回复总评的一项：comment 是正整数（第几版），reply 去掉首尾空白后 1–NOTE_TEXT_MAX_CHARS 字，可多行。 */
+function readCommentReply(
+  line: number,
+  i: number,
+  commentEntry: YEntry,
+  replyEntry: YEntry | undefined,
+  issues: IssueCollector,
+): CommentReply | null {
+  const field = `replies[${i}]`;
+  const fail = (message: string, sub: string, hint: string, at = line) =>
+    issues.error('invalid_front_matter', message, 'replies', { line: at, field: `${field}.${sub}`, hint });
+  const raw = scalarString(commentEntry.value);
+  const version = raw !== undefined && /^\d{1,9}$/.test(raw) ? Number(raw) : 0;
+  if (version < 1) {
+    fail(
+      `replies 第 ${i + 1} 项的 comment 要写版本号（正整数），表示回复第几版的总评`,
+      'comment',
+      `例如：- { comment: 2, reply: 已按你的总评改成每周一次 }`,
+      commentEntry.value.line,
+    );
+    return null;
+  }
+  const text = replyEntry ? scalarString(replyEntry.value) : undefined;
+  if (!text) {
+    fail(`replies 第 ${i + 1} 项要同时写 comment（第几版的总评）和 reply（回复内容）`, 'reply', `例如：\n${REPLIES_EXAMPLE}`);
+    return null;
+  }
+  const problem = noteTextProblem(text, 'reply');
+  if (problem) {
+    fail(`replies 第 ${i + 1} 项的 ${problem.message}`, 'reply', problem.hint, replyEntry!.value.line);
+    return null;
+  }
+  return { version, reply: text, index: i };
 }

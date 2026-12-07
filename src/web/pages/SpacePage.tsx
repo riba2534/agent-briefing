@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, errorMessage, errorStatus } from '../api';
 import { useToast } from '../ui/toast';
-import { useReconnect } from '../ui/network';
+import { useForegroundRefresh } from '../ui/foreground';
 import { checkFolderName } from '../../shared/folder-path';
 import type {
   FolderNodeDTO,
@@ -93,9 +93,12 @@ function SpaceView({ spaceId }: { spaceId: string }) {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const sideRef = useRef<HTMLElement>(null);
-  // 侧栏的目录树没加载出来（断网）时，联网后自动再拉一次；空间和列表由 LoadError 自己重试
-  useReconnect(() => {
-    if (tree.error) tree.reload();
+  // 回到前台、恢复联网时重新取这一屏：空间（侧栏的数字）、目录树（目录旁的数字）、列表（含状态标签上的数字）。
+  // 旧数据留到新数据回来，展开的目录、打开的抽屉和弹窗都不变。侧栏的目录树没加载出来（断网）时也靠它在联网后再拉一次
+  useForegroundRefresh(() => {
+    space.reload();
+    tree.reload();
+    list.reload();
   });
 
   const activeFolderId = scope.kind === 'folder' ? scope.id : null;

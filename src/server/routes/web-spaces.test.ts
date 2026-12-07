@@ -160,10 +160,10 @@ describe('空间', () => {
     t.deps.db.run('UPDATE api_keys SET revoked_at = ? WHERE id = ?', t.deps.now().toISOString(), revoked.id);
 
     const s = (await body<{ space: SpaceDTO }>(await webRequest(t, a, 'GET', `/api/web/spaces/${sp.id}`))).space;
-    expect(s.counts).toEqual({ pages: 4, pending: 2, pendingReports: 0, reviewed: 1, archived: 1, folders: 2, keys: 1 });
+    expect(s.counts).toEqual({ pages: 4, pending: 2, pendingReports: 0, reviewed: 1, archived: 1, folders: 2, keys: 1, unseenNotes: 0 });
     const list = (await body<{ items: SpaceDTO[] }>(await webRequest(t, a, 'GET', '/api/web/spaces'))).items;
     expect(list.find((x) => x.id === sp.id)?.counts).toEqual(s.counts);
-    expect(list.find((x) => x.id === other.id)?.counts).toEqual({ pages: 1, pending: 1, pendingReports: 0, reviewed: 0, archived: 0, folders: 0, keys: 0 });
+    expect(list.find((x) => x.id === other.id)?.counts).toEqual({ pages: 1, pending: 1, pendingReports: 0, reviewed: 0, archived: 0, folders: 0, keys: 0, unseenNotes: 0 });
   });
 
   it('删除要 confirmName，并级联删除全部内容', async () => {

@@ -4,8 +4,9 @@
 import type { Db } from '../db/db';
 import type { AnnotationRow, PageRow, ReviewRow } from '../auth/rows';
 import { isQuickVerdict, type AnnotationAnchor, type PageType } from '../../shared/briefing/types';
-import type { AnnotationDTO, AnnotationPlacement, PageListItemDTO, ReviewDTO } from '../../shared/web-api';
+import type { AnnotationDTO, AnnotationPlacement, PageListItemDTO, PageNotesSummaryDTO, ReviewDTO } from '../../shared/web-api';
 import { effectiveStatus, parseAnswersJson, parseStoredAnchor } from './common';
+import { pageNotesSummary } from './notes';
 import { currentPageType } from './page-type';
 import { reviewVerdict } from './verdict';
 
@@ -25,8 +26,16 @@ FROM pages p
 LEFT JOIN folders f ON f.id = p.folder_id
 JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version`;
 
-/** type 不传时按当前版本查（见 page-type.ts）。 */
-export function toPageListItem(db: Db, row: PageListRow, type: PageType = currentPageType(db, row)): PageListItemDTO {
+/**
+ * type 不传时按当前版本查（见 page-type.ts）；notes 不传时查这一个页面的回复和进展摘要
+ * （列表一次查好整屏的传进来，见 notes.ts 的 noteSummaries）。
+ */
+export function toPageListItem(
+  db: Db,
+  row: PageListRow,
+  type: PageType = currentPageType(db, row),
+  notes: PageNotesSummaryDTO | null = pageNotesSummary(db, row.id),
+): PageListItemDTO {
   return {
     id: row.id,
     slug: row.slug,
@@ -41,6 +50,7 @@ export function toPageListItem(db: Db, row: PageListRow, type: PageType = curren
     updatedAt: row.updated_at,
     publishedAt: row.published_at,
     type,
+    notes,
   };
 }
 

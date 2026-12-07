@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../lib/errors';
 import { MARKDOWN_NOTICE } from '../pages/result';
 import { preparePublish } from '../pages/publish';
-import { pageTypeCacheForTest } from '../pages/page-type';
+import { pageTypeCache } from '../pages/page-type';
 import { parseBriefing } from '../../shared/briefing';
 import {
   EXAMPLE_MD,
@@ -148,11 +148,11 @@ describe('发汇报', () => {
   it('类型按 (页面, 版本) 缓存：发布时放进缓存，缓存清空后从原文重新算', async () => {
     const { t, alice } = await setup();
     const { page } = await publish(t, alice.key.secret, REPORT_MD);
-    expect(pageTypeCacheForTest.has(t.deps.db, page.id, 1)).toBe(true);
-    pageTypeCacheForTest.clear(t.deps.db);
+    expect(pageTypeCache.has(t.deps.db, page.id, 1)).toBe(true);
+    pageTypeCache.clear(t.deps.db);
     const status = await get(t, alice, `/api/v1/pages/${REF}`);
     expect(status.body.page.type).toBe('report');
-    expect(pageTypeCacheForTest.has(t.deps.db, page.id, 1)).toBe(true);
+    expect(pageTypeCache.has(t.deps.db, page.id, 1)).toBe(true);
   });
 });
 
@@ -476,7 +476,7 @@ describe('GET /api/v1/pages：type 字段和 ?type= 筛选', () => {
     ]);
 
     // 缓存清空后（例如服务重启）结果一样
-    pageTypeCacheForTest.clear(t.deps.db);
+    pageTypeCache.clear(t.deps.db);
     expect(await pages('type=report&limit=2')).toEqual([
       ['report-6', 'report-5'],
       ['report-3', 'report-1'],
@@ -673,7 +673,7 @@ describe('上线前旧程序存下的方案，front matter 恰好写了 type: re
     expect((await submit(t, alice.auth, p.page.id, { version: 1, verdict: 'reject', comment: '不做了' })).status).toBe(200);
     // 旧程序把 type 当成不认识的字段：模拟库里那一版写了 type: report
     t.deps.db.run("UPDATE page_versions SET source_md = replace(source_md, 'title:', 'type: report\ntitle:') WHERE page_id = ?", p.page.id);
-    pageTypeCacheForTest.clear(t.deps.db);
+    pageTypeCache.clear(t.deps.db);
     const r = await get(t, alice, '/api/v1/pages/plan-1/review?peek=true');
     expect(r.body.review.verdict).toBe('reject');
     expect(r.body.markdown).toContain('# 批阅结果：否决');

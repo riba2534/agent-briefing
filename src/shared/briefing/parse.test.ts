@@ -51,9 +51,11 @@ describe('fixtures/example.md', () => {
       path: '/基础设施/备份',
       slug: 'db-daily-backup',
       replies: [],
+      commentReplies: [],
       type: 'plan',
       outcome: null,
       links: [],
+      changes: null,
     });
   });
 
@@ -229,7 +231,37 @@ describe('front matter 错误', () => {
     const r = parse(src);
     expect(r.ok).toBe(true);
     expect(r.warnings).toEqual([expect.objectContaining({ code: 'unknown_field', field: 'owner', line: 4 })]);
-    expect(r.frontMatter).toMatchObject({ title: '2026', replies: [{ annotation: 'an_3', reply: '已改为 03:00' }] });
+    expect(r.frontMatter).toMatchObject({ title: '2026', replies: [{ annotation: 'an_3', reply: '已改为 03:00', index: 0 }] });
+  });
+
+  it('replies 里回复总评：{ comment: 版本号, reply } 单独放进 commentReplies，记下在列表里的位置', () => {
+    const src = [
+      '---',
+      'title: t',
+      'summary: s',
+      'replies:',
+      '  - { comment: 2, reply: "  按你的总评改了\\n理由见正文  " }',
+      '  - { annotation: an_3, reply: 好 }',
+      '  - comment: 1',
+      '    reply: 第 1 版的也回一下',
+      '    extra: x',
+      '---',
+      FULL_BODY,
+    ].join('\n');
+    const r = parse(src);
+    expect(r.errors).toEqual([]);
+    expect(r.warnings).toEqual([expect.objectContaining({ code: 'unknown_field', field: 'replies[2].extra', line: 9 })]);
+    expect(r.frontMatter!.replies).toEqual([{ annotation: 'an_3', reply: '好', index: 1 }]);
+    expect(r.frontMatter!.commentReplies).toEqual([
+      { version: 2, reply: '按你的总评改了\n理由见正文', index: 0 },
+      { version: 1, reply: '第 1 版的也回一下', index: 2 },
+    ]);
+
+    const bad = parse(`---\ntitle: t\nsummary: s\nreplies:\n  - { comment: 0, reply: x }\n  - { comment: 1, reply: "a\\u0007b" }\n---\n${FULL_BODY}`);
+    expect(bad.errors.map((e) => [e.field, e.line, e.docs])).toEqual([
+      ['replies[0].comment', 5, 'https://briefing.example.com/agent-guide.md#replies'],
+      ['replies[1].reply', 6, 'https://briefing.example.com/agent-guide.md#replies'],
+    ]);
   });
 
   it('不传 docsUrl 时不带 docs', () => {
