@@ -16,6 +16,7 @@ import { decodeCursor, folderTreeForAgent, isStatusFilter, listPagesForAgent } f
 import { versionType } from '../pages/page-type';
 import { createPage, preparePublish, publishVersion } from '../pages/publish';
 import { agentVerdict, tryCollect } from '../pages/result';
+import { reviewVerdict } from '../pages/verdict';
 import { MAX_WAIT_SECONDS, ReviewWaiters } from '../pages/wait';
 
 export const WRITE_LIMIT_PER_MINUTE = 60;
@@ -172,7 +173,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
         ? {
             version: review.version,
             state: review.state,
-            verdict: agentVerdict(review.verdict, type),
+            verdict: agentVerdict(reviewVerdict(review), type),
             submitted_at: review.submitted_at,
             collected_at: review.collected_at,
           }

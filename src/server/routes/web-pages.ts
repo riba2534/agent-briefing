@@ -41,7 +41,7 @@ const kindSchema = z.enum(['comment', 'change_request', 'question']);
 const draftSchema = z.object({ version: versionSchema, answers: answersSchema, comment: commentSchema });
 const submitSchema = z.object({
   version: versionSchema,
-  verdict: z.enum(['approve', 'revise', 'reject']),
+  verdict: z.enum(['approve', 'revise', 'reject', 'not_mine', 'on_hold']),
   answers: answersSchema,
   comment: commentSchema,
 });

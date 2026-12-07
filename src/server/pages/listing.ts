@@ -41,6 +41,15 @@ function statusCondition(status: StatusFilter): string {
 export const WEB_LIST_LIMIT = 500;
 
 /**
+ * 网页列表的顺序，按 Agent 发布当前版本的时间（page_versions.created_at）排，不看 pages.updated_at：
+ * 取走、移动、归档、恢复、撤回都会改 updated_at，用它排会打乱队列。
+ * 待处理是批阅队列，最早来的在前（页头的第几份、上一份下一份、提交后进入的下一份都按这个顺序）；其他列表最新发来的在前。
+ */
+export function webListOrder(status: StatusFilter): string {
+  return status === 'pending' ? 'ORDER BY v.created_at ASC, p.id ASC' : 'ORDER BY v.created_at DESC, p.id DESC';
+}
+
+/**
  * folder：undefined 为整个空间，null 为空间根下直接放的页面，字符串为某个目录下直接放的页面。
  * 类型不在库里（见 page-type.ts），所以先取出范围内每个页面的状态和当前版本号，在这里算
  * counts（同一个 type 范围内各状态的数量）和 typeCounts（同一个 status 范围内方案和汇报各多少），再按筛选取列表项。
@@ -87,7 +96,7 @@ export function listPagesForWeb(
   // 按类型筛选时，把这次算出的页面 id 交给 SQL，排序和条数上限照旧在 SQL 里做
   const typeCond = type === 'all' ? '' : ' AND p.id IN (SELECT value FROM json_each(?))';
   const rows = db.all<PageListRow>(
-    `${PAGE_LIST_SELECT} WHERE ${where} AND ${statusCondition(status)}${typeCond} ORDER BY p.updated_at DESC, p.id DESC LIMIT ${WEB_LIST_LIMIT}`,
+    `${PAGE_LIST_SELECT} WHERE ${where} AND ${statusCondition(status)}${typeCond} ${webListOrder(status)} LIMIT ${WEB_LIST_LIMIT}`,
     ...params,
     ...(type === 'all' ? [] : [JSON.stringify(matched)]),
   );

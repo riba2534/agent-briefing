@@ -239,6 +239,7 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .mark.idle{box-shadow:inset 0 0 0 1.5px var(--ink-3)}
 .mark.revise{background:var(--orange);color:#fff}
 .mark.reject{background:var(--red);color:#fff}
+.mark:is(.drop, .hold){background:var(--ink-3);color:#fff}
 /* 有新版本：橙点 */
 .mark.conflict::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--orange);box-shadow:0 0 0 3px var(--orange-weak)}
 .mark .svg-ico{width:9px;height:9px;display:block;stroke-width:2.4}
@@ -252,6 +253,7 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .verdict.v-approve{color:var(--green-ink)}
 .verdict.v-revise{color:var(--orange-ink)}
 .verdict.v-reject{color:var(--red-ink)}
+.verdict:is(.v-not_mine, .v-on_hold){color:var(--ink-2)}
 .verdict.v-ack{color:var(--ink)}
 /* 页面类型记号（汇报）：强调色描边小标签，和琥珀色的「需要你处理」分开 */
 .chip.type-tag{height:20px;padding:0 8px;background:transparent;color:var(--accent-ink);box-shadow:inset 0 0 0 1px color-mix(in oklch, var(--accent) 45%, transparent)}
@@ -302,6 +304,7 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}
 .banner.warn .ico{background:var(--amber-weak);color:var(--amber-ink)}
 .banner.revise .ico{background:var(--orange-weak);color:var(--orange-ink)}
 .banner.reject .ico{background:var(--red-weak);color:var(--red-ink)}
+.banner:is(.not_mine, .on_hold) .ico{background:var(--fill-2);color:var(--ink-2)}
 
 /* ---------- 弹窗 ---------- */
 /* 网格轨道按内容撑开时 max-width:100% 约束不住内联的 width，所以轨道用 minmax(0,1fr)，并直接按视口限宽。

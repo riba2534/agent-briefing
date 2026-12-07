@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Decision, DecisionAnswer, ReviewAnswers } from '../../shared/briefing/types';
-import type { PageListItemDTO, PageListResponse, SpaceDTO } from '../../shared/web-api';
+import { arrivedAt, type PageListItemDTO, type PageListResponse, type SpaceDTO } from '../../shared/web-api';
 import { buildQueue, isTypingTarget, nextUnanswered, otherPendingSpaces, previousDecision } from './navigation';
 
 function dec(id: string, required = true): Decision {
@@ -99,68 +99,77 @@ describe('isTypingTarget：在哪里按 J / K 不当快捷键', () => {
   });
 });
 
-function item(id: string, updatedAt: string, title = `页面 ${id}`): PageListItemDTO {
-  return { id, slug: null, title, summary: '', status: 'pending', version: 1, folderId: null, path: '/', requiredCount: 1, keyName: null, updatedAt };
+function item(id: string, publishedAt: string, title = `页面 ${id}`): PageListItemDTO {
+  // updatedAt 故意和发布时间不同（取走、移动、归档会改它），队列只看 publishedAt
+  return { id, slug: null, title, summary: '', status: 'pending', version: 1, folderId: null, path: '/', requiredCount: 1, keyName: null, updatedAt: '2026-12-05T00:00:00.000Z', publishedAt };
 }
 
 function list(items: PageListItemDTO[], pending = items.length): PageListResponse {
   return { items, counts: { all: pending, pending, reviewed: 0, collected: 0, archived: 0 } };
 }
 
-describe('buildQueue：待批阅队列里的上一份、下一份', () => {
-  // 和「待批阅」列表一样按更新时间倒序：p3 最新
-  const items = [item('pg_3', '2026-12-04T03:00:00.000Z'), item('pg_2', '2026-12-04T02:00:00.000Z'), item('pg_1', '2026-12-04T01:00:00.000Z')];
+describe('arrivedAt：来到队列的时间', () => {
+  it('用发布当前版本的时间；旧服务端没有 publishedAt 时用 updatedAt', () => {
+    expect(arrivedAt({ publishedAt: '2026-12-04T01:00:00.000Z', updatedAt: '2026-12-05T00:00:00.000Z' })).toBe('2026-12-04T01:00:00.000Z');
+    expect(arrivedAt({ updatedAt: '2026-12-05T00:00:00.000Z' })).toBe('2026-12-05T00:00:00.000Z');
+  });
+});
+
+describe('buildQueue：待处理队列里的上一份、下一份', () => {
+  // 和「待处理」列表一样按发布时间从早到晚：p1 最早来
+  const items = [item('pg_1', '2026-12-04T01:00:00.000Z'), item('pg_2', '2026-12-04T02:00:00.000Z'), item('pg_3', '2026-12-04T03:00:00.000Z')];
+  const at = (id: string, arrivedAt: string) => ({ id, arrivedAt });
 
   it('队列里有汇报时标 mixed（界面上叫「待处理」）；只有方案时不设，和以前一样', () => {
-    const at = { id: 'pg_2', updatedAt: '2026-12-04T02:00:00.000Z' };
-    expect(buildQueue(list(items), at)).not.toHaveProperty('mixed');
-    const withReport = items.map((p, i) => (i === 0 ? { ...p, type: 'report' as const } : { ...p, type: 'plan' as const }));
-    expect(buildQueue(list(withReport), at)).toMatchObject({ mixed: true, position: 2 });
+    const a = at('pg_2', '2026-12-04T02:00:00.000Z');
+    expect(buildQueue(list(items), a)).not.toHaveProperty('mixed');
+    const withReport = items.map((p, i) => (i === 2 ? { ...p, type: 'report' as const } : { ...p, type: 'plan' as const }));
+    expect(buildQueue(list(withReport), a)).toMatchObject({ mixed: true, position: 2 });
     // 列表被截断、汇报不在这一页里：按 typeCounts 认
-    expect(buildQueue({ ...list(items), typeCounts: { plan: 3, report: 1 } }, at).mixed).toBe(true);
+    expect(buildQueue({ ...list(items), typeCounts: { plan: 3, report: 1 } }, a).mixed).toBe(true);
   });
 
   it('当前页在队列里：位置、相邻的前后两份，首尾不绕回', () => {
-    expect(buildQueue(list(items), { id: 'pg_2', updatedAt: '2026-12-04T02:00:00.000Z' })).toEqual({
+    expect(buildQueue(list(items), at('pg_2', '2026-12-04T02:00:00.000Z'))).toEqual({
       total: 3,
       position: 2,
-      prev: { id: 'pg_3', title: '页面 pg_3' },
-      next: { id: 'pg_1', title: '页面 pg_1' },
+      prev: { id: 'pg_1', title: '页面 pg_1' },
+      next: { id: 'pg_3', title: '页面 pg_3' },
     });
-    const first = buildQueue(list(items), { id: 'pg_3', updatedAt: '2026-12-04T03:00:00.000Z' });
+    const first = buildQueue(list(items), at('pg_1', '2026-12-04T01:00:00.000Z'));
     expect(first).toMatchObject({ position: 1, prev: null, next: { id: 'pg_2' } });
-    const last = buildQueue(list(items), { id: 'pg_1', updatedAt: '2026-12-04T01:00:00.000Z' });
+    const last = buildQueue(list(items), at('pg_3', '2026-12-04T03:00:00.000Z'));
     expect(last).toMatchObject({ position: 3, prev: { id: 'pg_2' }, next: null });
   });
 
-  it('刚提交（已不在队列里）：按打开时的位置找排在它后面的第一份', () => {
-    // pg_2 打开时排在 pg_3 和 pg_1 之间，提交后列表里只剩 pg_3、pg_1
+  it('刚提交（已不在队列里）：按它来的时间找排在它后面（来得更晚）的第一份', () => {
+    // pg_2 排在 pg_1 和 pg_3 之间，提交后列表里只剩 pg_1、pg_3
     const rest = [items[0]!, items[2]!];
-    expect(buildQueue(list(rest), { id: 'pg_2', updatedAt: '2026-12-04T02:00:00.000Z' })).toEqual({
+    expect(buildQueue(list(rest), at('pg_2', '2026-12-04T02:00:00.000Z'))).toEqual({
       total: 2,
       position: null,
       prev: null,
-      next: { id: 'pg_1', title: '页面 pg_1' },
+      next: { id: 'pg_3', title: '页面 pg_3' },
     });
   });
 
-  it('后面没有了就绕回第一份；队列空了 next 为 null', () => {
+  it('后面没有了就绕回队首；队列空了 next 为 null', () => {
     const rest = [items[0]!, items[1]!];
-    expect(buildQueue(list(rest), { id: 'pg_1', updatedAt: '2026-12-04T01:00:00.000Z' }).next?.id).toBe('pg_3');
-    expect(buildQueue(list([]), { id: 'pg_1', updatedAt: '2026-12-04T01:00:00.000Z' })).toEqual({ total: 0, position: null, prev: null, next: null });
+    expect(buildQueue(list(rest), at('pg_3', '2026-12-04T03:00:00.000Z')).next?.id).toBe('pg_1');
+    expect(buildQueue(list([]), at('pg_1', '2026-12-04T01:00:00.000Z'))).toEqual({ total: 0, position: null, prev: null, next: null });
   });
 
-  it('更新时间相同时和列表一样按 id 倒序排', () => {
+  it('发布时间相同时和列表一样按 id 排', () => {
     const t = '2026-12-04T02:00:00.000Z';
-    const same = [item('pg_c', t), item('pg_a', t)];
-    expect(buildQueue(list(same), { id: 'pg_b', updatedAt: t }).next?.id).toBe('pg_a');
-    expect(buildQueue(list(same), { id: 'pg_d', updatedAt: t }).next?.id).toBe('pg_c');
+    const same = [item('pg_a', t), item('pg_c', t)];
+    expect(buildQueue(list(same), at('pg_b', t)).next?.id).toBe('pg_c');
+    expect(buildQueue(list(same), at('pg_0', t)).next?.id).toBe('pg_a');
   });
 
-  it('总数用接口的计数（列表超过上限只返回一部分时也准确）；列表被截断时不绕回第一份', () => {
-    expect(buildQueue(list(items, 900), { id: 'pg_2', updatedAt: '2026-12-04T02:00:00.000Z' }).total).toBe(900);
-    // 当前页排在接口返回的 500 条之后：不知道它后面是谁，不给下一份，也不跳回最新的那份
-    expect(buildQueue(list(items, 900), { id: 'pg_0', updatedAt: '2026-12-04T00:00:00.000Z' })).toEqual({ total: 900, position: null, prev: null, next: null });
+  it('总数用接口的计数（列表超过上限只返回一部分时也准确）；列表被截断时不绕回队首', () => {
+    expect(buildQueue(list(items, 900), at('pg_2', '2026-12-04T02:00:00.000Z')).total).toBe(900);
+    // 当前页排在接口返回的 500 条之后：不知道它后面是谁，不给下一份，也不跳回队首
+    expect(buildQueue(list(items, 900), at('pg_9', '2026-12-04T09:00:00.000Z'))).toEqual({ total: 900, position: null, prev: null, next: null });
   });
 });
 

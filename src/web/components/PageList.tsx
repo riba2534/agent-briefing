@@ -1,5 +1,5 @@
 import { Link, useNavigate } from 'react-router';
-import type { FolderNodeDTO, PageListItemDTO } from '../../shared/web-api';
+import { arrivedAt, type FolderNodeDTO, type PageListItemDTO } from '../../shared/web-api';
 import { StatusChip, TypeTag } from '../ui/StatusChip';
 import { formatDateTime, formatRelative } from '../ui/format';
 import { displayPath } from '../pages/lib/folders';
@@ -35,6 +35,7 @@ export const REPORT_GLANCE_TEXT = '看一眼';
 
 /**
  * 页面列表：一张白纸表格，行之间极细分隔线，悬停变亮；≤960px 每行折成两行（标题摘要 / 状态与时间）。
+ * 时间一列是 Agent 发布当前版本的时间，和列表的顺序一致（待处理最早来的在前，其他最新发来的在前，见服务端 webListOrder）。
  * 汇报在标题前有「汇报」小标签，状态写待阅 / 已阅；方案的样子不变。type 缺失（旧服务端）按方案。
  * Agent 给的标题、摘要、路径都按纯文本显示。
  */
@@ -59,7 +60,7 @@ export function PageList({ folders, pages, showPath, pendingWord = '待批阅', 
           来源 key
         </div>
         <div className="c-time" role="columnheader">
-          更新
+          发布
         </div>
         <div className="c-act" role="columnheader">
           <span className="sr-only">操作</span>
@@ -125,8 +126,8 @@ export function PageList({ folders, pages, showPath, pendingWord = '待批阅', 
             <div className="c-src meta" role="cell" title={p.keyName ?? undefined}>
               {p.keyName ?? '—'}
             </div>
-            <div className="c-time meta" role="cell" title={formatDateTime(p.updatedAt)}>
-              {formatRelative(p.updatedAt, now)}
+            <div className="c-time meta" role="cell" title={`第 ${p.version} 版发布于 ${formatDateTime(arrivedAt(p))}`}>
+              {formatRelative(arrivedAt(p), now)}
             </div>
             <div className="c-act" role="cell">
               <Dropdown

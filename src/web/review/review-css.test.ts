@@ -72,7 +72,8 @@ describe('review.css：手机和平板', () => {
   });
 
   it('提交栏之外没有别的东西叠在它上方：「批注 N」放进提交栏，选字入口替换提交栏（提交栏让开），不再往上叠一截', () => {
-    expect(css).not.toMatch(/bottom:calc\(100% \+/);
+    // 唯一的例外是点「更多结论」才打开、选完就关的菜单（.menu.up）
+    expect(css.replace(rule('.review-page .menu.up'), '')).not.toMatch(/bottom:calc\(100% \+/);
     expect(css).not.toContain('.fab');
     expect(rule('.review-page .touch-act')).toContain('top:50%');
     expect(rule('.review-page .dock.has-act .submit-bar')).toBe('visibility:hidden');
