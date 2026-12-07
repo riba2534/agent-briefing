@@ -70,9 +70,7 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
           <p className="ov-summary">{frontMatter.summary}</p>
           {quickActions}
         </div>
-      ) : (
-        quickActions
-      )}
+      ) : null}
       {stage ? (
         <div className="ov-sec">
           <div className="ov-label">进行到哪一步</div>

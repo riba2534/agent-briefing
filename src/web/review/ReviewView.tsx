@@ -114,6 +114,13 @@ export interface ReviewViewProps {
 /** 提交后找下一份最多等多久；超过了就留在本页，给「下一份」的入口。 */
 const ADVANCE_TIMEOUT_MS = 4000;
 
+/** 提交后、Agent 取走之前横幅里的一句说明：还能不能改、取走以后会怎样（同意、要求修改、否决是 SUBMITTED_SUB）。 */
+const SUBMITTED_SUB = '等待 Agent 来取。取走之前你还可以修改；取走后页面变为只读，Agent 发布新版本时会回到「待批阅」。';
+const QUICK_SUBMITTED_SUB: Record<QuickVerdict, string> = {
+  not_mine: '等待 Agent 来取。取走之前你还可以撤回；取走后 Agent 停止跟进这件事，并归档这个页面。',
+  on_hold: '等待 Agent 来取。取走之前你还可以撤回；取走后 Agent 先不做也不催，等你回来说或者事情有了变化，再发新版本回到「待批阅」。',
+};
+
 /** 「更多结论」菜单里每种结论下面的一句说明：Agent 会怎么做。 */
 const QUICK_VERDICT_HINT: Record<QuickVerdict, string> = {
   not_mine: 'Agent 停止跟进，不再发新版本',
@@ -1136,8 +1143,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const space = data.page.space;
   const verdict = verdictOf(review);
   /** 结论是「不归我管，别跟了」「先放着」：没有要改的，「修改批阅」叫「撤回」。 */
-  const quickDone = isQuickVerdict(verdict);
-  const reopenLabel = quickDone ? '撤回' : '修改批阅';
+  const reopenLabel = isQuickVerdict(verdict) ? '撤回' : '修改批阅';
 
   let stateBanner: ReactNode = null;
   if (submitted && verdict && isReport) {
@@ -1205,9 +1211,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
           </span>
           <div className="grow">
             你{atTime(review.submittedAt)}提交了批阅，结论 <VerdictChip verdict={verdict} />。
-            {isCurrent ? (
-              <div className="sub">等待 Agent 来取。取走之前你还可以{quickDone ? '撤回' : '修改'}；取走后页面变为只读，Agent 发布新版本时会回到「待批阅」。</div>
-            ) : null}
+            {isCurrent ? <div className="sub">{isQuickVerdict(verdict) ? QUICK_SUBMITTED_SUB[verdict] : SUBMITTED_SUB}</div> : null}
             {review.comment ? <div className="said">总评：{review.comment}</div> : null}
           </div>
           {isCurrent ? (

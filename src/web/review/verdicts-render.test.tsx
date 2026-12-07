@@ -124,7 +124,8 @@ describe('提交之后', () => {
     const b = banners(html);
     expect(b).toContain('<div class="banner not_mine">');
     expect(b).toMatch(/结论 <span class="verdict v-not_mine"><span class="mark drop" aria-hidden="true"><svg[^>]*>.*?<\/svg><\/span>不归我管，别跟了<\/span>。/);
-    expect(b).toContain('取走之前你还可以撤回');
+    expect(b).toContain('取走之前你还可以撤回；取走后 Agent 停止跟进这件事，并归档这个页面。');
+    expect(b).not.toContain('Agent 发布新版本时会回到');
     expect(b).toContain('>撤回</button>');
     expect(b).not.toContain('修改批阅');
     expect(html).not.toContain('ov-quick');
