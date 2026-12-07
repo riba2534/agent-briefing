@@ -6,6 +6,7 @@ import { displayPath } from '../pages/lib/folders';
 import { pageHref } from '../pages/lib/space-view';
 import { Dropdown } from './Dropdown';
 import { IconArchive, IconFolder, IconMore, IconMove, IconRestore } from './icons';
+import { NotesHint } from './NotesHint';
 
 export interface PageListProps {
   /** 排在最前的子目录（目录视图的「全部」标签下才传） */
@@ -115,6 +116,7 @@ export function PageList({ folders, pages, showPath, pendingWord = '待批阅', 
                 {showPath ? <span className="path">{displayPath(p.path)}</span> : null}
                 {p.summary}
               </div>
+              <NotesHint notes={p.notes} />
             </div>
             <div className={`c-dec meta${dec ? ' hot' : ''}`} role="cell">
               {dec ?? (glance ? REPORT_GLANCE_TEXT : '—')}

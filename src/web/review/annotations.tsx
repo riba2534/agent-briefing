@@ -4,11 +4,14 @@ import { ANNOTATION_BODY_MAX, ANNOTATION_KIND_LABEL } from '../../shared/review'
 import type { AnnotationDTO, AnnotationResponse, OkResponse, ResolveAnnotationRequest, UpdateAnnotationRequest } from '../../shared/web-api';
 import { api } from '../api';
 import { IconSparkle } from '../components/icons';
+import { formatDateTime, formatRelative } from '../ui/format';
 import { StatusMark } from '../ui/StatusChip';
 import { useInputModality } from '../ui/viewport';
+import { annotationReplies, type ReplyEntry } from './agent-notes';
+import { NoteLinks, NoteText } from './note-text';
 
 /** 批注类型标签（base 的 .chip 变体）：评论=中性，要修改=橙（和「要求修改」同色），提问=描边。 */
-const KIND_CLASS: Record<AnnotationKind, string> = { comment: 'chip kind', change_request: 'chip revise kind', question: 'chip outline kind' };
+export const KIND_CLASS: Record<AnnotationKind, string> = { comment: 'chip kind', change_request: 'chip revise kind', question: 'chip outline kind' };
 const KINDS: AnnotationKind[] = ['comment', 'change_request', 'question'];
 /** 保存快捷键的修饰键：苹果设备显示 ⌘，其他显示 Ctrl。 */
 const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl';
@@ -229,7 +232,43 @@ export function annotationCountText(list: AnnotationDTO[]): string {
   return carried > 0 ? `${list.length} 条（其中 ${carried} 条来自更早的版本）` : `${list.length} 条`;
 }
 
-/** 本版批注（侧栏），也包括从更早版本带过来的。点击跳回原文；未提交时可编辑、删除。 */
+/** 批注下面显示 Agent 回复要用到的：哪些回复这次打开时是新的、当前页面的来源（站内链接在应用里打开）。 */
+export interface ReplyView {
+  fresh: ReadonlySet<string>;
+  origin: string | null;
+}
+
+/**
+ * 批注下面 Agent 的回复，按时间先后（见 annotationReplies）：发新版本时 front matter 写的照旧显示成「Agent 回复（vN）」+ 原文；
+ * 不发版本写的回复（notes）同样的样子，另外标时间、「新」，文字里的地址显示成链接，带上附的链接。
+ */
+function AgentReplies({ replies, view }: { replies: readonly ReplyEntry[]; view?: ReplyView }) {
+  return (
+    <>
+      {replies.map((r) => {
+        const fresh = !!r.note && (!r.note.seen || !!view?.fresh.has(r.note.id));
+        return (
+          <div key={r.key} className={`reply${fresh ? ' is-new' : ''}`}>
+            <b>
+              <IconSparkle />
+              Agent 回复{r.version ? `（v${r.version}）` : ''}
+              {r.note ? (
+                <span className="reply-when" title={formatDateTime(r.note.createdAt)}>
+                  {formatRelative(r.note.createdAt)}
+                </span>
+              ) : null}
+              {fresh ? <span className="chip an-new">新</span> : null}
+            </b>
+            <div className="reply-text">{r.note ? <NoteText text={r.text} origin={view?.origin ?? null} /> : r.text}</div>
+            {r.note ? <NoteLinks links={r.note.links} origin={view?.origin ?? null} /> : null}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+/** 本版批注（侧栏），也包括从更早版本带过来的。点击跳回原文；未提交时可编辑、删除。下面跟着 Agent 的回复（replies）。 */
 export function AnnotationItem({
   annotation: a,
   quote,
@@ -238,6 +277,8 @@ export function AnnotationItem({
   onJump,
   onUpdate,
   onDelete,
+  replies = [],
+  replyView,
 }: {
   annotation: AnnotationDTO;
   quote: string;
@@ -246,6 +287,8 @@ export function AnnotationItem({
   onJump: (a: AnnotationDTO) => void;
   onUpdate: (a: AnnotationDTO, kind: AnnotationKind, body: string) => Promise<boolean>;
   onDelete: (a: AnnotationDTO) => void;
+  replies?: readonly ReplyEntry[];
+  replyView?: ReplyView;
 }) {
   const [editing, setEditing] = useState(false);
   // 触屏上点「编辑」后立刻聚焦，iOS 才会弹出键盘
@@ -290,6 +333,7 @@ export function AnnotationItem({
         <span className={KIND_CLASS[a.kind]}>{ANNOTATION_KIND_LABEL[a.kind]}</span> {a.body}
       </div>
       {note ? <div className="place-note">{note}</div> : null}
+      <AgentReplies replies={replies} view={replyView} />
       <div className="row2">
         <span className="row2-meta">
           {waiting ? <StatusMark kind="needs" /> : null}
@@ -331,7 +375,7 @@ export function previousVersionText(a: AnnotationDTO): string {
 }
 
 /**
- * 上一版的批注：带 Agent 回复。已经发给 Agent 的可标为已解决 / 取消（canResolve，这时要传 busy、onToggle）；
+ * 上一版的批注：带 Agent 回复（replies 不传时只有发新版本时写的那条）。已经发给 Agent 的可标为已解决 / 取消（canResolve，这时要传 busy、onToggle）；
  * 没发出的只读，等 Agent 发布下一版时带过去。
  */
 export function PreviousAnnotationItem({
@@ -339,11 +383,15 @@ export function PreviousAnnotationItem({
   canResolve,
   busy = false,
   onToggle,
+  replies,
+  replyView,
 }: {
   annotation: AnnotationDTO;
   canResolve: boolean;
   busy?: boolean;
   onToggle?: (a: AnnotationDTO) => void;
+  replies?: readonly ReplyEntry[];
+  replyView?: ReplyView;
 }) {
   const resolved = a.status === 'resolved';
   const anchor = a.anchor;
@@ -354,15 +402,7 @@ export function PreviousAnnotationItem({
       <div className="body">
         <span className={KIND_CLASS[a.kind]}>{ANNOTATION_KIND_LABEL[a.kind]}</span> {a.body}
       </div>
-      {a.agentReply ? (
-        <div className="reply">
-          <b>
-            <IconSparkle />
-            Agent 回复{a.agentReplyVersion ? `（v${a.agentReplyVersion}）` : ''}
-          </b>
-          <div className="reply-text">{a.agentReply}</div>
-        </div>
-      ) : null}
+      <AgentReplies replies={replies ?? annotationReplies(a, [], [])} view={replyView} />
       <div className="row2">
         <span className="row2-meta">
           {resolved ? <StatusMark kind="done" /> : null}

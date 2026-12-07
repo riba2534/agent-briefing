@@ -259,6 +259,8 @@ export interface SpaceDTO {
     folders: number;
     /** 有效（未吊销）的 key 数 */
     keys: number;
+    /** 有 Agent 新回复或新进展（机主还没看过）的页面数，不含已归档。旧服务端不返回。 */
+    unseenNotes?: number;
   };
 }
 
@@ -318,6 +320,22 @@ export interface PageListItemDTO {
   updatedAt: string;
   /** 当前版本的类型：plan 方案、report 汇报。旧服务端不返回，按 plan 处理。 */
   type?: PageType;
+  /**
+   * Agent 写的回复和进展（见 AgentNoteDTO）：count 总条数，unseen 机主还没看过的条数，latest 最新一条的开头。
+   * 页面没有回复和进展时为 null；旧服务端不返回。
+   */
+  notes?: PageNotesSummaryDTO | null;
+}
+
+export interface PageNotesSummaryDTO {
+  count: number;
+  unseen: number;
+  latest: {
+    kind: AgentNoteKind;
+    /** 最新一条文字的开头，最多 80 个字（码点），去掉换行；截断时末尾带「…」。 */
+    excerpt: string;
+    createdAt: string;
+  };
 }
 
 /**
@@ -435,6 +453,56 @@ export interface PageDetailResponse {
    * 旧服务端不返回（undefined），前端按没有处理。查看旧版本时也返回（和那一版的上一版比）。
    */
   versionDiff?: VersionDiff | null;
+  /**
+   * Agent 写给这个页面的回复和进展（不分版本，整页的，按写的先后）。没有时为空数组；旧服务端不返回（undefined）。
+   * 不受正在看哪一版影响：看旧版本时也返回整页的。
+   */
+  notes?: AgentNoteDTO[];
+}
+
+/* ---------------- Agent 的回复和进展 ---------------- */
+
+/**
+ * Agent 不发新版本时写给机主的话：progress 进展（例如「已按你的选择执行，PR #123 已合并」）；
+ * comment_reply 回复机主某一版的总评；annotation_reply 回复某条批注。
+ * 发新版本时 front matter 的 replies 回复总评，也存成 comment_reply（version 是新版本号）。
+ */
+export type AgentNoteKind = 'progress' | 'comment_reply' | 'annotation_reply';
+
+export interface AgentNoteDTO {
+  /** nt_ 开头。 */
+  id: string;
+  kind: AgentNoteKind;
+  /** 写的时候页面是第几版。 */
+  version: number;
+  /** 纯文本，可多行（最多 1000 字）。渲染时 http(s) 地址显示成链接、旁边标域名；不解析 Markdown，原始 HTML 不会出现。 */
+  text: string;
+  /** Agent 附的链接（最多 5 个），只有 http(s)；label 为 null 时显示域名。 */
+  links: { url: string; label: string | null }[];
+  /** comment_reply：被回复的总评（第几版、机主写的原文）。其他类型为 null。 */
+  comment: { version: number; text: string } | null;
+  /**
+   * annotation_reply：被回复的批注（id、写在第几版、类型、选中的原文、批注内容）。其他类型、批注已不存在时为 null。
+   * quote 是整段批注时为 null。
+   */
+  annotation: { id: string; version: number; kind: AnnotationKind; quote: string | null; body: string } | null;
+  /** 写它的 key 的名称（key 被删后仍保留）。 */
+  keyName: string | null;
+  createdAt: string;
+  /** 机主在网页上看过（POST /api/web/pages/:pageId/notes/seen 标记过）。 */
+  seen: boolean;
+}
+
+/**
+ * POST /api/web/pages/:pageId/notes/seen：机主看到了这些回复和进展。upTo 是前端显示出来的最新一条的 createdAt，
+ * 这个时间及之前写的都标为已看（之后才写的不标，免得没显示出来就算看过）。返回这个页面还剩几条没看。
+ * 只改已读状态，不改页面状态、更新时间和队列顺序。
+ */
+export interface MarkNotesSeenRequest {
+  upTo: string;
+}
+export interface MarkNotesSeenResponse {
+  unseen: number;
 }
 
 export interface PreviousReviewDTO {

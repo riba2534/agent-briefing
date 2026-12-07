@@ -54,7 +54,10 @@ import {
   splitPrevious,
   type AnnotationView,
   type PopoverState,
+  type ReplyView,
 } from './annotations';
+import { annotationReplies, placeNotes } from './agent-notes';
+import { AgentNotesCard, useNotesSeen } from './AgentNotes';
 import { DecisionCard, type NextTarget } from './DecisionCard';
 import { dockClearance, scrollIntoClearView, useDockHeight, useRevealTabFocus } from './dock';
 import { blockText, highlightSupported, rangeFromOffsets, selectionOffsets, setHighlight } from './dom-text';
@@ -1084,8 +1087,16 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const answeredAll = decisions.filter((d) => isDecisionAnswered(d, answers[d.id])).length;
   // 上一版的批注：已经发给 Agent 的（可标为已解决）和没随批阅提交过、等 Agent 发布下一版时带过去的（只读）
   const { sent: sentPrev, unsent: unsentPrev } = splitPrevious(prevAnnotations);
+  // Agent 的回复和进展（旧服务端没有 notes）：只读 data.notes，回到前台刷新时跟着换。回复的批注在批注栏里的跟在那条批注下面，其余放进卡片
+  const notes = data.notes;
+  const freshNotes = useNotesSeen(pageId, notes);
+  const listedAnnos = useMemo(() => new Set([...annotations, ...prevAnnotations].map((a) => a.id)), [annotations, prevAnnotations]);
+  const placedNotes = useMemo(() => placeNotes(notes, listedAnnos), [notes, listedAnnos]);
+  const origin = typeof window === 'undefined' ? null : window.location.origin;
+  const replyView: ReplyView = { fresh: freshNotes, origin };
+  const repliesOf = (a: AnnotationDTO) => annotationReplies(a, placedNotes.byAnnotation.get(a.id), data.page.versions);
   const openPrev = sentPrev.filter((a) => a.status === 'open');
-  const repliedPrev = openPrev.filter((a) => a.agentReply).length;
+  const repliedPrev = openPrev.filter((a) => a.agentReply || placedNotes.byAnnotation.has(a.id)).length;
   /** 从更早版本带到这一版、还没发给 Agent 的批注（这一版提交后就随批阅发出了）。 */
   const carriedAnnos = carriedSummary(editable ? annotations : []);
   const annoView: AnnotationView = { version, submitted, current: isCurrent };
@@ -1647,6 +1658,14 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
             ) : null}
           </div>
 
+          <AgentNotesCard
+            items={placedNotes.card}
+            inList={placedNotes.inList}
+            fresh={freshNotes}
+            origin={origin}
+            onShowAnnotations={() => showSidebarSection(annotations.some((a) => placedNotes.byAnnotation.has(a.id)) ? annoCardRef : prevCardRef)}
+          />
+
           {isReport ? (
             <ReportOverview
               frontMatter={parsed.frontMatter}
@@ -1782,6 +1801,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                     onJump={jumpToAnnotation}
                     onUpdate={updateAnnotation}
                     onDelete={(x) => void deleteAnnotation(x)}
+                    replies={repliesOf(a)}
+                    replyView={replyView}
                   />
                 ))}
               </div>
@@ -1794,7 +1815,15 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               </h4>
               <div className="anno-list">
                 {sentPrev.map((a) => (
-                  <PreviousAnnotationItem key={a.id} annotation={a} canResolve={isCurrent} busy={resolving === a.id} onToggle={(x) => void toggleResolved(x)} />
+                  <PreviousAnnotationItem
+                    key={a.id}
+                    annotation={a}
+                    canResolve={isCurrent}
+                    busy={resolving === a.id}
+                    onToggle={(x) => void toggleResolved(x)}
+                    replies={repliesOf(a)}
+                    replyView={replyView}
+                  />
                 ))}
               </div>
             </section>
@@ -1807,7 +1836,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               <p className="side-note">这些批注写在更早的版本上，没有随批阅提交过。Agent 发布下一版时会带过去，提交下一版时一起发给 Agent。</p>
               <div className="anno-list">
                 {unsentPrev.map((a) => (
-                  <PreviousAnnotationItem key={a.id} annotation={a} canResolve={false} />
+                  <PreviousAnnotationItem key={a.id} annotation={a} canResolve={false} replies={repliesOf(a)} replyView={replyView} />
                 ))}
               </div>
             </section>

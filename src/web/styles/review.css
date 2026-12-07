@@ -68,6 +68,37 @@
 .review-page .banner.ack .ico{color:var(--ink)}
 .review-page .banner .said{margin-top:8px;padding-left:10px;box-shadow:inset 2px 0 0 var(--edge-2);color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
 
+/* ---------- Agent 的回复和进展：提示条和概要卡之间的白纸卡，在文档流里（不浮在内容上，不进提交栏）；Agent 的声音 = 强调色 + ✦ ---------- */
+.review-page .agent-notes{margin:0 0 22px;padding:14px 18px 4px;border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-paper)}
+.review-page .an-head{display:flex;align-items:center;gap:7px;margin:0;font-size:12.5px;font-weight:600;line-height:20px;color:var(--ink-3);letter-spacing:.02em}
+.review-page .an-head .svg-ico{width:13px;height:13px;color:var(--accent)}
+.review-page .an-head .n{min-width:20px;padding:0 6px;border-radius:var(--r-pill);background:var(--fill);color:var(--ink-2);font-size:12px;text-align:center;font-variant-numeric:tabular-nums}
+.review-page .an-list{margin:0;padding:0;list-style:none}
+.review-page .an-item{padding:12px 0 13px;box-shadow:inset 0 -.5px 0 var(--hair)}
+.review-page .an-list .an-item:last-child{box-shadow:none}
+.review-page .an-meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;font-size:12.5px;line-height:1.5;color:var(--ink-3)}
+.review-page .an-kind{font-weight:650;color:var(--accent-ink)}
+.review-page .an-src{min-width:0;overflow-wrap:anywhere}
+.review-page .chip.an-new{height:18px;padding:0 7px;background:var(--accent-weak);color:var(--accent-ink);font-size:11.5px;font-weight:650}
+.review-page .an-quote{margin-top:8px;padding-left:10px;box-shadow:inset 2px 0 0 var(--edge-2);font-size:13.5px;line-height:1.6;color:var(--ink-2)}
+.review-page .an-q-label{font-size:12px;font-weight:600;color:var(--ink-3)}
+.review-page .an-q-anchor{color:var(--ink-2);overflow-wrap:anywhere}
+.review-page .an-q-body .an-own{display:inline}
+.review-page .an-own{white-space:pre-wrap;overflow-wrap:anywhere}
+.review-page .an-own-toggle{font-size:12.5px;white-space:nowrap}
+.review-page .an-text{margin-top:6px;font-size:15px;line-height:1.7;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.review-page .an-foot{display:flex;align-items:center;gap:8px 12px;padding:10px 0 11px;box-shadow:inset 0 .5px 0 var(--hair);font-size:13px;color:var(--ink-2)}
+.review-page .an-head + .an-foot{box-shadow:none}
+.review-page .an-pointer .chip{margin-left:8px}
+/* 回复和进展里的链接：文字里的地址、附的链接；链接文字和域名各自隔离双向文本（和正文链接一样） */
+.review-page :is(.note-url, .note-link-text){unicode-bidi:isolate}
+.review-page .note-url{overflow-wrap:anywhere}
+.review-page .note-links{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0;padding:0;list-style:none}
+.review-page .note-links li{min-width:0;max-width:100%}
+.review-page .note-link{display:inline-block;max-width:100%;padding:3px 11px;border-radius:var(--r-pill);background:var(--fill);font-size:13px;line-height:1.6;overflow-wrap:anywhere;transition:background var(--t-fast) var(--ease)}
+.review-page .note-link:hover{background:var(--fill-2)}
+.review-page .note-link .link-domain{color:var(--ink-3)}
+
 /* ---------- 概要卡：整页的主角，色板承载 ---------- */
 .review-page .overview{display:flex;flex-direction:column;gap:26px;margin:0 0 28px;padding:30px 32px 28px}
 .review-page .ov-label{margin-bottom:10px;font-size:12.5px;font-weight:600;color:var(--ink-3);letter-spacing:.02em}
@@ -433,6 +464,12 @@
 .review-page .anno-item .reply{margin-top:10px;padding:9px 11px 10px;border-radius:var(--r-md);background:var(--accent-weak);color:var(--ink)}
 .review-page .anno-item .reply b{display:flex;align-items:center;gap:5px;margin-bottom:2px;font-size:12px;font-weight:650;color:var(--accent-ink)}
 .review-page .anno-item .reply-text{white-space:pre-wrap}
+/* 不发版本写的回复：标时间、「新」；同一条批注有几条回复时一条接一条 */
+.review-page .anno-item .reply + .reply{margin-top:6px}
+.review-page .anno-item .reply-when{margin-left:2px;font-weight:500;color:var(--ink-3)}
+.review-page .anno-item .reply .chip.an-new{margin-left:2px}
+.review-page .anno-item .note-links{margin-top:6px}
+.review-page .anno-item .note-link{background:color-mix(in oklch, var(--paper) 70%, transparent);font-size:12.5px}
 /* 上一版的批注：更安静；已解决的再淡一层 */
 .review-page .anno-item.old{background:color-mix(in oklch, var(--paper) 55%, transparent);box-shadow:inset 0 0 0 .5px var(--edge);cursor:default}
 .review-page .anno-item.old:hover{box-shadow:inset 0 0 0 .5px var(--edge-2)}
@@ -639,6 +676,7 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
   .review-page .banner.adv .grow{flex:1;flex-basis:auto;min-width:0}
   .review-page .banner.adv .acts{flex-basis:auto;padding-left:0}
   .review-page .overview{gap:22px;margin-bottom:20px;padding:22px 16px 20px;border-radius:24px}
+  .review-page .agent-notes{margin-bottom:20px;padding:12px 15px 2px}
   .review-page .ov-summary{font-size:17.5px;line-height:1.62}
   .review-page .vd-changes{font-size:15.5px}
   /* 手机上阶段条改成「记号在上、文字在下」，一行放得下五六步 */

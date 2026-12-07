@@ -8,6 +8,7 @@ import { AppShell } from '../components/AppShell';
 import { useApiGet, usePageTitle } from '../components/hooks';
 import { FormFooter, useGuardedClose, useInitialFocus } from '../components/dialogs';
 import { IconPlus } from '../components/icons';
+import { SpaceNotesLine } from '../components/NotesHint';
 import { Loading, LoadError } from '../components/StateViews';
 import { StatusMark } from '../ui/StatusChip';
 import { pendingSplit, pendingSummary, SPACE_DESC_MAX, SPACE_NAME_MAX, spaceHref } from './lib/space-view';
@@ -132,6 +133,7 @@ export function SpaceCard({ space }: { space: SpaceDTO }) {
             <b>{c.keys}</b> 个 key
           </span>
         </div>
+        <SpaceNotesLine count={c.unseenNotes} />
       </div>
     </Link>
   );
