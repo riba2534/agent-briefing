@@ -155,6 +155,18 @@ describe('说明文档', () => {
     expect(sectionOf(text, 'list')).toContain('`type`');
   });
 
+  it('changes（这一版改了什么）：字段表里有，#update 建议每次发新版本都写，示例能通过解析', async () => {
+    const { text } = await getGuide();
+    expect(sectionOf(text, 'front-matter')).toContain('| `changes` |');
+    const update = sectionOf(text, 'update');
+    expect(update).toContain('建议每次发新版本都在 front matter 写 `changes`');
+    const example = /```yaml\n(changes: .*)\n```/.exec(update);
+    expect(example).not.toBeNull();
+    const r = parseBriefing(`---\ntitle: t\nsummary: s\n${example![1]}\n---\n\n## 背景\n正文\n`);
+    expect(r.errors).toEqual([]);
+    expect(r.frontMatter?.changes).toBe(example![1]!.slice('changes: '.length));
+  });
+
   it('解析器给出的 docs 链接都指向说明文档里存在的锚点', async () => {
     const { text } = await getGuide();
     const anchors = anchorsOf(text);
