@@ -13,8 +13,8 @@ import { resetPassword } from './accounts/reset-password';
 
 /** 快照文件名：agent-briefing-<UTC 时间戳>.db。保留策略只认这个格式，其他文件一律不动。 */
 export const SNAPSHOT_RE = /^agent-briefing-\d{8}T\d{6}Z\.db$/;
-/** VACUUM INTO 的临时文件。超过一小时还在，说明那次备份被中断了（例如部署时容器被停掉）。 */
-export const PARTIAL_RE = /^agent-briefing-\d{8}T\d{6}Z\.db\.partial$/;
+/** VACUUM INTO 的临时文件（以及中途失败时 SQLite 留下的 -journal）。超过一小时还在，说明那次备份被中断了（例如部署时容器被停掉）。 */
+export const PARTIAL_RE = /^agent-briefing-\d{8}T\d{6}Z\.db\.partial(?:-journal)?$/;
 const PARTIAL_MAX_AGE_MS = 60 * 60 * 1000;
 export const DEFAULT_KEEP = 7;
 const MAX_KEEP = 1000;

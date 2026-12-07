@@ -91,7 +91,7 @@ export function quickCheck(file: string): string | null {
   try {
     const rows = snap.prepare('PRAGMA quick_check').all() as Array<Record<string, unknown>>;
     const messages = rows.map((row) => String(Object.values(row)[0]));
-    return messages.length === 1 && messages[0] === 'ok' ? null : messages.join('；');
+    return messages.length === 1 && messages[0] === 'ok' ? null : messages.join('; ');
   } finally {
     snap.close();
   }
@@ -119,14 +119,23 @@ export function checkSnapshot(file: string, expectedVersion: number): void {
  */
 export function vacuumSnapshot(db: Db, target: string, tmp: string, check: (file: string) => void): void {
   try {
+    // 先建一个只给属主读写的空文件再写进去（VACUUM INTO 接受空的目标文件）：写的过程中被杀掉，留下的半截文件也不是谁都能读；
+    // wx：同名文件已经存在时报错，不会两个进程写同一个
+    fs.closeSync(fs.openSync(tmp, 'wx', 0o600));
     db.run('VACUUM INTO ?', tmp);
     fs.chmodSync(tmp, 0o600);
     check(tmp);
     fs.renameSync(tmp, target);
   } catch (err) {
-    fs.rmSync(tmp, { force: true });
+    removeTemp(tmp);
     throw err;
   }
+}
+
+/** 删掉快照的临时文件和 VACUUM INTO 中途失败时 SQLite 留下的回滚日志（<临时文件>-journal）。 */
+function removeTemp(tmp: string): void {
+  fs.rmSync(tmp, { force: true });
+  fs.rmSync(`${tmp}-journal`, { force: true });
 }
 
 /**
@@ -137,10 +146,10 @@ function saveSnapshot(db: Db, current: number, log: (msg: string) => void, check
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
   const base = path.basename(db.filename).replace(/\.db$/, '');
   const snapshot = path.join(path.dirname(db.filename), `${base}.pre-v${current + 1}-${stamp}.db`);
-  const tmp = `${snapshot}.tmp`;
+  // 临时文件名不带时间：上次写到一半被杀掉（例如部署时健康检查超时）留下的，这次启动能找到并删掉
+  const tmp = path.join(path.dirname(db.filename), `${base}.pre-v${current + 1}.db.tmp`);
   try {
-    // 上次中途失败留下的同名临时文件先删掉
-    fs.rmSync(tmp, { force: true });
+    removeTemp(tmp);
     vacuumSnapshot(db, snapshot, tmp, (file) => check(file, current));
   } catch (err) {
     throw new Error(`迁移前的快照没有保存成功，没有迁移（库仍是结构版本 ${current}）：${err instanceof Error ? err.message : String(err)}`, {

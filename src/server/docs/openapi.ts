@@ -64,7 +64,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
     404:
       '页面或版本不存在（page_not_found / version_not_found）；不属于这个 key 所在空间的页面也是 404。' +
       '写回复时要回复的总评或批注不存在：reply_target_not_found',
-    409: 'slug_taken、idempotency_conflict，或页面的回复和进展已满 100 条（too_many_notes）',
+    409: 'slug_taken、idempotency_conflict；回复和进展已满 100 条（too_many_notes），或要回复的总评、批注所在那一版的批阅还没取走（review_not_collected）',
     413: 'too_large：内容超过 1 MiB（按解压后计算，内联图片也算在内；有内联图片时错误信息里写图片张数、合计大小，line 指向最大的一张）',
     415: 'unsupported_media_type：不支持的 Content-Type 或 Content-Encoding（写回复和进展只接受 application/json）',
     429: 'rate_limited（写操作每个 key 每分钟 60 次，含写回复和进展）或 too_many_waits（每个 key 同时最多 5 个等待）；带 Retry-After',
@@ -246,7 +246,8 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           description:
             '回复总评（reply_to: "comment"，可带 version）、回复批注（reply_to: 批注 id）或写进展（不写 reply_to）。' +
             '用于不需要用户重新决定的事，例如回答疑问、告诉用户已按他的选择做完；需要用户重新决定或正文要改时发新版本。' +
-            '同一目标已有一字不差的同样文字时不重复写，返回 200 和那一条（replayed: true）。每个页面最多 100 条。',
+            '只能回复用户改不了的总评和批注：所在那一版的批阅要先取走（GET …/review 不带 peek），否则 409 review_not_collected。' +
+            '同一目标已有文字和链接都一样的一条时不重复写，返回 200 和那一条（replayed: true）。每个页面最多 100 条。',
           parameters: [refParam],
           requestBody: { required: true, content: { 'application/json': { schema: ref('NoteRequest') } } },
           responses: {
@@ -513,8 +514,12 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           properties: {
             text: { type: 'string', minLength: 1, description: '去掉首尾空白后 1–1000 字（按码点），可以多行；按纯文本显示' },
             reply_to: nullable({
-              type: 'string',
-              description: '不写为进展；"comment" 回复总评；批注 id（an_ 开头）回复这条批注',
+              oneOf: [
+                { type: 'string', description: '"comment" 回复总评；批注 id（an_ 开头）回复这条批注' },
+                { type: 'object', required: ['comment'], properties: { comment: { type: 'integer', description: '回复第几版的总评' } } },
+                { type: 'object', required: ['annotation'], properties: { annotation: str('批注 id') } },
+              ],
+              description: '不写为进展。也接受响应里 note.reply_to 的写法 {"comment": 2}、{"annotation": "an_..."}',
             }),
             version: nullable({
               type: 'integer',

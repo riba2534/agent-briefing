@@ -270,7 +270,8 @@ export function relatedLinkUrl(raw: string): string | null {
   } catch {
     return null;
   }
-  return isSafeWebUrl(url) ? url.href : null;
+  // 按规范化后的地址再查一次长度：非 ASCII 字符百分号编码后会变长，存进去的是 href
+  return isSafeWebUrl(url) && url.href.length <= 2000 ? url.href : null;
 }
 
 function readLinks(entry: YEntry | undefined, issues: IssueCollector): RelatedLink[] {

@@ -303,7 +303,7 @@ describe('迁移 3：从结构版本 2 升级', () => {
     const snaps = snapshots();
     expect(snaps).toHaveLength(1);
     expect(snaps[0]).toMatch(/^briefing\.pre-v3-\d{8}T\d{6}Z\.db$/);
-    expect(checked).toEqual([`${snaps[0]}.tmp`]);
+    expect(checked).toEqual(['briefing.pre-v3.db.tmp']);
     expect(files().filter((f) => f.includes('.tmp'))).toEqual([]);
     expect(logs).toEqual([`迁移前已保存快照 ${path.join(dir, snaps[0]!)}`]);
 
@@ -566,16 +566,24 @@ describe('新程序：删批注、删空间、删用户之后 agent_notes 不留
       return r.body.note;
     };
 
-    // alice 的页面：第 1 版批注（还没提交，可以删）、Agent 回复批注；第 1 版提交后回复总评、写进展
+    // alice 的页面：第 1 版批注（还没提交，可以删）。接口只让回复已经交给 Agent、用户改不了的批注（删不掉），
+    // 这里直接往表里写一条回复它的，看删批注时外键级联（上一版程序在新库上删批注也靠它）
     const a = await publish(t, alice.key.secret);
     const an = await annotate(t, alice.auth, a.page.id, { version: 1, block: blockIn(EXAMPLE_MD, '背景'), body: '这句话不清楚' });
     expect(an.status).toBe(201);
-    await note(alice.key.secret, 'db-daily-backup', { text: '我改一下', reply_to: an.body.annotation.id });
+    db.run(
+      `INSERT INTO agent_notes (id, page_id, version, kind, annotation_id, body, created_at) VALUES ('nt_cascade', ?, 1, 'annotation_reply', ?, '我改一下', ?)`,
+      a.page.id,
+      an.body.annotation.id,
+      new Date().toISOString(),
+    );
     expect(count()).toBe(1);
     const del = await call(webRequest(t, alice.auth, 'DELETE', `/api/web/annotations/${an.body.annotation.id}`));
     expect(del.status).toBe(200);
     expect(count()).toBe(0);
     await submit(t, alice.auth, a.page.id, { version: 1, verdict: 'revise', answers: RECOMMENDED_ANSWERS, comment: '再想想' });
+    // 取走结果后用户改不了总评，才能回复
+    expect((await call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/pages/db-daily-backup/review'))).status).toBe(200);
     await note(alice.key.secret, 'db-daily-backup', { text: '好的', reply_to: 'comment' });
     await note(alice.key.secret, 'db-daily-backup', { text: '在改了' });
     // bob 的页面也写一条

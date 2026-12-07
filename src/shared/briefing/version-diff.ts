@@ -173,7 +173,9 @@ function diffHeader(prev: ParsedBriefing, cur: ParsedBriefing): HeaderField[] {
   if ((a?.title ?? '') !== (b?.title ?? '')) out.push('title');
   if ((a?.summary ?? '') !== (b?.summary ?? '')) out.push('summary');
   if (!sameStage(a?.stage ?? null, b?.stage ?? null)) out.push('stage');
-  if ((a?.recommendation ?? null) !== (b?.recommendation ?? null)) out.push('recommendation');
+  // 汇报不显示 recommendation（解析时只给警告、照样读出来），汇报那一侧按没写算
+  const rec = (p: ParsedBriefing) => (effectivePageType(p) === 'report' ? null : (p.frontMatter?.recommendation ?? null));
+  if (rec(prev) !== rec(cur)) out.push('recommendation');
   if (effectivePageType(prev) !== effectivePageType(cur)) out.push('type');
   if ((a?.outcome ?? null) !== (b?.outcome ?? null)) out.push('outcome');
   if (!sameLinks(a?.links ?? [], b?.links ?? [])) out.push('links');
