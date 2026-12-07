@@ -212,8 +212,10 @@ describe('按题提交的规则', () => {
       { id: 'notify', question: '备份失败时怎么通知你？', required: false },
       { id: 'extra', question: '还有其他要一起备份的文件吗？', required: false },
     ]);
-    expect(got.body.next).toContain('只写了备注的题（answer 和 text 为 null）按备注办');
-    expect(got.body.markdown).toContain('没选选项，只写了备注（按备注办，不要按推荐）');
+    expect(got.body.next).toContain('只写了备注、没选也没填的题（answer 和 text 为 null，note 有内容）按备注办，不要按推荐。');
+    expect(got.body.markdown).toContain(
+      '2. retention 备份保留多久？→ 没选，只写了备注：\n   > 先问一下运维\n   按备注办，不要按推荐（推荐的是「30 天」，用户没选）。\n',
+    );
     expect(got.body.markdown).toContain('extra 还有其他要一起备份的文件吗？（可不答）');
   });
 
@@ -523,6 +525,116 @@ describe('只写了备注的题和没作答的题', () => {
     }
   });
 
+  // 给 Agent 的摘要（markdown）和 next：只写了备注的题不能读成「按推荐办」；真正没作答的题写法不变
+  const NOTE_RULE = '只写了备注、没选也没填的题（answer 和 text 为 null，note 有内容）按备注办，不要按推荐';
+  const OLD_APPROVE_NEXT = '用户同意了方案：按方案和 decisions 里的选择开始执行；没作答的题按推荐或你的判断处理，并在汇报里说明。';
+  const NOTE_ANSWERS = {
+    ...RECOMMENDED_ANSWERS,
+    notify: answer([], { note: '先别定，等告警平台接好再说' }),
+    extra: answer([], { note: '问一下运维' }),
+  };
+  const decide = (md: string) => md.slice(md.indexOf('## '), md.indexOf('## 批注'));
+
+  it('整页同意：只写了备注的题写「没选，只写了备注」、备注紧跟着、按备注办，推荐只作参考；next 把它们和没作答的题分开说', async () => {
+    const { t, alice } = await setup();
+    const id = await page(t, alice, 'note-approve');
+    expect((await submit(t, alice.auth, id, { version: 1, verdict: 'approve', answers: NOTE_ANSWERS })).status).toBe(200);
+    const got = await result(t, alice, 'note-approve');
+    expect(decide(got.body.markdown)).toBe(
+      [
+        '## 决定',
+        '1. storage 备份存到哪里？→ 对象存储（S3 兼容）［采纳推荐］',
+        '2. retention 备份保留多久？→ 30 天［采纳推荐］',
+        '3. notify 备份失败时怎么通知你？→ 没选，只写了备注：',
+        '   > 先别定，等告警平台接好再说',
+        '   按备注办，不要按推荐（推荐的是「发邮件」，用户没选）。',
+        '4. extra 还有其他要一起备份的文件吗？→ 没填，只写了备注：',
+        '   > 问一下运维',
+        '   按备注办。',
+        '',
+        '',
+      ].join('\n'),
+    );
+    expect(got.body.markdown).not.toContain('未作答');
+    expect(got.body.next).toBe(`用户同意了方案：按方案和 decisions 里的选择开始执行；${NOTE_RULE}；没作答、也没写备注的题按推荐或你的判断处理，并在汇报里说明。`);
+    expect(got.body.markdown).toContain(`## 下一步\n${got.body.next}`);
+    // 结构化字段不变
+    expect(pick(got.body.review.decisions)).toMatchObject({ notify: { answer: null, note: '先别定，等告警平台接好再说', skipped: true } });
+  });
+
+  it('真正没作答的题（没有备注）写法不变：「未作答（推荐：…）」，next 和以前一字不差', async () => {
+    const { t, alice } = await setup();
+    const id = await page(t, alice, 'plain-approve');
+    expect((await submit(t, alice.auth, id, { version: 1, verdict: 'approve', answers: RECOMMENDED_ANSWERS })).status).toBe(200);
+    const got = await result(t, alice, 'plain-approve');
+    expect(got.body.markdown).toContain('3. notify 备份失败时怎么通知你？→ 未作答（推荐：发邮件）\n4. extra 还有其他要一起备份的文件吗？→ 未作答\n\n## 批注');
+    expect(got.body.markdown).not.toContain('只写了备注');
+    expect(got.body.next).toBe(OLD_APPROVE_NEXT);
+    // 同一页里既有只写了备注的、也有没作答的：没作答的照旧
+    const mixed = await page(t, alice, 'mixed-approve');
+    await submit(t, alice.auth, mixed, { version: 1, verdict: 'approve', answers: { ...RECOMMENDED_ANSWERS, notify: answer([], { note: '等告警平台接好' }) } });
+    const m = await result(t, alice, 'mixed-approve');
+    expect(m.body.markdown).toContain('3. notify 备份失败时怎么通知你？→ 没选，只写了备注：\n   > 等告警平台接好\n');
+    expect(m.body.markdown).toContain('4. extra 还有其他要一起备份的文件吗？→ 未作答\n');
+  });
+
+  it('要求修改：只写了备注的题同样按备注办，next 说改的时候按备注办', async () => {
+    const { t, alice } = await setup();
+    const id = await page(t, alice, 'note-revise');
+    expect((await submit(t, alice.auth, id, { version: 1, verdict: 'revise', answers: NOTE_ANSWERS, comment: '把告警那一节补上' })).status).toBe(200);
+    const got = await result(t, alice, 'note-revise');
+    expect(got.body.markdown).toContain('3. notify 备份失败时怎么通知你？→ 没选，只写了备注：\n   > 先别定，等告警平台接好再说\n   按备注办，不要按推荐（推荐的是「发邮件」，用户没选）。\n');
+    expect(got.body.markdown).not.toContain('未作答');
+    expect(got.body.next).toBe(
+      '用户要求修改：按 annotations 和 comment 改完后，用 PUT /api/v1/pages/note-revise 发布第 2 版，并在 front matter 的 replies 里逐条回复批注（annotation 写批注 id）。' +
+        `改的时候，${NOTE_RULE}。`,
+    );
+  });
+
+  it('不归我管、先放着、否决：只写了备注的题只列出来（推荐写明用户没选），不写按备注办、不写未作答；next 不变', async () => {
+    const { t, alice } = await setup();
+    const nexts: Record<string, string> = {};
+    for (const verdict of ['not_mine', 'on_hold', 'reject'] as const) {
+      const slug = `note-${verdict.replace('_', '-')}`;
+      const id = await page(t, alice, slug);
+      expect((await submit(t, alice.auth, id, { version: 1, verdict, answers: NOTE_ANSWERS, comment: verdict === 'reject' ? '方向不对' : '' })).status).toBe(200);
+      const got = await result(t, alice, slug);
+      const md = decide(got.body.markdown);
+      expect(md).toContain('3. notify 备份失败时怎么通知你？→ 没选，只写了备注：\n   > 先别定，等告警平台接好再说\n   （推荐的是「发邮件」，用户没选。）\n4. extra');
+      expect(md).toContain('4. extra 还有其他要一起备份的文件吗？→ 没填，只写了备注：\n   > 问一下运维\n\n');
+      expect(md).not.toContain('按备注办');
+      expect(md).not.toContain('未作答');
+      if (verdict !== 'reject') expect(md).toContain('没有逐题拍板：下面答了的题只供参考，不要照着执行。');
+      expect(got.body.next).not.toContain('备注');
+      nexts[verdict] = got.body.next;
+    }
+    expect(nexts.reject).toBe('用户否决了方案：不要执行，先向用户确认接下来怎么做。');
+    expect(nexts.on_hold).toContain('comment 里写了要等什么，就按它等。');
+  });
+
+  it('按题提交后整页同意：整页结论管的只写了备注的题和整页同意的写法一样；先交的只写了备注的题摘要和 next 的说法与之一致', async () => {
+    const { t, alice } = await setup();
+    const id = await page(t, alice, 'note-final');
+    const answers = { storage: answer(['s3']), retention: answer([], { note: '先问一下运维' }), notify: answer([], { note: '等告警平台接好' }) };
+    expect((await handOver(t, alice.auth, id, { version: 1, ids: ['storage', 'retention'], answers })).status).toBe(200);
+    const first = await result(t, alice, 'note-final');
+    expect(first.body.markdown).toContain('2. retention 备份保留多久？→ 没选，只写了备注：\n   > 先问一下运维\n   按备注办，不要按推荐（推荐的是「30 天」，用户没选）。\n');
+    expect(first.body.next).toContain(`${NOTE_RULE}。`);
+    expect((await submit(t, alice.auth, id, { version: 1, verdict: 'approve', answers })).status).toBe(200);
+    const fin = await result(t, alice, 'note-final');
+    expect(fin.body.markdown).toContain('## 整页结论管的题（2 题）\n1. notify 备份失败时怎么通知你？→ 没选，只写了备注：\n   > 等告警平台接好\n   按备注办，不要按推荐（推荐的是「发邮件」，用户没选）。\n2. extra 还有其他要一起备份的文件吗？→ 未作答\n');
+    expect(fin.body.next).toContain(`用户同意了方案：按方案和 decisions 里的选择开始执行；${NOTE_RULE}；没作答、也没写备注的题按推荐或你的判断处理`);
+    // 和整页「不归我管」一次取到：先交的题逐题照着做（写按备注办），整页结论管的只写备注的题只列出来
+    const both = await page(t, alice, 'note-both');
+    await handOver(t, alice.auth, both, { version: 1, ids: ['retention'], answers });
+    await submit(t, alice.auth, both, { version: 1, verdict: 'not_mine', answers });
+    const b = await result(t, alice, 'note-both');
+    expect(b.body.markdown).toContain('## 这次交的决定（1 题，用户逐题拍板的，照着做）\n1. retention 备份保留多久？→ 没选，只写了备注：\n   > 先问一下运维\n   按备注办，不要按推荐（推荐的是「30 天」，用户没选）。\n');
+    expect(b.body.markdown).toContain('2. notify 备份失败时怎么通知你？→ 没选，只写了备注：\n   > 等告警平台接好\n   （推荐的是「发邮件」，用户没选。）\n');
+    // next 里同样说先交的只写了备注的题按备注办（结论本身的 next 不管这几题）
+    expect(b.body.next).toContain(`另有 1 题是这次一起取到的先交的几题，逐题照着做）。先交的几题里，${NOTE_RULE}。用户表示这件事不归他管`);
+  });
+
   it('先交的只写了备注的题 skipped 为 false；和整页结论一次取到时，先交的 batch 小于 review.batch，整页结论管的等于 review.batch', async () => {
     const { t, alice } = await setup();
     const id = await page(t, alice, 'together');
@@ -602,9 +714,15 @@ describe('说明文档', () => {
     expect(review).toContain('没作答：`note` 为 null，`skipped` 为 true');
     expect(review).toContain('只写了备注、整页结论管的题：`note` 有内容，`skipped` 也是 true');
     expect(review).toContain('只写了备注、按题提交先交出来的题（#partial）：`note` 有内容，`skipped` 为 false');
+    // 摘要的说法跟着改了：不再写「未作答」
+    expect(review).toContain('`markdown` 摘要里写成「没选，只写了备注」');
+    expect(review).not.toContain('写成「未作答」');
+    expect(verdicts).toContain('只写了备注、没选的题按备注办，不要按推荐；没作答、也没写备注的题按推荐或你的判断处理');
+    expect(section('partial')).toContain('`markdown` 摘要里写「没选，只写了备注」');
     const decision = (await call(t.app.request('/openapi.json'))).body.components.schemas.ReviewDecision.properties;
     expect(decision.skipped.description).toContain('整页结论管的题只写了备注也是 true');
     expect(decision.skipped.description).toContain('按题提交先交出来的题一律为 false');
+    expect(decision.skipped.description).toContain('只写了备注的题不是没作答');
     expect(decision.note.anyOf[0].description).toContain('有内容是只写了备注');
   });
 });

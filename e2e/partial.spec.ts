@@ -63,9 +63,20 @@ async function agentReview(space: SpaceRef, slug: string, peek = false): Promise
   return (await res.json()) as AgentResult;
 }
 
+/** 等进入某一份。交了之后要先找下一份、取回详情再换页，CI 的 macOS WebKit 上要几秒，留足 15 秒。 */
 async function waitPath(page: Page, id: string) {
-  await page.waitForURL((u) => u.pathname === `/p/${id}`, { timeout: 8000 });
+  await page.waitForURL((u) => u.pathname === `/p/${id}`, { timeout: 15_000 });
   await page.locator('h1').waitFor();
+}
+
+/**
+ * 交了之后空间里没有别的待批阅，留在本页：等确认框关掉、「批完了」出来、回到顶部停下。
+ * 横幅在交上去那一刻就出来了，那时确认框还开着（「已交，正在找下一份…」），找完才关；只等横幅就按坐标点提交栏，会点在确认框的遮罩上。
+ */
+async function stayed(page: Page) {
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.r-banners .next-up')).toBeVisible();
+  await page.evaluate(() => window.__ab.settle());
 }
 
 const notice = (page: Page) => page.locator('.advanced').textContent().then((t) => (t ?? '').replace(/\s+/g, ' ').trim());
@@ -161,7 +172,8 @@ test('交了 6 题之后剩下的整页同意：确认框说已交的不受影�
   for (const n of [1, 2, 3, 4, 5, 6]) await pick(page, touch, n);
   await handOverFromMenu(page, touch, 6);
   await confirmHandOver(page, touch, 6);
-  // 空间里没有别的待批阅：留在本页，批完了那一屏不出现（这一份还在待批阅），剩下的题接着能答
+  // 空间里没有别的待批阅：留在本页，剩下的题接着能答
+  await stayed(page);
   await expect(page.locator('.r-banners .handover-banner')).toContainText('已交 6/9 题给 Agent，还剩 3 题');
   // Agent 先取走这 6 题
   expect((await agentReview(space, checklist.slug)).review?.batch).toBe(1);
@@ -226,13 +238,8 @@ test('有了「先交已答的」和已交的题以后：提交栏行数和高�
   expect(fit, `菜单 ${size}`).toEqual({ inside: true, items: [true, true, true] });
   await pressAt(page, touch, menu.getByRole('menuitem', { name: /^先交已答的 2 题/ }));
   await confirmHandOver(page, touch, 2);
-  await page.waitForURL((u) => u.pathname !== `/p/${checklist.id}`, { timeout: 8000 });
-  await page.goto(`/p/${checklist.id}`);
-  await page.locator('.dock .submit-bar').waitFor();
-  if (touch) {
-    await page.touchscreen.tap(3, Math.round(page.viewportSize()!.height * 0.6));
-    await page.waitForTimeout(150);
-  }
+  await page.waitForURL((u) => u.pathname !== `/p/${checklist.id}`, { timeout: 15_000 });
+  await openReview(page, touch, checklist.id);
   // 有已交的题时：进度写「已交 2/9」（窄屏上这一段本来就不显示），提交栏同样不变高
   const after = await measure();
   expect(after.rows).toBe(before.rows);
@@ -341,6 +348,7 @@ test('交了之后接着写总评、马上点横幅里的「撤回」：写的�
   await pick(page, touch, 2);
   await handOverFromMenu(page, touch, 2);
   await confirmHandOver(page, touch, 2);
+  await stayed(page);
   const banner = page.locator('.r-banners .handover-banner');
   await expect(banner).toContainText('已交 2/9 题给 Agent');
   // 写总评后不等自动保存，马上撤回
@@ -357,6 +365,7 @@ test('交了之后接着写总评、马上点横幅里的「撤回」：写的�
   // 再交一次，剩下的答完，整页同意：只写了备注的第 1 题算答了
   await handOverFromMenu(page, touch, 2);
   await confirmHandOver(page, touch, 2);
+  await stayed(page);
   for (const n of [3, 4, 5, 6, 7, 8, 9]) await pick(page, touch, n);
   await expect(page.locator('.overview .ov-label', { hasText: '需要你决定' })).toContainText('必答 9/9');
   await press(touch, page.locator('.dock .btn.primary', { hasText: '同意并提交' }));
@@ -365,4 +374,50 @@ test('交了之后接着写总评、马上点横幅里的「撤回」：写的�
   const r = await agentReview(space, checklist.slug);
   expect(r.review?.verdict).toBe('approve');
   expect(r.review?.decisions.map((d) => d.id)).toEqual(['mr1', 'mr2', 'mr3', 'mr4', 'mr5', 'mr6', 'mr7', 'mr8', 'mr9']);
+});
+
+test.describe('交了之后找下一份没成功、队列回来得慢', () => {
+  // 要拦页面发的队列请求：Service Worker 转发的请求 page.route 拦不到
+  test.use({ serviceWorkers: 'block' });
+
+  test('队列回来之前先点开总评写字：队列回来后焦点还在总评框里，总评框不收起，写的字还在', async ({ page, touch, account }, testInfo) => {
+    const { checklist } = await seed(account, `队列慢 ${uniq(testInfo)}`, []);
+    await openReview(page, touch, checklist.id);
+    await pick(page, touch, 1);
+    await pick(page, touch, 2);
+    await handOverFromMenu(page, touch, 2);
+    // 确认框开着时才开始拦：交完找下一份时取队列失败（留在本页，重新取队列）；重新取的那次一直挂着，等测试放行
+    const queueUrl = /\/api\/web\/spaces\/[^/]+\/pages\?status=pending/;
+    let calls = 0;
+    let release = () => {};
+    const released = new Promise<void>((r) => (release = r));
+    await page.route(queueUrl, async (route) => {
+      calls++;
+      if (calls === 1) return route.abort('connectionrefused');
+      await released;
+      await route.continue();
+    });
+    await confirmHandOver(page, touch, 2);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('.r-banners .handover-banner')).toContainText('已交 2/9 题给 Agent');
+    await expect(page.locator('.r-banners .next-up')).toHaveCount(0);
+
+    // 窄屏点「总评」换出总评框，宽屏总评框一直在
+    const input = page.locator('.dock input.comment');
+    const toggle = page.locator('.dock .comment-toggle');
+    await pressAt(page, touch, (await toggle.isVisible()) ? toggle : input);
+    await expect(input).toBeFocused();
+    await page.keyboard.type('第 3 题之后再说');
+
+    const queue = page.waitForResponse((r) => queueUrl.test(r.url()));
+    release();
+    await queue;
+    await expect(page.locator('.r-banners .next-up')).toBeVisible();
+    // 队列回来那一下（渲染「批完了」之后的副作用里）原来会把焦点挪到「回到页面列表」，总评框跟着收起
+    await page.evaluate(() => window.__ab.frame());
+    await expect(input).toBeVisible();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('第 3 题之后再说');
+    expect(calls, '取队列的请求：第一次失败，之后的等放行').toBeGreaterThanOrEqual(2);
+  });
 });

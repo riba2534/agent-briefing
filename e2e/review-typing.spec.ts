@@ -19,14 +19,28 @@ async function annotatedPage(page: Page, longPage: () => Promise<PageRef>, touch
 /** 光标到行首、行尾：macOS 上 Home/End 是翻页，要用 Cmd+方向键。 */
 const LINE_ENDS = process.platform === 'darwin' ? ['Meta+ArrowLeft', 'Meta+ArrowRight'] : ['Home', 'End'];
 
+/** 等到 check() 为真（最多 3 秒：CI 的 macOS WebKit 上点下去到焦点进去、面板打开要几百毫秒），返回最后一次的结果。 */
+async function until(page: Page, check: () => Promise<boolean>): Promise<boolean> {
+  for (let i = 0; i < 60; i++) {
+    if (await check()) return true;
+    await page.waitForTimeout(50);
+  }
+  return check();
+}
+
 /** 按坐标点进输入框，确认焦点真的进去了。 */
 async function tapInto(page: Page, touch: boolean, el: Locator): Promise<string> {
   await pressAt(page, touch, el);
-  for (let i = 0; i < 30; i++) {
-    if (await el.evaluate((e) => e === document.activeElement)) return '';
-    await page.waitForTimeout(50);
-  }
-  return '焦点没进输入框';
+  return (await until(page, () => el.evaluate((e) => e === document.activeElement))) ? '' : '焦点没进输入框';
+}
+
+/** 打开批注面板（触屏尺寸；电脑上侧栏一直在）：等面板滑上来停下。 */
+async function openSheet(page: Page, touch: boolean): Promise<void> {
+  const annoBtn = page.locator('.dock .anno-btn');
+  if (!(await annoBtn.isVisible())) return;
+  await press(touch, annoBtn);
+  await page.locator('.review-page.sheet-on .r-side').waitFor();
+  await animationsDone(page, '.review-page.sheet-on .r-side');
 }
 
 const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -36,8 +50,10 @@ async function focusComment(page: Page, touch: boolean): Promise<string> {
   const toggle = page.locator('.dock .comment-toggle');
   if (await toggle.isVisible()) await pressAt(page, touch, toggle);
   else await pressAt(page, touch, page.locator('.dock input.comment'));
-  await page.waitForTimeout(250);
-  return page.evaluate(() => (document.activeElement?.classList.contains('comment') ? '' : '焦点不在总评框'));
+  const ok = await until(page, () => page.evaluate(() => !!document.activeElement?.classList.contains('comment')));
+  // 焦点进去以后页面要是会动，就在这时候动：等滚动停下再交给调用方量
+  await page.evaluate(() => window.__ab.settle());
+  return ok ? '' : '焦点不在总评框';
 }
 
 function expectStill(r: { ok: boolean; detail: string; notes: string[] }, what: string) {
@@ -91,21 +107,19 @@ test('每个输入框：点进去、打几个字、Tab 出去再 Shift+Tab 回�
 
   // 侧栏（触屏是批注面板）里编辑最后一条批注
   await toMid(page);
-  const annoBtn = page.locator('.dock .anno-btn');
-  if (await annoBtn.isVisible()) {
-    await press(touch, annoBtn);
-    await page.waitForTimeout(500);
-  }
-  await page.evaluate(() => {
+  await openSheet(page, touch);
+  await page.evaluate(async () => {
     const s = document.querySelector('.r-side')!;
     s.scrollTop = s.scrollHeight;
+    await window.__ab.frame();
   });
   await pressAt(page, touch, page.locator('.r-side .anno-item').last().locator('button', { hasText: '编辑' }));
-  await page.waitForTimeout(300);
+  await page.locator('.r-side .anno-item.editing textarea').waitFor();
   await check('侧栏里编辑批注', () => tapInto(page, touch, page.locator('.r-side .anno-item.editing textarea')));
   await page.keyboard.press('Escape');
   if (touch && (await page.locator('.r-side .sheet-close').isVisible())) await pressAt(page, touch, page.locator('.r-side .sheet-close'));
-  await page.waitForTimeout(400);
+  await page.locator('.review-page.sheet-on').waitFor({ state: 'detached' });
+  await page.evaluate(() => window.__ab.settle());
 
   // 选字后写批注的浮层（电脑）或底部面板（触屏）
   await toMid(page);
@@ -140,7 +154,7 @@ async function selectText(page: Page, touch: boolean): Promise<number> {
       getSelection()!.addRange(range);
     });
     await page.locator('.touch-act').waitFor();
-    await page.waitForTimeout(300);
+    await animationsDone(page, '.touch-act');
     await pressAt(page, touch, page.locator('.touch-act'));
     await page.locator('.pop textarea').waitFor();
     await animationsDone(page, '.pop');
@@ -151,7 +165,7 @@ async function selectText(page: Page, touch: boolean): Promise<number> {
   await page.mouse.move(pos.x2, pos.y, { steps: 5 });
   await page.mouse.up();
   await page.locator('.sel-btn').waitFor();
-  await page.waitForTimeout(200);
+  await animationsDone(page, '.sel-btn');
   const y0 = await scrollYOf(page);
   await pressAt(page, touch, page.locator('.sel-btn'));
   await page.locator('.pop textarea').waitFor();
@@ -254,22 +268,20 @@ test.describe('焦点在不随正文滚动的地方时页面不跟着滚', () =>
 test('在侧栏（触屏是批注面板）里编辑一条批注并打字，页面不动', async ({ page, touch, longPage }) => {
   await annotatedPage(page, longPage, touch);
   await toMid(page);
-  const annoBtn = page.locator('.dock .anno-btn');
-  if (await annoBtn.isVisible()) {
-    await press(touch, annoBtn);
-    await page.waitForTimeout(500);
-  }
-  await page.evaluate(() => {
+  await openSheet(page, touch);
+  await page.evaluate(async () => {
     const s = document.querySelector('.r-side')!;
     s.scrollTop = s.scrollHeight;
+    await window.__ab.settle();
   });
-  await page.waitForTimeout(150);
   const r = await steps(page, [
-    ['点「编辑」', async () => { await pressAt(page, touch, page.locator('.r-side .anno-item').last().locator('button', { hasText: '编辑' })); await page.waitForTimeout(300); }],
+    ['点「编辑」', async () => {
+      await pressAt(page, touch, page.locator('.r-side .anno-item').last().locator('button', { hasText: '编辑' }));
+      await page.locator('.r-side .anno-item.editing textarea').waitFor();
+    }],
     ['点进输入框', async () => {
       if (!(await page.evaluate(() => !!document.activeElement?.closest('.r-side .anno-item.editing')))) await pressAt(page, touch, page.locator('.r-side .anno-item.editing textarea'));
-      await page.waitForTimeout(200);
-      return page.evaluate(() => (document.activeElement?.closest('.r-side') ? '' : '焦点不在侧栏'));
+      return (await until(page, () => page.evaluate(() => !!document.activeElement?.closest('.r-side')))) ? '' : '焦点不在侧栏';
     }],
     ['打字', async () => void (await page.keyboard.type('侧栏里改批注 abc', { delay: 40 }))],
   ]);
@@ -283,7 +295,8 @@ test('选字后写批注（电脑是跟着正文的浮层，触屏是底部面�
   // 浮层画在提交栏上面，打开时不该为了提交栏多滚
   expect(Math.abs(opened), `打开浮层时滚了 ${opened}px`).toBeLessThanOrEqual(1);
   if (!(await page.evaluate(() => !!document.activeElement?.closest('.pop')))) await pressAt(page, touch, page.locator('.pop textarea'));
-  await page.waitForTimeout(200);
+  await until(page, () => page.evaluate(() => !!document.activeElement?.closest('.pop')));
+  await page.evaluate(() => window.__ab.settle());
   const r = await steps(page, [
     ['打字', async () => void (await page.keyboard.type('写一条批注 abc', { delay: 40 }))],
     ['退格', async () => { for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace'); }],
@@ -296,7 +309,12 @@ test('打开确认提交的弹窗、在弹窗里 Tab，页面不动', async ({ p
   await toMid(page);
   const tab = tabKey(browserName);
   const r = await steps(page, [
-    ['点「要求修改」', async () => { await pressAt(page, touch, page.locator('.dock .btns .btn.warn')); await page.waitForTimeout(400); return (await page.locator('.modal').count()) ? '' : '弹窗没打开'; }],
+    ['点「要求修改」', async () => {
+      await pressAt(page, touch, page.locator('.dock .btns .btn.warn'));
+      if (!(await until(page, async () => (await page.locator('.modal').count()) > 0))) return '弹窗没打开';
+      await animationsDone(page, '.modal');
+      return '';
+    }],
     ['弹窗里 Tab', async () => { for (let i = 0; i < 3; i++) { await page.keyboard.press(tab); await page.waitForTimeout(60); } return page.evaluate(() => (document.activeElement?.closest('.modal') ? '' : '焦点跑出弹窗')); }],
   ]);
   expectStill(r, '确认弹窗');
@@ -313,7 +331,12 @@ test('矮窗口（高 420）里打开顶栏的「切换空间」菜单、Tab 过
   await toMid(page);
   const tab = tabKey(browserName);
   const r = await steps(page, [
-    ['打开菜单', async () => { await pressAt(page, touch, page.locator('.topbar .space-switch')); await page.waitForTimeout(400); return (await page.locator('.space-menu').count()) ? '' : '菜单没打开'; }],
+    ['打开菜单', async () => {
+      await pressAt(page, touch, page.locator('.topbar .space-switch'));
+      if (!(await until(page, async () => (await page.locator('.space-menu').count()) > 0))) return '菜单没打开';
+      await animationsDone(page, '.space-menu');
+      return '';
+    }],
     ['Tab 过菜单项', async () => {
       let inMenu = 0;
       for (let i = 0; i < 9; i++) {
@@ -343,7 +366,8 @@ test('电脑（只记数据）：确认弹窗关掉、焦点回到提交栏的�
   await pressAt(page, touch, page.locator('.dock .btns .btn.warn'));
   await page.locator('.modal').waitFor();
   await pressAt(page, touch, page.locator('.modal button', { hasText: '再看看' }).first());
-  await page.waitForTimeout(400);
+  await page.locator('.modal').waitFor({ state: 'detached' });
+  await page.evaluate(() => window.__ab.settle());
   const where = await page.evaluate(() => (document.activeElement?.closest('.dock') ? `提交栏的「${(document.activeElement as HTMLElement).innerText.trim()}」` : (document.activeElement?.tagName ?? '无')));
   const d1 = await pageDown();
   note(testInfo, 'PageDown', `焦点在正文时 ${d0}px；关掉确认弹窗、焦点在${where}时 ${d1}px`);

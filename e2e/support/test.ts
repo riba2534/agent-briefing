@@ -7,8 +7,10 @@
  * - 量「点进去那一下页面动不动」时用 pressAt（按坐标点）：locator.click() 会先把元素滚进视口（也认 scroll-padding），
  *   对提交栏里的元素会让页面滚半屏，那一下不是用户操作。
  * - 站点的 CSP（style-src 'self'）会拦住注入的 <style>：不要用 page.addStyleTag，也不要靠注入样式改页面。
+ * - 提交、先交几题之后要先找下一份，找完才关确认框（没有下一份时留在本页、出「批完了」、回到顶部）。页面上别的变化
+ *   （例如「已交 N 题」的横幅）在交上去那一刻就出来了，只等它就按坐标点，会点在确认框的遮罩上：等确认框关掉、「批完了」出来再操作。
  */
-import { test as base, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { test as base, errors, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { BASE_URL, createSpace, fixture, registerUser, session, type PageRef, type Session, type SpaceRef } from './api';
 import { installFakeViewport, installProbe } from './in-page';
 
@@ -63,9 +65,34 @@ export async function expectVisible(page: Page): Promise<void> {
   await expect.poll(() => page.evaluate(() => document.visibilityState), { message: '页面不可见（visibilityState），量出来的滚动和计时都不可信' }).toBe('visible');
 }
 
+/**
+ * 打开一个地址，等页面加载完（load）。
+ * CI 的 macOS WebKit 偶尔把页面请求发出去以后一直等不到响应：同一时间服务照常应答别的检查，页面一片空白，trace 里这个请求没有响应，
+ * 15 秒后 page.goto 超时。本机没复现出来；本机同一个 WebKit 常写下网络进程的 ExcUserFault 报告（didReceiveInvalidMessage），
+ * 和 microsoft/playwright#42385 后面几条说的一样。所以 10 秒还没拿到响应时在测试结果上记一条、重新打开一次；第二次照常按 navigationTimeout 等。
+ * 只重开这一次导航，检查本身不重试。
+ */
+export async function openPage(page: Page, url: string): Promise<void> {
+  try {
+    await page.goto(url, { waitUntil: 'commit', timeout: 10_000 });
+  } catch (err) {
+    if (!(err instanceof errors.TimeoutError)) throw err;
+    const t0 = Date.now();
+    const healthz = await fetch(`${BASE_URL}/healthz`, { signal: AbortSignal.timeout(3000) }).then(
+      (r) => String(r.status),
+      (e: unknown) => String(e),
+    );
+    const msg = `${url} 10 秒没有响应（同一时间服务的 /healthz 返回 ${healthz}，用了 ${Date.now() - t0}ms），重新打开一次`;
+    note(test.info(), '页面请求没有响应', msg);
+    console.warn(`[页面请求没有响应] ${test.info().project.name} ${test.info().title}：${msg}`);
+    await page.goto(url, { waitUntil: 'commit' });
+  }
+  await page.waitForLoadState('load');
+}
+
 /** 打开批阅页，等提交栏出来；触屏尺寸先点一下页面左边的空白，让站点按「最近一次是手指操作」进入触屏输入方式。 */
 export async function openReview(page: Page, touch: boolean, pageId: string): Promise<void> {
-  await page.goto(`/p/${pageId}`);
+  await openPage(page, `/p/${pageId}`);
   await page.locator('.dock .submit-bar').waitFor();
   await expectVisible(page);
   await page.waitForTimeout(300);

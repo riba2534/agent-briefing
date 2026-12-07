@@ -424,7 +424,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             skipped: {
               type: 'boolean',
               description:
-                '没选也没填为 true，选了或填了为 false。整页结论管的题只写了备注也是 true（用 note 和没作答区分）；按题提交先交出来的题一律为 false，只写了备注的按备注办（说明文档 #review、#partial）',
+                '没选也没填为 true，选了或填了为 false。整页结论管的题只写了备注也是 true（用 note 和没作答区分）；按题提交先交出来的题一律为 false。只写了备注的题不是没作答：先交的题和结论为 approve、revise 时按备注办，不要按推荐（说明文档 #review、#partial）',
             },
             batch: { type: 'integer', description: '只在这一版用户按题提交过时出现：这题是这一版的第几批交的（整页结论管的题是最后一批，等于 review.batch；小于它的是这次一起取到的先交的题）' },
           },

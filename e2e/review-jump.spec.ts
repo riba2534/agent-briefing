@@ -97,11 +97,15 @@ test('电脑：键盘 Tab 到被提交栏挡住的选项时，浏览器把它滚
   });
   expect(before, 'Tab 之前第二个选项应该压在提交栏下面').not.toEqual([]);
   await page.keyboard.press(tabKey(browserName));
-  await page.waitForTimeout(100);
-  const after = await page.evaluate(async () => {
-    await window.__ab.settle();
-    const opt = document.querySelectorAll('.dec')[2]!.querySelectorAll('.opt')[1]!;
-    return { focused: opt.contains(document.activeElement), over: window.__ab.overlaps(window.__ab.rect(opt)) };
-  });
-  expect(after).toEqual({ focused: true, over: [] });
+  // 站点在焦点到了之后的下一帧才把它滚出来（Safari 不认 scroll-padding，见 dock.ts 的 useRevealTabFocus）。
+  // CI 的 macOS WebKit 忙的时候，那一帧要晚几百毫秒，只等 100ms 加 settle 会在滚动开始前就量。所以先等到位，再等滚动停下
+  const after = await waitLanded(page, () =>
+    page.evaluate(() => {
+      const opt = document.querySelectorAll('.dec')[2]!.querySelectorAll('.opt')[1]!;
+      const focused = opt.contains(document.activeElement);
+      const over = window.__ab.overlaps(window.__ab.rect(opt));
+      return { ok: focused && over.length === 0, focused, over };
+    }),
+  );
+  expect({ focused: after.focused, over: after.over }).toEqual({ focused: true, over: [] });
 });
