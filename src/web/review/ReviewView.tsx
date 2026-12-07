@@ -1703,7 +1703,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                   <StatusMark kind="done" />
                   <span className="qi-text">
                     <span className="qi-label">{handLabel}</span>
-                    <span className="qi-sub">{handHint}；取走之前可以撤回</span>
+                    <span className="qi-sub">{handHint}</span>
                   </span>
                 </button>
               ) : null,
