@@ -33,6 +33,8 @@ export interface QueueState {
   reload: () => void;
   /** 用别处刚拉到的队列（提交后找下一份时拉的）当作最新数据，不再请求一次。 */
   adopt: (data: QueueData) => void;
+  /** 回到前台时悄悄重新取：新数据回来之前照旧显示原来的，fresh 不变（「批完了」「下一份」不会先消失再出现）。 */
+  refresh: () => void;
 }
 
 const getJson = <T,>(path: string) => api<T>('GET', path);
@@ -40,6 +42,7 @@ const getJson = <T,>(path: string) => api<T>('GET', path);
 /** 加载当前页所在空间的待批阅队列。拿不到时不显示导航，不影响批阅本身。 */
 export function useReviewQueue(spaceId: string, anchor: QueueAnchor): QueueState {
   const [tick, setTick] = useState(0);
+  const [quiet, setQuiet] = useState(0);
   const [data, setData] = useState<{ tick: number; queue: ReviewQueue | null; others: OtherSpace[] } | null>(null);
   const tickRef = useRef(tick);
   tickRef.current = tick;
@@ -52,18 +55,20 @@ export function useReviewQueue(spaceId: string, anchor: QueueAnchor): QueueState
     const current = () => alive && genRef.current === gen;
     loadQueue(getJson, spaceId, { id, arrivedAt }).then(
       ({ queue, others }) => current() && setData({ tick, queue, others }),
-      () => current() && setData({ tick, queue: null, others: [] }),
+      // 悄悄重新取（refresh）没取到时保留原来的
+      () => current() && setData((prev) => (prev?.tick === tick ? prev : { tick, queue: null, others: [] })),
     );
     return () => {
       alive = false;
     };
-  }, [spaceId, id, arrivedAt, tick]);
+  }, [spaceId, id, arrivedAt, tick, quiet]);
   const reload = useCallback(() => setTick((t) => t + 1), []);
+  const refresh = useCallback(() => setQuiet((q) => q + 1), []);
   const adopt = useCallback((d: QueueData) => {
     genRef.current++;
     setData({ tick: tickRef.current, queue: d.queue, others: d.others });
   }, []);
-  return { queue: data?.queue ?? null, others: data?.others ?? [], fresh: data?.tick === tick, reload, adopt };
+  return { queue: data?.queue ?? null, others: data?.others ?? [], fresh: data?.tick === tick, reload, adopt, refresh };
 }
 
 /** 队列里只有方案时叫「待批阅」（和以前一样）；有汇报时叫「待处理」。 */

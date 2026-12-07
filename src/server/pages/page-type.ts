@@ -8,6 +8,7 @@
  * 会这样，它们照旧当方案（答案和结论不丢）。前端用同一条规则（src/web/review/ReviewView.tsx 的 pageType）。
  */
 import type { Db } from '../db/db';
+import { VersionCache } from '../lib/version-cache';
 import { pageTypeOf, pageTypeOfHead } from '../../shared/briefing/front-matter';
 import type { PageType } from '../../shared/briefing/types';
 
@@ -15,33 +16,17 @@ export const PAGE_TYPE_CACHE_MAX = 100_000;
 /** 缓存没命中时先只读原文开头这么多个字符：front matter 在最前面，整份原文可能有 1 MiB。读不全 front matter 时再读整份。 */
 export const PAGE_TYPE_HEAD_CHARS = 4096;
 
-const caches = new WeakMap<Db, Map<string, PageType>>();
+/** 每一版的类型（测试里用 clear、size、has 看缓存）。 */
+export const pageTypeCache = new VersionCache<PageType>(PAGE_TYPE_CACHE_MAX);
 
-function cacheOf(db: Db): Map<string, PageType> {
-  let cache = caches.get(db);
-  if (!cache) {
-    cache = new Map();
-    caches.set(db, cache);
-  }
-  return cache;
-}
-
-const keyOf = (pageId: string, version: number) => `${pageId}#${version}`;
-
-/** 记下某一版的类型（发布时已经核对过、或刚算出来的）。已有的条目直接覆盖：发布的事务回滚后，同一版本号可能再发一次。 */
+/** 记下某一版的类型（发布时已经核对过、或刚算出来的）。 */
 export function rememberPageType(db: Db, pageId: string, version: number, type: PageType): void {
-  const cache = cacheOf(db);
-  const key = keyOf(pageId, version);
-  if (!cache.has(key) && cache.size >= PAGE_TYPE_CACHE_MAX) {
-    const oldest = cache.keys().next();
-    if (!oldest.done) cache.delete(oldest.value);
-  }
-  cache.set(key, type);
+  pageTypeCache.set(db, pageId, version, type);
 }
 
 /** 某个页面第 version 版的类型；版本不存在按 plan，不缓存。 */
 export function versionType(db: Db, pageId: string, version: number): PageType {
-  const hit = cacheOf(db).get(keyOf(pageId, version));
+  const hit = pageTypeCache.get(db, pageId, version);
   if (hit) return hit;
   const head = db.get<{ head: string; decision_count: number }>(
     'SELECT substr(source_md, 1, ?) AS head, decision_count FROM page_versions WHERE page_id = ? AND version = ?',
@@ -61,7 +46,7 @@ export function versionType(db: Db, pageId: string, version: number): PageType {
 
 /** 已经读出整行（带原文）的某一版。 */
 export function pageTypeOfVersion(db: Db, row: { page_id: string; version: number; source_md: string; decision_count: number }): PageType {
-  const hit = cacheOf(db).get(keyOf(row.page_id, row.version));
+  const hit = pageTypeCache.get(db, row.page_id, row.version);
   if (hit) return hit;
   const type = row.decision_count > 0 ? 'plan' : pageTypeOf(row.source_md);
   rememberPageType(db, row.page_id, row.version, type);
@@ -77,10 +62,3 @@ export function currentPageType(db: Db, page: { id: string; current_version: num
 export function reportTypeField(type: PageType): { type?: 'report' } {
   return type === 'report' ? { type: 'report' } : {};
 }
-
-/** 测试用：清空缓存、看缓存里有多少条。 */
-export const pageTypeCacheForTest = {
-  clear: (db: Db) => cacheOf(db).clear(),
-  size: (db: Db) => cacheOf(db).size,
-  has: (db: Db, pageId: string, version: number) => cacheOf(db).has(keyOf(pageId, version)),
-};

@@ -1,6 +1,7 @@
 /**
  * 批阅草稿：本机缓存（localStorage）、与服务端草稿合并、按上一版答案预填（题目换了的不沿用）。都是纯函数。
  */
+import { normalizeText } from '../../shared/text';
 import { answerOf, validateAnswers, validCarriedFrom } from '../../shared/briefing/answers';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type ReviewAnswers } from '../../shared/briefing/types';
 import { DRAFT_KEY_PREFIX } from '../../shared/pwa';
@@ -132,10 +133,8 @@ export function isEmptyAnswer(a: DecisionAnswer): boolean {
   return a.selected.length === 0 && !a.other && !a.text && !a.note;
 }
 
-/** 比较题干、选项文字前先整理：去掉首尾空白，连续空白合成一个空格。 */
-export function normText(s: string): string {
-  return s.trim().replace(/\s+/g, ' ');
-}
+/** 比较题干、选项文字前先整理：去掉首尾空白，连续空白合成一个空格（和改动标记的「题目改了」用同一个规整）。 */
+export const normText = normalizeText;
 
 /** 上一版这道题的题干、推荐和选项名；拿不到时为 undefined。 */
 export function prevDecisionOf(prev: PreviousReviewDTO | null, id: string): PreviousReviewDTO['decisions'][string] | undefined {

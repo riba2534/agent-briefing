@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
     logout: async () => {},
   },
   /** 批阅视图里的待批阅队列（真实实现在 effect 里请求接口，服务端渲染时不会执行）。 */
-  queue: { queue: null, others: [], fresh: false, reload: () => {}, adopt: () => {} } as QueueState,
+  queue: { queue: null, others: [], fresh: false, reload: () => {}, adopt: () => {}, refresh: () => {} } as QueueState,
 }));
 vi.mock('../session', () => ({ useSession: () => mocks.session }));
 vi.mock('./PageQueue', async (importOriginal) => ({ ...(await importOriginal<typeof import('./PageQueue')>()), useReviewQueue: () => mocks.queue }));
@@ -467,7 +467,7 @@ describe('待批阅队列：上一份、下一份', () => {
 
   it('批阅视图里：页头显示位置；提交后提示条和提交栏都有「下一份」', () => {
     const queue = { total: 3, position: 1, prev: null, next: { id: 'pg_2', title: '第二份方案' } };
-    mocks.queue = { queue, others: [], fresh: true, reload: () => {}, adopt: () => {} };
+    mocks.queue = { queue, others: [], fresh: true, reload: () => {}, adopt: () => {}, refresh: () => {} };
     try {
       const pending = renderView(detail());
       expect(pending).toContain('待批阅 <b>1</b>/3');
@@ -498,7 +498,7 @@ describe('待批阅队列：上一份、下一份', () => {
       const stale = renderView(detail({ review: null, page: { ...detail().page, status: 'reviewed' } }));
       expect(stale).not.toContain('next-up');
     } finally {
-      mocks.queue = { queue: null, others: [], fresh: false, reload: () => {}, adopt: () => {} };
+      mocks.queue = { queue: null, others: [], fresh: false, reload: () => {}, adopt: () => {}, refresh: () => {} };
     }
   });
 

@@ -19,6 +19,7 @@ import {
   parseSource,
   parseStoredAnchor,
 } from './common';
+import { agentNotes, notesField, notesMarkdown } from './notes';
 import { pageTypeOfVersion } from './page-type';
 import { reviewVerdict } from './verdict';
 
@@ -381,11 +382,14 @@ export function tryCollect(
   }
   const page = getPage(db, pageId)!;
   const built = buildReviewResult(deps, page, row);
+  // Agent 写过的回复和进展（整页的）：有才带，摘要末尾也列出来；没有时响应和以前一样
+  const notes = agentNotes(db, pageId);
   return {
     status: row.collected_at ? 'collected' : 'reviewed',
     version,
     review: built.review,
-    markdown: built.markdown,
+    markdown: built.markdown + notesMarkdown(notes),
+    ...notesField(notes),
     next: built.next,
   };
 }

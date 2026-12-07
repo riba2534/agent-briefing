@@ -1,6 +1,6 @@
 /**
  * 网页的页面详情（PageDetailResponse）：版本列表、正在查看的版本、批阅、批注（含从更早版本带过来的，见 carry.ts）、
- * 上一版的批注和上一版的批阅。
+ * 上一版的批注和上一版的批阅，以及和上一版比改了什么（见 version-diff.ts）。
  */
 import type { AppDeps } from '../context';
 import type { AnnotationRow, FolderRow, PageRow, PageVersionRow, ReviewRow, SpaceRow } from '../auth/rows';
@@ -9,6 +9,8 @@ import type { AnnotationDTO, PageDetailResponse, PreviousReviewDTO } from '../..
 import { pageCarry, type PageCarry } from './carry';
 import { getPageVersion, getReview, listAnnotations, parseAnswersJson, parseStoredAnchor } from './common';
 import { loadPageListItem, toReviewDTO } from './dto';
+import { noteDTOs } from './notes';
+import { versionDiffOf } from './version-diff';
 
 function breadcrumbs(deps: AppDeps, folderId: string | null): { id: string; name: string }[] {
   const out: { id: string; name: string }[] = [];
@@ -95,5 +97,8 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
     annotations,
     previousAnnotations,
     previousReview,
+    versionDiff: versionDiffOf(deps, page.id, versionNo, carry.side),
+    // 整页的，不受正在看哪一版影响；打开详情本身不标为已看（缓存的旧前端不显示 notes，不能替它标）
+    notes: noteDTOs(db, page.id),
   };
 }

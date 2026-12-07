@@ -9,6 +9,7 @@
  * 前半是纯函数（在另一个版本里给锚点重新定位），后半是按页面读库的上下文。
  */
 import { toString } from 'mdast-util-to-string';
+import { normalizeText } from '../../shared/text';
 import type { AppDeps } from '../context';
 import type { AnnotationRow, PageRow } from '../auth/rows';
 import { isAnnotatableBlock } from '../../shared/briefing/markdown';
@@ -19,10 +20,8 @@ import { toAnnotationDTO } from './dto';
 
 /* ---------------- 重新定位（纯函数） ---------------- */
 
-/** 比较文字前的规整：连续空白压成一个空格，去掉首尾空白。 */
-export function normalizeText(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
-}
+/** 比较文字前的规整：连续空白压成一个空格，去掉首尾空白（和沿用答案、改动标记用同一个）。 */
+export { normalizeText };
 
 const plainTexts = new WeakMap<BriefingBlock, string>();
 
@@ -121,8 +120,10 @@ export interface PageCarry {
    * 原本写在 view 那一版、后来搬到更新版本的：anchor 用原始的块和章节。其他照存的给。
    */
   dto(row: AnnotationRow, view?: number): AnnotationDTO;
-  /** 第 version 版解析后的结果，同一个上下文里每版只解析一次；版本不存在为 null。 */
+  /** 第 version 版解析后的结果，同一个上下文里每版只读、只解析一次；版本不存在为 null。 */
   parsed(version: number): ParsedBriefing | null;
+  /** 第 version 版的原文和解析结果（和 parsed 共用同一份缓存）；版本不存在为 null。 */
+  side(version: number): { source: string; parsed: ParsedBriefing } | null;
 }
 
 /** 页面的批注上下文。批阅状态在创建时读一次，同一个请求（事务）里用。 */
@@ -132,15 +133,16 @@ export function pageCarry(deps: AppDeps, page: PageRow): PageCarry {
   const submitted = new Set(
     db.all<{ version: number }>(`SELECT version FROM reviews WHERE page_id = ? AND state = 'submitted'`, page.id).map((r) => r.version),
   );
-  const cache = new Map<number, ParsedBriefing | null>();
+  const cache = new Map<number, { source: string; parsed: ParsedBriefing } | null>();
 
-  const parsed = (version: number): ParsedBriefing | null => {
+  const side = (version: number): { source: string; parsed: ParsedBriefing } | null => {
     if (!cache.has(version)) {
       const v = getPageVersion(db, page.id, version);
-      cache.set(version, v ? parseSource(deps, v.source_md) : null);
+      cache.set(version, v ? { source: v.source_md, parsed: parseSource(deps, v.source_md) } : null);
     }
     return cache.get(version)!;
   };
+  const parsed = (version: number): ParsedBriefing | null => side(version)?.parsed ?? null;
   const isSubmitted = (version: number) => submitted.has(version);
   /** 交给过 Agent：所在版本的批阅提交了，或者 Agent 已经回复过（用 peek 看过结果、之后用户撤回了提交）。 */
   const delivered = (row: AnnotationRow) => isSubmitted(row.version) || row.agent_reply !== null;
@@ -170,6 +172,7 @@ export function pageCarry(deps: AppDeps, page: PageRow): PageCarry {
   return {
     awaitsCarry,
     parsed,
+    side,
     relocate,
     earlierOpenRows() {
       const carried: AnnotationRow[] = [];

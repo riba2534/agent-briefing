@@ -188,6 +188,33 @@ CREATE TABLE settings (
   updated_at TEXT NOT NULL
 );
 `,
+  /*
+   * 3：Agent 的回复和进展（不发新版本时写给用户的话）。
+   * 只加一张新表和它的四个索引，不动已有的表和列，上一版程序可以照常在迁移后的库上运行（回滚只换容器）：
+   * 上一版不读这张表；删空间、删用户、删批注时，这张表里的行由外键级联删除，key 被删时 key_id 置空。
+   * 语句都带 IF NOT EXISTS，可以重复执行。
+   */ `
+CREATE TABLE IF NOT EXISTS agent_notes (
+  id TEXT PRIMARY KEY,                 -- nt_
+  page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,            -- 写的时候页面是第几版
+  kind TEXT NOT NULL CHECK (kind IN ('comment_reply', 'annotation_reply', 'progress')),
+  target_version INTEGER,              -- comment_reply：回复第几版的总评
+  annotation_id TEXT REFERENCES annotations(id) ON DELETE CASCADE,  -- annotation_reply：回复哪条批注
+  body TEXT NOT NULL,
+  links TEXT NOT NULL DEFAULT '[]',    -- JSON：[{url, label}]
+  key_id TEXT REFERENCES api_keys(id) ON DELETE SET NULL,
+  key_name TEXT,                       -- 冗余，key 被删后仍能显示来源
+  created_at TEXT NOT NULL,
+  seen_at TEXT                         -- 用户在网页上看到的时间；NULL 表示还没看
+);
+CREATE INDEX IF NOT EXISTS agent_notes_page ON agent_notes(page_id, created_at);
+-- 删批注、删 key 时外键级联要按这两列找行；不建索引的话每删一条都要扫整张表（删空间时是平方级）
+CREATE INDEX IF NOT EXISTS agent_notes_annotation ON agent_notes(annotation_id) WHERE annotation_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_notes_key ON agent_notes(key_id) WHERE key_id IS NOT NULL;
+-- 列表、空间卡片数「还没看的」：只给没看的行建索引，看过的多了也不用逐行回表
+CREATE INDEX IF NOT EXISTS agent_notes_unseen ON agent_notes(page_id) WHERE seen_at IS NULL;
+`,
 ];
 
 /**

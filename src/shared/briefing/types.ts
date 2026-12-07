@@ -12,6 +12,8 @@ export type BriefingIssue = ApiErrorItem;
 export const MAX_SOURCE_BYTES = 1024 * 1024;
 export const SUMMARY_MAX_CHARS = 200;
 export const TITLE_MAX_CHARS = 120;
+/** front matter 的 changes（这一版改了什么）最多几个字。 */
+export const CHANGES_MAX_CHARS = 300;
 
 export interface StageInfo {
   steps: string[];
@@ -23,7 +25,22 @@ export interface AnnotationReply {
   /** 被回复的批注 id（an_...）。 */
   annotation: string;
   reply: string;
+  /** 在 front matter 的 replies 列表里是第几项（从 0 开始），警告里的位置用它。 */
+  index: number;
 }
+
+/** front matter 的 replies 里回复某一版总评的一项：{ comment: 2, reply: "…" }。 */
+export interface CommentReply {
+  /** 回复第几版的总评。 */
+  version: number;
+  /** 去掉首尾空白后的回复。 */
+  reply: string;
+  /** 这一项在 replies 列表里的位置（从 0 开始），警告里用来指出是第几项。 */
+  index: number;
+}
+
+/** Agent 的一条回复或进展最多几个字（按码点，去掉首尾空白后）。front matter 里回复总评也按它限制。 */
+export const NOTE_TEXT_MAX_CHARS = 1000;
 
 /**
  * 页面类型：plan 方案（默认，用户作答、给结论）；report 汇报（用户看完点「已阅」，可以写批注）。
@@ -68,11 +85,19 @@ export interface FrontMatter {
   /** 原样保留 Agent 写的 path（未规范化）；规范化由服务端用 normalizeFolderPath 做。 */
   path: string | null;
   slug: string | null;
+  /** replies 里回复批注的项。 */
   replies: AnnotationReply[];
+  /** replies 里回复总评的项（{ comment: 版本号, reply }），按书写顺序。 */
+  commentReplies: CommentReply[];
   /** 汇报的结果状态；没写或是方案时为 null。 */
   outcome: ReportOutcome | null;
   /** 汇报的相关链接；没写或是方案时为空数组。 */
   links: RelatedLink[];
+  /**
+   * 这一版改了什么：Agent 发新版本时写的一句话（可多行），显示在页首，和自动标出的改动放在一起。
+   * 方案和汇报都能用；没写为 null。第 1 版写了也照样显示（没有上一版可比）。
+   */
+  changes: string | null;
 }
 
 /** slug 规则：小写字母、数字、连字符，1–80 位，不能以连字符开头或结尾，不能以 pg_ 开头。 */

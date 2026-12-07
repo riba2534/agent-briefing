@@ -6,7 +6,8 @@ import { IconSparkle } from '../components/icons';
 import { StatusMark, type MarkKind } from '../ui/StatusChip';
 import { useInputModality } from '../ui/viewport';
 import { changedText, goneText, recommendedTargets, type CarryMap } from './carry';
-import { appPath, needsDestinationLabel, safeLink } from './links';
+import { needsDestinationLabel } from './links';
+import { SafeAnchor, webLinkItems } from './note-text';
 import { answerSummary, optionLabels } from './submit';
 
 export interface OverviewProps {
@@ -19,6 +20,8 @@ export interface OverviewProps {
   /** viaKeyboard：用键盘（Enter/空格）触发的，跳过去后把焦点放进题目 */
   onJump: (decisionId: string, viaKeyboard: boolean) => void;
   onAllRecommended: () => void;
+  /** 卡片最上面的「这一版改了什么」（见 VersionNote）；没有时不传。 */
+  lead?: ReactNode;
   /** 「这是什么事」下面的一排结论按钮（不归我管，别跟了；先放着），只在可以批阅时传。 */
   quickActions?: ReactNode;
 }
@@ -54,7 +57,7 @@ function stageOf(frontMatter: FrontMatter | null): StageInfo | null {
 }
 
 /** 概要卡（整页的主角，色板承载）：这是什么事、阶段条、Agent 推荐、需要你决定（逐题）、全部按推荐。 */
-export function Overview({ frontMatter, decisions, answers, carry, editable, onJump, onAllRecommended, quickActions }: OverviewProps) {
+export function Overview({ frontMatter, decisions, answers, carry, editable, onJump, onAllRecommended, lead, quickActions }: OverviewProps) {
   const { answered, total } = countRequired(decisions, answers);
   const hasRec = decisions.some((d) => d.recommended.length > 0);
   // 没答的题，以及推荐已改的沿用题
@@ -64,6 +67,7 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
   const touch = useInputModality() === 'touch';
   return (
     <section className="overview plate-soft" aria-label="概要">
+      {lead}
       {frontMatter?.summary ? (
         <div className="ov-sec">
           <div className="ov-label">这是什么事</div>
@@ -198,37 +202,20 @@ export function OutcomeMark({ outcome }: { outcome: ReportOutcome }) {
  * 文字不是域名时，照正文链接的方式在旁边标出真实去向。指向本站应用页面的在应用里打开（appPath），其余在新标签页打开。
  */
 function RelatedLinks({ links, origin }: { links: RelatedLink[]; origin: string | null }) {
-  const items = links.flatMap((l, i) => {
-    const link = safeLink(l.url);
-    if (!link || link.kind !== 'web') return [];
-    return [{ key: i, link, text: l.label?.trim() || link.display, inApp: appPath(link.href, origin) }];
-  });
+  const items = webLinkItems(links);
   if (items.length === 0) return null;
   return (
     <div className="ov-sec">
       <div className="ov-label">相关链接</div>
       <ul className="rp-links">
-        {items.map(({ key, link, text, inApp }) => {
-          const body = (
-            <>
+        {items.map(({ key, link, text }) => (
+          <li key={key}>
+            <SafeAnchor link={link} origin={origin} className="rp-link glass-row">
               <span className="rp-link-text">{text}</span>
               {needsDestinationLabel(text, link) ? <span className="link-domain">（{link.display}）</span> : null}
-            </>
-          );
-          return (
-            <li key={key}>
-              {inApp ? (
-                <Link className="rp-link glass-row" to={inApp}>
-                  {body}
-                </Link>
-              ) : (
-                <a className="rp-link glass-row" href={link.href} target="_blank" rel="noopener noreferrer">
-                  {body}
-                </a>
-              )}
-            </li>
-          );
-        })}
+            </SafeAnchor>
+          </li>
+        ))}
       </ul>
     </div>
   );
@@ -240,19 +227,22 @@ export interface ReportOverviewProps {
   editable: boolean;
   /** 当前页面的来源（location.origin）：指向本站应用页面的相关链接在应用里打开，见 appPath。 */
   origin: string | null;
+  /** 卡片最上面的「这一版改了什么」（见 VersionNote）；没有时不传。 */
+  lead?: ReactNode;
 }
 
 /**
  * 汇报的概要卡（代替方案的「需要你决定」）：汇报了什么 + 结果状态、阶段条、相关链接，
  * 能作答时再说清楚这份不用做决定，看完点「已阅」就行。没写结果和链接时，摘要和这句说明撑起卡片。
  */
-export function ReportOverview({ frontMatter, editable, origin }: ReportOverviewProps) {
+export function ReportOverview({ frontMatter, editable, origin, lead }: ReportOverviewProps) {
   const touch = useInputModality() === 'touch';
   const stage = stageOf(frontMatter);
   const outcome = frontMatter?.outcome ?? null;
   const summary = frontMatter?.summary ?? '';
   return (
     <section className="overview plate-soft report-ov" aria-label="概要">
+      {lead}
       {summary || outcome ? (
         <div className="ov-sec">
           <div className="rp-top">

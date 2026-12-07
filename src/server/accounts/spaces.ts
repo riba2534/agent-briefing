@@ -16,6 +16,7 @@ type SpaceWithCounts = SpaceRow & {
   c_archived: number;
   c_folders: number;
   c_keys: number;
+  c_unseen_notes: number;
 };
 
 const SPACE_SELECT = `SELECT s.*,
@@ -24,7 +25,9 @@ const SPACE_SELECT = `SELECT s.*,
   (SELECT COUNT(*) FROM pages p WHERE p.space_id = s.id AND p.archived_at IS NULL AND p.status = 'reviewed') AS c_reviewed,
   (SELECT COUNT(*) FROM pages p WHERE p.space_id = s.id AND p.archived_at IS NOT NULL) AS c_archived,
   (SELECT COUNT(*) FROM folders f WHERE f.space_id = s.id) AS c_folders,
-  (SELECT COUNT(*) FROM api_keys k WHERE k.space_id = s.id AND k.revoked_at IS NULL) AS c_keys
+  (SELECT COUNT(*) FROM api_keys k WHERE k.space_id = s.id AND k.revoked_at IS NULL) AS c_keys,
+  (SELECT COUNT(*) FROM pages p WHERE p.space_id = s.id AND p.archived_at IS NULL
+     AND EXISTS (SELECT 1 FROM agent_notes n WHERE n.page_id = p.id AND n.seen_at IS NULL)) AS c_unseen_notes
 FROM spaces s`;
 
 /**
@@ -59,6 +62,7 @@ function toSpaceDTO(row: SpaceWithCounts, pendingReports: number): SpaceDTO {
       archived: row.c_archived,
       folders: row.c_folders,
       keys: row.c_keys,
+      unseenNotes: row.c_unseen_notes,
     },
   };
 }
