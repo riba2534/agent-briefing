@@ -13,6 +13,7 @@ import { archivePage, assertKeyActive, reportCollectHint, getPageVersion, getRev
 import { guideUrl } from '../context';
 import { findIdempotent, readIdempotencyKey, saveIdempotent } from '../pages/idempotency';
 import { decodeCursor, folderTreeForAgent, isStatusFilter, listPagesForAgent } from '../pages/listing';
+import { agentNotes, agentNotesField, notesListNext, readNoteInput, writeNote } from '../pages/notes';
 import { versionType } from '../pages/page-type';
 import { createPage, preparePublish, publishVersion } from '../pages/publish';
 import { agentVerdict, tryCollect } from '../pages/result';
@@ -177,8 +178,26 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
             collected_at: review.collected_at,
           }
         : null,
+      ...agentNotesField(db, page.id),
       next: pageStatusNext(page, review, type),
     });
+  });
+
+  /** 回复和进展：不发新版本时写给用户的话（见 pages/notes.ts）。不改页面状态，不唤醒 review?wait=。 */
+  app.post('/pages/:ref/notes', auth, writeLimit, async (c) => {
+    const key = c.get('apiKey');
+    const page = requirePage(key, c.req.param('ref'));
+    const input = await readNoteInput(deps, c);
+    // 读请求体期间 key 可能被吊销；之后到写库都是同步的
+    assertKeyActive(deps, key);
+    const result = writeNote(deps, key, page.id, input);
+    return c.json(result.body, result.status);
+  });
+
+  app.get('/pages/:ref/notes', auth, (c) => {
+    const page = requirePage(c.get('apiKey'), c.req.param('ref'));
+    const notes = agentNotes(db, page.id);
+    return c.json({ notes, next: notesListNext(page, notes) });
   });
 
   app.get('/pages/:ref/review', auth, async (c) => {
@@ -228,6 +247,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
         review: null,
         waited_seconds: waitedSeconds,
         ...(archivedAt ? { archived_at: archivedAt } : {}),
+        ...agentNotesField(db, page.id),
         next: archivedAt
           ? report
             ? `这个页面已经归档了（一般是用户在网站上归档的，通常表示这份不需要了），归档期间用户不能点「已阅」，不会有结果。不要再等，也不要再轮询这个接口；需要时先问用户怎么处理（用户恢复页面并看完后会让你来取）。如果还要推进，用 PUT /api/v1/pages/${ref} 发布新版本，发布后会自动取消归档、回到待阅。`

@@ -15,12 +15,14 @@ import {
   SLUG_RE,
   type AnnotationReply,
   type BriefingIssue,
+  type CommentReply,
   type Decision,
   type DecisionType,
   type PageType,
 } from '../../shared/briefing/types';
 import type { PublishInput } from './body';
 import { getPage, getPageVersion, pageRef, pageSummary, pageUrl, reportCollectHint } from './common';
+import { applyCommentReplies } from './notes';
 import { rememberPageType, reportTypeField, versionType } from './page-type';
 import { agentVerdict } from './result';
 import { guideUrl } from '../context';
@@ -44,7 +46,10 @@ export interface PreparedPublish {
   pathSpecified: boolean;
   folder: { path: string; segments: string[] };
   slug: string | null;
+  /** front matter 的 replies 里回复批注的项。 */
   replies: AnnotationReply[];
+  /** front matter 的 replies 里回复总评的项（写进 agent_notes，见 notes.ts）。 */
+  commentReplies: CommentReply[];
   decisions: DecisionSummary[];
   decisionCount: number;
   requiredCount: number;
@@ -134,6 +139,7 @@ export function preparePublish(deps: AppDeps, input: PublishInput): PreparedPubl
     folder: { path: normalized.path, segments: normalized.segments },
     slug: slug ?? null,
     replies: fm.replies,
+    commentReplies: fm.commentReplies,
     decisions: parsed.decisions.map(summarizeDecision),
     decisionCount: parsed.decisions.length,
     requiredCount: parsed.decisions.filter((d) => d.required).length,
@@ -170,19 +176,25 @@ function waitHint(page: Pick<PageRow, 'id' | 'slug'>): string {
 }
 
 /**
- * replies 写回批注：只认这个页面更早版本上的批注。now 为 null 时只检查不写（dry_run）。
- * 返回能写入的条数和找不到批注产生的警告。
+ * front matter 的 replies：回复批注的写回批注（只认这个页面更早版本上的批注），回复总评的写进 agent_notes（见 notes.ts 的 applyCommentReplies）。
+ * now 为 null 时只检查不写（dry_run）。返回能写入的条数（两种合计）和找不到目标等产生的警告。
  */
 function applyReplies(
   deps: AppDeps,
+  key: ApiKeyContext,
   pageId: string | null,
-  replies: AnnotationReply[],
+  prep: Pick<PreparedPublish, 'replies' | 'commentReplies'>,
   version: number,
   now: string | null,
 ): { applied: number; warnings: BriefingIssue[] } {
   let applied = 0;
   const warnings: BriefingIssue[] = [];
-  replies.forEach((r, i) => {
+  // 回复批注的各项在整个 replies 列表里是第几项（回复总评的项另外记了位置）
+  const taken = new Set(prep.commentReplies.map((r) => r.index));
+  const positions: number[] = [];
+  for (let i = 0; positions.length < prep.replies.length; i++) if (!taken.has(i)) positions.push(i);
+  prep.replies.forEach((r, n) => {
+    const i = positions[n]!;
     let found = false;
     if (pageId && now) {
       found =
@@ -210,7 +222,8 @@ function applyReplies(
       });
     }
   });
-  return { applied, warnings };
+  const comments = applyCommentReplies(deps, key, pageId, prep.commentReplies, version, now);
+  return { applied: applied + comments.applied, warnings: [...warnings, ...comments.warnings] };
 }
 
 /* ---------------- POST /api/v1/pages ---------------- */
@@ -259,7 +272,7 @@ export function createPage(
       if (existing) return replayOrConflict(existing);
     }
     const preview = previewFolders(db, spaceId, prep.folder.segments);
-    const { warnings: replyWarnings } = applyReplies(deps, null, prep.replies, 1, null);
+    const { warnings: replyWarnings } = applyReplies(deps, key, null, prep, 1, null);
     return {
       status: 200,
       body: {
@@ -301,7 +314,7 @@ export function createPage(
       { ...page },
     );
     insertVersion(db, page.id, 1, prep, key, now);
-    const { warnings: replyWarnings } = applyReplies(deps, null, prep.replies, 1, now);
+    const { warnings: replyWarnings } = applyReplies(deps, key, null, prep, 1, now);
     return {
       status: 201,
       body: {
@@ -435,7 +448,7 @@ export function publishVersion(
     const newRef = slug ?? page.id;
 
     if (opts.dryRun) {
-      const { applied, warnings: replyWarnings } = applyReplies(deps, page.id, prep.replies, version, null);
+      const { applied, warnings: replyWarnings } = applyReplies(deps, key, page.id, prep, version, null);
       return {
         body: {
           dry_run: true,
@@ -463,7 +476,7 @@ export function publishVersion(
       page.id,
     );
     insertVersion(db, page.id, version, prep, key, now);
-    const { applied, warnings: replyWarnings } = applyReplies(deps, page.id, prep.replies, version, now);
+    const { applied, warnings: replyWarnings } = applyReplies(deps, key, page.id, prep, version, now);
     const updated = getPage(db, page.id)!;
 
     let next =

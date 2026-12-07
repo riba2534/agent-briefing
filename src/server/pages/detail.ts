@@ -9,6 +9,7 @@ import type { AnnotationDTO, PageDetailResponse, PreviousReviewDTO } from '../..
 import { pageCarry, type PageCarry } from './carry';
 import { getPageVersion, getReview, listAnnotations, parseAnswersJson, parseStoredAnchor } from './common';
 import { loadPageListItem, toReviewDTO } from './dto';
+import { noteDTOs } from './notes';
 
 function breadcrumbs(deps: AppDeps, folderId: string | null): { id: string; name: string }[] {
   const out: { id: string; name: string }[] = [];
@@ -95,5 +96,7 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
     annotations,
     previousAnnotations,
     previousReview,
+    // 整页的，不受正在看哪一版影响；打开详情本身不标为已看（缓存的旧前端不显示 notes，不能替它标）
+    notes: noteDTOs(db, page.id),
   };
 }

@@ -9,6 +9,7 @@ import type { PageType } from '../../shared/briefing/types';
 import type { PageListResponse, PageStatusDTO, PageTypeFilter } from '../../shared/web-api';
 import { PAGE_LIST_SELECT, toPageListItem, type PageListRow } from './dto';
 import { effectiveStatus, pageRef, pageUrl } from './common';
+import { noteSummaries } from './notes';
 import { currentPageType, reportTypeField } from './page-type';
 
 export const STATUS_FILTERS = ['all', 'pending', 'reviewed', 'collected', 'archived'] as const;
@@ -91,8 +92,10 @@ export function listPagesForWeb(
     ...params,
     ...(type === 'all' ? [] : [JSON.stringify(matched)]),
   );
+  // 回复和进展的摘要：整屏一次查询
+  const notes = noteSummaries(db, rows.map((r) => r.id));
   return {
-    items: rows.map((r) => toPageListItem(db, r, types.get(r.id))),
+    items: rows.map((r) => toPageListItem(db, r, types.get(r.id), notes.get(r.id) ?? null)),
     counts,
     typeCounts,
   };

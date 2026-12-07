@@ -154,3 +154,24 @@ export interface AnnotationRow {
   created_at: string;
   updated_at: string;
 }
+
+/** Agent 的回复和进展（迁移 3 新增）。 */
+export interface AgentNoteRow {
+  id: string;
+  page_id: string;
+  /** 写的时候页面是第几版。 */
+  version: number;
+  kind: 'comment_reply' | 'annotation_reply' | 'progress';
+  /** comment_reply：回复第几版的总评；其他为 null。 */
+  target_version: number | null;
+  /** annotation_reply：回复的批注；其他为 null。 */
+  annotation_id: string | null;
+  body: string;
+  /** JSON：[{url, label}]。 */
+  links: string;
+  key_id: string | null;
+  key_name: string | null;
+  created_at: string;
+  /** 用户在网页上看到的时间；null 表示还没看。 */
+  seen_at: string | null;
+}

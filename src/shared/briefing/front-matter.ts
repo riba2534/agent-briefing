@@ -2,6 +2,7 @@ import { isSafeWebUrl } from '../safe-url';
 import { charCount, forbiddenChar, type DocsAnchor, type IssueCollector } from './issues';
 import {
   CHANGES_MAX_CHARS,
+  NOTE_TEXT_MAX_CHARS,
   RELATED_LINK_LABEL_MAX,
   RELATED_LINKS_MAX,
   REPORT_OUTCOMES,
@@ -9,6 +10,7 @@ import {
   SUMMARY_MAX_CHARS,
   TITLE_MAX_CHARS,
   type AnnotationReply,
+  type CommentReply,
   type FrontMatter,
   type PageType,
   type RelatedLink,
@@ -40,7 +42,7 @@ const TYPE_HINT = 'type 写 report（汇报：做完的事，用户看完点「�
 const OUTCOME_HINT = 'outcome 写 done（完成）、partial（部分完成）、blocked（受阻）、failed（失败）之一，例如：outcome: done';
 const LINKS_EXAMPLE = 'links:\n  - { label: "PR #13", url: https://github.com/owner/repo/pull/13 }\n  - https://example.com/docs';
 const SLUG_HINT = 'slug 只能用小写字母、数字和连字符，1–80 位，不能以连字符开头或结尾，例如：slug: db-daily-backup';
-const REPLIES_EXAMPLE = 'replies:\n  - { annotation: an_xxx, reply: 已按你的意见修改 }';
+const REPLIES_EXAMPLE = 'replies:\n  - { annotation: an_xxx, reply: 已按你的意见修改 }\n  - { comment: 2, reply: 已按你的总评改成每周一次 }';
 
 /** 文件里完全没有 front matter。 */
 export function reportMissingFrontMatter(issues: IssueCollector, startsWithFence: boolean): void {
@@ -128,6 +130,7 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
     }
   }
 
+  const replies = readReplies(fields.get('replies'), issues);
   return {
     title: title ?? '',
     summary: summary ?? '',
@@ -136,7 +139,8 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
     recommendation,
     path: readPath(fields.get('path'), issues),
     slug: readSlug(fields.get('slug'), issues),
-    replies: readReplies(fields.get('replies'), issues),
+    replies: replies.annotations,
+    commentReplies: replies.comments,
     outcome,
     links,
     changes: readChanges(fields.get('changes'), issues),
@@ -459,18 +463,19 @@ function readStringList(v: YValue): string[] | undefined {
   return out;
 }
 
-function readReplies(entry: YEntry | undefined, issues: IssueCollector): AnnotationReply[] {
-  if (!entry || isEmptyValue(entry.value)) return [];
+function readReplies(entry: YEntry | undefined, issues: IssueCollector): { annotations: AnnotationReply[]; comments: CommentReply[] } {
+  const annotations: AnnotationReply[] = [];
+  const comments: CommentReply[] = [];
+  if (!entry || isEmptyValue(entry.value)) return { annotations, comments };
   const v = entry.value;
   if (v.kind !== 'seq') {
     typeError(issues, entry, 'replies', 'replies 要写成列表', `例如：\n${REPLIES_EXAMPLE}`);
-    return [];
+    return { annotations, comments };
   }
-  const out: AnnotationReply[] = [];
   v.items.forEach((item, i) => {
     const field = `replies[${i}]`;
     if (item.kind !== 'map') {
-      issues.error('invalid_front_matter', `replies 第 ${i + 1} 项要写成 { annotation, reply }`, 'format', {
+      issues.error('invalid_front_matter', `replies 第 ${i + 1} 项要写成 { annotation, reply } 或 { comment, reply }`, 'format', {
         line: item.line,
         field,
         hint: `例如：\n${REPLIES_EXAMPLE}`,
@@ -479,27 +484,93 @@ function readReplies(entry: YEntry | undefined, issues: IssueCollector): Annotat
     }
     const fields = entriesOf(item);
     for (const e of item.entries) {
-      if (e.key !== 'annotation' && e.key !== 'reply') {
+      if (e.key !== 'annotation' && e.key !== 'comment' && e.key !== 'reply') {
         issues.warn('unknown_field', `replies 第 ${i + 1} 项的字段 ${e.key} 不认识，已忽略`, 'format', {
           line: e.line,
           field: `${field}.${e.key}`,
-          hint: 'replies 的每一项只支持 annotation 和 reply',
+          hint: 'replies 的每一项只支持 annotation 和 reply（回复批注），或 comment 和 reply（回复总评）',
         });
       }
     }
     const annotationEntry = fields.get('annotation');
+    const commentEntry = fields.get('comment');
     const replyEntry = fields.get('reply');
-    const annotation = annotationEntry ? scalarString(annotationEntry.value) : undefined;
-    const reply = replyEntry ? scalarString(replyEntry.value) : undefined;
-    if (!annotation || !reply) {
-      issues.error('invalid_front_matter', `replies 第 ${i + 1} 项要同时写 annotation（批注 id）和 reply（回复内容）`, 'format', {
+    if (annotationEntry && commentEntry) {
+      issues.error('invalid_front_matter', `replies 第 ${i + 1} 项同时写了 annotation 和 comment，只能写一个`, 'replies', {
         line: item.line,
-        field: !annotation ? `${field}.annotation` : `${field}.reply`,
-        hint: `例如：\n${REPLIES_EXAMPLE}`,
+        field: `${field}.comment`,
+        hint: '回复批注写 annotation（批注 id），回复总评写 comment（第几版的总评），分成两项写',
       });
       return;
     }
-    out.push({ annotation, reply });
+    if (commentEntry) {
+      const reply = readCommentReply(item.line, i, commentEntry, replyEntry, issues);
+      if (reply) comments.push(reply);
+      return;
+    }
+    const annotation = annotationEntry ? scalarString(annotationEntry.value) : undefined;
+    const reply = replyEntry ? scalarString(replyEntry.value) : undefined;
+    if (!annotation || !reply) {
+      issues.error(
+        'invalid_front_matter',
+        annotationEntry
+          ? `replies 第 ${i + 1} 项要同时写 annotation（批注 id）和 reply（回复内容）`
+          : `replies 第 ${i + 1} 项要写 annotation（批注 id）或 comment（回复第几版的总评），以及 reply（回复内容）`,
+        'format',
+        {
+          line: item.line,
+          field: !annotation ? `${field}.annotation` : `${field}.reply`,
+          hint: `例如：\n${REPLIES_EXAMPLE}`,
+        },
+      );
+      return;
+    }
+    annotations.push({ annotation, reply });
   });
-  return out;
+  return { annotations, comments };
+}
+
+/** replies 里回复总评的一项：comment 是正整数（第几版），reply 去掉首尾空白后 1–NOTE_TEXT_MAX_CHARS 字，可多行。 */
+function readCommentReply(
+  line: number,
+  i: number,
+  commentEntry: YEntry,
+  replyEntry: YEntry | undefined,
+  issues: IssueCollector,
+): CommentReply | null {
+  const field = `replies[${i}]`;
+  const fail = (message: string, sub: string, hint: string, at = line) =>
+    issues.error('invalid_front_matter', message, 'replies', { line: at, field: `${field}.${sub}`, hint });
+  const raw = scalarString(commentEntry.value);
+  const version = raw !== undefined && /^\d{1,9}$/.test(raw) ? Number(raw) : 0;
+  if (version < 1) {
+    fail(
+      `replies 第 ${i + 1} 项的 comment 要写版本号（正整数），表示回复第几版的总评`,
+      'comment',
+      `例如：- { comment: 2, reply: 已按你的总评改成每周一次 }`,
+      commentEntry.value.line,
+    );
+    return null;
+  }
+  const text = replyEntry ? scalarString(replyEntry.value) : undefined;
+  if (!text) {
+    fail(`replies 第 ${i + 1} 项要同时写 comment（第几版的总评）和 reply（回复内容）`, 'reply', `例如：\n${REPLIES_EXAMPLE}`);
+    return null;
+  }
+  const at = replyEntry!.value.line;
+  if (charCount(text) > NOTE_TEXT_MAX_CHARS) {
+    fail(
+      `replies 第 ${i + 1} 项的 reply 最多 ${NOTE_TEXT_MAX_CHARS} 字，现在是 ${charCount(text)} 字`,
+      'reply',
+      '回复只写结论和关键理由，细节写进正文',
+      at,
+    );
+    return null;
+  }
+  const bad = forbiddenChar(text, true);
+  if (bad !== null) {
+    fail(`replies 第 ${i + 1} 项的 reply 含有不允许的字符 ${bad}`, 'reply', 'reply 里只能有可见文字、换行和制表符，去掉其他控制字符', at);
+    return null;
+  }
+  return { version, reply: text, index: i };
 }
