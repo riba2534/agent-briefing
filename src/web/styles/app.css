@@ -119,6 +119,9 @@
 .sc-desc.is-empty{color:var(--ink-3)}
 .sc-stats{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:12px;color:var(--ink-3);font-size:var(--fs-xs)}
 .sc-stats b{color:var(--ink-2);font-weight:600}
+/* 有 Agent 新回复或新进展（机主还没看过）的页面数：统计下面一小行，强调色 + ✦ */
+.sc-notes{display:flex;align-items:center;gap:6px;margin:8px 0 0;color:var(--accent-ink);font-size:var(--fs-xs);font-weight:600}
+.sc-notes .svg-ico{flex:none;width:12px;height:12px;color:var(--accent)}
 /* 「新建空间」占位卡：安静的 fill 卡 */
 .space-card.new{align-items:center;justify-content:center;gap:10px;min-height:200px;border:0;background:var(--fill);box-shadow:none;color:var(--ink-2);font-weight:560}
 .space-card.new:hover{background:var(--fill-2);box-shadow:none;color:var(--ink);transform:none}
@@ -210,6 +213,11 @@
 .row .title a:hover{text-decoration:underline;text-decoration-color:var(--edge-2);text-underline-offset:3px}
 .row .sub{margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2);font-size:var(--fs-sm)}
 .row .sub .path{margin-right:8px;color:var(--ink-3)}
+/* 有 Agent 新回复或新进展：摘要下面一行，✦ +「Agent 新回复」+ 最新一条的开头（一行放不下截断） */
+.row .notes-hint{display:flex;align-items:center;gap:6px;min-width:0;margin-top:4px;font-size:var(--fs-sm);line-height:1.5;color:var(--ink-2)}
+.row .notes-hint .svg-ico{flex:none;width:12px;height:12px;color:var(--accent)}
+.row .notes-hint .nh-label{flex:none;font-weight:600;color:var(--accent-ink)}
+.row .notes-hint .nh-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:isolate}
 .row .meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2);font-size:var(--fs-sm);font-variant-numeric:tabular-nums}
 .row .meta.hot{color:var(--amber-ink);font-weight:600}
 .row.is-archived .title a{color:var(--ink-2)}
