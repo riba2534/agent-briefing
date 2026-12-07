@@ -14,10 +14,11 @@ const next = str('一句话说明下一步该做什么');
 const verdictEnum = ['approve', 'revise', 'reject', 'not_mine', 'on_hold', 'acknowledged', 'partial'];
 const verdictText =
   'approve 同意 / revise 要求修改 / reject 否决 / not_mine 不归我管，别跟了（停止跟进，归档页面）/ on_hold 先放着（现在不做也不催，等用户或实质变化）；' +
-  '这一版是汇报（type: report）时是 acknowledged（已阅）；partial：用户按题提交、只交了一部分题，整页还没有结论（只照 decisions 里的题做，undecided 里的继续等，见说明文档 #partial）。具体怎么做看响应里的 next';
+  '这一版是汇报（type: report）时是 acknowledged（已阅）；partial 不是用户选的结论：用户按题提交、只交了一部分题，整页还没有结论，返回里多按题提交的字段（只照 decisions 里的题做，undecided 里的继续等，见说明文档 #partial）。' +
+  'not_mine、on_hold、partial 是后加的，具体怎么做看响应里的 next';
 const batchProp = {
   type: 'integer',
-  description: '只在用户按题提交过时出现：这一版的第几批（整页结论算最后一批），每次有新的可取结果都会变；定时扫列表时按 slug + version + batch 去重（说明文档 #many-pages）',
+  description: '只在这一版用户按题提交过时出现：这一版的第几批（整页结论算最后一批），每次有新的可取结果都会变；定时扫列表时按 slug + version + batch 去重（说明文档 #many-pages）',
 };
 
 function json(schema: Schema, description: string) {
@@ -393,8 +394,8 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
                 submitted_at: nullable(str()),
                 collected_at: nullable(str()),
                 batch: batchProp,
-                decided: { ...strArray, description: '只在用户按题提交过时出现：已经交给你的题 id' },
-                undecided: { ...strArray, description: '只在用户按题提交过时出现：还没定的题 id（整页结论提交后为空数组）' },
+                decided: { ...strArray, description: '只在这一版用户按题提交过时出现：已经交给你的题 id' },
+                undecided: { ...strArray, description: '只在这一版用户按题提交过时出现：还没定的题 id（整页结论提交后为空数组）' },
               },
             }),
             notes: {
@@ -411,15 +412,21 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             id: str(),
             question: str(),
             type: { type: 'string', enum: ['single', 'multi', 'text'] },
-            answer: nullable(strArray),
+            answer: nullable({ ...strArray, description: '选中的选项 id。没选（包括只写了备注）时为 null；填空题一律为 null，回答在 text' }),
             answer_labels: nullable(strArray),
             other: nullable(str()),
-            text: nullable(str()),
-            note: nullable(str()),
+            text: nullable(str('填空题的回答。没填（包括只写了备注）或不是填空题时为 null')),
+            note: nullable(
+              str('用户给这道题写的备注，没写时为 null。没选也没填的题（answer 和 text 为 null）：note 为 null 是没作答，有内容是只写了备注'),
+            ),
             recommended: strArray,
             followed_recommendation: nullable({ type: 'boolean' }),
-            skipped: { type: 'boolean' },
-            batch: { type: 'integer', description: '只在用户按题提交过时出现：这题是这一版的第几批交的（整页结论管的题是最后一批）' },
+            skipped: {
+              type: 'boolean',
+              description:
+                '没选也没填为 true，选了或填了为 false。整页结论管的题只写了备注也是 true（用 note 和没作答区分）；按题提交先交出来的题一律为 false，只写了备注的按备注办（说明文档 #review、#partial）',
+            },
+            batch: { type: 'integer', description: '只在这一版用户按题提交过时出现：这题是这一版的第几批交的（整页结论管的题是最后一批，等于 review.batch；小于它的是这次一起取到的先交的题）' },
           },
         },
         ReviewAnnotation: {
