@@ -5,7 +5,7 @@
  * 无界面浏览器里切不了应用：在页面里把 document.visibilityState 先改成 hidden、派发一次 visibilitychange，
  * 再去掉改动（回到浏览器自己的 visible）、再派发一次。
  */
-import { createSpace, fixture, web } from './support/api';
+import { createSpace, fixture, submitReview, web } from './support/api';
 import { animationsDone, expect, expectVisible, openReview, press, pressAt, scrollYOf, test, toMid, type Page } from './support/test';
 
 /** 切到后台：页面看到的 visibilityState 变成 hidden，派发一次 visibilitychange。 */
@@ -232,4 +232,56 @@ test('同一版在别处存了不一样的草稿：回到前台后这里填的�
   await page.evaluate(() => window.__ab.frame());
   await expect(option(page, 'retention', '90 天').locator('input')).toBeChecked();
   expect(await commentValue(page, touch)).toBe('这台设备写的');
+});
+
+test('在别处提交了：回到前台后提示并换成提交后的样子，不显示整页加载', async ({ page, touch, space, account }) => {
+  const p = await space.publish(fixture('long.md', { slug: 'refresh-elsewhere' }));
+  await openReview(page, touch, p.id);
+  await submitReview(p, 'revise', '在电脑上提交的', account);
+  await toBackground(page);
+  // 重建时不该出现整页的「加载中」：页头一直在
+  await page.evaluate(() => {
+    const w = window as unknown as { __lostHeader: boolean };
+    w.__lostHeader = false;
+    new MutationObserver(() => {
+      if (!document.querySelector('.r-header')) w.__lostHeader = true;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await toForeground(page);
+  await expect(page.locator('.toast')).toContainText('这份批阅已经在别处提交，页面已刷新');
+  await expect(page.locator('.r-banners')).toContainText('在电脑上提交的');
+  await expect(page.locator('.dock .submit-bar')).toContainText('结论：要求修改');
+  expect(await page.evaluate(() => (window as unknown as { __lostHeader: boolean }).__lostHeader), '页头消失过（整页加载）').toBe(false);
+});
+
+test('在别处提交了、这里批注写了一半：先不刷新，只提示，写的字还在', async ({ page, touch, space, account }) => {
+  const p = await space.publish(fixture('long.md', { slug: 'refresh-hold' }));
+  await openReview(page, touch, p.id);
+  await openAnnotationEditor(page, touch);
+  await page.locator('.pop textarea').fill('还没写完的意见');
+  await submitReview(p, 'revise', '在电脑上提交的', account);
+  await toBackground(page);
+  const detail = getDone(page, `/api/web/pages/${p.id}`);
+  await toForeground(page);
+  await detail;
+  await expect(page.locator('.toast')).toContainText('这里还有没保存的内容，页面先不刷新');
+  await expect(page.locator('.pop textarea')).toHaveValue('还没写完的意见');
+  await expect(page.locator('.r-banners')).not.toContainText('在电脑上提交的');
+});
+
+test('在别处归档了、这里批注写了一半：回到前台后变成只读并提示，编辑框不收起，照样能存', async ({ page, touch, space, account }) => {
+  const p = await space.publish(fixture('long.md', { slug: 'refresh-archived' }));
+  await openReview(page, touch, p.id);
+  await openAnnotationEditor(page, touch);
+  await page.locator('.pop textarea').fill('归档前写的批注');
+  await web('POST', `/pages/${p.id}/archive`, undefined, account);
+  await toBackground(page);
+  await toForeground(page);
+  await expect(page.locator('.toast')).toContainText('这个页面已经在别处归档');
+  await expect(page.locator('.r-banners')).toContainText('这个页面已归档');
+  await expect(page.locator('.pop textarea')).toHaveValue('归档前写的批注');
+  await press(touch, page.locator('.pop').getByRole('button', { name: '保存批注' }));
+  await expect(page.locator('.toast')).toContainText('批注已保存');
+  await expect(page.locator('.pop')).toHaveCount(0);
+  await expect(page.locator('.r-side .anno-item')).toContainText('归档前写的批注');
 });
