@@ -42,3 +42,8 @@ export function conflictNote(conflict: VersionConflict, hasAnnotations: boolean)
   if (conflict.latestHasReview) return `新版本上已经有批阅草稿，去新版本继续即可。${annos}`;
   return hasAnnotations ? `你在这一版填的答案和总评会带到新版本（按题目预填）；${annos}` : '你在这一版填的答案和总评会带到新版本（按题目预填）。';
 }
+
+/** 发现新版本之后，还开着的批注编辑框点了保存：这一版存不进去了，文字留在框里。 */
+export function conflictAnnotationMessage(conflict: Pick<VersionConflict, 'latest'>): string {
+  return `Agent 已经发布了${conflict.latest ? `第 ${conflict.latest} 版` : '新版本'}，批注存不进这一版了。文字还在框里，可以复制下来到新版本重新写`;
+}

@@ -1,5 +1,6 @@
 /**
  * 批阅视图路由（/p/:pageId?v=版本号）：加载页面详情、解析 Markdown，交给 ReviewView 渲染。
+ * 回到前台时 ReviewView 重新取详情，经 onFreshDetail 换到这里（不显示整页加载，见 ReviewView 的 refreshDetail）。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -54,6 +55,8 @@ export default function ReviewPage() {
   const handoff = useRef<{ detail: PageDetailResponse; from: SubmittedPage } | null>(null);
   /** 这一份是提交上一份后自动进来的：页头下面提示上一份已提交。换页、刷新、切版本后不再显示。 */
   const [advancedFrom, setAdvancedFrom] = useState<SubmittedPage | null>(null);
+  /** 回到前台刷新时发现批阅在别处变了、用新详情重建批阅视图的次数（批阅视图的 key 带上它）。 */
+  const [rebuilds, setRebuilds] = useState(0);
 
   // 换到另一份页面（例如点了「下一份」）时从页面顶部开始。在绘制前做，新页面不会先在旧的滚动位置闪一下。
   useLayoutEffect(() => {
@@ -81,7 +84,9 @@ export default function ReviewPage() {
   }, [pageId, v, reloadKey]);
 
   const data = state.status === 'ready' ? state.data : null;
-  const parsed = useMemo(() => (data ? safeParse(data.version.source) : null), [data]);
+  // 按原文解析：回到前台刷新换上同一版的新详情时原文没变，不重新解析（正文不重画，展开的折叠块、选区都不受影响）
+  const source = data?.version.source;
+  const parsed = useMemo(() => (source === undefined ? null : safeParse(source)), [source]);
 
   useEffect(() => {
     const title = parsed?.frontMatter?.title || data?.page.title;
@@ -110,6 +115,10 @@ export default function ReviewPage() {
     [navigate],
   );
   const dismissAdvanced = useCallback(() => setAdvancedFrom(null), []);
+  const freshDetail = useCallback((detail: PageDetailResponse, rebuild: boolean) => {
+    setState({ status: 'ready', data: detail });
+    if (rebuild) setRebuilds((n) => n + 1);
+  }, []);
   const goVersion = useCallback(
     (version: number | null) => {
       navigate(pageHref(pageId, version));
@@ -159,7 +168,7 @@ export default function ReviewPage() {
     <AppShell space={detail.page.space}>
       {parsed ? (
         <ReviewView
-          key={`${detail.page.id}:${detail.version.version}:${reloadKey}`}
+          key={`${detail.page.id}:${detail.version.version}:${reloadKey}:${rebuilds}`}
           data={detail}
           parsed={parsed}
           onReload={reload}
@@ -167,6 +176,7 @@ export default function ReviewPage() {
           onAdvance={advance}
           advancedFrom={advancedFrom}
           onAdvancedDismiss={dismissAdvanced}
+          onFreshDetail={freshDetail}
         />
       ) : (
         <StatePad title="这一版的内容无法解析" sub="请让 Agent 重新发布这一版。" />

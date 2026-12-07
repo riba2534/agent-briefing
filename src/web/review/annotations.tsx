@@ -268,12 +268,16 @@ function AgentReplies({ replies, view }: { replies: readonly ReplyEntry[]; view?
   );
 }
 
-/** 本版批注（侧栏），也包括从更早版本带过来的。点击跳回原文；未提交时可编辑、删除。下面跟着 Agent 的回复（replies）。 */
+/**
+ * 本版批注（侧栏），也包括从更早版本带过来的。点击跳回原文；未提交时可编辑、删除。下面跟着 Agent 的回复（replies）。
+ * keepEditing：页面变成只读时（发现了新版本、在别处归档），正在改的这一条不收起，改了一半的文字留着。
+ */
 export function AnnotationItem({
   annotation: a,
   quote,
   view,
   editable,
+  keepEditing = false,
   onJump,
   onUpdate,
   onDelete,
@@ -284,6 +288,7 @@ export function AnnotationItem({
   quote: string;
   view: AnnotationView;
   editable: boolean;
+  keepEditing?: boolean;
   onJump: (a: AnnotationDTO) => void;
   onUpdate: (a: AnnotationDTO, kind: AnnotationKind, body: string) => Promise<boolean>;
   onDelete: (a: AnnotationDTO) => void;
@@ -296,7 +301,7 @@ export function AnnotationItem({
   const note = placementNote(a, view);
   // 带过来、还没发给 Agent：琥珀点，和「需要你处理」同一个记号
   const waiting = isCarried(a) && a.version === view.version && !view.submitted;
-  if (editing && editable) {
+  if (editing && (editable || keepEditing)) {
     return (
       <div className="anno-item editing">
         <div className="qt">{quote}</div>

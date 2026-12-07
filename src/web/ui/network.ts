@@ -104,19 +104,21 @@ export function useOnline(): boolean {
   return useSyncExternalStore(subscribeNetwork, isOnline, () => true);
 }
 
+/** 订阅「从离线恢复到在线」（每次恢复调用一次）；返回取消订阅的函数。 */
+export function subscribeReconnect(listener: Listener): () => void {
+  reconnectListeners.add(listener);
+  return () => {
+    reconnectListeners.delete(listener);
+  };
+}
+
 /** React：从离线恢复到在线时调用 callback（每次恢复调用一次）。callback 取最新的一次渲染里的值。 */
 export function useReconnect(callback: () => void): void {
   const ref = useRef(callback);
   useEffect(() => {
     ref.current = callback;
   });
-  useEffect(() => {
-    const l = () => ref.current();
-    reconnectListeners.add(l);
-    return () => {
-      reconnectListeners.delete(l);
-    };
-  }, []);
+  useEffect(() => subscribeReconnect(() => ref.current()), []);
 }
 
 /** 只给测试用：重置模块状态。 */
