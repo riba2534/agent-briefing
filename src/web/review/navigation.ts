@@ -3,7 +3,7 @@
  */
 import { isDecisionAnswered } from '../../shared/briefing';
 import type { Decision, ReviewAnswers } from '../../shared/briefing/types';
-import { arrivedAt, type PageListResponse, type SpaceDTO } from '../../shared/web-api';
+import { arrivedAt, type PageListItemDTO, type PageListResponse, type SpaceDTO } from '../../shared/web-api';
 
 /* ---------------- 题目之间 ---------------- */
 
@@ -65,6 +65,11 @@ export interface QueueAnchor {
   arrivedAt: string;
 }
 
+/** 列表项（或页面详情里的 page）在队列里的锚点。 */
+export function queueAnchorOf(p: Pick<PageListItemDTO, 'id' | 'publishedAt' | 'updatedAt'>): QueueAnchor {
+  return { id: p.id, arrivedAt: arrivedAt(p) };
+}
+
 /** a 在队列里是否排在锚点后面（来得更晚）。时间都是服务端生成的同一格式的 ISO 字符串，可以直接按字符串比较。 */
 export function sortsAfter(a: { id: string; arrivedAt: string }, anchor: QueueAnchor): boolean {
   return a.arrivedAt > anchor.arrivedAt || (a.arrivedAt === anchor.arrivedAt && a.id > anchor.id);
@@ -86,7 +91,7 @@ export function buildQueue(list: PageListResponse, anchor: QueueAnchor): ReviewQ
   const mixed = (list.typeCounts?.report ?? 0) > 0 || items.some((p) => p.type === 'report') ? { mixed: true as const } : {};
   const i = items.findIndex((p) => p.id === anchor.id);
   if (i >= 0) return { total, ...mixed, position: i + 1, prev: entry(i - 1), next: entry(i + 1) };
-  const after = items.findIndex((p) => sortsAfter({ id: p.id, arrivedAt: arrivedAt(p) }, anchor));
+  const after = items.findIndex((p) => sortsAfter(queueAnchorOf(p), anchor));
   // 列表被截断（待批阅超过接口上限）时，后面可能还有没返回的，不绕回第一份
   const complete = items.length >= total;
   return { total, ...mixed, position: null, prev: null, next: after >= 0 ? entry(after) : complete ? entry(0) : null };

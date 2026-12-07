@@ -31,18 +31,22 @@ export function statusLabel(status: PageStatusDTO, type?: PageType): string {
  */
 export type MarkKind = 'needs' | 'halo' | 'done' | 'idle' | 'ok' | 'revise' | 'reject' | 'drop' | 'hold' | 'conflict';
 
+/** 记号里画的图形（圆点、光环、空心圈是纯 CSS，没有图形）。提交后横幅左边的图标也用它。 */
+export const MARK_GLYPH: Partial<Record<MarkKind, ReactNode>> = {
+  done: <IconCheck />,
+  ok: <IconCheck />,
+  revise: <IconPencil />,
+  reject: <IconClose />,
+  drop: <IconMinus />,
+  hold: <IconPause />,
+};
+
 export function StatusMark({ kind, spin = false }: { kind: MarkKind; spin?: boolean }) {
   const cls = ['mark', kind === 'ok' ? 'done ok' : kind];
   if (spin && kind === 'halo') cls.push('spin');
-  let glyph = null;
-  if (kind === 'done' || kind === 'ok') glyph = <IconCheck />;
-  else if (kind === 'revise') glyph = <IconPencil />;
-  else if (kind === 'reject') glyph = <IconClose />;
-  else if (kind === 'drop') glyph = <IconMinus />;
-  else if (kind === 'hold') glyph = <IconPause />;
   return (
     <span className={cls.join(' ')} aria-hidden="true">
-      {glyph}
+      {MARK_GLYPH[kind] ?? null}
     </span>
   );
 }

@@ -587,10 +587,11 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
   .review-page .submit-bar .comment{display:none;flex:1 1 auto}
   .review-page .submit-bar.comment-open :is(.progress, .next-btn, .anno-btn){display:none}
   .review-page .submit-bar.comment-open .comment{display:block}
-  /* 一行里还有进度、下一题、批注、总评：「更多」只留「⋯」（读屏名称和悬停提示写全），三个结论收窄一点，进度文字不被挤没 */
+}
+/* 平板：一行里还有进度、下一题、批注、总评，「更多」只留「⋯」（读屏名称和悬停提示写全），按钮收窄一点，进度文字不被挤没 */
+@media (min-width:641px) and (max-width:1180px){
   .review-page .more-btn .more-lbl{display:none}
-  .review-page .btns .more-btn{min-width:44px;padding:0 12px}
-  .review-page .btns .btn{padding:0 14px}
+  .review-page .btns:has(> .more-verdicts) .btn{min-width:44px;padding:0 14px}
 }
 
 /* ---------- ≤999：一栏，右侧栏收进右下角浮动按钮 + 底部面板 ---------- */
@@ -683,8 +684,7 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
   .review-page .btns .btn{padding:0 6px}
   /* 有「更多」时第二行四个：「更多」按内容宽，三个结论平分剩下的 */
   .review-page .btns:has(> .more-verdicts){grid-template-columns:auto repeat(3, minmax(0,1fr))}
-  .review-page .btns .more-btn{gap:4px;min-width:0;padding:0 10px}
-  .review-page .more-btn .more-lbl{display:inline}
+  .review-page .btns .more-btn{gap:4px;padding:0 10px}
   /* 汇报：「批注」「总评」「已阅」放得下就一行（「已阅」占满剩下的地方，用短说法），放不下时「已阅」换到第二行占满 */
   .review-page .btns.ack{flex:1 0 auto;display:flex}
   .review-page .btns.ack .btn{flex:1;min-width:0;padding:0 16px}

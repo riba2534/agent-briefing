@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router';
 import { api, errorMessage } from '../api';
-import { arrivedAt, type PageListItemDTO, type PageListResponse, type SpaceDTO } from '../../shared/web-api';
+import type { PageListItemDTO, PageListResponse, SpaceDTO } from '../../shared/web-api';
 import { AppShell } from '../components/AppShell';
 import { usePageTitle } from '../components/hooks';
 import { EmptyState, Loading } from '../components/StateViews';
 import { IconAlert } from '../components/icons';
-import { sortsAfter } from '../review/navigation';
+import { queueAnchorOf, sortsAfter } from '../review/navigation';
 import { FROM_QUEUE } from '../review/PageQueue';
 import { useReconnect } from '../ui/network';
 import { StatusMark } from '../ui/StatusChip';
@@ -21,7 +21,7 @@ export function earliestPending(lists: readonly PageListResponse[]): PageListIte
   for (const list of lists) {
     const first = list.items[0];
     if (!first) continue;
-    if (!best || sortsAfter({ id: best.id, arrivedAt: arrivedAt(best) }, { id: first.id, arrivedAt: arrivedAt(first) })) best = first;
+    if (!best || sortsAfter(queueAnchorOf(best), queueAnchorOf(first))) best = first;
   }
   return best;
 }

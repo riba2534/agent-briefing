@@ -45,7 +45,7 @@ export const WEB_LIST_LIMIT = 500;
  * 取走、移动、归档、恢复、撤回都会改 updated_at，用它排会打乱队列。
  * 待处理是批阅队列，最早来的在前（页头的第几份、上一份下一份、提交后进入的下一份都按这个顺序）；其他列表最新发来的在前。
  */
-export function webListOrder(status: StatusFilter): string {
+function webListOrder(status: StatusFilter): string {
   return status === 'pending' ? 'ORDER BY v.created_at ASC, p.id ASC' : 'ORDER BY v.created_at DESC, p.id DESC';
 }
 

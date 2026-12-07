@@ -29,17 +29,17 @@ import type {
   ReviewMutationResponse,
   SubmitReviewRequest,
 } from '../../shared/web-api';
-import { arrivedAt, verdictOf } from '../../shared/web-api';
+import { verdictOf } from '../../shared/web-api';
 import { api, errorCode, errorField, errorMessage } from '../api';
 import { pageHref, spaceHref } from '../pages/lib/space-view';
 import { useSession } from '../session';
 import { copyText } from '../ui/clipboard';
 import { CancelButton } from '../components/dialogs';
 import { Dropdown } from '../components/Dropdown';
-import { IconCaretRight, IconCheck, IconClose, IconMinus, IconMore, IconPause, IconPencil, IconSparkle } from '../components/icons';
+import { IconCaretRight, IconCheck, IconClose, IconMore, IconPencil, IconSparkle } from '../components/icons';
 import { formatDateTime, formatRelative } from '../ui/format';
 import { Modal } from '../ui/Modal';
-import { MarkLabel, StatusChip, StatusMark, TypeTag, VERDICT_MARK, VerdictChip } from '../ui/StatusChip';
+import { MARK_GLYPH, MarkLabel, StatusChip, StatusMark, TypeTag, VERDICT_MARK, VerdictChip } from '../ui/StatusChip';
 import { browserStorage } from '../ui/storage';
 import { useToast } from '../ui/toast';
 import { isNetworkError, useOnline, useReconnect } from '../ui/network';
@@ -75,7 +75,7 @@ import {
   writeLocalDraft,
 } from './draft';
 import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR, openDetailsFor } from './markdown';
-import { isTypingTarget, nextUnanswered, previousDecision } from './navigation';
+import { isTypingTarget, nextUnanswered, previousDecision, queueAnchorOf } from './navigation';
 import { findNextReview, within, type QueueData, type SubmittedPage } from './advance';
 import { AdvanceNotice, cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
 import { buildQuote, locateQuote } from './quote';
@@ -113,15 +113,6 @@ export interface ReviewViewProps {
 
 /** 提交后找下一份最多等多久；超过了就留在本页，给「下一份」的入口。 */
 const ADVANCE_TIMEOUT_MS = 4000;
-
-/** 提交后横幅左边的记号。 */
-const BANNER_ICON: Record<Verdict, ReactNode> = {
-  approve: <IconCheck />,
-  revise: <IconPencil />,
-  reject: <IconClose />,
-  not_mine: <IconMinus />,
-  on_hold: <IconPause />,
-};
 
 /** 「更多结论」菜单里每种结论下面的一句说明：Agent 会怎么做。 */
 const QUICK_VERDICT_HINT: Record<QuickVerdict, string> = {
@@ -241,7 +232,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const annotatable = editable && oneTap === null;
 
   /** 这个空间的待处理队列（页头的上一份、下一份，提交后的「下一份」）。锚点用这一份来到队列的时间（发布当前版本的时间），提交、撤回都不改它。 */
-  const queueAnchor = { id: pageId, arrivedAt: arrivedAt(data.page) };
+  const queueAnchor = queueAnchorOf(data.page);
   const queueState = useReviewQueue(data.page.space.id, queueAnchor);
   const online = useOnline();
   // 断网时没拿到待批阅队列：联网后再取一次
@@ -832,7 +823,6 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
    * 点一下就提交，不弹确认框（见 submitStep）。
    */
   const startSubmit = (verdict: Verdict) => {
-    if (busy) return;
     // 一点就提交、没有确认弹窗：正在写的批注（浮层或侧栏里的编辑框）还没存，先让人保存或取消，免得提交后跟着页面跳走丢掉
     if (isOneTap(pageType, verdict) && (pop || document.querySelector('.r-side .anno-item.editing'))) {
       toast(`先保存或取消正在写的批注，再点「${isReport ? ACKNOWLEDGED_LABEL : VERDICT_LABEL[verdict]}」`);
@@ -1211,7 +1201,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       stateBanner = (
         <div className={`banner ${verdict === 'approve' ? 'ok' : verdict}`}>
           <span className="ico" aria-hidden="true">
-            {BANNER_ICON[verdict]}
+            {MARK_GLYPH[VERDICT_MARK[verdict]]}
           </span>
           <div className="grow">
             你{atTime(review.submittedAt)}提交了批阅，结论 <VerdictChip verdict={verdict} />。
