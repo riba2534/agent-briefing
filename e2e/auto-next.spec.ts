@@ -320,8 +320,9 @@ test.describe('不该跳、跳过打不开的、太慢时留在本页', () => {
         await r.continue().catch(() => {});
       });
       await submit(page, touch, '同意并提交');
-      await page.waitForTimeout(4600);
-      expect(await state(page)).toMatchObject({ path: `/p/${e3.id}`, modalOpen: false });
+      // 4 秒从提交成功算起：CI 上慢的机器提交本身要几百毫秒，轮询到弹窗关掉（队列请求拖了 6 秒，没按时放弃的话会先跳走）
+      await expect.poll(async () => (await state(page)).modalOpen, { timeout: 5500 }).toBe(false);
+      expect((await state(page)).path).toBe(`/p/${e3.id}`);
       await page.waitForTimeout(6500);
       expect((await state(page)).path).toBe(`/p/${e3.id}`);
       await expect(page.locator('section.next-up')).toBeVisible();
