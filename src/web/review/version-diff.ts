@@ -5,7 +5,7 @@
  */
 import { clipText, normalizeText } from '../../shared/text';
 import type { Decision, TocEntry } from '../../shared/briefing/types';
-import type { DecisionChange, HeaderField, SectionDiff, VersionDiff } from '../../shared/briefing/version-diff';
+import { sectionKey, type DecisionChange, type HeaderField, type SectionDiff, type VersionDiff } from '../../shared/briefing/version-diff';
 import type { DecisionCarry } from './carry';
 
 export type SectionMark = 'changed' | 'added';
@@ -34,8 +34,6 @@ const LISTED_MAX = 4;
 /** 总括里章节名、题干最多显示的字数（按码点截）。 */
 const NAME_MAX = 16;
 
-const sectionsOf = (diff: VersionDiff): SectionDiff[] => diff.sections ?? [];
-
 /** 目录项和正文标题的块 id：按（标题文字，同名的第几个）找。 */
 function headingIds(toc: readonly TocEntry[]): Map<string, string> {
   const seen = new Map<string, number>();
@@ -43,21 +41,19 @@ function headingIds(toc: readonly TocEntry[]): Map<string, string> {
   for (const t of toc) {
     const n = seen.get(t.text) ?? 0;
     seen.set(t.text, n + 1);
-    out.set(`${n}\u0000${t.text}`, t.blockId);
+    out.set(sectionKey({ title: t.text, occurrence: n }), t.blockId);
   }
   return out;
 }
-
-const headingKey = (s: SectionDiff) => `${s.occurrence}\u0000${s.title}`;
 
 /** 二级标题（块 id）→ 记号：改过、新加。删掉的章节正文里已经没有了，只在总括里写。 */
 export function sectionMarks(toc: readonly TocEntry[], diff: VersionDiff | null | undefined): Map<string, SectionMark> {
   const out = new Map<string, SectionMark>();
   if (!diff) return out;
   const ids = headingIds(toc);
-  for (const s of sectionsOf(diff)) {
+  for (const s of diff.sections) {
     if (s.title === null || (s.change !== 'changed' && s.change !== 'added')) continue;
-    const id = ids.get(headingKey(s));
+    const id = ids.get(sectionKey(s));
     if (id) out.set(id, s.change);
   }
   return out;
@@ -107,7 +103,7 @@ function sectionPhrase(verb: string, list: SectionDiff[], ids: Map<string, strin
   if (named.length === 0) return out;
   for (const s of named.slice(0, LISTED_MAX)) {
     const text = `「${clip(s.title!)}」`;
-    const blockId = ids?.get(headingKey(s));
+    const blockId = ids?.get(sectionKey(s));
     out.push(blockId ? { text, blockId } : text);
   }
   out.push(named.length > LISTED_MAX ? `等 ${named.length} 节` : `${countWord(named.length)}节`);
@@ -127,7 +123,7 @@ function decisionPhrases(diff: VersionDiff, decisions: readonly Decision[]): str
   const added: number[] = [];
   // 同样几处变了的题合在一起说：「第 1、3 题的推荐变了」
   const groups = new Map<string, number[]>();
-  for (const d of diff.decisions ?? []) {
+  for (const d of diff.decisions) {
     const n = index.get(d.id);
     if (n === undefined) continue;
     if (d.changes.includes('added')) {
@@ -144,7 +140,7 @@ function decisionPhrases(diff: VersionDiff, decisions: readonly Decision[]): str
   const out: string[] = [];
   if (added.length > 0) out.push(`新增${questionNumbers(added)}`);
   for (const [aspects, nums] of groups) out.push(`${questionNumbers(nums)}的${aspects}${aspects === '题目' ? '改了' : '变了'}`);
-  const removed = diff.removedDecisions ?? [];
+  const removed = diff.removedDecisions;
   if (removed.length > 0) {
     const names = removed
       .slice(0, LISTED_MAX)
@@ -163,7 +159,7 @@ function decisionPhrases(diff: VersionDiff, decisions: readonly Decision[]): str
  */
 export function diffSummary(diff: VersionDiff, toc: readonly TocEntry[], decisions: readonly Decision[]): NotePart[] {
   const ids = headingIds(toc);
-  const sections = sectionsOf(diff);
+  const sections = diff.sections;
   const phrases: NotePart[][] = [];
   const changed = sections.filter((s) => s.change === 'changed');
   const added = sections.filter((s) => s.change === 'added');
@@ -173,7 +169,7 @@ export function diffSummary(diff: VersionDiff, toc: readonly TocEntry[], decisio
   if (removed.length > 0) phrases.push(sectionPhrase('删了', removed, null));
   for (const p of decisionPhrases(diff, decisions)) phrases.push([p]);
 
-  const header = (diff.header ?? []).map((f) => HEADER_LABEL[f]).filter(Boolean).join('、');
+  const header = diff.header.map((f) => HEADER_LABEL[f]).filter(Boolean).join('、');
   const prefix = `和第 ${diff.base} 版比`;
   if (phrases.length === 0) {
     if (!header) return [`${prefix}没有变化`];
@@ -192,9 +188,4 @@ export function diffSummary(diff: VersionDiff, toc: readonly TocEntry[], decisio
     else acc.push(p);
     return acc;
   }, []);
-}
-
-/** 总括的纯文字。 */
-export function noteText(parts: readonly NotePart[]): string {
-  return parts.map((p) => (typeof p === 'string' ? p : p.text)).join('');
 }

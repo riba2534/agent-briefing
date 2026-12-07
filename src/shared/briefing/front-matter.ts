@@ -12,6 +12,7 @@ import {
   type AnnotationReply,
   type CommentReply,
   type FrontMatter,
+  type ParsedBriefing,
   type PageType,
   type RelatedLink,
   type ReportOutcome,
@@ -170,6 +171,14 @@ function readChanges(entry: YEntry | undefined, issues: IssueCollector): string 
  * 只读出页面类型，不做其他校验：列表、计数这些地方要知道很多页面的类型，又不想整份解析。
  * 和 parseBriefing 的 frontMatter.type 一致（入库前服务端会核对）；front matter 缺失、写错时按 plan。
  */
+/**
+ * 解析好的一版是方案还是汇报：front matter 写了 type: report、且没有选择题才是汇报。带选择题的一律按方案
+ * （服务端 src/server/pages/page-type.ts 按 decision_count 用同一条规则）。
+ */
+export function effectivePageType(parsed: Pick<ParsedBriefing, 'frontMatter' | 'decisions'>): PageType {
+  return parsed.frontMatter?.type === 'report' && parsed.decisions.length === 0 ? 'report' : 'plan';
+}
+
 export function pageTypeOf(source: string): PageType {
   const m = FRONT_MATTER_RE.exec(source);
   if (!m) return 'plan';

@@ -2,7 +2,10 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseBriefing, utf8ByteLength } from './parse';
 import { MAX_SOURCE_BYTES } from './types';
-import { diffVersions, hasVersionChanges, type VersionDiff } from './version-diff';
+import { diffVersions, type VersionDiff } from './version-diff';
+
+/** 有没有任何变化（章节、选择题、页头）。 */
+const hasVersionChanges = (d: VersionDiff) => d.sections.length > 0 || d.decisions.length > 0 || d.removedDecisions.length > 0 || d.header.length > 0;
 
 const example = readFileSync(new URL('./fixtures/example.md', import.meta.url), 'utf8');
 

@@ -1,12 +1,12 @@
 import { Fragment, type ReactNode } from 'react';
-import { Link } from 'react-router';
 import { countRequired } from '../../shared/briefing';
 import { REPORT_OUTCOME_LABEL, type Decision, type FrontMatter, type RelatedLink, type ReportOutcome, type ReviewAnswers, type StageInfo } from '../../shared/briefing/types';
 import { IconSparkle } from '../components/icons';
 import { StatusMark, type MarkKind } from '../ui/StatusChip';
 import { useInputModality } from '../ui/viewport';
 import { changedText, goneText, recommendedTargets, type CarryMap } from './carry';
-import { appPath, needsDestinationLabel, safeLink } from './links';
+import { needsDestinationLabel } from './links';
+import { SafeAnchor, webLinkItems } from './note-text';
 import { answerSummary, optionLabels } from './submit';
 
 export interface OverviewProps {
@@ -198,37 +198,20 @@ export function OutcomeMark({ outcome }: { outcome: ReportOutcome }) {
  * 文字不是域名时，照正文链接的方式在旁边标出真实去向。指向本站应用页面的在应用里打开（appPath），其余在新标签页打开。
  */
 function RelatedLinks({ links, origin }: { links: RelatedLink[]; origin: string | null }) {
-  const items = links.flatMap((l, i) => {
-    const link = safeLink(l.url);
-    if (!link || link.kind !== 'web') return [];
-    return [{ key: i, link, text: l.label?.trim() || link.display, inApp: appPath(link.href, origin) }];
-  });
+  const items = webLinkItems(links);
   if (items.length === 0) return null;
   return (
     <div className="ov-sec">
       <div className="ov-label">相关链接</div>
       <ul className="rp-links">
-        {items.map(({ key, link, text, inApp }) => {
-          const body = (
-            <>
+        {items.map(({ key, link, text }) => (
+          <li key={key}>
+            <SafeAnchor link={link} origin={origin} className="rp-link glass-row">
               <span className="rp-link-text">{text}</span>
               {needsDestinationLabel(text, link) ? <span className="link-domain">（{link.display}）</span> : null}
-            </>
-          );
-          return (
-            <li key={key}>
-              {inApp ? (
-                <Link className="rp-link glass-row" to={inApp}>
-                  {body}
-                </Link>
-              ) : (
-                <a className="rp-link glass-row" href={link.href} target="_blank" rel="noopener noreferrer">
-                  {body}
-                </a>
-              )}
-            </li>
-          );
-        })}
+            </SafeAnchor>
+          </li>
+        ))}
       </ul>
     </div>
   );

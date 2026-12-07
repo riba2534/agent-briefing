@@ -268,6 +268,11 @@ function AgentReplies({ replies, view }: { replies: readonly ReplyEntry[]; view?
   );
 }
 
+/** 侧栏里有没有正在改的批注（AnnotationItem 的编辑框，class 是 anno-item editing）。 */
+export function sideEditorOpen(): boolean {
+  return !!document.querySelector('.r-side .anno-item.editing');
+}
+
 /**
  * 本版批注（侧栏），也包括从更早版本带过来的。点击跳回原文；未提交时可编辑、删除。下面跟着 Agent 的回复（replies）。
  * keepEditing：页面变成只读时（发现了新版本、在别处归档），正在改的这一条不收起，改了一半的文字留着。

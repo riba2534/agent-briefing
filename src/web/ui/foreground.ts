@@ -28,12 +28,12 @@ export interface ForegroundEnv {
 }
 
 /** 开始监听，到了该取的时刻调用 refresh；返回停止监听的函数。 */
-export function watchForeground(env: ForegroundEnv, refresh: (reason: ForegroundReason) => void, mergeMs = MERGE_MS): () => void {
+export function watchForeground(env: ForegroundEnv, refresh: (reason: ForegroundReason) => void): () => void {
   let last = -Infinity;
   const fire = (reason: ForegroundReason) => {
     if (env.doc.visibilityState === 'hidden') return;
     const now = env.now();
-    if (reason !== 'reconnect' && now - last < mergeMs) return;
+    if (reason !== 'reconnect' && now - last < MERGE_MS) return;
     last = now;
     refresh(reason);
   };
@@ -51,6 +51,15 @@ export function watchForeground(env: ForegroundEnv, refresh: (reason: Foreground
     env.win.removeEventListener('pageshow', onPageShow);
     offReconnect();
   };
+}
+
+/** 页面回到前台（visibilitychange 变成 visible）时调用 listener；返回停止监听的函数。 */
+export function onBecameVisible(listener: () => void): () => void {
+  const handler = () => {
+    if (document.visibilityState === 'visible') listener();
+  };
+  document.addEventListener('visibilitychange', handler);
+  return () => document.removeEventListener('visibilitychange', handler);
 }
 
 /**

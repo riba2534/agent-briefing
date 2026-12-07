@@ -3,12 +3,13 @@
  * 以及打开页面后把显示出来的条目标为已看。数据只从 ReviewView 的 data.notes 读（回到前台刷新时整份换成新的），
  * 这里不另存副本；只记住这次打开期间哪些条目是新的，「新」一直标到离开页面。
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ANNOTATION_KIND_LABEL } from '../../shared/review';
 import type { AgentNoteDTO, MarkNotesSeenRequest, MarkNotesSeenResponse } from '../../shared/web-api';
 import { api } from '../api';
 import { IconSparkle } from '../components/icons';
 import { formatDateTime, formatRelative } from '../ui/format';
+import { onBecameVisible } from '../ui/foreground';
 import { useOnline } from '../ui/network';
 import { ANCHOR_CLIP, clipText, NOTE_KIND_LABEL, QUOTE_CLIP, seenUpTo, shownCount, startMarkSeen, type SeenProgress } from './agent-notes';
 import { KIND_CLASS } from './annotations';
@@ -25,24 +26,21 @@ export function markNotesSeen(pageId: string, upTo: string): Promise<MarkNotesSe
  * 标过之后刷新回来的条目 seen 变成 true，「新」仍然留着，到离开页面为止。断网时不发，联网后再发。
  */
 export function useNotesSeen(pageId: string, notes: readonly AgentNoteDTO[] | undefined): ReadonlySet<string> {
-  const ref = useRef<{ pageId: string; fresh: Set<string>; progress: SeenProgress }>({ pageId, fresh: new Set(), progress: { posted: null } });
-  if (ref.current.pageId !== pageId) ref.current = { pageId, fresh: new Set(), progress: { posted: null } };
+  // 换页面时 ReviewView 整个重新挂载（key 里有页面 id），这里不用管 pageId 变了的情况
+  const [state] = useState(() => ({ fresh: new Set<string>(), progress: { posted: null } as SeenProgress }));
   // 只增不减、同样的输入结果一样：渲染时记下没看过的条目
-  for (const n of notes ?? []) if (!n.seen) ref.current.fresh.add(n.id);
+  for (const n of notes ?? []) if (!n.seen) state.fresh.add(n.id);
   const upTo = seenUpTo(notes);
   const online = useOnline();
   useEffect(() => {
     if (!online) return;
-    return startMarkSeen(upTo, ref.current.progress, {
+    return startMarkSeen(upTo, state.progress, {
       visible: () => document.visibilityState === 'visible',
-      onVisible: (listener) => {
-        document.addEventListener('visibilitychange', listener);
-        return () => document.removeEventListener('visibilitychange', listener);
-      },
+      onVisible: onBecameVisible,
       post: (at) => markNotesSeen(pageId, at),
     });
-  }, [pageId, upTo, online]);
-  return ref.current.fresh;
+  }, [pageId, upTo, online, state]);
+  return state.fresh;
 }
 
 /** 机主自己写的总评、批注内容：太长时截断，可以展开。 */
@@ -142,8 +140,9 @@ export function AgentNotesCard({ items, inList, fresh, onShowAnnotations, origin
   const [expanded, setExpanded] = useState(false);
   if (items.length === 0 && inList.count === 0) return null;
   const isNew = (n: AgentNoteDTO) => fresh.has(n.id) || !n.seen;
-  const shown = expanded ? items.length : shownCount(items, isNew);
-  const hidden = items.length - shownCount(items, isNew);
+  const base = shownCount(items, isNew);
+  const shown = expanded ? items.length : base;
+  const hidden = items.length - base;
   return (
     <section className="agent-notes" aria-label="Agent 的回复和进展">
       <h2 className="an-head">

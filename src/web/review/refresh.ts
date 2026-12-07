@@ -10,7 +10,7 @@
  *   这里还有没保存的内容（打开的批注编辑框、还没存到服务端的草稿）时先不重建，只提示，免得把它们清掉。
  */
 import type { PageDetailResponse, PageStatusDTO, ReviewDTO } from '../../shared/web-api';
-import type { VersionConflict } from './versions';
+import { conflictFromDetail, submittedElsewhereMessage, type VersionConflict } from './versions';
 
 /** 批阅视图手上的情况（取回详情时的最新值）。 */
 export interface RefreshLocal {
@@ -61,12 +61,7 @@ function sameConflict(a: VersionConflict | null, b: VersionConflict): boolean {
 export function planRefresh(local: RefreshLocal, fresh: PageDetailResponse): RefreshPlan {
   if (local.isCurrent && fresh.page.currentVersion > local.version) {
     // 取的是最新版的详情，它的批阅就是新版本上的批阅记录（和 detectConflict 一样）
-    const latest = fresh.version.version === fresh.page.currentVersion;
-    const conflict: VersionConflict = {
-      latest: fresh.page.currentVersion,
-      latestHasReview: latest && fresh.review !== null,
-      latestSubmitted: latest && fresh.review?.state === 'submitted',
-    };
+    const conflict = conflictFromDetail(fresh);
     return sameConflict(local.conflict, conflict) ? { kind: 'skip' } : { kind: 'newer', conflict };
   }
   if (fresh.version.version !== local.version || local.conflict) return { kind: 'skip' };
@@ -77,7 +72,7 @@ export function planRefresh(local: RefreshLocal, fresh: PageDetailResponse): Ref
   const editableBefore = local.isCurrent && before === 'open' && local.pageStatus !== 'archived';
   if (before !== after) {
     let message: string;
-    if (before === 'open') message = report ? '这份汇报已经在别处点了「已阅」，页面已刷新' : '这份批阅已经在别处提交，页面已刷新';
+    if (before === 'open') message = submittedElsewhereMessage(report);
     else if (after === 'open') message = report ? '「已阅」在别处撤回了，页面已刷新' : '这份批阅在别处撤回了提交，页面已刷新';
     else message = report ? '这份汇报在别处重新点过「已阅」，页面已刷新' : '这份批阅在别处重新提交过，页面已刷新';
     if (editableBefore && (local.editing || local.draftUnsaved)) {
@@ -107,4 +102,9 @@ export function planRefresh(local: RefreshLocal, fresh: PageDetailResponse): Ref
     return { kind: 'update', takeReview, message };
   }
   return { kind: 'update', takeReview, message: null };
+}
+
+/** 刷新回来的数据和原来的一样（按 JSON 比较，批注只有几十条）时返回原来的对象，React 不会当成变化重新计算。 */
+export function sameJson<T>(prev: T, next: T): T {
+  return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
 }

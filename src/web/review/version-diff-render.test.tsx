@@ -11,7 +11,10 @@ import { parseBriefing } from '../../shared/briefing';
 import type { DecisionAnswer, ParsedBriefing } from '../../shared/briefing/types';
 import type { VersionDiff } from '../../shared/briefing/version-diff';
 import type { PageDetailResponse, PreviousReviewDTO } from '../../shared/web-api';
-import { decisionTags, diffSummary, noteText, sectionMarks } from './version-diff';
+import { decisionTags, diffSummary, sectionMarks, type NotePart } from './version-diff';
+
+/** 总括的纯文字。 */
+const noteText = (parts: readonly NotePart[]) => parts.map((p) => (typeof p === 'string' ? p : p.text)).join('');
 
 vi.mock('../session', () => ({
   useSession: () => ({ status: 'ready', user: null, publicUrl: 'https://briefing.example.com', version: 'test', refresh: async () => {}, setAuth: () => {}, logout: async () => {} }),

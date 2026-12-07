@@ -1,7 +1,7 @@
 /**
  * 页头的版本下拉、Agent 发了新版本（版本冲突）时的说明文字。
  */
-import type { PageVersionInfoDTO } from '../../shared/web-api';
+import type { PageDetailResponse, PageVersionInfoDTO } from '../../shared/web-api';
 import { formatRelative } from '../ui/format';
 
 /** 批阅中途发现 Agent 发了新版本：latest 是最新版本号（取不到时为 null），以及新版本上已有的批阅记录。 */
@@ -11,6 +11,21 @@ export interface VersionConflict {
   latestHasReview: boolean;
   /** 新版本的批阅已经提交了。 */
   latestSubmitted: boolean;
+}
+
+/** 从最新版的详情（不带 ?version 取的）看出的冲突：最新版本号，以及新版本上的批阅记录。写操作收到 409 和回到前台刷新共用。 */
+export function conflictFromDetail(latest: PageDetailResponse): VersionConflict {
+  const isLatest = latest.version.version === latest.page.currentVersion;
+  return {
+    latest: latest.page.currentVersion,
+    latestHasReview: isLatest && latest.review !== null,
+    latestSubmitted: isLatest && latest.review?.state === 'submitted',
+  };
+}
+
+/** 批阅在别处提交了（写操作被拒、回到前台刷新时发现）的提示。 */
+export function submittedElsewhereMessage(report: boolean): string {
+  return report ? '这份汇报已经在别处点了「已阅」，页面已刷新' : '这份批阅已经在别处提交，页面已刷新';
 }
 
 export interface VersionOption {

@@ -4,7 +4,8 @@
  */
 import { normalizeText } from '../text';
 import { sameSet } from './answers';
-import type { BriefingBlock, Decision, FrontMatter, ParsedBriefing, PageType } from './types';
+import { effectivePageType } from './front-matter';
+import type { BriefingBlock, Decision, FrontMatter, ParsedBriefing } from './types';
 
 /** 一个章节的变化。title 为 null 是第一个二级标题之前的开头部分。 */
 export interface SectionDiff {
@@ -50,11 +51,6 @@ export interface VersionDiff {
 export interface DiffSide {
   parsed: ParsedBriefing;
   source: string;
-}
-
-/** 有没有任何变化（章节、选择题、页头）。 */
-export function hasVersionChanges(diff: VersionDiff): boolean {
-  return diff.sections.length > 0 || diff.decisions.length > 0 || diff.removedDecisions.length > 0 || diff.header.length > 0;
 }
 
 /**
@@ -111,7 +107,10 @@ function sectionsOf({ parsed, source }: DiffSide): SectionText[] {
   return out.map((s) => ({ title: s.title, occurrence: s.occurrence, text: squash(s.parts.join(' ')) }));
 }
 
-const sectionKey = (s: { title: string | null; occurrence: number }) => (s.title === null ? '\u0000' : `${s.occurrence}\u0000${s.title}`);
+/** 章节的键：标题 + 同名的第几个（开头部分 title 为 null）。前端按目录找标题时用同一个键（src/web/review/version-diff.ts）。 */
+export function sectionKey(s: { title: string | null; occurrence: number }): string {
+  return s.title === null ? '\u0000' : `${s.occurrence}\u0000${s.title}`;
+}
 
 function diffSections(prev: SectionText[], cur: SectionText[]): SectionDiff[] {
   const before = new Map(prev.map((s) => [sectionKey(s), s.text]));
@@ -158,11 +157,6 @@ function diffDecisions(prev: Decision[], cur: Decision[]): Pick<VersionDiff, 'de
 
 /* ---------------- 页头 ---------------- */
 
-/** 页面类型按服务端的规则算：带选择题的一律按方案（见 src/server/pages/page-type.ts）。 */
-function effectiveType(parsed: ParsedBriefing): PageType {
-  return parsed.frontMatter?.type === 'report' && parsed.decisions.length === 0 ? 'report' : 'plan';
-}
-
 function sameStage(a: FrontMatter['stage'], b: FrontMatter['stage']): boolean {
   if (!a || !b) return a === b;
   return a.current === b.current && a.steps.length === b.steps.length && a.steps.every((s, i) => s === b.steps[i]);
@@ -180,7 +174,7 @@ function diffHeader(prev: ParsedBriefing, cur: ParsedBriefing): HeaderField[] {
   if ((a?.summary ?? '') !== (b?.summary ?? '')) out.push('summary');
   if (!sameStage(a?.stage ?? null, b?.stage ?? null)) out.push('stage');
   if ((a?.recommendation ?? null) !== (b?.recommendation ?? null)) out.push('recommendation');
-  if (effectiveType(prev) !== effectiveType(cur)) out.push('type');
+  if (effectivePageType(prev) !== effectivePageType(cur)) out.push('type');
   if ((a?.outcome ?? null) !== (b?.outcome ?? null)) out.push('outcome');
   if (!sameLinks(a?.links ?? [], b?.links ?? [])) out.push('links');
   return out;

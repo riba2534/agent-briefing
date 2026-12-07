@@ -21,6 +21,7 @@ import {
 import { createPortal, flushSync } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { countRequired, isDecisionAnswered } from '../../shared/briefing';
+import { effectivePageType } from '../../shared/briefing/front-matter';
 import { isAnnotatableBlock } from '../../shared/briefing/markdown';
 import type { AnnotationAnchor, AnnotationKind, BriefingBlock, DecisionAnswer, PageType, ParsedBriefing, ReviewAnswers, Verdict } from '../../shared/briefing/types';
 import type {
@@ -55,6 +56,7 @@ import {
   carriedSummary,
   isPageAnchor,
   PreviousAnnotationItem,
+  sideEditorOpen,
   splitPrevious,
   type AnnotationView,
   type PopoverState,
@@ -95,8 +97,8 @@ import { nextPicked, pendingHighlight, tappedBlock, TOUCH_ACTION_LABEL, TOUCH_SE
 import { useDraftSync } from './useDraftSync';
 import { decisionChanges, decisionTags, SECTION_MARK_LABEL, sectionMarks } from './version-diff';
 import { VersionNote } from './VersionNote';
-import { conflictAnnotationMessage, conflictNote, versionOptions, type VersionConflict } from './versions';
-import { planRefresh, refreshPath } from './refresh';
+import { conflictAnnotationMessage, conflictFromDetail, conflictNote, submittedElsewhereMessage, versionOptions, type VersionConflict } from './versions';
+import { planRefresh, refreshPath, sameJson } from './refresh';
 
 interface DraftState {
   /** 沿用的题目在答案里带 carriedFrom。 */
@@ -214,7 +216,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   // 已经给过「要求修改」「否决」的也按方案（新程序给汇报存的结论只有同意 = 已阅，那只可能是旧数据）
   const storedVerdict = data.review?.verdict;
   const pageType: PageType =
-    parsed.frontMatter?.type === 'report' && parsed.decisions.length === 0 && (!storedVerdict || storedVerdict === 'approve') ? 'report' : 'plan';
+    effectivePageType(parsed) === 'report' && (!storedVerdict || storedVerdict === 'approve') ? 'report' : 'plan';
   const isReport = pageType === 'report';
   const blockById = useMemo(() => new Map(blocks.map((b) => [b.id, b])), [blocks]);
   const decisionIndex = useMemo(() => new Map(decisions.map((d, i) => [d.id, i])), [decisions]);
@@ -401,18 +403,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   const detectConflict = useCallback(async () => {
     cancel();
-    let latest: number | null = null;
-    let latestHasReview = false;
-    let latestSubmitted = false;
+    let conflict: VersionConflict = { latest: null, latestHasReview: false, latestSubmitted: false };
     try {
-      const d = await api<PageDetailResponse>('GET', `/api/web/pages/${encodeURIComponent(pageId)}`);
-      latest = d.page.currentVersion;
-      latestHasReview = d.review !== null;
-      latestSubmitted = d.review?.state === 'submitted';
+      conflict = conflictFromDetail(await api<PageDetailResponse>('GET', `/api/web/pages/${encodeURIComponent(pageId)}`));
     } catch {
       /* 拿不到最新版本号时只提示有新版本 */
     }
-    setConflict({ latest, latestHasReview, latestSubmitted });
+    setConflict(conflict);
   }, [cancel, pageId]);
 
   /** 写操作失败：版本冲突、已提交、已被取走按各自的情况处理；断网时说清楚没改成功（offlineMessage）。 */
@@ -430,7 +427,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       if (code === 'review_submitted') {
         // 自己刚提交时在途的草稿请求会收到这个错误，忽略。
         if (reviewRef.current?.state === 'submitted') return;
-        toast(isReport ? '这份汇报已经在别处点了「已阅」，页面已刷新' : '这份批阅已经在别处提交，页面已刷新');
+        toast(submittedElsewhereMessage(isReport));
         onReload();
         return;
       }
@@ -856,7 +853,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   /** 方案：校验后弹确认框。汇报：点一下就提交「已阅」（verdict 一律 approve），不弹确认框（见 submitStep）。 */
   const startSubmit = (verdict: Verdict) => {
     // 汇报一点就提交、没有确认弹窗：正在写的批注（浮层或侧栏里的编辑框）还没存，先让人保存或取消，免得提交后跟着页面跳走丢掉
-    if (isReport && (pop || document.querySelector('.r-side .anno-item.editing'))) {
+    if (isReport && (pop || sideEditorOpen())) {
       toast('先保存或取消正在写的批注，再点「已阅」');
       return;
     }
@@ -1049,7 +1046,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     }
     const live = liveRef.current;
     if (!aliveRef.current || live.blocked || w.count !== count) return;
-    const editingNow = popOpenRef.current || !!document.querySelector('.r-side .anno-item.editing');
+    const editingNow = popOpenRef.current || sideEditorOpen();
     const unsaved = live.saveStatus === 'pending' || live.saveStatus === 'saving' || live.saveStatus === 'error' || live.saveStatus === 'rejected';
     const plan = planRefresh(
       { version, isCurrent, conflict: live.conflict, review: reviewRef.current, pageStatus: live.pageStatus, editing: editingNow, draftUnsaved: unsaved, isReport },
@@ -1069,8 +1066,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
           setReview(fresh.review);
         }
         // 正在写、改批注时先不换这一版的批注（侧栏里正在改的那一条不能被换掉），下次刷新再换
-        if (!editingNow) setAnnotations(fresh.annotations);
-        setPrevAnnotations(fresh.previousAnnotations);
+        // 没变时保留原来的数组：不然正文里的批注高亮会全部重新定位一遍
+        if (!editingNow) setAnnotations((prev) => sameJson(prev, fresh.annotations));
+        setPrevAnnotations((prev) => sameJson(prev, fresh.previousAnnotations));
         if (plan.message) toast(plan.message);
         return;
       case 'rebuild':
@@ -1779,7 +1777,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
             <ReportOverview
               frontMatter={parsed.frontMatter}
               editable={editable}
-              origin={typeof window === 'undefined' ? null : window.location.origin}
+              origin={origin}
               lead={versionNote}
             />
           ) : (
@@ -1818,7 +1816,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                 annotatedBlocks={annotatedBlocks}
                 flashBlock={flashBlock}
                 pickedBlock={picked}
-                origin={typeof window === 'undefined' ? null : window.location.origin}
+                origin={origin}
                 sectionMarks={marks}
               />
             </div>

@@ -4,7 +4,7 @@
  * 只认 safeLink 放行的 http(s)（不带用户名密码），指向本站应用页面的在应用里打开，其余在新标签页打开；
  * 链接文字和域名各自隔离双向文本（review.css）。全程只生成 React 元素，不用 innerHTML。
  */
-import { Fragment, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useMemo, type MouseEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { appPath, needsDestinationLabel, safeLink, type SafeLink } from './links';
 
@@ -66,37 +66,64 @@ export function noteParts(text: string): NotePart[] {
   return parts;
 }
 
-/** 链接里的点击不往外传：批注栏里的批注卡整张可以点（跳回原文），点回复里的链接只打开链接。 */
+/** 点击不往外传：批注栏里的批注卡整张可以点（跳回原文），点回复里的链接只打开链接。 */
 const stop = (e: MouseEvent) => e.stopPropagation();
 
-function NoteAnchor({ link, origin, className, children }: { link: SafeLink; origin: string | null; className?: string; children: ReactNode }) {
+/**
+ * 校验过的 http(s) 链接（safeLink）：指向本站应用页面的在应用里打开（appPath，origin 是 location.origin），其余在新标签页打开。
+ * 汇报页头的相关链接和 Agent 回复、进展里的链接共用。stopClick：点击不往外传。
+ */
+export function SafeAnchor({
+  link,
+  origin,
+  className,
+  stopClick = false,
+  children,
+}: {
+  link: SafeLink;
+  origin: string | null;
+  className?: string;
+  stopClick?: boolean;
+  children: ReactNode;
+}) {
   const inApp = appPath(link.href, origin);
+  const onClick = stopClick ? stop : undefined;
   if (inApp) {
     return (
-      <Link className={className} to={inApp} onClick={stop}>
+      <Link className={className} to={inApp} onClick={onClick}>
         {children}
       </Link>
     );
   }
   return (
-    <a className={className} href={link.href} target="_blank" rel="noopener noreferrer" onClick={stop}>
+    <a className={className} href={link.href} target="_blank" rel="noopener noreferrer" onClick={onClick}>
       {children}
     </a>
   );
 }
 
+/** 相关链接列表（{ url, label }）里能显示的项：只留 http(s)，没有名称时显示域名。 */
+export function webLinkItems(links: readonly { url: string; label: string | null }[] | undefined): { key: number; link: SafeLink; text: string }[] {
+  return (links ?? []).flatMap((l, i) => {
+    const link = safeLink(l.url);
+    return link && link.kind === 'web' ? [{ key: i, link, text: l.label?.trim() || link.display }] : [];
+  });
+}
+
 /** 文字：纯文本 + 文字里的地址显示成链接，旁边标域名。origin 是当前页面的来源（location.origin），见 appPath。 */
 export function NoteText({ text, origin }: { text: string; origin: string | null }) {
+  // 改草稿时整个批阅页都会重新渲染：同一段文字不重复切分、解析地址
+  const parts = useMemo(() => noteParts(text), [text]);
   return (
     <>
-      {noteParts(text).map((p, i) =>
+      {parts.map((p, i) =>
         p.kind === 'text' ? (
           <Fragment key={i}>{p.text}</Fragment>
         ) : (
           <Fragment key={i}>
-            <NoteAnchor link={p.link} origin={origin} className="note-url">
+            <SafeAnchor link={p.link} origin={origin} className="note-url" stopClick>
               {p.text}
-            </NoteAnchor>
+            </SafeAnchor>
             {needsDestinationLabel(p.text, p.link) ? <span className="link-domain">（{p.link.display}）</span> : null}
           </Fragment>
         ),
@@ -107,20 +134,16 @@ export function NoteText({ text, origin }: { text: string; origin: string | null
 
 /** 附的链接（最多 5 个）：没有名称时显示域名；名称不是域名时旁边标出真实去向。不合规的地址不显示。 */
 export function NoteLinks({ links, origin }: { links: readonly { url: string; label: string | null }[] | undefined; origin: string | null }) {
-  const items = (links ?? []).flatMap((l, i) => {
-    const link = safeLink(l.url);
-    if (!link || link.kind !== 'web') return [];
-    return [{ key: i, link, text: l.label?.trim() || link.display }];
-  });
+  const items = webLinkItems(links);
   if (items.length === 0) return null;
   return (
     <ul className="note-links">
       {items.map(({ key, link, text }) => (
         <li key={key}>
-          <NoteAnchor link={link} origin={origin} className="note-link">
+          <SafeAnchor link={link} origin={origin} className="note-link" stopClick>
             <span className="note-link-text">{text}</span>
             {needsDestinationLabel(text, link) ? <span className="link-domain">（{link.display}）</span> : null}
-          </NoteAnchor>
+          </SafeAnchor>
         </li>
       ))}
     </ul>
