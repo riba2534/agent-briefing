@@ -281,8 +281,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const advancedMsgId = useId();
   const quickHintId = useId();
   const nextActionRef = useRef<HTMLAnchorElement>(null);
-  const [focusNextUp, setFocusNextUp] = useState(false);
-  useFocusWhenFresh(focusNextUp, queueState.fresh, nextActionRef, h1Ref, () => setFocusNextUp(false));
+  // 提交、先交几题之后等队列回来再挪焦点：每次开始等换一个新的数（见 useFocusWhenFresh），0 表示不等
+  const [focusNextUp, setFocusNextUp] = useState(0);
+  useFocusWhenFresh(focusNextUp, queueState.fresh, nextActionRef, h1Ref, () => setFocusNextUp(0));
   const location = useLocation();
   const navigate = useNavigate();
   useEffect(() => {
@@ -1027,7 +1028,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     setBusy(false);
     setOneTap(null);
     setConfirm(null);
-    setFocusNextUp(true);
+    setFocusNextUp((n) => n + 1);
     if (data) queueState.adopt(data);
     else queueState.reload();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1100,7 +1101,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     setBusy(false);
     setHandConfirm(null);
     setHandedStay(true);
-    setFocusNextUp(true);
+    setFocusNextUp((n) => n + 1);
     if (data) queueState.adopt(data);
     else queueState.reload();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1143,7 +1144,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       setReview(res.review);
       setPageStatus(res.page.status);
       // 提交后还没等到队列就撤回了：不再把焦点挪到「下一份」上
-      setFocusNextUp(false);
+      setFocusNextUp(0);
       queueState.reload();
       notifyPendingChanged();
       toast(

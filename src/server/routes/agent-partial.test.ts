@@ -631,6 +631,8 @@ describe('只写了备注的题和没作答的题', () => {
     const b = await result(t, alice, 'note-both');
     expect(b.body.markdown).toContain('## 这次交的决定（1 题，用户逐题拍板的，照着做）\n1. retention 备份保留多久？→ 没选，只写了备注：\n   > 先问一下运维\n   按备注办，不要按推荐（推荐的是「30 天」，用户没选）。\n');
     expect(b.body.markdown).toContain('2. notify 备份失败时怎么通知你？→ 没选，只写了备注：\n   > 等告警平台接好\n   （推荐的是「发邮件」，用户没选。）\n');
+    // next 里同样说先交的只写了备注的题按备注办（结论本身的 next 不管这几题）
+    expect(b.body.next).toContain(`另有 1 题是这次一起取到的先交的几题，逐题照着做）。先交的几题里，${NOTE_RULE}。用户表示这件事不归他管`);
   });
 
   it('先交的只写了备注的题 skipped 为 false；和整页结论一次取到时，先交的 batch 小于 review.batch，整页结论管的等于 review.batch', async () => {

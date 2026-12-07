@@ -592,6 +592,9 @@ function buildPartialResult(
       `这是整页结论，只管这次交的 ${out.length - picked} 题${picked > 0 ? `（另有 ${picked} 题是这次一起取到的先交的几题，逐题照着做）` : ''}` +
       (earlier.length > 0 ? `；之前分批交过的 ${earlier.length} 题照那时的决定办，不受这个结论影响。` : '。') +
       missedEarlierNote(earlier, page);
+    // 同意、要求修改的 next 自己会说只写了备注的题按备注办；别的结论下，一起取到的先交的题里有只写备注的，在这里说
+    const pickedNotes = out.filter((d) => pickedIds.has(d.id) && noteOnly(d)).length;
+    if (pickedNotes > 0 && !followsNotes(verdict)) lead += `先交的几题里，${NOTE_ONLY_RULE}。`;
     next = lead + nextForVerdict(verdict, page, version, out);
   }
   return {

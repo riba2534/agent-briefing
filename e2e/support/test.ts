@@ -78,7 +78,7 @@ export async function openPage(page: Page, url: string): Promise<void> {
   } catch (err) {
     if (!(err instanceof errors.TimeoutError)) throw err;
     const t0 = Date.now();
-    const healthz = await fetch(`${BASE_URL}/healthz`).then(
+    const healthz = await fetch(`${BASE_URL}/healthz`, { signal: AbortSignal.timeout(3000) }).then(
       (r) => String(r.status),
       (e: unknown) => String(e),
     );

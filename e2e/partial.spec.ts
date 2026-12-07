@@ -385,7 +385,8 @@ test.describe('交了之后找下一份没成功、队列回来得慢', () => {
     await openReview(page, touch, checklist.id);
     await pick(page, touch, 1);
     await pick(page, touch, 2);
-    // 交完找下一份时取队列失败（留在本页，重新取队列）；重新取的那次一直挂着，等测试放行
+    await handOverFromMenu(page, touch, 2);
+    // 确认框开着时才开始拦：交完找下一份时取队列失败（留在本页，重新取队列）；重新取的那次一直挂着，等测试放行
     const queueUrl = /\/api\/web\/spaces\/[^/]+\/pages\?status=pending/;
     let calls = 0;
     let release = () => {};
@@ -396,7 +397,6 @@ test.describe('交了之后找下一份没成功、队列回来得慢', () => {
       await released;
       await route.continue();
     });
-    await handOverFromMenu(page, touch, 2);
     await confirmHandOver(page, touch, 2);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.locator('.r-banners .handover-banner')).toContainText('已交 2/9 题给 Agent');
