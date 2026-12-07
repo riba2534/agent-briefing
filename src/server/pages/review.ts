@@ -10,9 +10,9 @@ import { unansweredRequired, validateAnswers } from '../../shared/briefing';
 import { canHandOver } from '../../shared/briefing/answers';
 import { isQuickVerdict, type Decision, type DecisionAnswer, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
 import type { ReviewDTO, ReviewMutationResponse } from '../../shared/web-api';
-import { handedOver, listBatches, toHandoverDTO, withHandedOver } from './batches';
+import { decisionsOfVersion, handedOver, listBatches, toHandoverDTO, withHandedOver } from './batches';
 import { moveCarriedAnnotations } from './carry';
-import { getPage, getPageVersion, getReview, parseAnswersJson, parseSource } from './common';
+import { getPage, getReview, parseAnswersJson } from './common';
 import { loadPageListItem, toReviewDTO } from './dto';
 import { versionType } from './page-type';
 import { storedVerdict } from './verdict';
@@ -35,9 +35,9 @@ export function assertNotSubmitted(review: ReviewRow | undefined): void {
   }
 }
 
+/** 这一版的选择题（按版本缓存在进程内，见 batches.ts 的 decisionsOfVersion；自动保存草稿不用每次都解析一遍原文）。 */
 function decisionsOf(deps: AppDeps, page: PageRow, version: number): Decision[] {
-  const v = getPageVersion(deps.db, page.id, version);
-  return v ? parseSource(deps, v.source_md).decisions : [];
+  return [...decisionsOfVersion(deps.db, page.id, version).values()];
 }
 
 function checkAnswers(decisions: Decision[], answers: ReviewAnswers, draft: boolean): void {
@@ -178,7 +178,7 @@ export function submitReview(
 
 /** 提交、撤回的响应里的 handover：这一版没有按题提交过时不带（和以前的响应一样）。 */
 function handoverField(deps: AppDeps, page: PageRow, version: number, held = handedOver(deps.db, page.id, version)): Pick<ReviewMutationResponse, 'handover'> {
-  const dto = toHandoverDTO(deps.db, page, version, held);
+  const dto = toHandoverDTO(deps.db, page.id, version, held);
   return dto ? { handover: dto } : {};
 }
 

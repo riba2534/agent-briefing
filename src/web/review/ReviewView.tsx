@@ -985,20 +985,25 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       return;
     }
     // 批完一份：直接进入同一空间的下一份（顺序和「下一份」一致，打不开的跳过）。锚点和页头的队列一样
-    setAdvancing(true);
-    const found = onAdvance ? await within(findNextReview((path) => api('GET', path), data.page.space.id, queueAnchor), ADVANCE_TIMEOUT_MS) : null;
-    if (!aliveRef.current) return;
     const from = isReport
       ? { id: pageId, title, verdict: submittedVerdict, type: pageType, feedback: reportFeedback(draftRef.current.comment) }
       : { id: pageId, title, verdict: submittedVerdict };
+    await advanceFrom(from, stayAfterSubmit);
+  };
+
+  /** 交出去之后找下一份：找到就切过去（详情已取回），找不到（批完了、没取到）调 stay 留在本页。 */
+  const advanceFrom = async (from: SubmittedPage, stay: (data: QueueData | null) => void) => {
+    setAdvancing(true);
+    const found = onAdvance ? await within(findNextReview((path) => api('GET', path), data.page.space.id, queueAnchor), ADVANCE_TIMEOUT_MS) : null;
+    if (!aliveRef.current) return;
     if (found?.kind === 'next' && onAdvance?.(from, found.detail)) {
       // 正常情况下马上换页、这个组件随之卸载；换页被打断（例如同时按了后退）时别让确认弹窗一直卡着
       window.setTimeout(() => {
-        if (aliveRef.current) stayAfterSubmit(null);
+        if (aliveRef.current) stay(null);
       }, 2000);
       return;
     }
-    stayAfterSubmit(found?.kind === 'stay' ? found.data : null);
+    stay(found?.kind === 'stay' ? found.data : null);
   };
 
   /** 提交后留在本页（这个空间批完了，或者下一份没取到）：回到顶部看「批完了」或「下一份」，焦点放到它的主操作上。 */
@@ -1037,7 +1042,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       toast(OFFLINE_SUBMIT_MESSAGE);
       return;
     }
-    const plan = handoverPlan(decisions, withHanded(draftRef.current.answers, handoverRef.current), handoverRef.current);
+    // 草稿里已交的题本来就是交出去的答案（见 applyHandover）
+    const plan = handoverPlan(decisions, draftRef.current.answers, handoverRef.current);
     if (!plan.available) return;
     setHandConfirm(plan.ready.map((d) => d.id));
   };
@@ -1075,18 +1081,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       handleWriteError(err, OFFLINE_SUBMIT_MESSAGE);
       return;
     }
-    // 和提交别的结论一样进入下一份（跳过交了一部分的页面，这一份也不算）
-    setAdvancing(true);
-    const found = onAdvance ? await within(findNextReview((path) => api('GET', path), data.page.space.id, queueAnchor), ADVANCE_TIMEOUT_MS) : null;
-    if (!aliveRef.current) return;
-    const from: SubmittedPage = { id: pageId, title, verdict: 'approve', handed: { count: ids.length, left } };
-    if (found?.kind === 'next' && onAdvance?.(from, found.detail)) {
-      window.setTimeout(() => {
-        if (aliveRef.current) stayAfterHandOver(null, ids.length, left);
-      }, 2000);
-      return;
-    }
-    stayAfterHandOver(found?.kind === 'stay' ? found.data : null, ids.length, left);
+    // 和提交别的结论一样进入下一份（跳过交了一部分的页面，这一份也不算）；handed 时提示不显示 verdict
+    await advanceFrom({ id: pageId, title, verdict: 'approve', handed: { count: ids.length, left } }, (queue) => stayAfterHandOver(queue, ids.length, left));
   };
 
   /** 交完一部分后留在本页：回到顶部看「批完了」或「下一份」，剩下的题接着能答。 */

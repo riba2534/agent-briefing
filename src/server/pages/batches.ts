@@ -13,20 +13,11 @@ import { VersionCache } from '../lib/version-cache';
 import { parseBriefing } from '../../shared/briefing';
 import { sameDecisionFor } from '../../shared/briefing/answers';
 import type { Decision, DecisionAnswer, ReviewAnswers } from '../../shared/briefing/types';
-import type { HandoverDTO, PageHandoverSummaryDTO } from '../../shared/web-api';
+import type { HandedOverDTO, HandoverDTO, PageHandoverSummaryDTO } from '../../shared/web-api';
 import { getPageVersion, parseAnswersJson } from './common';
 
-/** 交给 Agent 的一题。 */
-export interface HandedOver {
-  /** 交在哪一版（小于正在看的这一版：之前的版本交的，题目一直没变）。 */
-  version: number;
-  /** 那一版的第几批。 */
-  batch: number;
-  batchId: string;
-  submittedAt: string;
-  collectedAt: string | null;
-  answer: DecisionAnswer;
-}
+/** 交给 Agent 的一题：交在哪一版、那一版第几批、提交和取走的时间、当时的答案（和网页接口的 HandedOverDTO 同一个结构）。 */
+export type HandedOver = HandedOverDTO;
 
 /** 键是题目 id。 */
 export type HandedOverMap = Map<string, HandedOver>;
@@ -41,7 +32,8 @@ export function decisionsOfVersion(db: Db, pageId: string, version: number): Map
   const hit = decisionCache.get(db, pageId, version);
   if (hit) return hit;
   const row = getPageVersion(db, pageId, version);
-  const map = new Map((row ? parseBriefing(row.source_md).decisions : []).map((d) => [d.id, d]));
+  if (!row) return new Map();
+  const map = new Map(parseBriefing(row.source_md).decisions.map((d) => [d.id, d]));
   decisionCache.set(db, pageId, version, map);
   return map;
 }
@@ -56,18 +48,13 @@ export function batchAnswers(row: Pick<ReviewBatchRow, 'answers'>): ReviewAnswer
   return parseAnswersJson(row.answers);
 }
 
-/** 某一版有没有 Agent 还没取走的批次。 */
-export function hasUncollectedBatch(db: Db, pageId: string, version: number): boolean {
-  return !!db.get('SELECT 1 FROM review_batches WHERE page_id = ? AND version = ? AND collected_at IS NULL LIMIT 1', pageId, version);
-}
-
 /** 某一版交过几批（不含整页结论）。 */
 export function batchCount(db: Db, pageId: string, version: number): number {
   return db.get<{ n: number }>('SELECT COUNT(*) AS n FROM review_batches WHERE page_id = ? AND version = ?', pageId, version)?.n ?? 0;
 }
 
 function handedOverOf(row: ReviewBatchRow, answer: DecisionAnswer): HandedOver {
-  return { version: row.version, batch: row.seq, batchId: row.id, submittedAt: row.submitted_at, collectedAt: row.collected_at, answer };
+  return { version: row.version, batch: row.seq, submittedAt: row.submitted_at, collectedAt: row.collected_at, answer };
 }
 
 /**
@@ -117,13 +104,11 @@ export function withHandedOver(answers: ReviewAnswers, held: HandedOverMap): Rev
 }
 
 /** 网页详情里的「已经交给 Agent 的题」；没有时为 null。 */
-export function toHandoverDTO(db: Db, page: Pick<PageRow, 'id'>, version: number, held: HandedOverMap): HandoverDTO | null {
-  const batches = listBatches(db, page.id, version);
+export function toHandoverDTO(db: Db, pageId: string, version: number, held: HandedOverMap): HandoverDTO | null {
+  const batches = listBatches(db, pageId, version);
   if (held.size === 0 && batches.length === 0) return null;
   return {
-    decisions: Object.fromEntries(
-      [...held].map(([id, h]) => [id, { version: h.version, batch: h.batch, submittedAt: h.submittedAt, collectedAt: h.collectedAt, answer: h.answer }]),
-    ),
+    decisions: Object.fromEntries(held),
     batches: batches.length,
     uncollected: batches.filter((b) => b.collected_at === null).length,
   };

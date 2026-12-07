@@ -608,12 +608,21 @@ export function tryCollect(
   const { db } = deps;
   // wait 可能挂了几十秒，期间 key 可能被吊销：读结果、标记取走之前再确认一次
   assertKeyActive(deps, key);
-  const picked = db.tx(() => {
+  const pick = () => {
     const batches = listBatches(db, pageId, version);
     const delivery = pickDelivery(batches, getReview(db, pageId, version), partialReread);
-    if (!delivery) return null;
-    const open = delivery.batches.some((b) => b.collected_at === null) || (delivery.final !== null && !delivery.final.collected_at);
-    if (peek || !open) return { delivery, batches };
+    return delivery ? { delivery, batches } : null;
+  };
+  const hasOpen = (d: Delivery) => d.batches.some((b) => b.collected_at === null) || (d.final !== null && !d.final.collected_at);
+  // 只读的情况（没有结果、只看、再读一遍）不开写事务；要标记取走时在写事务里重新挑一遍再标
+  const seen = pick();
+  if (!seen) return null;
+  if (peek || !hasOpen(seen.delivery)) return deliveryBody(deps, pageId, version, seen.delivery, seen.batches);
+  const picked = db.tx(() => {
+    const current = pick();
+    if (!current) return null;
+    const { delivery } = current;
+    if (!hasOpen(delivery)) return current;
     const now = deps.now().toISOString();
     for (const b of delivery.batches) {
       db.run(

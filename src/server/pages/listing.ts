@@ -8,7 +8,7 @@ import { findFolderByPath } from '../folders';
 import type { PageType } from '../../shared/briefing/types';
 import type { PageListResponse, PageStatusDTO, PageTypeFilter } from '../../shared/web-api';
 import { PAGE_LIST_SELECT, toPageListItem, type PageListRow } from './dto';
-import { effectiveStatus, pageRef, pageUrl } from './common';
+import { agentStatusOf, effectiveStatus, pageRef, pageUrl } from './common';
 import { currentBatchStats, handoverSummaries } from './batches';
 import { noteSummaries } from './notes';
 import { currentPageType, reportTypeField } from './page-type';
@@ -210,14 +210,13 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
   const stats = currentBatchStats(db, page.map((r) => r.id));
   const items = page.map((r) => {
     const s = stats.get(r.id);
-    const status = effectiveStatus(r);
     return {
       id: r.id,
       slug: r.slug,
       title: r.title,
       ...reportTypeField(q.type === 'all' ? currentPageType(db, r) : q.type),
       path: r.folder_path ?? '/',
-      status: status === 'pending' && s && s.open > 0 ? 'reviewed' : status,
+      status: agentStatusOf(effectiveStatus(r), (s?.open ?? 0) > 0),
       version: r.current_version,
       ...(s ? { batch: s.count + (r.status === 'pending' ? 0 : 1) } : {}),
       updated_at: r.updated_at,

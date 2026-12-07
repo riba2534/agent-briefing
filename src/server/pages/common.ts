@@ -50,9 +50,17 @@ export function effectiveStatus(page: Pick<PageRow, 'status' | 'archived_at'>): 
  */
 export function agentStatus(db: Db, page: Pick<PageRow, 'id' | 'status' | 'archived_at' | 'current_version'>): PageStatusDTO {
   const status = effectiveStatus(page);
-  if (status !== 'pending') return status;
-  const open = db.get('SELECT 1 FROM review_batches WHERE page_id = ? AND version = ? AND collected_at IS NULL LIMIT 1', page.id, page.current_version);
-  return open ? 'reviewed' : 'pending';
+  return status === 'pending' ? agentStatusOf(status, hasUncollectedBatch(db, page.id, page.current_version)) : status;
+}
+
+/** agentStatus 的规则本身：已经知道当前版本有没有没取走的批次时（列表一次查好）直接用。 */
+export function agentStatusOf(status: PageStatusDTO, openBatch: boolean): PageStatusDTO {
+  return status === 'pending' && openBatch ? 'reviewed' : status;
+}
+
+/** 某一版有没有 Agent 还没取走的按题提交批次。 */
+export function hasUncollectedBatch(db: Db, pageId: string, version: number): boolean {
+  return !!db.get('SELECT 1 FROM review_batches WHERE page_id = ? AND version = ? AND collected_at IS NULL LIMIT 1', pageId, version);
 }
 
 export function pageUrl(deps: AppDeps, pageId: string): string {
