@@ -160,6 +160,11 @@
   .review-page .todo-flag{margin-top:3px}
 }
 
+/* 「这是什么事」下面：不用作答、点一下就交出去的两个结论（不归我管，别跟了；先放着） */
+.review-page .ov-quick{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;margin-top:14px}
+.review-page .ov-quick .btn{height:32px;color:var(--ink-2)}
+.review-page .ov-quick .btn .mark{width:13px;height:13px}
+.review-page .ov-quick-hint{font-size:12.5px;line-height:1.5;color:var(--ink-3)}
 .review-page .ov-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-top:-4px}
 .review-page .ov-actions .btn .svg-ico{width:13px;height:13px}
 .review-page .ov-hint{font-size:13px;color:var(--ink-3);line-height:1.5}
@@ -560,6 +565,16 @@ html:has(.review-page .dock){scroll-padding-bottom:calc(var(--dock-h, 64px) + 28
 .review-page .submit-bar .comment{flex:1;min-width:0;height:40px;min-height:40px;padding:0 16px;border-radius:var(--r-pill)}
 .review-page .btns{display:flex;flex:none;gap:8px}
 .review-page .btns .btn{height:40px;padding:0 18px}
+/* 「更多结论」：向上弹出不归我管，别跟了、先放着（每项下面一句 Agent 会怎么做） */
+.review-page .btns .more-btn{padding:0 14px 0 12px;color:var(--ink-2)}
+.review-page .btns .more-btn .svg-ico{width:15px;height:15px}
+.review-page .menu.up{top:auto;bottom:calc(100% + 8px);transform-origin:bottom left}
+.review-page .quick-menu{min-width:264px}
+.review-page .quick-item{align-items:flex-start;gap:10px;padding:9px 10px}
+.review-page .quick-item .mark{margin-top:2px}
+.review-page .qi-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.review-page .qi-label{font-weight:600}
+.review-page .qi-sub{font-size:12.5px;color:var(--ink-3)}
 /* 「下一题」：跳到下一道没答的题，键帽提示快捷键 J */
 .review-page .next-btn{flex:none;height:34px;padding:0 13px}
 /* 必答都答完：「同意并提交」带一圈绿色，出现时轻轻闪两下 */
@@ -626,6 +641,11 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
   .review-page .submit-bar .comment{display:none;flex:1 1 auto}
   .review-page .submit-bar.comment-open :is(.progress, .next-btn, .anno-btn){display:none}
   .review-page .submit-bar.comment-open .comment{display:block}
+}
+/* 平板：一行里还有进度、下一题、批注、总评，「更多」只留「⋯」（读屏名称和悬停提示写全），按钮收窄一点，进度文字不被挤没 */
+@media (min-width:641px) and (max-width:1180px){
+  .review-page .more-btn .more-lbl{display:none}
+  .review-page .btns:has(> .more-verdicts) .btn{min-width:44px;padding:0 14px}
 }
 
 /* ---------- ≤999：一栏，右侧栏收进右下角浮动按钮 + 底部面板 ---------- */
@@ -718,6 +738,9 @@ body:has(.review-page .dock) .toast{bottom:calc(var(--dock-h, 64px) + 28px + env
   .review-page .submit-bar .comment{order:2}
   .review-page .btns{order:4;flex-basis:100%;display:grid;grid-template-columns:repeat(3, minmax(0,1fr))}
   .review-page .btns .btn{padding:0 6px}
+  /* 有「更多」时第二行四个：「更多」按内容宽，三个结论平分剩下的 */
+  .review-page .btns:has(> .more-verdicts){grid-template-columns:auto repeat(3, minmax(0,1fr))}
+  .review-page .btns .more-btn{gap:4px;padding:0 10px}
   /* 汇报：「批注」「总评」「已阅」放得下就一行（「已阅」占满剩下的地方，用短说法），放不下时「已阅」换到第二行占满 */
   .review-page .btns.ack{flex:1 0 auto;display:flex}
   .review-page .btns.ack .btn{flex:1;min-width:0;padding:0 16px}

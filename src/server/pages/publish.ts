@@ -25,6 +25,7 @@ import { getPage, getPageVersion, pageRef, pageSummary, pageUrl, reportCollectHi
 import { applyCommentReplies } from './notes';
 import { rememberPageType, reportTypeField, versionType } from './page-type';
 import { agentVerdict } from './result';
+import { reviewVerdict } from './verdict';
 import { guideUrl } from '../context';
 
 export interface DecisionSummary {
@@ -357,7 +358,7 @@ function uncollectedReview(db: Db, pageId: string, beforeVersion: number) {
     pageId,
     beforeVersion,
   );
-  return row ? { version: row.version, verdict: agentVerdict(row.verdict, versionType(db, pageId, row.version)), submitted_at: row.submitted_at } : null;
+  return row ? { version: row.version, verdict: agentVerdict(reviewVerdict(row), versionType(db, pageId, row.version)), submitted_at: row.submitted_at } : null;
 }
 
 function openAnnotationCount(db: Db, pageId: string, beforeVersion: number): number {

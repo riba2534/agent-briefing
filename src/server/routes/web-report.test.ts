@@ -68,10 +68,11 @@ describe('GET /api/web/spaces/:spaceId/pages：type', () => {
     const ids = await seed(t, alice);
 
     const all = await list(t, alice);
+    // 按发布时间从新到旧（提交不改顺序）
     expect(all.items.map((i) => [i.id, i.type])).toEqual([
       [ids.D, 'report'],
-      [ids.B, 'plan'],
       [ids.C, 'report'],
+      [ids.B, 'plan'],
       [ids.A, 'plan'],
     ]);
     expect(all.counts).toEqual({ all: 4, pending: 2, reviewed: 2, collected: 0, archived: 1 });

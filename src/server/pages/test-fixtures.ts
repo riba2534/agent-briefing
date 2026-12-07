@@ -4,7 +4,7 @@
 import type { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { parseBriefing } from '../../shared/briefing';
-import type { DecisionAnswer, ReviewAnswers } from '../../shared/briefing/types';
+import type { DecisionAnswer, ReviewAnswers, Verdict } from '../../shared/briefing/types';
 import type { SpaceRow, UserRow } from '../auth/rows';
 import {
   agentRequest,
@@ -122,7 +122,7 @@ export function submit(
   t: TestContext,
   auth: WebAuth,
   pageId: string,
-  body: { version: number; verdict: 'approve' | 'revise' | 'reject'; answers?: ReviewAnswers; comment?: string },
+  body: { version: number; verdict: Verdict; answers?: ReviewAnswers; comment?: string },
 ) {
   return call(
     webRequest(t, auth, 'POST', `/api/web/pages/${pageId}/review/submit`, {

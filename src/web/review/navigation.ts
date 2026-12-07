@@ -3,7 +3,7 @@
  */
 import { isDecisionAnswered } from '../../shared/briefing';
 import type { Decision, ReviewAnswers } from '../../shared/briefing/types';
-import type { PageListResponse, SpaceDTO } from '../../shared/web-api';
+import { arrivedAt, type PageListItemDTO, type PageListResponse, type SpaceDTO } from '../../shared/web-api';
 
 /* ---------------- 题目之间 ---------------- */
 
@@ -59,22 +59,27 @@ export interface ReviewQueue {
   next: QueueEntry | null;
 }
 
-/** 队列里的位置锚点：页面 id 和打开页面时的更新时间（「待批阅」列表按更新时间倒序、同一时间再按 id 倒序）。 */
+/** 队列里的位置锚点：页面 id 和它来到队列的时间（「待处理」列表按这个时间从早到晚、同一时间再按 id 排，最早来的在前）。 */
 export interface QueueAnchor {
   id: string;
-  updatedAt: string;
+  arrivedAt: string;
 }
 
-/** a 在列表里是否排在锚点后面。时间都是服务端生成的同一格式的 ISO 字符串，可以直接按字符串比较。 */
-export function sortsAfter(a: { id: string; updatedAt: string }, anchor: QueueAnchor): boolean {
-  return a.updatedAt < anchor.updatedAt || (a.updatedAt === anchor.updatedAt && a.id < anchor.id);
+/** 列表项（或页面详情里的 page）在队列里的锚点。 */
+export function queueAnchorOf(p: Pick<PageListItemDTO, 'id' | 'publishedAt' | 'updatedAt'>): QueueAnchor {
+  return { id: p.id, arrivedAt: arrivedAt(p) };
+}
+
+/** a 在队列里是否排在锚点后面（来得更晚）。时间都是服务端生成的同一格式的 ISO 字符串，可以直接按字符串比较。 */
+export function sortsAfter(a: { id: string; arrivedAt: string }, anchor: QueueAnchor): boolean {
+  return a.arrivedAt > anchor.arrivedAt || (a.arrivedAt === anchor.arrivedAt && a.id > anchor.id);
 }
 
 /**
- * 按空间「待批阅」列表（GET /api/web/spaces/:spaceId/pages?status=pending）的顺序算当前页的前后。
+ * 按空间「待处理」列表（GET /api/web/spaces/:spaceId/pages?status=pending，最早来的在前）的顺序算当前页的前后。
  * - 当前页在列表里：前一份、后一份就是相邻的两项，不绕回。
- * - 当前页不在列表里（刚提交、已被取走、已归档）：按它打开时在列表里的位置（anchor），取排在它后面的第一份；
- *   后面没有了就绕回列表第一份（列表被截断时不绕回）。提交会改页面的更新时间，所以锚点要用提交之前的值。
+ * - 当前页不在列表里（刚提交、已被取走、已归档）：按它来到队列的时间（anchor），取排在它后面的第一份；
+ *   后面没有了就绕回列表第一份（队首，列表被截断时不绕回）。
  */
 export function buildQueue(list: PageListResponse, anchor: QueueAnchor): ReviewQueue {
   const items = list.items;
@@ -86,7 +91,7 @@ export function buildQueue(list: PageListResponse, anchor: QueueAnchor): ReviewQ
   const mixed = (list.typeCounts?.report ?? 0) > 0 || items.some((p) => p.type === 'report') ? { mixed: true as const } : {};
   const i = items.findIndex((p) => p.id === anchor.id);
   if (i >= 0) return { total, ...mixed, position: i + 1, prev: entry(i - 1), next: entry(i + 1) };
-  const after = items.findIndex((p) => sortsAfter(p, anchor));
+  const after = items.findIndex((p) => sortsAfter(queueAnchorOf(p), anchor));
   // 列表被截断（待批阅超过接口上限）时，后面可能还有没返回的，不绕回第一份
   const complete = items.length >= total;
   return { total, ...mixed, position: null, prev: null, next: after >= 0 ? entry(after) : complete ? entry(0) : null };

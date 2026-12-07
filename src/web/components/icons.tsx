@@ -88,6 +88,24 @@ export function IconClose(p: IconProps) {
   );
 }
 
+/** 「不归我管，别跟了」：一道横线（不往下走了）。 */
+export function IconMinus(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M3.5 8h9" />
+    </Svg>
+  );
+}
+
+/** 「先放着」：暂停。 */
+export function IconPause(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M5.8 4v8M10.2 4v8" />
+    </Svg>
+  );
+}
+
 /* ---------- 应用页面用到的图标 ---------- */
 
 export function IconFolder(p: IconProps) {

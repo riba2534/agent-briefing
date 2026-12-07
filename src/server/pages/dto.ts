@@ -3,22 +3,25 @@
  */
 import type { Db } from '../db/db';
 import type { AnnotationRow, PageRow, ReviewRow } from '../auth/rows';
-import type { AnnotationAnchor, PageType } from '../../shared/briefing/types';
+import { isQuickVerdict, type AnnotationAnchor, type PageType } from '../../shared/briefing/types';
 import type { AnnotationDTO, AnnotationPlacement, PageListItemDTO, PageNotesSummaryDTO, ReviewDTO } from '../../shared/web-api';
 import { effectiveStatus, parseAnswersJson, parseStoredAnchor } from './common';
 import { pageNotesSummary } from './notes';
 import { currentPageType } from './page-type';
+import { reviewVerdict } from './verdict';
 
-/** 页面行加上所在目录路径、当前版本的必答数和来源 key。 */
+/** 页面行加上所在目录路径、当前版本的必答数、来源 key 和发布时间。 */
 export interface PageListRow extends PageRow {
   folder_path: string | null;
   required_count: number;
   key_name: string | null;
+  /** 当前版本的发布时间（page_versions.created_at）。 */
+  published_at: string;
 }
 
 /** 列表查询的 SELECT 部分；调用方在后面接 WHERE / ORDER BY。 */
 export const PAGE_LIST_SELECT = `
-SELECT p.*, f.path AS folder_path, v.required_count AS required_count, v.key_name AS key_name
+SELECT p.*, f.path AS folder_path, v.required_count AS required_count, v.key_name AS key_name, v.created_at AS published_at
 FROM pages p
 LEFT JOIN folders f ON f.id = p.folder_id
 JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version`;
@@ -45,6 +48,7 @@ export function toPageListItem(
     requiredCount: row.required_count,
     keyName: row.key_name,
     updatedAt: row.updated_at,
+    publishedAt: row.published_at,
     type,
     notes,
   };
@@ -57,6 +61,7 @@ export function loadPageListItem(db: Db, pageId: string): PageListItemDTO {
 }
 
 export function toReviewDTO(row: ReviewRow): ReviewDTO {
+  const exact = reviewVerdict(row);
   return {
     id: row.id,
     version: row.version,
@@ -68,6 +73,7 @@ export function toReviewDTO(row: ReviewRow): ReviewDTO {
     submittedAt: row.submitted_at,
     collectedAt: row.collected_at,
     collectedByKeyName: row.collected_by_key_name,
+    ...(isQuickVerdict(exact) ? { exactVerdict: exact } : {}),
   };
 }
 

@@ -11,9 +11,10 @@ const nullable = (s: Schema): Schema => ({ anyOf: [s, { type: 'null' }] });
 const strArray: Schema = { type: 'array', items: { type: 'string' } };
 
 const next = str('一句话说明下一步该做什么');
-const verdictEnum = ['approve', 'revise', 'reject', 'acknowledged'];
+const verdictEnum = ['approve', 'revise', 'reject', 'not_mine', 'on_hold', 'acknowledged'];
 const verdictText =
-  'approve 同意 / revise 要求修改 / reject 否决；这一版是汇报（type: report）时是 acknowledged（已阅）';
+  'approve 同意 / revise 要求修改 / reject 否决 / not_mine 不归我管，别跟了（停止跟进，归档页面）/ on_hold 先放着（现在不做也不催，等用户或实质变化）；' +
+  '这一版是汇报（type: report）时是 acknowledged（已阅）。具体怎么做看响应里的 next';
 
 function json(schema: Schema, description: string) {
   return { description, content: { 'application/json': { schema } } };

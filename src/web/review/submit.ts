@@ -2,7 +2,7 @@
  * 提交前校验、答案的文字摘要、「复制给 Agent 的提示」。纯函数。
  */
 import { isDecisionAnswered, unansweredRequired, validateAnswers } from '../../shared/briefing';
-import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type PageType, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
+import { isQuickVerdict, OTHER_OPTION_ID, type Decision, type DecisionAnswer, type PageType, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
 import { VERDICT_LABEL } from '../../shared/review';
 import { issueDecisionId } from './draft';
 import { feedbackText, verbObject, type ReportFeedback } from './report';
@@ -33,15 +33,16 @@ export interface SubmitInput {
 
 /**
  * 提交前校验，规则与服务端一致（CONTRACT.md 第 3 节 B2）：
- * 同意：必答题都要答完；否决：总评必填；要求修改：至少一条本版批注或总评。
- * 另外三种结论都先检查总评长度和答案结构（例如多选少于下限）。
+ * 同意：必答题都要答完；否决：总评必填；要求修改：至少一条本版批注或总评；
+ * 不归我管，别跟了、先放着：不要求作答、总评和批注。
+ * 都先检查总评长度和答案结构（例如多选少于下限；后两种按草稿的规则，不查多选下限）。
  */
 export function checkSubmit(input: SubmitInput): SubmitCheck {
   const { verdict, decisions, answers, comment, annotationCount } = input;
   if (comment.length > COMMENT_MAX_CHARS) {
     return { ok: false, code: 'comment_too_long', message: `总评最多 ${COMMENT_MAX_CHARS} 字，现在有 ${comment.length} 字，请删减后再提交` };
   }
-  const issues = validateAnswers(decisions, answers);
+  const issues = validateAnswers(decisions, answers, { draft: isQuickVerdict(verdict) });
   if (issues.length > 0) {
     const first = issues[0]!;
     return { ok: false, code: 'invalid_answers', message: first.message, decisionId: issueDecisionId(first.field) ?? undefined };
@@ -60,7 +61,7 @@ export function checkSubmit(input: SubmitInput): SubmitCheck {
     }
   } else if (verdict === 'reject') {
     if (!hasComment) return { ok: false, code: 'comment_required', message: '否决时请在总评里写一句原因' };
-  } else if (!hasComment && annotationCount === 0) {
+  } else if (verdict === 'revise' && !hasComment && annotationCount === 0) {
     return { ok: false, code: 'revise_needs_feedback', message: '要求修改时，请至少写一条批注或总评' };
   }
   return { ok: true };
@@ -72,14 +73,19 @@ export type SubmitStep =
   | { kind: 'invalid'; check: Extract<SubmitCheck, { ok: false }> }
   /** 没联网：只提示（草稿已经在本机），不打开确认框。 */
   | { kind: 'offline' }
-  /** 方案：打开确认框，确认后才提交。 */
+  /** 方案的同意、要求修改、否决：打开确认框，确认后才提交。 */
   | { kind: 'confirm'; verdict: Verdict }
-  /** 汇报：点一下就提交「已阅」（按 approve 存），不弹确认框。 */
+  /** 汇报的「已阅」（按 approve 存），方案的「不归我管，别跟了」「先放着」：点一下就提交，不弹确认框。 */
   | { kind: 'submit'; verdict: Verdict };
 
+/** 点一下就提交、不弹确认框：汇报的「已阅」和方案的「不归我管，别跟了」「先放着」（Agent 取走之前都能撤回）。 */
+export function isOneTap(type: PageType, verdict: Verdict): boolean {
+  return type === 'report' || isQuickVerdict(verdict);
+}
+
 /**
- * 点了提交按钮（方案的三个结论，或汇报的「已阅」）之后的下一步。
- * 方案：先校验（checkSubmit），再看有没有联网，再弹确认框。
+ * 点了提交按钮（方案的各种结论，或汇报的「已阅」）之后的下一步。
+ * 方案：先校验（checkSubmit），再看有没有联网；同意、要求修改、否决再弹确认框，不归我管、先放着直接提交。
  * 汇报：一律按 approve 提交（服务端不检查必答、总评、批注），只检查总评长度和有没有联网，不弹确认框。
  */
 export function submitStep(input: SubmitInput & { type: PageType; online: boolean }): SubmitStep {
@@ -88,7 +94,7 @@ export function submitStep(input: SubmitInput & { type: PageType; online: boolea
   const check = checkSubmit({ ...input, verdict });
   if (!check.ok) return { kind: 'invalid', check };
   if (!input.online) return { kind: 'offline' };
-  return report ? { kind: 'submit', verdict } : { kind: 'confirm', verdict };
+  return isOneTap(input.type, verdict) ? { kind: 'submit', verdict } : { kind: 'confirm', verdict };
 }
 
 /**

@@ -17,6 +17,7 @@ import { agentNotes, notesField, notesListNext, readNoteInput, writeNote } from 
 import { versionType } from '../pages/page-type';
 import { createPage, preparePublish, publishVersion } from '../pages/publish';
 import { agentVerdict, tryCollect } from '../pages/result';
+import { reviewVerdict } from '../pages/verdict';
 import { MAX_WAIT_SECONDS, ReviewWaiters } from '../pages/wait';
 
 export const WRITE_LIMIT_PER_MINUTE = 60;
@@ -65,6 +66,12 @@ function pageStatusNext(page: PageRow, review: ReviewRow | undefined, type: Page
     if (page.status === 'reviewed') return `用户已阅，用 GET /api/v1/pages/${ref}/review 取结果，看有没有批注。`;
     if (page.status === 'collected') return `批阅结果已经取走。需要修改时用 PUT /api/v1/pages/${ref} 发布新版本。`;
     return `用户还没看这份汇报（待阅）。汇报不用等：之后再用 GET /api/v1/pages/${ref}/review 取结果。`;
+  }
+  // 已经取走的「不归我管，别跟了」「先放着」：提醒别再发新版本、或者等什么时候再发（归档后、取走后查状态时都一样）
+  const settled = page.status === 'collected' && review ? reviewVerdict(review) : null;
+  if (settled === 'not_mine') return '用户说过这件事不归他管、别再跟了（结论 not_mine）：不要再为它发新版本或新页面。';
+  if (settled === 'on_hold') {
+    return `用户让这件事先放着（结论 on_hold）：不要催；等用户自己回来说，或者事情有了实质变化，再用 PUT /api/v1/pages/${ref} 发布新版本。`;
   }
   if (page.archived_at) {
     // 归档前已提交、还没取走的批阅照样能取
@@ -173,7 +180,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
         ? {
             version: review.version,
             state: review.state,
-            verdict: agentVerdict(review.verdict, type),
+            verdict: agentVerdict(reviewVerdict(review), type),
             submitted_at: review.submitted_at,
             collected_at: review.collected_at,
           }

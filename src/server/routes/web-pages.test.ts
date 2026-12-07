@@ -22,6 +22,7 @@ describe('GET /api/web/spaces/:spaceId/pages', () => {
     const a = await publish(t, alice.key.secret);
     t.clock.now = new Date(t.clock.now.getTime() + 1000);
     const b = await publish(t, alice.key.secret, withSlug(EXAMPLE_MD, 'b'));
+    const bPublishedAt = t.clock.now.toISOString();
     t.clock.now = new Date(t.clock.now.getTime() + 1000);
     const root = await publish(t, alice.key.secret, withSlug(EXAMPLE_MD, 'root').replace('path: /基础设施/备份', 'path: /'));
     t.clock.now = new Date(t.clock.now.getTime() + 1000);
@@ -34,9 +35,10 @@ describe('GET /api/web/spaces/:spaceId/pages', () => {
       return r.body as PageListResponse;
     };
     const all = await list();
-    expect(all.items.map((i) => i.id)).toEqual([b.page.id, root.page.id]);
+    // 按发布时间从新到旧：b 后来提交过（更新时间更晚），仍然排在后发布的 root 后面
+    expect(all.items.map((i) => i.id)).toEqual([root.page.id, b.page.id]);
     expect(all.counts).toEqual({ all: 2, pending: 1, reviewed: 1, collected: 0, archived: 1 });
-    expect(all.items[0]).toEqual({
+    expect(all.items[1]).toEqual({
       id: b.page.id,
       slug: 'b',
       title: '数据库每日备份方案',
@@ -48,6 +50,7 @@ describe('GET /api/web/spaces/:spaceId/pages', () => {
       requiredCount: 2,
       keyName: 'alice-agent',
       updatedAt: t.clock.now.toISOString(),
+      publishedAt: bPublishedAt,
       type: 'plan',
       notes: null,
     });
@@ -58,7 +61,7 @@ describe('GET /api/web/spaces/:spaceId/pages', () => {
     const rootOnly = await list('?folderId=root');
     expect(rootOnly.items.map((i) => i.id)).toEqual([root.page.id]);
     expect(rootOnly.counts).toEqual({ all: 1, pending: 1, reviewed: 0, collected: 0, archived: 0 });
-    const folderId = all.items[0]!.folderId!;
+    const folderId = all.items[1]!.folderId!;
     const inFolder = await list(`?folderId=${folderId}`);
     expect(inFolder.items.map((i) => i.id)).toEqual([b.page.id]);
     expect(inFolder.counts).toEqual({ all: 1, pending: 0, reviewed: 1, collected: 0, archived: 1 });

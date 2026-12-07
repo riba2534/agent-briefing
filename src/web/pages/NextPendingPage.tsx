@@ -6,22 +6,22 @@ import { AppShell } from '../components/AppShell';
 import { usePageTitle } from '../components/hooks';
 import { EmptyState, Loading } from '../components/StateViews';
 import { IconAlert } from '../components/icons';
-import { sortsAfter } from '../review/navigation';
+import { queueAnchorOf, sortsAfter } from '../review/navigation';
 import { FROM_QUEUE } from '../review/PageQueue';
 import { useForegroundRefresh } from '../ui/foreground';
 import { StatusMark } from '../ui/StatusChip';
 import { pageHref, pageListPath } from './lib/space-view';
 
 /**
- * 几个空间各自的待处理列表（待批阅的方案和待阅的汇报）里，最近更新的一份。每个列表本身按更新时间倒序、同一时间再按 id 倒序
+ * 几个空间各自的待处理列表（待批阅的方案和待阅的汇报）里，最早来的一份（队首）。每个列表本身按来的时间从早到晚、同一时间再按 id 排
  * （和批阅视图的「上一份、下一份」同一个顺序），所以只比较各列表的第一项。
  */
-export function latestPending(lists: readonly PageListResponse[]): PageListItemDTO | null {
+export function earliestPending(lists: readonly PageListResponse[]): PageListItemDTO | null {
   let best: PageListItemDTO | null = null;
   for (const list of lists) {
     const first = list.items[0];
     if (!first) continue;
-    if (!best || sortsAfter(best, first)) best = first;
+    if (!best || sortsAfter(queueAnchorOf(best), queueAnchorOf(first))) best = first;
   }
   return best;
 }
@@ -31,7 +31,7 @@ export async function findNextPending(get: <T>(path: string) => Promise<T>): Pro
   const spaces = await get<{ items: SpaceDTO[] }>('/api/web/spaces');
   const hot = spaces.items.filter((s) => s.counts.pending > 0);
   const lists = await Promise.all(hot.map((s) => get<PageListResponse>(pageListPath(s.id, { kind: 'all' }, 'pending'))));
-  return latestPending(lists);
+  return earliestPending(lists);
 }
 
 type Outcome = { kind: 'page'; id: string } | { kind: 'none' } | { kind: 'error'; error: unknown };
@@ -70,8 +70,8 @@ export function NextPendingView({ outcome, onRetry }: { outcome: Exclude<Outcome
 }
 
 /**
- * /next：打开下一份待处理（Manifest 快捷方式「下一份待批阅」的目标），方案和汇报一起按更新时间排。
- * 有待处理时直接打开最近更新的一份；都处理完了显示一句话和回到空间列表的入口。
+ * /next：打开下一份待处理（Manifest 快捷方式「下一份待处理」的目标），方案和汇报一起按来的时间排。
+ * 有待处理时直接打开最早来的一份（队首）；都处理完了显示一句话和回到空间列表的入口。
  */
 export default function NextPendingPage() {
   usePageTitle('下一份待处理');

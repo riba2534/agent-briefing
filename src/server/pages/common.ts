@@ -12,6 +12,7 @@ import { validCarriedFrom } from '../../shared/briefing/answers';
 import type { AnnotationAnchor, PageType, ParsedBriefing, ReviewAnswers } from '../../shared/briefing/types';
 import type { AnnotationPlacement, PageStatusDTO } from '../../shared/web-api';
 import { reportTypeField } from './page-type';
+import { VERDICT_KEY } from './verdict';
 
 /**
  * 重新确认 key 仍然有效（没被吊销、空间所有者没被停用，条件同 requireApiKey）。
@@ -102,10 +103,15 @@ export function parseSource(deps: AppDeps, source: string): ParsedBriefing {
   return parseBriefing(source, { docsUrl: guideUrl(deps) });
 }
 
+/** 库里的 answers JSON → 各题的答案。记结论的保留键（见 verdict.ts）不是答案，去掉。 */
 export function parseAnswersJson(json: string): ReviewAnswers {
   try {
     const v = JSON.parse(json) as unknown;
-    if (v && typeof v === 'object' && !Array.isArray(v)) return v as ReviewAnswers;
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const answers = v as ReviewAnswers;
+      if (Object.hasOwn(answers, VERDICT_KEY)) delete answers[VERDICT_KEY];
+      return answers;
+    }
   } catch {
     /* 损坏的数据按空答案处理 */
   }

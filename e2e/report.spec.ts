@@ -37,12 +37,12 @@ function dockButtons(page: Page) {
   );
 }
 
-/** 一个空间里先发一份方案、再发一份汇报：待处理列表按更新时间倒序，汇报排第一、方案第二。 */
+/** 一个空间里先发一份汇报、再发一份方案：待处理列表最早来的在前，汇报排第一、方案第二。 */
 async function seed(account: Session, name: string, report = 'report.md'): Promise<{ space: SpaceRef; plan: PageRef; report: PageRef }> {
   const space = await createSpace(name, account);
-  const plan = await space.publish(planMd('plan-1', '一份方案'));
-  await new Promise((r) => setTimeout(r, 20));
   const rep = await space.publish(fixture(report, { slug: 'report-1', title: '一份汇报' }));
+  await new Promise((r) => setTimeout(r, 20));
+  const plan = await space.publish(planMd('plan-1', '一份方案'));
   return { space, plan, report: rep };
 }
 
