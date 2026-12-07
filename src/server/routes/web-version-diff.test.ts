@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { MAX_SOURCE_BYTES } from '../../shared/briefing/types';
 import { utf8ByteLength } from '../../shared/briefing/parse';
 import type { PageDetailResponse } from '../../shared/web-api';
-import { versionDiffCacheForTest } from '../pages/version-diff';
+import { versionDiffCache } from '../pages/version-diff';
 import { EXAMPLE_MD, REPORT_MD, agentRequest, call, publish, setup, webRequest, type Actor } from '../pages/test-fixtures';
 import type { TestContext } from '../test/helpers';
 
@@ -40,7 +40,7 @@ describe('GET /api/web/pages/:pageId 的 versionDiff', () => {
       removedDecisions: [],
       header: [],
     });
-    expect(versionDiffCacheForTest.has(t.deps.db, pageId, 2)).toBe(true);
+    expect(versionDiffCache.has(t.deps.db, pageId, 2)).toBe(true);
 
     // 第 3 版：删了一道题、只改了摘要
     const v3 = v2.replace(/```decision\nid: notify[\s\S]*?```\n\n/, '').replace('summary: 给博客', 'summary: 给博客和');
@@ -80,7 +80,7 @@ describe('GET /api/web/pages/:pageId 的 versionDiff', () => {
     const pageId = (await publish(t, alice.key.secret)).page.id as string;
     await update(t, alice, pageId, EXAMPLE_MD.replace('summary: 给博客', 'summary: 给博客和'));
     t.deps.db.run('UPDATE page_versions SET source_md = ? WHERE page_id = ? AND version = 1', '没有 front matter 的旧数据\n\n## 背景\n', pageId);
-    versionDiffCacheForTest.clear(t.deps.db);
+    versionDiffCache.clear(t.deps.db);
     const d = await detail(t, alice, pageId);
     expect(d.versionDiff).toBeNull();
     expect(d.version.version).toBe(2);
@@ -99,6 +99,6 @@ describe('GET /api/web/pages/:pageId 的 versionDiff', () => {
     await update(t, alice, pageId, v2);
     const d = await detail(t, alice, pageId);
     expect(d.versionDiff?.sections).toEqual([{ title: '附录', occurrence: 0, change: 'changed' }]);
-    expect(versionDiffCacheForTest.has(t.deps.db, pageId, 2)).toBe(true);
+    expect(versionDiffCache.has(t.deps.db, pageId, 2)).toBe(true);
   });
 });

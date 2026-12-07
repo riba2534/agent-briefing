@@ -13,7 +13,7 @@ import { archivePage, assertKeyActive, reportCollectHint, getPageVersion, getRev
 import { guideUrl } from '../context';
 import { findIdempotent, readIdempotencyKey, saveIdempotent } from '../pages/idempotency';
 import { decodeCursor, folderTreeForAgent, isStatusFilter, listPagesForAgent } from '../pages/listing';
-import { agentNotes, agentNotesField, notesListNext, readNoteInput, writeNote } from '../pages/notes';
+import { agentNotes, notesField, notesListNext, readNoteInput, writeNote } from '../pages/notes';
 import { versionType } from '../pages/page-type';
 import { createPage, preparePublish, publishVersion } from '../pages/publish';
 import { agentVerdict, tryCollect } from '../pages/result';
@@ -178,7 +178,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
             collected_at: review.collected_at,
           }
         : null,
-      ...agentNotesField(db, page.id),
+      ...notesField(agentNotes(db, page.id)),
       next: pageStatusNext(page, review, type),
     });
   });
@@ -247,7 +247,6 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
         review: null,
         waited_seconds: waitedSeconds,
         ...(archivedAt ? { archived_at: archivedAt } : {}),
-        ...agentNotesField(db, page.id),
         next: archivedAt
           ? report
             ? `这个页面已经归档了（一般是用户在网站上归档的，通常表示这份不需要了），归档期间用户不能点「已阅」，不会有结果。不要再等，也不要再轮询这个接口；需要时先问用户怎么处理（用户恢复页面并看完后会让你来取）。如果还要推进，用 PUT /api/v1/pages/${ref} 发布新版本，发布后会自动取消归档、回到待阅。`

@@ -13,11 +13,12 @@ import type { AgentNoteRow, AnnotationRow, PageRow } from '../auth/rows';
 import { ApiError, badRequest, conflict, notFound } from '../lib/errors';
 import { newId } from '../lib/ids';
 import type { ApiErrorItem } from '../../shared/api-error';
-import { relatedLinkUrl } from '../../shared/briefing/front-matter';
-import { charCount, forbiddenChar } from '../../shared/briefing/issues';
-import { NOTE_TEXT_MAX_CHARS, RELATED_LINK_LABEL_MAX, type BriefingIssue, type CommentReply } from '../../shared/briefing/types';
+import { LINK_URL_PROBLEM, linkLabelProblem, noteTextProblem, relatedLinkUrl } from '../../shared/briefing/front-matter';
+import { charCount } from '../../shared/briefing/issues';
+import { clipText, normalizeText } from '../../shared/text';
+import { NOTE_TEXT_MAX_CHARS, type BriefingIssue, type CommentReply } from '../../shared/briefing/types';
 import type { AgentNoteDTO, AgentNoteKind, PageNotesSummaryDTO } from '../../shared/web-api';
-import { readCapped } from './body';
+import { decodeUtf8, readCapped, requestContentType, requestEncoding } from './body';
 import { getPage, pageRef, pageSummary, parseStoredAnchor } from './common';
 import { versionType } from './page-type';
 
@@ -70,11 +71,6 @@ function parseLinks(json: string): NoteLink[] {
   }
 }
 
-/** 整页的回复和进展，按写的先后。每页最多 NOTES_PER_PAGE_MAX 条。 */
-function listNoteRows(db: Db, pageId: string): AgentNoteRow[] {
-  return db.all<AgentNoteRow>('SELECT * FROM agent_notes WHERE page_id = ? ORDER BY created_at, rowid', pageId);
-}
-
 function toAgentNote(row: AgentNoteRow): AgentNoteJson {
   return {
     id: row.id,
@@ -93,23 +89,20 @@ function toAgentNote(row: AgentNoteRow): AgentNoteJson {
   };
 }
 
+/** 整页的回复和进展，按写的先后。每页最多 NOTES_PER_PAGE_MAX 条。 */
 export function agentNotes(db: Db, pageId: string): AgentNoteJson[] {
-  return listNoteRows(db, pageId).map(toAgentNote);
+  return db.all<AgentNoteRow>('SELECT * FROM agent_notes WHERE page_id = ? ORDER BY created_at, rowid', pageId).map(toAgentNote);
 }
 
-/**
- * 查状态、取结果的响应里展开用：有回复或进展时是 { notes }，没有时是空对象，响应和以前逐字一样。
- */
-export function agentNotesField(db: Db, pageId: string): { notes?: AgentNoteJson[] } {
-  const notes = agentNotes(db, pageId);
+/** 查状态、取到结果的响应里展开用：有回复或进展时是 { notes }，没有时是空对象，响应和以前逐字一样。 */
+export function notesField(notes: AgentNoteJson[]): { notes?: AgentNoteJson[] } {
   return notes.length ? { notes } : {};
 }
 
 /** 去掉换行（连续空白并成一个空格），超过 max 个字时截断并以「…」结尾（合计不超过 max 个字）。 */
 export function noteExcerpt(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  if (charCount(flat) <= max) return flat;
-  return Array.from(flat).slice(0, max - 1).join('') + '…';
+  const flat = normalizeText(text);
+  return charCount(flat) <= max ? flat : clipText(flat, max - 1).text;
 }
 
 function replyLabel(note: AgentNoteJson): string {
@@ -152,13 +145,51 @@ function notesUnsupported(deps: AppDeps, message: string): ApiError {
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
+const LINK_HINT = '每项写一个 http(s) 地址，或 {"label": "PR #42", "url": "https://..."}';
+
+/** links 里的一项：地址字符串，或 { label, url }（规则同汇报的 links）。写错时调 fail 并返回 null。 */
+function parseNoteLink(item: unknown, i: number, fail: (field: string, message: string, hint: string) => void): NoteLink | null {
+  const field = `links[${i}]`;
+  const nth = `links 第 ${i + 1} 项`;
+  if (typeof item === 'string') {
+    const url = relatedLinkUrl(item);
+    if (url === null) fail(field, `${nth}${LINK_URL_PROBLEM}`, LINK_HINT);
+    return url === null ? null : { url, label: null };
+  }
+  if (!isPlainObject(item)) {
+    fail(field, `${nth}要写成地址，或 {"label": ..., "url": ...}`, LINK_HINT);
+    return null;
+  }
+  let label: string | null = null;
+  if (item.label !== undefined && item.label !== null) {
+    if (typeof item.label !== 'string') {
+      fail(`${field}.label`, `${nth}的 label 必须是字符串`, LINK_HINT);
+      return null;
+    }
+    const trimmed = item.label.trim();
+    const problem = linkLabelProblem(trimmed);
+    if (problem) {
+      fail(`${field}.label`, `${nth}的 ${problem.message}`, problem.hint);
+      return null;
+    }
+    label = trimmed || null;
+  }
+  if (item.url === undefined || item.url === null) {
+    fail(`${field}.url`, `${nth}缺少 url`, LINK_HINT);
+    return null;
+  }
+  const url = typeof item.url === 'string' ? relatedLinkUrl(item.url) : null;
+  if (url === null) fail(`${field}.url`, `${nth}${LINK_URL_PROBLEM}`, LINK_HINT);
+  return url === null ? null : { url, label };
+}
+
 /** 读取并校验 POST …/notes 的请求体。字段写错时一次列出全部错误（400），未知字段忽略。 */
 export async function readNoteInput(deps: AppDeps, c: Context<AppEnv>): Promise<NoteInput> {
-  const contentType = (c.req.header('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+  const contentType = requestContentType(c);
   if (contentType !== 'application/json') {
     throw notesUnsupported(deps, contentType ? `不支持的 Content-Type：${contentType}` : '缺少 Content-Type（curl 不加 -H 时默认是表单格式）');
   }
-  const encoding = (c.req.header('content-encoding') ?? '').trim().toLowerCase();
+  const encoding = requestEncoding(c);
   if (encoding && encoding !== 'identity') throw notesUnsupported(deps, `不支持的 Content-Encoding：${encoding}（这个接口不接受压缩）`);
   const raw = await readCapped(
     c.req.raw,
@@ -171,7 +202,9 @@ export async function readNoteInput(deps: AppDeps, c: Context<AppEnv>): Promise<
   );
   let data: unknown;
   try {
-    data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
+    const text = decodeUtf8(raw);
+    if (text === null) throw new Error('not utf-8');
+    data = JSON.parse(text);
   } catch {
     throw badRequest('invalid_json', '请求体不是合法的 UTF-8 JSON', {
       hint: `把请求体写进文件再用 --data-binary @note.json 上传（或用 heredoc），避免引号转义出错。例如：${NOTE_JSON_EXAMPLE}`,
@@ -192,11 +225,8 @@ export async function readNoteInput(deps: AppDeps, c: Context<AppEnv>): Promise<
   else if (typeof data.text !== 'string') fail('text', 'text 必须是字符串', `例如：${NOTE_JSON_EXAMPLE}`);
   else {
     text = data.text.replace(/\r\n?/g, '\n').trim();
-    const bad = forbiddenChar(text, true);
-    if (!text) fail('text', 'text 不能为空', '写要告诉用户的话');
-    else if (charCount(text) > NOTE_TEXT_MAX_CHARS) {
-      fail('text', `text 最多 ${NOTE_TEXT_MAX_CHARS} 字，现在是 ${charCount(text)} 字`, '只写结论和关键信息，细节放进链接；内容多到要用户重新看一遍时，发新版本');
-    } else if (bad !== null) fail('text', `text 含有不允许的字符 ${bad}`, 'text 里只能有可见文字、换行和制表符，去掉其他控制字符');
+    const problem = text ? noteTextProblem(text, 'text') : { message: 'text 不能为空', hint: '写要告诉用户的话' };
+    if (problem) fail('text', problem.message, problem.hint);
   }
 
   // reply_to、version
@@ -221,53 +251,14 @@ export async function readNoteInput(deps: AppDeps, c: Context<AppEnv>): Promise<
 
   // links
   const links: NoteLink[] = [];
-  const linkHint = '每项写一个 http(s) 地址，或 {"label": "PR #42", "url": "https://..."}';
   if (data.links !== undefined && data.links !== null) {
-    if (!Array.isArray(data.links)) fail('links', 'links 要写成数组', linkHint);
+    if (!Array.isArray(data.links)) fail('links', 'links 要写成数组', LINK_HINT);
     else if (data.links.length > NOTE_LINKS_MAX) {
       fail('links', `links 最多 ${NOTE_LINKS_MAX} 项，现在是 ${data.links.length} 项`, '只留最重要的几个，其余写进 text 或发新版本');
     } else {
       data.links.forEach((item: unknown, i) => {
-        const field = `links[${i}]`;
-        let rawUrl: unknown;
-        let label: string | null = null;
-        if (typeof item === 'string') rawUrl = item;
-        else if (isPlainObject(item)) {
-          rawUrl = item.url;
-          const rawLabel = item.label;
-          if (rawLabel !== undefined && rawLabel !== null) {
-            if (typeof rawLabel !== 'string') {
-              fail(`${field}.label`, `links 第 ${i + 1} 项的 label 必须是字符串`, linkHint);
-              return;
-            }
-            const trimmed = rawLabel.trim();
-            const bad = forbiddenChar(trimmed, false);
-            if (charCount(trimmed) > RELATED_LINK_LABEL_MAX) {
-              fail(`${field}.label`, `links 第 ${i + 1} 项的 label 最多 ${RELATED_LINK_LABEL_MAX} 字`, '把 label 缩短；不写 label 时显示域名');
-              return;
-            }
-            if (bad !== null) {
-              fail(`${field}.label`, `links 第 ${i + 1} 项的 label 含有不允许的字符 ${bad}`, 'label 只能写一行可见文字');
-              return;
-            }
-            label = trimmed || null;
-          }
-        } else {
-          fail(field, `links 第 ${i + 1} 项要写成地址，或 {"label": ..., "url": ...}`, linkHint);
-          return;
-        }
-        const url = typeof rawUrl === 'string' ? relatedLinkUrl(rawUrl) : null;
-        if (url === null) {
-          fail(
-            isPlainObject(item) ? `${field}.url` : field,
-            rawUrl === undefined || rawUrl === null
-              ? `links 第 ${i + 1} 项缺少 url`
-              : `links 第 ${i + 1} 项的地址不能用：只接受 http:// 或 https:// 开头的完整地址，不能带用户名密码`,
-            linkHint,
-          );
-          return;
-        }
-        links.push({ url, label });
+        const link = parseNoteLink(item, i, fail);
+        if (link) links.push(link);
       });
     }
   }

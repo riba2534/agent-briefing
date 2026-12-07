@@ -2,6 +2,7 @@
  * 新版本和紧挨着的上一版比改了什么（轻量：按章节、选择题和页头字段，不做逐字对比）。
  * 服务端在页面详情里算好（PageDetailResponse.versionDiff），前端只负责标记和写总括。
  */
+import { normalizeText } from '../text';
 import { sameSet } from './answers';
 import type { BriefingBlock, Decision, FrontMatter, ParsedBriefing, PageType } from './types';
 
@@ -78,10 +79,7 @@ interface SectionText {
   text: string;
 }
 
-/** 连续空白压成一个空格，去掉首尾空白。 */
-function squash(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
-}
+const squash = normalizeText;
 
 /** 块的原文：按 mdast 位置从原文切片；没有位置信息时（不会出现）退回节点类型，至少能发现块的增删。 */
 function blockSource(block: BriefingBlock, source: string): string {

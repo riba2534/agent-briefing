@@ -333,7 +333,8 @@ describe('POST /api/v1/pages/{ref}/notes', () => {
     const r = await waiting;
     expect(Date.now() - started).toBeGreaterThanOrEqual(900);
     expect(r.body).toMatchObject({ status: 'pending', waited_seconds: 1 });
-    expect(r.body.notes).toHaveLength(1);
+    // 等结果的 pending 响应不带 notes（Agent 可能每 50 秒轮询一次，不重复给整页的回复和进展）
+    expect(r.body.notes).toBeUndefined();
   });
 
   it('权限：别的空间的 key 404，没带 key 401，吊销的 key 401', async () => {
@@ -379,7 +380,7 @@ describe('查状态、取结果带回 notes', () => {
     ]);
   });
 
-  it('有回复和进展：查状态、pending、archived、reviewed、collected 都带整页的 notes；摘要末尾多一节，一条一行', async () => {
+  it('有回复和进展：查状态、reviewed、collected 带整页的 notes，pending、archived 不带；摘要末尾多一节，一条一行', async () => {
     const { t, alice } = await setup();
     const { id, annotationId } = await reviewedPage(t, alice);
     await postNote(t, alice, { text: '好的，我先补恢复演练。', reply_to: 'comment' });
@@ -420,12 +421,13 @@ describe('查状态、取结果带回 notes', () => {
     expect(seen.body.notes.map((n: Json) => n.seen)).toEqual([true, true]);
     expect(seen.body.markdown).toContain('1. [回复第 1 版的总评] 写在第 1 版，用户已看过：');
 
-    // 发了第 2 版：pending 带 notes（整页的，第 1 版写的也在）
+    // 发了第 2 版：pending 不带 notes（等结果时会反复轮询），查状态带整页的（第 1 版写的也在）
     await call(agentRequest(t, alice.key.secret, 'PUT', `/api/v1/pages/${REF}`, revised(EXAMPLE_MD, 'v2')));
     await postNote(t, alice, { text: '第 2 版发了' });
     const pending = await get(t, alice, `/api/v1/pages/${REF}/review`);
     expect(pending.body.status).toBe('pending');
-    expect(pending.body.notes.map((n: Json) => [n.kind, n.version])).toEqual([
+    expect(pending.body.notes).toBeUndefined();
+    expect((await get(t, alice, `/api/v1/pages/${REF}`)).body.notes.map((n: Json) => [n.kind, n.version])).toEqual([
       ['comment_reply', 1],
       ['annotation_reply', 1],
       ['progress', 2],
@@ -436,7 +438,7 @@ describe('查状态、取结果带回 notes', () => {
     await webRequest(t, alice.auth, 'POST', `/api/web/pages/${id}/archive`);
     const archived = await get(t, alice, `/api/v1/pages/${REF}/review`);
     expect(archived.body.status).toBe('archived');
-    expect(archived.body.notes).toHaveLength(3);
+    expect(archived.body.notes).toBeUndefined();
   });
 });
 

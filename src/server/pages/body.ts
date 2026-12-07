@@ -62,6 +62,25 @@ function unsupported(deps: AppDeps, message: string): ApiError {
   });
 }
 
+/** 请求的 Content-Type（去掉参数、小写）；没带为空串。 */
+export function requestContentType(c: Context<AppEnv>): string {
+  return (c.req.header('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+}
+
+/** 请求的 Content-Encoding（小写）；没带为空串。 */
+export function requestEncoding(c: Context<AppEnv>): string {
+  return (c.req.header('content-encoding') ?? '').trim().toLowerCase();
+}
+
+/** 按 UTF-8 严格解码；不是合法的 UTF-8 时为 null。 */
+export function decodeUtf8(raw: Uint8Array): string | null {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(raw);
+  } catch {
+    return null;
+  }
+}
+
 /** 按流读取请求体，超过 cap 字节立即停止。 */
 export async function readCapped(req: Request, cap: number, onTooLarge: () => ApiError): Promise<Buffer> {
   const declared = Number(req.headers.get('content-length') ?? '');
@@ -84,7 +103,7 @@ export async function readCapped(req: Request, cap: number, onTooLarge: () => Ap
 }
 
 export async function readPublishInput(deps: AppDeps, c: Context<AppEnv>): Promise<PublishInput> {
-  const contentType = (c.req.header('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+  const contentType = requestContentType(c);
   let kind: 'markdown' | 'json';
   if (MARKDOWN_TYPES.has(contentType)) kind = 'markdown';
   else if (contentType === 'application/json') kind = 'json';
@@ -95,7 +114,7 @@ export async function readPublishInput(deps: AppDeps, c: Context<AppEnv>): Promi
     );
   }
 
-  const encoding = (c.req.header('content-encoding') ?? '').trim().toLowerCase();
+  const encoding = requestEncoding(c);
   if (encoding && encoding !== 'identity' && encoding !== 'gzip' && encoding !== 'x-gzip') {
     throw unsupported(deps, `不支持的 Content-Encoding：${encoding}（只支持 gzip）`);
   }
@@ -119,10 +138,8 @@ export async function readPublishInput(deps: AppDeps, c: Context<AppEnv>): Promi
     if (raw.length > cap) throw tooLarge(deps, raw.length);
   }
 
-  let text: string;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
-  } catch {
+  const text = decodeUtf8(raw);
+  if (text === null) {
     throw badRequest('invalid_request', '请求体不是合法的 UTF-8 文本', {
       hint: '把文件存成 UTF-8 编码后再上传',
       docs: guideUrl(deps, 'publish'),

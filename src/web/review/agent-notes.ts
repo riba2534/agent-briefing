@@ -142,14 +142,4 @@ export function annotationReplies(a: AnnotationDTO, notes: readonly AgentNoteDTO
   return out;
 }
 
-/** 按码点截到 max 个字，截了的末尾加「…」。遇到第 max+1 个字就停，不把整段拆开。 */
-export function clipText(text: string, max: number): { text: string; clipped: boolean } {
-  let i = 0;
-  let n = 0;
-  for (const ch of text) {
-    if (n === max) return { text: `${text.slice(0, i).trimEnd()}…`, clipped: true };
-    i += ch.length;
-    n += 1;
-  }
-  return { text, clipped: false };
-}
+export { clipText } from '../../shared/text';

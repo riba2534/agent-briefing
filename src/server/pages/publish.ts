@@ -189,12 +189,8 @@ function applyReplies(
 ): { applied: number; warnings: BriefingIssue[] } {
   let applied = 0;
   const warnings: BriefingIssue[] = [];
-  // 回复批注的各项在整个 replies 列表里是第几项（回复总评的项另外记了位置）
-  const taken = new Set(prep.commentReplies.map((r) => r.index));
-  const positions: number[] = [];
-  for (let i = 0; positions.length < prep.replies.length; i++) if (!taken.has(i)) positions.push(i);
-  prep.replies.forEach((r, n) => {
-    const i = positions[n]!;
+  prep.replies.forEach((r) => {
+    const i = r.index;
     let found = false;
     if (pageId && now) {
       found =

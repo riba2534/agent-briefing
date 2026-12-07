@@ -317,6 +317,7 @@ describe('迁移 3：从结构版本 2 升级', () => {
       'index agent_notes_annotation',
       'index agent_notes_key',
       'index agent_notes_page',
+      'index agent_notes_unseen',
       'table agent_notes',
     ]);
     // 删页面、批注、key 时外键级联按索引找 agent_notes 里的行，不扫整张表（删空间时不会变成平方级）
@@ -324,6 +325,9 @@ describe('迁移 3：从结构版本 2 升级', () => {
       const plan = (db.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((r) => r.detail);
       expect(plan.filter((d) => d.includes('agent_notes')), sql).toEqual([expect.stringMatching(/^SEARCH agent_notes USING COVERING INDEX agent_notes_/)]);
     }
+    // 数「还没看的」走只含没看过的行的索引，看过的再多也不用逐行回表
+    const unseenPlan = (db.raw.prepare('EXPLAIN QUERY PLAN SELECT COUNT(*) FROM agent_notes WHERE page_id = ? AND seen_at IS NULL').all() as { detail: string }[]).map((r) => r.detail);
+    expect(unseenPlan).toEqual([expect.stringContaining('INDEX agent_notes_unseen')]);
     expectHealthy(db.raw);
     db.close();
 

@@ -231,7 +231,7 @@ describe('front matter 错误', () => {
     const r = parse(src);
     expect(r.ok).toBe(true);
     expect(r.warnings).toEqual([expect.objectContaining({ code: 'unknown_field', field: 'owner', line: 4 })]);
-    expect(r.frontMatter).toMatchObject({ title: '2026', replies: [{ annotation: 'an_3', reply: '已改为 03:00' }] });
+    expect(r.frontMatter).toMatchObject({ title: '2026', replies: [{ annotation: 'an_3', reply: '已改为 03:00', index: 0 }] });
   });
 
   it('replies 里回复总评：{ comment: 版本号, reply } 单独放进 commentReplies，记下在列表里的位置', () => {
@@ -251,7 +251,7 @@ describe('front matter 错误', () => {
     const r = parse(src);
     expect(r.errors).toEqual([]);
     expect(r.warnings).toEqual([expect.objectContaining({ code: 'unknown_field', field: 'replies[2].extra', line: 9 })]);
-    expect(r.frontMatter!.replies).toEqual([{ annotation: 'an_3', reply: '好' }]);
+    expect(r.frontMatter!.replies).toEqual([{ annotation: 'an_3', reply: '好', index: 1 }]);
     expect(r.frontMatter!.commentReplies).toEqual([
       { version: 2, reply: '按你的总评改了\n理由见正文', index: 0 },
       { version: 1, reply: '第 1 版的也回一下', index: 2 },

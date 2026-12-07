@@ -462,11 +462,6 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             review: { type: 'null' },
             waited_seconds: { type: 'integer' },
             current_version: { type: 'integer', description: '请求的版本已经不是最新时给出' },
-            notes: {
-              type: 'array',
-              items: ref('AgentNote'),
-              description: '你写过的回复和进展（整页的，按写的先后）；页面没有回复和进展时没有这个字段',
-            },
             next,
           },
         },
@@ -480,11 +475,6 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             waited_seconds: { type: 'integer' },
             archived_at: str('归档时间（ISO 8601）'),
             current_version: { type: 'integer', description: '请求的版本已经不是最新时给出' },
-            notes: {
-              type: 'array',
-              items: ref('AgentNote'),
-              description: '你写过的回复和进展（整页的，按写的先后）；页面没有回复和进展时没有这个字段',
-            },
             next,
           },
         },

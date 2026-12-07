@@ -190,7 +190,7 @@ CREATE TABLE settings (
 `,
   /*
    * 3：Agent 的回复和进展（不发新版本时写给用户的话）。
-   * 只加一张新表和它的三个索引，不动已有的表和列，上一版程序可以照常在迁移后的库上运行（回滚只换容器）：
+   * 只加一张新表和它的四个索引，不动已有的表和列，上一版程序可以照常在迁移后的库上运行（回滚只换容器）：
    * 上一版不读这张表；删空间、删用户、删批注时，这张表里的行由外键级联删除，key 被删时 key_id 置空。
    * 语句都带 IF NOT EXISTS，可以重复执行。
    */ `
@@ -212,6 +212,8 @@ CREATE INDEX IF NOT EXISTS agent_notes_page ON agent_notes(page_id, created_at);
 -- 删批注、删 key 时外键级联要按这两列找行；不建索引的话每删一条都要扫整张表（删空间时是平方级）
 CREATE INDEX IF NOT EXISTS agent_notes_annotation ON agent_notes(annotation_id) WHERE annotation_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS agent_notes_key ON agent_notes(key_id) WHERE key_id IS NOT NULL;
+-- 列表、空间卡片数「还没看的」：只给没看的行建索引，看过的多了也不用逐行回表
+CREATE INDEX IF NOT EXISTS agent_notes_unseen ON agent_notes(page_id) WHERE seen_at IS NULL;
 `,
 ];
 

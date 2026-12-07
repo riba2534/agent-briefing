@@ -457,9 +457,11 @@ describe('说明文档', () => {
     const schemas = doc.components.schemas;
     expect(Object.keys(schemas.AgentNote.properties).sort()).toEqual(keys(responses[0].note));
     expect(Object.keys(schemas.NoteResponse.properties).sort()).toEqual([...keys(responses[0]), 'replayed'].sort());
-    for (const name of ['PageStatusResponse', 'ReviewResultResponse', 'ReviewPendingResponse', 'ReviewArchivedResponse']) {
+    for (const name of ['PageStatusResponse', 'ReviewResultResponse']) {
       expect(schemas[name].properties.notes, name).toMatchObject({ type: 'array', items: { $ref: '#/components/schemas/AgentNote' } });
     }
+    // 等结果的 pending、archived 不带（Agent 会反复轮询）
+    for (const name of ['ReviewPendingResponse', 'ReviewArchivedResponse']) expect(schemas[name].properties.notes, name).toBeUndefined();
     const raw = JSON.stringify(doc);
     for (const code of ['reply_target_not_found', 'too_many_notes']) expect(raw, code).toContain(code);
   });

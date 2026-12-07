@@ -25,6 +25,8 @@ export interface AnnotationReply {
   /** 被回复的批注 id（an_...）。 */
   annotation: string;
   reply: string;
+  /** 在 front matter 的 replies 列表里是第几项（从 0 开始），警告里的位置用它。 */
+  index: number;
 }
 
 /** front matter 的 replies 里回复某一版总评的一项：{ comment: 2, reply: "…" }。 */

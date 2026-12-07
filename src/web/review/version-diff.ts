@@ -3,6 +3,7 @@
  * 都是纯函数。旧服务端不返回 versionDiff（undefined）、第 1 版（null）时什么都不标；不认识的变化类型（更新的服务端加的）跳过。
  * 题目卡片上的记号和「沿用上一版答案」的提示是一套说法：沿用提示已经说了的（推荐已改、这道题和第 N 版不同、上一版选的选项没有了），这里不再重复。
  */
+import { clipText, normalizeText } from '../../shared/text';
 import type { Decision, TocEntry } from '../../shared/briefing/types';
 import type { DecisionChange, HeaderField, SectionDiff, VersionDiff } from '../../shared/briefing/version-diff';
 import type { DecisionCarry } from './carry';
@@ -87,8 +88,7 @@ export function decisionTags(changes: readonly DecisionChange[] | undefined, car
 export type NotePart = string | { text: string; blockId: string };
 
 function clip(text: string, max = NAME_MAX): string {
-  const chars = Array.from(text.replace(/\s+/g, ' ').trim());
-  return chars.length > max ? `${chars.slice(0, max).join('')}…` : chars.join('');
+  return clipText(normalizeText(text), max).text;
 }
 
 /** 一、两、3、4……：「一节」「两节」「3 节」。 */

@@ -97,7 +97,7 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
     annotations,
     previousAnnotations,
     previousReview,
-    versionDiff: versionDiffOf(deps, page.id, versionNo, version.source_md, carry.parsed),
+    versionDiff: versionDiffOf(deps, page.id, versionNo, carry.side),
     // 整页的，不受正在看哪一版影响；打开详情本身不标为已看（缓存的旧前端不显示 notes，不能替它标）
     notes: noteDTOs(db, page.id),
   };

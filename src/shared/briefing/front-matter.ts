@@ -226,6 +226,32 @@ function readOutcome(entry: YEntry | undefined, issues: IssueCollector): ReportO
 }
 
 /** http(s) 地址，不带用户名密码；不合法返回 null。 */
+/** 相关链接地址不能用时的说明（接在「links 第 N 项」后面）。front matter 的 links 和回复、进展的 links 共用。 */
+export const LINK_URL_PROBLEM = '的地址不能用：只接受 http:// 或 https:// 开头的完整地址，不能带用户名密码';
+
+/**
+ * 相关链接的 label（已去掉首尾空白）有什么问题：超过 RELATED_LINK_LABEL_MAX 字、有换行或控制字符。
+ * 返回接在「links 第 N 项的」后面的说明和改法；没问题为 null。front matter 的 links 和回复、进展的 links 共用。
+ */
+export function linkLabelProblem(label: string): { message: string; hint: string } | null {
+  if (charCount(label) > RELATED_LINK_LABEL_MAX) return { message: `label 最多 ${RELATED_LINK_LABEL_MAX} 字`, hint: '把 label 缩短；不写 label 时显示域名' };
+  const bad = forbiddenChar(label, false);
+  return bad === null ? null : { message: `label 含有不允许的字符 ${bad}`, hint: 'label 只能写一行可见文字' };
+}
+
+/**
+ * Agent 的回复和进展的文字（已去掉首尾空白，POST …/notes 的 text、replies 里回复总评的 reply）有什么问题：
+ * 超过 NOTE_TEXT_MAX_CHARS 字、有换行和制表符以外的控制字符。name 是字段名，返回说明和改法；没问题为 null。
+ */
+export function noteTextProblem(text: string, name: string): { message: string; hint: string } | null {
+  const n = charCount(text);
+  if (n > NOTE_TEXT_MAX_CHARS) {
+    return { message: `${name} 最多 ${NOTE_TEXT_MAX_CHARS} 字，现在是 ${n} 字`, hint: '只写结论和关键信息，细节放进链接或正文；内容多到要用户重新看一遍时，发新版本' };
+  }
+  const bad = forbiddenChar(text, true);
+  return bad === null ? null : { message: `${name} 含有不允许的字符 ${bad}`, hint: `${name} 里只能有可见文字、换行和制表符，去掉其他控制字符` };
+}
+
 export function relatedLinkUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 2000) return null;
@@ -278,13 +304,9 @@ function readLinks(entry: YEntry | undefined, issues: IssueCollector): RelatedLi
           fail(`links 第 ${i + 1} 项的 label 要写成一段文字`, `例如：\n${LINKS_EXAMPLE}`, labelEntry.value.line);
           return;
         }
-        if (charCount(text) > RELATED_LINK_LABEL_MAX) {
-          fail(`links 第 ${i + 1} 项的 label 最多 ${RELATED_LINK_LABEL_MAX} 字`, '把 label 缩短，细节写进正文', labelEntry.value.line);
-          return;
-        }
-        const bad = forbiddenChar(text, false);
-        if (bad !== null) {
-          fail(`links 第 ${i + 1} 项的 label 含有不允许的字符 ${bad}`, 'label 只能写一行可见文字', labelEntry.value.line);
+        const problem = linkLabelProblem(text);
+        if (problem) {
+          fail(`links 第 ${i + 1} 项的 ${problem.message}`, problem.hint, labelEntry.value.line);
           return;
         }
         label = text;
@@ -299,10 +321,7 @@ function readLinks(entry: YEntry | undefined, issues: IssueCollector): RelatedLi
     }
     const url = relatedLinkUrl(rawUrl);
     if (!url) {
-      fail(
-        `links 第 ${i + 1} 项的地址不能用：只接受 http:// 或 https:// 开头的完整地址，不能带用户名密码`,
-        `例如：url: https://github.com/owner/repo/pull/13；label 里有 # 或冒号时用引号包起来`,
-      );
+      fail(`links 第 ${i + 1} 项${LINK_URL_PROBLEM}`, `例如：url: https://github.com/owner/repo/pull/13；label 里有 # 或冒号时用引号包起来`);
       return;
     }
     out.push({ url, label, line: item.line });
@@ -525,7 +544,7 @@ function readReplies(entry: YEntry | undefined, issues: IssueCollector): { annot
       );
       return;
     }
-    annotations.push({ annotation, reply });
+    annotations.push({ annotation, reply, index: i });
   });
   return { annotations, comments };
 }
@@ -557,19 +576,9 @@ function readCommentReply(
     fail(`replies 第 ${i + 1} 项要同时写 comment（第几版的总评）和 reply（回复内容）`, 'reply', `例如：\n${REPLIES_EXAMPLE}`);
     return null;
   }
-  const at = replyEntry!.value.line;
-  if (charCount(text) > NOTE_TEXT_MAX_CHARS) {
-    fail(
-      `replies 第 ${i + 1} 项的 reply 最多 ${NOTE_TEXT_MAX_CHARS} 字，现在是 ${charCount(text)} 字`,
-      'reply',
-      '回复只写结论和关键理由，细节写进正文',
-      at,
-    );
-    return null;
-  }
-  const bad = forbiddenChar(text, true);
-  if (bad !== null) {
-    fail(`replies 第 ${i + 1} 项的 reply 含有不允许的字符 ${bad}`, 'reply', 'reply 里只能有可见文字、换行和制表符，去掉其他控制字符', at);
+  const problem = noteTextProblem(text, 'reply');
+  if (problem) {
+    fail(`replies 第 ${i + 1} 项的 ${problem.message}`, 'reply', problem.hint, replyEntry!.value.line);
     return null;
   }
   return { version, reply: text, index: i };
