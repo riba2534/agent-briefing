@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Decision, DecisionAnswer } from '../../shared/briefing/types';
-import { agentPrompt, answerSummary, checkSubmit, COMMENT_MAX_CHARS, promptSafeText, type SubmitInput } from './submit';
+import { agentPrompt, answerSummary, checkSubmit, COMMENT_MAX_CHARS, isOneTap, promptSafeText, submitStep, type SubmitInput } from './submit';
 
 function decision(over: Partial<Decision> & Pick<Decision, 'id' | 'type'>): Decision {
   return {
@@ -95,6 +95,33 @@ describe('checkSubmit', () => {
       const r = checkSubmit(input({ verdict, answers, comment: '有总评', annotationCount: 1 }));
       expect(r).toMatchObject({ ok: false, code: 'invalid_answers', decisionId: 'optional' });
     }
+  });
+});
+
+describe('不归我管，别跟了；先放着', () => {
+  it('不要求作答、总评和批注；答了一半的多选不查下限（照草稿的规则），其他结构问题照样拦', () => {
+    for (const verdict of ['not_mine', 'on_hold'] as const) {
+      expect(checkSubmit(input({ verdict }))).toEqual({ ok: true });
+      expect(checkSubmit(input({ verdict, answers: { optional: ans(['a']) } }))).toEqual({ ok: true });
+      expect(checkSubmit(input({ verdict, answers: { first: ans(['a', 'b']) } }))).toMatchObject({ ok: false, code: 'invalid_answers', decisionId: 'first' });
+      expect(checkSubmit(input({ verdict, comment: 'x'.repeat(COMMENT_MAX_CHARS + 1) }))).toMatchObject({ ok: false, code: 'comment_too_long' });
+    }
+  });
+
+  it('点一下就提交，不弹确认框；没联网时只提示；同意、要求修改、否决照旧弹确认框', () => {
+    const base = { ...input({}), type: 'plan' as const, online: true };
+    expect(submitStep({ ...base, verdict: 'not_mine' })).toEqual({ kind: 'submit', verdict: 'not_mine' });
+    expect(submitStep({ ...base, verdict: 'on_hold', comment: '等下周' })).toEqual({ kind: 'submit', verdict: 'on_hold' });
+    expect(submitStep({ ...base, verdict: 'on_hold', online: false })).toEqual({ kind: 'offline' });
+    expect(submitStep({ ...base, verdict: 'reject', comment: '不做' })).toEqual({ kind: 'confirm', verdict: 'reject' });
+    expect(isOneTap('plan', 'not_mine')).toBe(true);
+    expect(isOneTap('plan', 'approve')).toBe(false);
+    expect(isOneTap('report', 'approve')).toBe(true);
+  });
+
+  it('复制给 Agent 的提示写结论原话', () => {
+    const text = agentPrompt({ publicUrl: 'https://b.example.com', title: '备份方案', version: 2, verdict: 'not_mine', ref: 'db' });
+    expect(text.split('\n')[0]).toBe('我已经在 Agent Briefing 上批阅了「备份方案」第 2 版，结论：不归我管，别跟了。');
   });
 });
 
