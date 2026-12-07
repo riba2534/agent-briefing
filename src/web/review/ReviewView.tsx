@@ -20,7 +20,7 @@ import {
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { countRequired, isDecisionAnswered } from '../../shared/briefing';
+import { isDecisionAnswered } from '../../shared/briefing';
 import { effectivePageType } from '../../shared/briefing/front-matter';
 import { isAnnotatableBlock } from '../../shared/briefing/markdown';
 import { isQuickVerdict, QUICK_VERDICTS, type AnnotationAnchor, type AnnotationKind, type BriefingBlock, type DecisionAnswer, type PageType, type ParsedBriefing, type QuickVerdict, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
@@ -28,6 +28,8 @@ import type {
   AnnotationDTO,
   AnnotationResponse,
   CreateAnnotationRequest,
+  HandOverRequest,
+  HandoverDTO,
   PageDetailResponse,
   ReopenReviewRequest,
   ReviewMutationResponse,
@@ -84,7 +86,7 @@ import {
   writeLocalDraft,
 } from './draft';
 import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR, openDetailsFor } from './markdown';
-import { isTypingTarget, nextUnanswered, previousDecision, queueAnchorOf } from './navigation';
+import { autoNext, isTypingTarget, nextUnanswered, previousDecision, queueAnchorOf } from './navigation';
 import { findNextReview, within, type QueueData, type SubmittedPage } from './advance';
 import { AdvanceNotice, cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
 import { buildQuote, locateQuote } from './quote';
@@ -97,6 +99,7 @@ import { applyRecommended, appliedRecommendedMessage, carryByDecision, type Carr
 import { draftSyncNote, OFFLINE_ACTION_MESSAGE, OFFLINE_ANNOTATION_MESSAGE, OFFLINE_SUBMIT_MESSAGE } from './offline';
 import { nextPicked, pendingHighlight, tappedBlock, TOUCH_ACTION_LABEL, TOUCH_SELECTION_SETTLE_MS, touchActionKind } from './touch';
 import { useDraftSync } from './useDraftSync';
+import { HANDOVER_HINT, countRequiredSettled, handedIds, handedOf, handedToast, handoverActionHint, handoverActionLabel, handoverPlan, handoverProgress, withHanded } from './handover';
 import { decisionChanges, decisionTags, SECTION_MARK_LABEL, sectionMarks } from './version-diff';
 import { VersionNote } from './VersionNote';
 import { conflictAnnotationMessage, conflictFromDetail, conflictNote, heldMessage, submittedElsewhereMessage, versionOptions, type VersionConflict } from './versions';
@@ -240,6 +243,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const [review, setReview] = useState(data.review);
   const [annotations, setAnnotations] = useState(data.annotations);
   const [prevAnnotations, setPrevAnnotations] = useState(data.previousAnnotations);
+  /** 按题提交：这一版已经交给 Agent 的题（锁住）。提交、撤回、回到前台刷新时跟着服务端换。 */
+  const [handover, setHandover] = useState<HandoverDTO | null>(data.handover ?? null);
+  const handoverRef = useRef(handover);
+  handoverRef.current = handover;
   const [conflict, setConflict] = useState<VersionConflict | null>(null);
   const submitted = review?.state === 'submitted';
   const collected = !!review?.collectedAt;
@@ -315,7 +322,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const storage = useMemo(() => browserStorage(), []);
   const [init] = useState(() => {
     const older = isCurrent ? readLocalDrafts(storage, pageId, data.page.versions.map((v) => v.version).filter((v) => v < version)) : [];
-    return initialDraft({
+    const d = initialDraft({
       decisions,
       review: data.review,
       previousReview: data.previousReview,
@@ -323,6 +330,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       olderLocal: olderUnsyncedDraft(older, data.previousReview),
       editable: isCurrent && data.review?.state !== 'submitted',
     });
+    // 已经交给 Agent 的题按交出去的答案（之前版本交的、题目没变的也是），不按沿用或本机草稿
+    return { ...d, answers: withHanded(d.answers, data.handover) };
   });
   const [draft, setDraft] = useState<DraftState>({ answers: init.answers, comment: init.comment });
   const draftRef = useRef(draft);
@@ -385,6 +394,16 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     },
     [storage, pageId, version, schedule],
   );
+
+  /** 换上服务端最新的「已经交给 Agent 的题」：草稿里这些题跟着换成交出去的答案（锁住的题不会再被改，不用另存）。 */
+  const applyHandover = useCallback((next: HandoverDTO | null) => {
+    handoverRef.current = next;
+    setHandover(next);
+    if (!next) return;
+    const d = { ...draftRef.current, answers: withHanded(draftRef.current.answers, next) };
+    draftRef.current = d;
+    setDraft(d);
+  }, []);
 
   const [need, setNeed] = useState<ReadonlySet<string>>(new Set());
 
@@ -898,7 +917,16 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       toast(`先保存或取消正在写的批注，再点「${isReport ? ACKNOWLEDGED_LABEL : VERDICT_LABEL[verdict]}」`);
       return;
     }
-    const step = submitStep({ type: pageType, online, verdict, decisions, answers: draft.answers, comment: draft.comment, annotationCount: annotations.length });
+    const step = submitStep({
+      type: pageType,
+      online,
+      verdict,
+      decisions,
+      answers: draft.answers,
+      comment: draft.comment,
+      annotationCount: annotations.length,
+      settled: handedIds(handoverRef.current),
+    });
     if (step.kind === 'invalid') {
       const { check } = step;
       toast(check.message);
@@ -940,6 +968,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       const res = await writing(() => api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/submit`, req));
       cancel();
       reviewRef.current = res.review;
+      if (res.handover !== undefined) applyHandover(res.handover);
       if (isOneTap(pageType, verdict)) {
         heldRef.current = res;
       } else {
@@ -965,20 +994,25 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       return;
     }
     // 批完一份：直接进入同一空间的下一份（顺序和「下一份」一致，打不开的跳过）。锚点和页头的队列一样
-    setAdvancing(true);
-    const found = onAdvance ? await within(findNextReview((path) => api('GET', path), data.page.space.id, queueAnchor), ADVANCE_TIMEOUT_MS) : null;
-    if (!aliveRef.current) return;
     const from = isReport
       ? { id: pageId, title, verdict: submittedVerdict, type: pageType, feedback: reportFeedback(draftRef.current.comment) }
       : { id: pageId, title, verdict: submittedVerdict };
+    await advanceFrom(from, stayAfterSubmit);
+  };
+
+  /** 交出去之后找下一份：找到就切过去（详情已取回），找不到（批完了、没取到）调 stay 留在本页。 */
+  const advanceFrom = async (from: SubmittedPage, stay: (data: QueueData | null) => void) => {
+    setAdvancing(true);
+    const found = onAdvance ? await within(findNextReview((path) => api('GET', path), data.page.space.id, queueAnchor), ADVANCE_TIMEOUT_MS) : null;
+    if (!aliveRef.current) return;
     if (found?.kind === 'next' && onAdvance?.(from, found.detail)) {
       // 正常情况下马上换页、这个组件随之卸载；换页被打断（例如同时按了后退）时别让确认弹窗一直卡着
       window.setTimeout(() => {
-        if (aliveRef.current) stayAfterSubmit(null);
+        if (aliveRef.current) stay(null);
       }, 2000);
       return;
     }
-    stayAfterSubmit(found?.kind === 'stay' ? found.data : null);
+    stay(found?.kind === 'stay' ? found.data : null);
   };
 
   /** 提交后留在本页（这个空间批完了，或者下一份没取到）：回到顶部看「批完了」或「下一份」，焦点放到它的主操作上。 */
@@ -1000,6 +1034,79 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     toast(isReport ? ackToast(reportFeedback(held?.review.comment ?? draftRef.current.comment)) : '已提交批阅');
   };
 
+  /* ---------------- 按题提交：先交已答的几题 ---------------- */
+
+  /** 「先交已答的 N 题」的确认框：要交的题（打开时定下，确认框开着时不变）。 */
+  const [handConfirm, setHandConfirm] = useState<string[] | null>(null);
+  /** 交完一部分后留在本页（这个空间批完了，或者下一份没取到）：页头下面给「批完了」「下一份」的入口。 */
+  const [handedStay, setHandedStay] = useState(false);
+
+  const startHandOver = () => {
+    // 交完会跳到下一份：正在写的批注还没存，先让人保存或取消
+    if (pop || sideEditorOpen()) {
+      toast('先保存或取消正在写的批注，再交');
+      return;
+    }
+    if (!online) {
+      toast(OFFLINE_SUBMIT_MESSAGE);
+      return;
+    }
+    // 草稿里已交的题本来就是交出去的答案（见 applyHandover）
+    const plan = handoverPlan(decisions, draftRef.current.answers, handoverRef.current);
+    if (!plan.available) return;
+    setHandConfirm(plan.ready.map((d) => d.id));
+  };
+
+  const doHandOver = async (ids: string[]) => {
+    setBusy(true);
+    let left = 0;
+    try {
+      await flush();
+      const d = draftRef.current;
+      const req: HandOverRequest = { version, ids, answers: d.answers, comment: d.comment };
+      const res = await writing(() => api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/handover`, req));
+      cancel();
+      reviewRef.current = res.review;
+      baseRef.current = res.review.updatedAt;
+      setReview(res.review);
+      setPageStatus(res.page.status);
+      applyHandover(res.handover ?? null);
+      // 草稿已经随这次一起存到服务端
+      const local = readLocalDraft(storage, pageId, version);
+      if (local) writeLocalDraft(storage, pageId, version, { ...local, synced: true, baseUpdatedAt: res.review.updatedAt });
+      notifyPendingChanged();
+      left = handoverProgress(decisions, res.handover ?? null).left;
+    } catch (err) {
+      setHandConfirm(null);
+      setBusy(false);
+      if (errorCode(err) === 'already_handed_over') {
+        // 别的设备刚交过：拿最新的再看
+        toast(errorMessage(err));
+        onReload();
+        return;
+      }
+      const id = issueDecisionId(errorField(err));
+      if (id) scrollToDecision(id);
+      handleWriteError(err, OFFLINE_SUBMIT_MESSAGE);
+      return;
+    }
+    // 和提交别的结论一样进入下一份（跳过交了一部分的页面，这一份也不算）；handed 时提示不显示 verdict
+    await advanceFrom({ id: pageId, title, verdict: 'approve', handed: { count: ids.length, left } }, (queue) => stayAfterHandOver(queue, ids.length, left));
+  };
+
+  /** 交完一部分后留在本页：回到顶部看「批完了」或「下一份」，剩下的题接着能答。 */
+  const stayAfterHandOver = (data: QueueData | null, count: number, left: number) => {
+    setAdvancing(false);
+    setBusy(false);
+    setHandConfirm(null);
+    setHandedStay(true);
+    setFocusNextUp(true);
+    if (data) queueState.adopt(data);
+    else queueState.reload();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    toast(handedToast(null, count, left));
+  };
+
   /** 恢复已归档的页面，回到待批阅；重新载入后接着批（草稿还在）。 */
   const restore = async () => {
     setBusy(true);
@@ -1018,13 +1125,19 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const reopen = async () => {
     setBusy(true);
     try {
+      // 撤回的是先交的几批（整页还没提交）时页面还能编辑：先把还没存的草稿存上，免得下面换成服务端的草稿时丢掉
+      if (reviewRef.current?.state !== 'submitted') await flush();
       const req: ReopenReviewRequest = { version };
+      const wasSubmitted = reviewRef.current?.state === 'submitted';
       const res = await writing(() => api<ReviewMutationResponse>('POST', `/api/web/pages/${encodeURIComponent(pageId)}/review/reopen`, req));
       // 撤回后接着批：沿用过来、和上一版对不上的答案同样去掉（见 dropChangedCarries）
       const answers = dropChangedCarries(decisions, sanitizeAnswers(decisions, res.review.answers), data.previousReview).answers;
       const next: DraftState = { answers, comment: res.review.comment };
       draftRef.current = next;
       setDraft(next);
+      // 撤回的是还没取走的几批时，那几题回到可以改的草稿；已经取走的还锁着
+      applyHandover(res.handover ?? null);
+      setHandedStay(false);
       reviewRef.current = res.review;
       baseRef.current = res.review.updatedAt;
       setReview(res.review);
@@ -1033,7 +1146,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       setFocusNextUp(false);
       queueState.reload();
       notifyPendingChanged();
-      toast(isReport ? '已撤回「已阅」，可以接着写批注；看完再点「已阅」' : '已撤回提交，可以继续修改；改完需要重新提交');
+      toast(
+        isReport
+          ? '已撤回「已阅」，可以接着写批注；看完再点「已阅」'
+          : wasSubmitted
+            ? '已撤回提交，可以继续修改；改完需要重新提交'
+            : '已撤回先交给 Agent 的题，可以接着改',
+      );
       // 更早版本上没随批阅提交过的批注，这一版提交着时只能挂在「上一版没发出的批注」里；撤回后它们带进这一版，重新取一次批注
       if (prevAnnotations.some((a) => !a.submitted)) {
         try {
@@ -1073,7 +1192,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   /** 刷新时要看的最新状态（请求回来时组件已经重新渲染过）。blocked：正在提交、确认弹窗开着，这时不刷新。 */
   const liveRef = useRef({ pageStatus, conflict, saveStatus, blocked: false });
-  liveRef.current = { pageStatus, conflict, saveStatus, blocked: busy || confirm !== null };
+  liveRef.current = { pageStatus, conflict, saveStatus, blocked: busy || confirm !== null || handConfirm !== null };
 
   /**
    * 刷新后正文上方多出、少了东西（例如新的回复卡片、页头折行）时正文不能跳。有滚动锚定的浏览器自己会补；
@@ -1122,10 +1241,18 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         cancel();
         setConflict(plan.conflict);
         return;
-      case 'update':
+      case 'update': {
         rememberScrollAnchor();
         onFreshDetail?.(fresh, false);
         setPageStatus(fresh.page.status);
+        // 按题提交的情况跟着服务端换：别的设备上交了几题，这里也锁住
+        const freshHandover = fresh.handover ?? null;
+        const before = handoverRef.current;
+        if (JSON.stringify(before) !== JSON.stringify(freshHandover)) {
+          const gained = Object.keys(freshHandover?.decisions ?? {}).filter((id) => !handedOf(before, id)).length;
+          applyHandover(freshHandover);
+          if (gained > 0 && !plan.message) toast(`有 ${gained} 题在别处交给了 Agent，已经锁住`);
+        }
         if (plan.takeReview) {
           reviewRef.current = fresh.review;
           setReview(fresh.review);
@@ -1136,6 +1263,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         setPrevAnnotations((prev) => sameJson(prev, fresh.previousAnnotations));
         if (plan.message) toast(plan.message);
         return;
+      }
       case 'rebuild':
         toast(plan.message);
         if (onFreshDetail) onFreshDetail(fresh, true);
@@ -1193,7 +1321,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   /** 下一题：下一道还没答的题（必答优先），全部答完就去提交。 */
   const goNext = (focus: boolean | 'choice') => {
-    const target = nextUnanswered(decisions, draftRef.current.answers, currentDecision());
+    const target = nextUnanswered(decisions, draftRef.current.answers, currentDecision(), handedIds(handoverRef.current));
     if (target) jumpTo(target.id, focus);
     else goSubmit();
   };
@@ -1218,7 +1346,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   // 快捷键 J 下一题、K 上一题：只在能作答时生效；在输入框里打字、弹窗或批注框打开时不触发
   const navRef = useRef({ jumpTo, goSubmit, goNext, goPrev, blocked: false });
-  navRef.current = { jumpTo, goSubmit, goNext, goPrev, blocked: confirm !== null || promptFallback !== null || sheetOpen || pop !== null };
+  navRef.current = { jumpTo, goSubmit, goNext, goPrev, blocked: confirm !== null || handConfirm !== null || promptFallback !== null || sheetOpen || pop !== null };
   // 引用不变的回调，题目卡片不会因为它们每次渲染都重画
   const onCardNext = useCallback((id: string, viaKeyboard: boolean) => navRef.current.jumpTo(id, viaKeyboard), []);
   const onGoSubmit = useCallback(() => navRef.current.goSubmit(), []);
@@ -1241,7 +1369,14 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const actKind = touchActionKind({ touch, editable, writing: pop !== null, textSelected: sel?.via === 'touch', picked });
 
   const { answers, comment } = draft;
-  const required = countRequired(decisions, answers);
+  const required = countRequiredSettled(decisions, answers, handover);
+  const settled = useMemo(() => handedIds(handover), [handover]);
+  // 按题提交：已交几题、还剩几题，现在能不能「先交已答的 N 题」（方案、两道题以上、至少留一题不交）
+  const progress = handoverProgress(decisions, handover);
+  const handPlan = handoverPlan(decisions, answers, handover);
+  const canHandOverNow = editable && !isReport && handPlan.available;
+  const handLabel = handoverActionLabel(handPlan.ready.length);
+  const handHint = handoverActionHint(handPlan.open.length - handPlan.ready.length);
   // 沿用的题：沿用第几版、推荐已改、上一版的选项已经没有了、题目和上一版不同。只在能作答时标
   const previousReview = data.previousReview;
   const carry = useMemo<CarryMap>(
@@ -1276,11 +1411,16 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     else ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
+  const handedRecord = (id: string) => {
+    const record = handedOf(handover, id);
+    return record ? { record, version } : null;
+  };
+
   const renderDecision = useCallback(
     (block: BriefingBlock) => {
       const d = decisions.find((x) => x.id === block.decisionId);
       if (!d) return null;
-      const n = editable ? nextUnanswered(decisions, answers, d.id) : null;
+      const n = editable ? nextUnanswered(decisions, answers, d.id, settled) : null;
       const next: NextTarget | null = n ? { id: n.id, index: (decisionIndex.get(n.id) ?? 0) + 1, question: n.question, required: n.required } : null;
       return (
         <DecisionCard
@@ -1289,16 +1429,17 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
           answer={answers[d.id]}
           editable={editable && oneTap === null}
           carry={carry[d.id] ?? null}
-          changes={decisionTags(decChanges.get(d.id), carry[d.id] ?? null)}
+          changes={decisionTags(decChanges.get(d.id), carry[d.id] ?? null, (handedOf(handover, d.id)?.version ?? version) < version)}
           need={need.has(d.id)}
           onChange={onAnswer}
           next={next}
           onNext={onCardNext}
           onGoSubmit={onGoSubmit}
+          handed={handedRecord(d.id)}
         />
       );
     },
-    [decisions, decisionIndex, answers, editable, carry, decChanges, need, onAnswer, onCardNext, onGoSubmit],
+    [decisions, decisionIndex, answers, editable, carry, decChanges, need, onAnswer, onCardNext, onGoSubmit, handover, version, settled],
   );
 
   /** 跳到某一节的标题（目录、页首总括里的章节名）：滚到顶栏下面，焦点跟到标题上，键盘用户接着往下读，面板收起后焦点也不会丢。 */
@@ -1405,7 +1546,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   }
 
   /** 批完之后的下一份待批阅（队列是最新的才显示，免得提交后先闪一下旧的；正在找下一份时也不显示）。 */
-  const nextPage = submitted && isCurrent && !conflict && !advancing && queueState.fresh ? (queueState.queue?.next ?? null) : null;
+  const nextPage = submitted && isCurrent && !conflict && !advancing && queueState.fresh ? (queueState.queue ? autoNext(queueState.queue) : null) : null;
 
   let bar: ReactNode;
   const syncNote = editable ? draftSyncNote(saveStatus, online) : null;
@@ -1491,7 +1632,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     );
   } else if (editable) {
     const pct = required.total === 0 ? 100 : Math.round((required.answered / required.total) * 100);
-    const hasOpen = nextUnanswered(decisions, answers, null) !== null;
+    const hasOpen = nextUnanswered(decisions, answers, null, settled) !== null;
     // 有推荐已改的沿用题时不给「都好了」的暗示：进度照算，但不画对勾、「同意并提交」不突出
     const ready = required.total > 0 && required.answered === required.total && !recChangedAny;
     bar = (
@@ -1502,7 +1643,15 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
             必答 <b>{required.answered}</b>/<b>{required.total}</b>
             <span className="pt-anno">
               {' '}
-              · 批注 <b>{annotations.length}</b>
+              {progress.done > 0 ? (
+                <>
+                  · 已交 <b>{progress.done}</b>/<b>{progress.total}</b>
+                </>
+              ) : (
+                <>
+                  · 批注 <b>{annotations.length}</b>
+                </>
+              )}
             </span>
             {syncNote?.kind === 'unsynced' ? (
               <span className="unsaved" title={syncNote.title}>
@@ -1537,8 +1686,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
             className="more-verdicts"
             buttonClassName="btn more-btn"
             menuClassName="up quick-menu"
-            label="更多结论：不归我管，别跟了；先放着"
-            title="更多结论：不归我管，别跟了；先放着"
+            label={canHandOverNow ? `更多：${handLabel}；不归我管，别跟了；先放着` : '更多结论：不归我管，别跟了；先放着'}
+            title={canHandOverNow ? `更多：${handLabel}；不归我管，别跟了；先放着` : '更多结论：不归我管，别跟了；先放着'}
             button={
               <>
                 <IconMore />
@@ -1546,8 +1695,27 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               </>
             }
           >
-            {(close) =>
-              QUICK_VERDICTS.map((v) => (
+            {(close) => [
+              canHandOverNow ? (
+                <button
+                  key="handover"
+                  type="button"
+                  role="menuitem"
+                  className="menu-item quick-item handover-item"
+                  disabled={busy}
+                  onClick={() => {
+                    close();
+                    startHandOver();
+                  }}
+                >
+                  <StatusMark kind="done" />
+                  <span className="qi-text">
+                    <span className="qi-label">{handLabel}</span>
+                    <span className="qi-sub">{handHint}</span>
+                  </span>
+                </button>
+              ) : null,
+              ...QUICK_VERDICTS.map((v) => (
                 <button
                   key={v}
                   type="button"
@@ -1562,11 +1730,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                   <StatusMark kind={VERDICT_MARK[v]} />
                   <span className="qi-text">
                     <span className="qi-label">{VERDICT_LABEL[v]}</span>
-                    <span className="qi-sub">{QUICK_VERDICT_HINT[v]}</span>
+                    <span className="qi-sub">{progress.done > 0 ? `只管还没交的 ${progress.left} 题：` : ''}{QUICK_VERDICT_HINT[v]}</span>
                   </span>
                 </button>
-              ))
-            }
+              )),
+            ]}
           </Dropdown>
           <button type="button" className="btn danger" disabled={busy} onClick={() => startSubmit('reject')}>
             否决
@@ -1846,8 +2014,34 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
             {stateBanner}
 
-            {submitted && isCurrent && !conflict && !advancing && queueState.fresh && queueState.queue ? (
+            {(submitted || handedStay) && isCurrent && !conflict && !advancing && queueState.fresh && queueState.queue ? (
               <NextUp queue={queueState.queue} others={queueState.others} space={space} actionRef={nextActionRef} report={isReport} />
+            ) : null}
+
+            {isCurrent && !submitted && !conflict && progress.done > 0 ? (
+              <div className="banner info handover-banner">
+                <span className="ico" aria-hidden="true">
+                  <StatusMark kind="done" />
+                </span>
+                <div className="grow">
+                  已交 <b>{progress.done}/{progress.total}</b> 题给 Agent，还剩 <b>{progress.left}</b> 题。
+                  <div className="sub">
+                    {handover && handover.batches === 0
+                      ? '这几题在之前的版本交给了 Agent，题目没变，不用再答。'
+                      : handover && handover.uncollected > 0
+                        ? 'Agent 还没取走，取走之前可以撤回，撤回后这几题回到可以改。'
+                        : 'Agent 已经取走了交出去的题。'}
+                    剩下的题可以以后再交，也可以给整页结论；整页结论只管还没交的题。
+                  </div>
+                </div>
+                {handover && handover.uncollected > 0 && editable ? (
+                  <div className="acts">
+                    <button type="button" className="btn sm" disabled={busy} onClick={() => void reopen()}>
+                      撤回
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             ) : null}
 
             {editable && init.source === 'older-local' && !isReport ? (
@@ -1935,6 +2129,27 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               onAllRecommended={onAllRecommended}
               lead={versionNote}
               quickActions={quickActions}
+              handover={handover}
+              version={version}
+              handoverAction={
+                // 一页两道题以上就一直摆着（答之前、全答完时按钮不能点）：答第一题时它才冒出来的话，正文会被往下推一截，
+                // 没有滚动锚定的 Safari 上正在答的题会跳走
+                editable && decisions.length >= 2 ? (
+                  <div className="ov-handover">
+                    <button
+                      type="button"
+                      className="btn sm handover-btn"
+                      disabled={busy || !canHandOverNow}
+                      title={canHandOverNow ? undefined : handPlan.open.length > 0 && handPlan.ready.length === handPlan.open.length ? '都答完了：直接给整页结论' : '先答几题再交'}
+                      onClick={startHandOver}
+                    >
+                      <StatusMark kind="done" />
+                      {canHandOverNow ? handLabel : '先交已答的题'}
+                    </button>
+                    <span className="ov-quick-hint">{HANDOVER_HINT}</span>
+                  </div>
+                ) : null
+              }
             />
           )}
 
@@ -2115,7 +2330,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
             </>
           }
         >
-          <p className="dialog-text">提交后 Agent 就能取走结果。Agent 取走之前，你还可以修改。</p>
+          <p className="dialog-text">
+            {progress.done > 0
+              ? `已交给 Agent 的 ${progress.done} 题不受影响，这个结论只管还没交的 ${progress.left} 题。`
+              : null}
+            提交后 Agent 就能取走结果。Agent 取走之前，你还可以修改。
+          </p>
           <dl className="recap">
             <div className="rc-row">
               <dt>结论</dt>
@@ -2123,9 +2343,15 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                 <VerdictChip verdict={confirm} />
               </dd>
             </div>
-            {decisions.map((d, i) => (
-              <RecapDecision key={d.id} decision={d} index={i + 1} answer={answers[d.id]} carry={carry[d.id] ?? null} />
-            ))}
+            {decisions.map((d, i) =>
+              handedOf(handover, d.id) ? null : <RecapDecision key={d.id} decision={d} index={i + 1} answer={answers[d.id]} carry={carry[d.id] ?? null} />,
+            )}
+            {progress.done > 0 ? (
+              <div className="rc-row">
+                <dt>已交给 Agent</dt>
+                <dd>{progress.done} 题，不受这个结论影响</dd>
+              </div>
+            ) : null}
             <div className="rc-row">
               <dt>批注</dt>
               <dd>{annotationCountText(annotations)}</dd>
@@ -2136,6 +2362,32 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                 <dd>{comment.trim()}</dd>
               </div>
             ) : null}
+          </dl>
+        </Modal>
+      ) : null}
+
+      {handConfirm ? (
+        <Modal
+          title={`先交这 ${handConfirm.length} 题给 Agent？`}
+          width={560}
+          onClose={() => !busy && setHandConfirm(null)}
+          footer={
+            <>
+              <CancelButton label="再看看" aria-label="再看看" aria-keyshortcuts="Escape" disabled={busy} onClick={() => setHandConfirm(null)} />
+              <button type="button" className="btn primary" disabled={busy} onClick={() => void doHandOver(handConfirm)}>
+                {advancing ? '已交，正在找下一份…' : busy ? '提交中…' : '交给 Agent'}
+              </button>
+            </>
+          }
+        >
+          <p className="dialog-text">
+            其余 {progress.left - handConfirm.length} 题留着以后再批。交出去的题 Agent 取走之前可以撤回。
+            {comment.trim() || annotations.length > 0 ? '总评和批注不随这次交出，整页提交时再交。' : null}
+          </p>
+          <dl className="recap">
+            {decisions.map((d, i) =>
+              handConfirm.includes(d.id) ? <RecapDecision key={d.id} decision={d} index={i + 1} answer={answers[d.id]} carry={null} handing /> : null,
+            )}
           </dl>
         </Modal>
       ) : null}

@@ -29,6 +29,8 @@ export interface SubmitInput {
   comment: string;
   /** 本版批注条数。 */
   annotationCount: number;
+  /** 已经交给 Agent 的题（按题提交）：算答了，只写了备注、没选的也是。 */
+  settled?: ReadonlySet<string>;
 }
 
 /**
@@ -49,7 +51,7 @@ export function checkSubmit(input: SubmitInput): SubmitCheck {
   }
   const hasComment = comment.trim().length > 0;
   if (verdict === 'approve') {
-    const missing = unansweredRequired(decisions, answers);
+    const missing = unansweredRequired(decisions, answers).filter((d) => !input.settled?.has(d.id));
     if (missing.length > 0) {
       return {
         ok: false,

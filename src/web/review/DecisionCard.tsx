@@ -5,8 +5,10 @@ import { IconCaretRight, IconCheck, IconSparkle } from '../components/icons';
 import { StatusMark } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
 import type { DecisionChange } from '../../shared/briefing/version-diff';
+import type { HandedOverDTO } from '../../shared/web-api';
 import { changedText, goneText, type DecisionCarry } from './carry';
 import { patchAnswer } from './draft';
+import { handedLabel, handedNote } from './handover';
 import { optionLabels } from './submit';
 import { DECISION_CHANGE_LABEL } from './version-diff';
 
@@ -40,6 +42,11 @@ export interface DecisionCardProps {
   /** viaKeyboard：用键盘（Enter/空格）触发的，跳过去后把焦点放进题目 */
   onNext: (decisionId: string, viaKeyboard: boolean) => void;
   onGoSubmit: (viaKeyboard: boolean) => void;
+  /**
+   * 按题提交时这题已经交给 Agent（见 HandedOverDTO）：答案按交出去的显示，锁住不能改，标「已交给 Agent」或「已交（第 N 版）」。
+   * version 是正在看的这一版（判断是不是之前版本交的）。没交时不传。
+   */
+  handed?: { record: HandedOverDTO; version: number } | null;
 }
 
 export interface NextTarget {
@@ -80,8 +87,11 @@ function NextStep({ next, onNext, onGoSubmit }: Pick<DecisionCardProps, 'next' |
 }
 
 /** 选择题卡片：单选 / 多选 / 自由填写，推荐项、推荐理由、「其他」、备注。 */
-export function DecisionCard({ decision: d, index, answer, editable, carry, changes, need, onChange, next, onNext, onGoSubmit }: DecisionCardProps) {
+export function DecisionCard({ decision: d, index, answer, editable: canEdit, carry: carryIn, changes, need, onChange, next, onNext, onGoSubmit, handed = null }: DecisionCardProps) {
   const toast = useToast();
+  // 已经交给 Agent 的题：锁住，不再标沿用
+  const editable = canEdit && !handed;
+  const carry = handed ? null : carryIn;
   const [noteOpen, setNoteOpen] = useState(false);
   const selected = answer?.selected ?? [];
   const hasRec = d.recommended.length > 0;
@@ -114,7 +124,7 @@ export function DecisionCard({ decision: d, index, answer, editable, carry, chan
   if (d.type !== 'text' && d.allowOther) options.push({ id: OTHER_OPTION_ID, label: '其他', detail: null });
 
   return (
-    <div className={`dec${need ? ' need' : ''}`} id={`dec-${d.id}`}>
+    <div className={`dec${need ? ' need' : ''}${handed ? ' handed' : ''}`} id={`dec-${d.id}`}>
       <div className="dec-top">
         <span className="num" aria-hidden="true">
           {index}
@@ -134,6 +144,7 @@ export function DecisionCard({ decision: d, index, answer, editable, carry, chan
             推荐：{optionLabels(d, d.recommended)}
           </span>
         ) : null}
+        {handed ? <span className="chip handed-chip">{handedLabel(handed.record, handed.version)}</span> : null}
         {carriedFrom !== null ? <span className="chip outline carried">沿用第 {carriedFrom} 版</span> : null}
         {carry?.recChanged ? <span className="chip rec-changed">推荐已改</span> : null}
         {changes?.map((c) => (
@@ -154,6 +165,13 @@ export function DecisionCard({ decision: d, index, answer, editable, carry, chan
         <div className="gone-tip changed-tip">
           <StatusMark kind="needs" />
           {changedText(changed)}
+        </div>
+      ) : null}
+
+      {handed ? (
+        <div className="handed-tip">
+          <StatusMark kind="done" />
+          {handedNote(handed.record, handed.version)}
         </div>
       ) : null}
 

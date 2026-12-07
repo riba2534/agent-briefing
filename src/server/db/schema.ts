@@ -215,6 +215,27 @@ CREATE INDEX IF NOT EXISTS agent_notes_key ON agent_notes(key_id) WHERE key_id I
 -- 列表、空间卡片数「还没看的」：只给没看的行建索引，看过的多了也不用逐行回表
 CREATE INDEX IF NOT EXISTS agent_notes_unseen ON agent_notes(page_id) WHERE seen_at IS NULL;
 `,
+  /*
+   * 4：按题提交（一页多题时先交已答的几题）。
+   * 只加一张新表和一个索引，不动已有的表和列，上一版程序可以照常在迁移后的库上运行（回滚只换容器）：上一版不读这张表。
+   * 整页结论仍然存在 reviews 那一行；这张表只放「先交的几题」这种部分批次，每批交出去后答案不再改，Agent 按批取走。
+   * 删页面、空间、用户时由外键级联删除，key 被删时 collected_by_key_id 置空。语句都带 IF NOT EXISTS，可以重复执行。
+   */ `
+CREATE TABLE IF NOT EXISTS review_batches (
+  id TEXT PRIMARY KEY,                 -- rb_
+  page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,            -- 交在哪一版
+  seq INTEGER NOT NULL,                -- 这一版的第几批，从 1 开始；整页结论不在这张表里，给 Agent 时算作最后一批
+  answers TEXT NOT NULL,               -- JSON：这一批交出去的题和答案（ReviewAnswers，键是题目 id）
+  submitted_at TEXT NOT NULL,
+  collected_at TEXT,                   -- Agent 取走的时间；同一次取走的几批写同一个时间
+  collected_by_key_id TEXT REFERENCES api_keys(id) ON DELETE SET NULL,
+  collected_by_key_name TEXT,
+  UNIQUE (page_id, version, seq)
+);
+-- 删 key 时外键置空要按这一列找行
+CREATE INDEX IF NOT EXISTS review_batches_key ON review_batches(collected_by_key_id) WHERE collected_by_key_id IS NOT NULL;
+`,
 ];
 
 /**
@@ -230,5 +251,16 @@ export const REPAIRS: { since: number; sql: string }[] = [
     since: 2,
     sql: `UPDATE users SET invite_id = (SELECT i.id FROM invites i WHERE i.used_by = users.id ORDER BY i.used_at, i.rowid LIMIT 1)
           WHERE invite_id IS NULL AND EXISTS (SELECT 1 FROM invites i WHERE i.used_by = users.id)`,
+  },
+  // 回滚到上一版期间，旧程序不知道分批：整页提交并被 Agent 取走时，已经连同先交的几题一起交了。再升级回来后，
+  // 这一版还没标取走的批次照整页那一行补标取走，不再交给 Agent 一次。只改符合条件的行，重复执行不会再改
+  {
+    since: 4,
+    sql: `UPDATE review_batches SET (collected_at, collected_by_key_id, collected_by_key_name) = (
+            SELECT r.collected_at, r.collected_by_key_id, r.collected_by_key_name FROM reviews r
+            WHERE r.page_id = review_batches.page_id AND r.version = review_batches.version)
+          WHERE collected_at IS NULL AND EXISTS (
+            SELECT 1 FROM reviews r WHERE r.page_id = review_batches.page_id AND r.version = review_batches.version
+              AND r.state = 'submitted' AND r.collected_at IS NOT NULL)`,
   },
 ];

@@ -4,7 +4,7 @@
  */
 import type { AppDeps, ApiKeyContext } from '../context';
 import type { Db } from '../db/db';
-import type { PageRow, ReviewRow } from '../auth/rows';
+import type { PageRow, ReviewBatchRow, ReviewRow } from '../auth/rows';
 import { ensureFolderPath, findFolderByPath, folderPath } from '../folders';
 import { ApiError, badRequest, conflict } from '../lib/errors';
 import { newId, sha256Hex } from '../lib/ids';
@@ -21,7 +21,8 @@ import {
   type PageType,
 } from '../../shared/briefing/types';
 import type { PublishInput } from './body';
-import { getPage, getPageVersion, pageRef, pageSummary, pageUrl, reportCollectHint } from './common';
+import { latestBatchNo } from './batches';
+import { getPage, getPageVersion, getReview, pageRef, pageSummary, pageUrl, reportCollectHint } from './common';
 import { applyCommentReplies } from './notes';
 import { rememberPageType, reportTypeField, versionType } from './page-type';
 import { agentVerdict } from './result';
@@ -350,7 +351,10 @@ function insertVersion(db: Db, pageId: string, version: number, prep: PreparedPu
 
 /* ---------------- PUT /api/v1/pages/{ref} ---------------- */
 
-/** 更早版本里已提交、还没被取走的批阅（取最新的一个）。结论按那一版的类型给（汇报是 acknowledged）。 */
+/**
+ * 更早版本里已提交、还没被取走的批阅（取最新的一个版本）。结论按那一版的类型给（汇报是 acknowledged）。
+ * 按题提交时，那一版先交的几题还没取走也算：整页结论没提交时结论是 partial，并带 batch（同取结果里的 review.batch）。
+ */
 function uncollectedReview(db: Db, pageId: string, beforeVersion: number) {
   const row = db.get<ReviewRow>(
     `SELECT * FROM reviews WHERE page_id = ? AND version < ? AND state = 'submitted' AND collected_at IS NULL
@@ -358,7 +362,29 @@ function uncollectedReview(db: Db, pageId: string, beforeVersion: number) {
     pageId,
     beforeVersion,
   );
-  return row ? { version: row.version, verdict: agentVerdict(reviewVerdict(row), versionType(db, pageId, row.version)), submitted_at: row.submitted_at } : null;
+  const batch = db.get<ReviewBatchRow>(
+    `SELECT * FROM review_batches WHERE page_id = ? AND version < ? AND collected_at IS NULL ORDER BY version DESC, seq DESC LIMIT 1`,
+    pageId,
+    beforeVersion,
+  );
+  if (batch && (!row || batch.version > row.version)) {
+    const final = getReview(db, pageId, batch.version);
+    const submitted = final?.state === 'submitted';
+    return {
+      version: batch.version,
+      verdict: submitted ? agentVerdict(reviewVerdict(final), versionType(db, pageId, batch.version)) : ('partial' as const),
+      submitted_at: submitted ? final.submitted_at : batch.submitted_at,
+      batch: latestBatchNo(db, pageId, batch.version, final)!,
+    };
+  }
+  if (!row) return null;
+  const batchNo = latestBatchNo(db, pageId, row.version, row);
+  return {
+    version: row.version,
+    verdict: agentVerdict(reviewVerdict(row), versionType(db, pageId, row.version)),
+    submitted_at: row.submitted_at,
+    ...(batchNo !== null ? { batch: batchNo } : {}),
+  };
 }
 
 function openAnnotationCount(db: Db, pageId: string, beforeVersion: number): number {
@@ -481,7 +507,10 @@ export function publishVersion(
         ? `已发布第 ${version} 版，状态回到待阅。把 url 发给用户请他再看一眼；汇报不用等结果，之后用 ${reportCollectHint({ id: page.id, slug })}。`
         : `已发布第 ${version} 版，状态回到待批阅。把 url 发给用户请他再看一遍；之后用 GET /api/v1/pages/${newRef}/review?wait=50 取结果。`;
     if (pending) {
-      next += `第 ${pending.version} 版还有没取走的批阅结果，可以用 GET /api/v1/pages/${newRef}/review?version=${pending.version} 取。`;
+      next +=
+        pending.verdict === 'partial'
+          ? `第 ${pending.version} 版用户先交的几题还没取走（结论 partial），用 GET /api/v1/pages/${newRef}/review?version=${pending.version} 取，照那几题的决定办。`
+          : `第 ${pending.version} 版还有没取走的批阅结果，可以用 GET /api/v1/pages/${newRef}/review?version=${pending.version} 取。`;
     }
     return {
       body: {

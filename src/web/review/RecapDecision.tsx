@@ -9,10 +9,12 @@ export interface RecapDecisionProps {
   index: number;
   answer: DecisionAnswer | undefined;
   carry: DecisionCarry | null;
+  /** 按题提交的确认框：没选、只写了备注的题写「只写了备注」，不写「未作答」（这样的题能交）。 */
+  handing?: boolean;
 }
 
 /** 确认提交弹窗里一道题的那一行：答案；没采纳推荐的标出来（推荐已改的沿用题再写明沿用第几版）；备注。 */
-export function RecapDecision({ decision: d, index, answer: a, carry: c }: RecapDecisionProps) {
+export function RecapDecision({ decision: d, index, answer: a, carry: c, handing = false }: RecapDecisionProps) {
   const text = answerSummary(d, a);
   const unrec = followsRecommendation(d, a) === false;
   return (
@@ -22,7 +24,7 @@ export function RecapDecision({ decision: d, index, answer: a, carry: c }: Recap
         {d.question}
       </dt>
       <dd>
-        {text ?? <span className="faint">未作答</span>}
+        {text ?? <span className="faint">{handing && a?.note?.trim() ? '没选，只写了备注' : '未作答'}</span>}
         {unrec ? (
           <span className="rnote rc-unrec">
             未采纳推荐（推荐：{optionLabels(d, d.recommended)}）{c?.recChanged && c.from !== null ? ` · 沿用第 ${c.from} 版` : ''}

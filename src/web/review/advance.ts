@@ -9,7 +9,7 @@ import type { PageType, Verdict } from '../../shared/briefing/types';
 import type { PageDetailResponse, PageListResponse, SpaceDTO } from '../../shared/web-api';
 import { errorStatus } from '../api';
 import { pageListPath } from '../pages/lib/space-view';
-import { buildQueue, otherPendingSpaces, type QueueAnchor, type ReviewQueue } from './navigation';
+import { autoNext, buildQueue, otherPendingSpaces, type QueueAnchor, type ReviewQueue } from './navigation';
 import type { ReportFeedback } from './report';
 
 export type Get = <T>(path: string) => Promise<T>;
@@ -35,6 +35,8 @@ export interface SubmittedPage {
   type?: PageType;
   /** 汇报随「已阅」交出去的批注和总评。 */
   feedback?: ReportFeedback;
+  /** 按题提交（先交了已答的几题）：这次交了几题、还剩几题没定。这时 verdict 不显示，提示写「已交「标题」里的 N 题，还剩 M 题」。 */
+  handed?: { count: number; left: number };
 }
 
 /** 列表里去掉 skip 里的页面（数量跟着减），按剩下的算队列。 */
@@ -49,7 +51,7 @@ export async function loadQueue(get: Get, spaceId: string, anchor: QueueAnchor, 
   const list = await get<PageListResponse>(pageListPath(spaceId, { kind: 'all' }, 'pending'));
   const queue = buildQueue(withoutPages(list, skip), anchor);
   let others: OtherSpace[] = [];
-  if (!queue.next) {
+  if (!autoNext(queue)) {
     const spaces = await get<{ items: SpaceDTO[] }>('/api/web/spaces').catch(() => null);
     others = spaces ? otherPendingSpaces(spaces.items, spaceId) : [];
   }
@@ -66,8 +68,9 @@ export type AdvanceResult =
 export const MAX_SKIPPED = 5;
 
 /**
- * 提交成功后找下一份：顺序和「下一份」一致（按提交前在待批阅列表里的位置往后找，到底了绕回第一份）。
- * 下一份 404（已删除或没有权限）、已经不是待批阅（已归档、已被批阅）或者已经挪到别的空间：跳过，重新拉队列再找。
+ * 提交成功后找下一份：顺序和「下一份」一致（按提交前在待批阅列表里的位置往后找，到底了绕回第一份），
+ * 跳过这一版交了一部分的页面（见 ReviewQueue.upNext），同一轮里不会马上又碰到它们。
+ * 下一份 404（已删除或没有权限）、已经不是待批阅（已归档、已被批阅）、刚被交了一部分或者已经挪到别的空间：跳过，重新拉队列再找。
  * 断网、服务出错时不跳过（那一份可能还能打开），留在本页。
  */
 export async function findNextReview(get: Get, spaceId: string, anchor: QueueAnchor): Promise<AdvanceResult> {
@@ -79,7 +82,7 @@ export async function findNextReview(get: Get, spaceId: string, anchor: QueueAnc
     } catch {
       return { kind: 'stay', data: null };
     }
-    const next = data.queue.next;
+    const next = autoNext(data.queue);
     if (!next || skipped.size >= MAX_SKIPPED) return { kind: 'stay', data };
     let detail: PageDetailResponse;
     try {
@@ -89,7 +92,8 @@ export async function findNextReview(get: Get, spaceId: string, anchor: QueueAnc
       skipped.add(next.id);
       continue;
     }
-    if (detail.page.status === 'pending' && detail.version.isCurrent && detail.page.space.id === spaceId) return { kind: 'next', detail };
+    const partial = (detail.page.handover?.batches ?? 0) > 0;
+    if (detail.page.status === 'pending' && !partial && detail.version.isCurrent && detail.page.space.id === spaceId) return { kind: 'next', detail };
     skipped.add(next.id);
   }
 }

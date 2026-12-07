@@ -4,7 +4,8 @@
 import type { Db } from '../db/db';
 import type { AnnotationRow, PageRow, ReviewRow } from '../auth/rows';
 import { isQuickVerdict, type AnnotationAnchor, type PageType } from '../../shared/briefing/types';
-import type { AnnotationDTO, AnnotationPlacement, PageListItemDTO, PageNotesSummaryDTO, ReviewDTO } from '../../shared/web-api';
+import type { AnnotationDTO, AnnotationPlacement, PageHandoverSummaryDTO, PageListItemDTO, PageNotesSummaryDTO, ReviewDTO } from '../../shared/web-api';
+import { handoverSummaries } from './batches';
 import { effectiveStatus, parseAnswersJson, parseStoredAnchor } from './common';
 import { pageNotesSummary } from './notes';
 import { currentPageType } from './page-type';
@@ -28,13 +29,14 @@ JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version`;
 
 /**
  * type 不传时按当前版本查（见 page-type.ts）；notes 不传时查这一个页面的回复和进展摘要
- * （列表一次查好整屏的传进来，见 notes.ts 的 noteSummaries）。
+ * （列表一次查好整屏的传进来，见 notes.ts 的 noteSummaries）；handover（按题提交的「已交 6/9」）同理，见 batches.ts。
  */
 export function toPageListItem(
   db: Db,
   row: PageListRow,
   type: PageType = currentPageType(db, row),
   notes: PageNotesSummaryDTO | null = pageNotesSummary(db, row.id),
+  handover: PageHandoverSummaryDTO | null = handoverSummaries(db, [row]).get(row.id) ?? null,
 ): PageListItemDTO {
   return {
     id: row.id,
@@ -51,6 +53,7 @@ export function toPageListItem(
     publishedAt: row.published_at,
     type,
     notes,
+    ...(handover ? { handover } : {}),
   };
 }
 

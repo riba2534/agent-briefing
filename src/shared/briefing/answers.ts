@@ -1,3 +1,4 @@
+import { normalizeText } from '../text';
 import { charCount } from './issues';
 import { OTHER_OPTION_ID, type BriefingIssue, type Decision, type DecisionAnswer, type ReviewAnswers } from './types';
 
@@ -152,4 +153,31 @@ export function validateAnswers(
     }
   }
   return issues;
+}
+
+/**
+ * 按题提交时这道题能不能交给 Agent：答了（见 isDecisionAnswered），或者没选、只写了备注（「这一题我有话说」）。
+ * 选了「其他」并填了内容本来就算答了。
+ */
+export function canHandOver(decision: Decision, answer: DecisionAnswer | undefined): boolean {
+  return isDecisionAnswered(decision, answer) || hasText(answer?.note);
+}
+
+/**
+ * 交给 Agent 的一题，到了下一版还算不算同一道题（「已交（第 N 版）」，不用再答）：
+ * 题型、题干没变，答案里选的每个选项在新版里都还在、文字没变，选了「其他」时新版仍允许「其他」，答案在新题目下仍然合法。
+ * 和网页上「题目和上一版不同时不沿用答案」是同一个标准：推荐、推荐理由、选项的补充说明变了都不算。
+ */
+export function sameDecisionFor(before: Decision, now: Decision, answer: DecisionAnswer): boolean {
+  if (before.type !== now.type || normalizeText(before.question) !== normalizeText(now.question)) return false;
+  for (const id of answer.selected) {
+    if (id === OTHER_OPTION_ID) {
+      if (!now.allowOther) return false;
+      continue;
+    }
+    const was = before.options.find((o) => o.id === id);
+    const is = now.options.find((o) => o.id === id);
+    if (!was || !is || normalizeText(was.label) !== normalizeText(is.label)) return false;
+  }
+  return validateAnswers([now], { [now.id]: answer }).length === 0;
 }

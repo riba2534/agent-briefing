@@ -44,6 +44,25 @@ export function effectiveStatus(page: Pick<PageRow, 'status' | 'archived_at'>): 
   return page.archived_at ? 'archived' : page.status;
 }
 
+/**
+ * 给 Agent 看的状态：按题提交时，用户先交的几题还没被取走，页面在网页上仍是待批阅（还有题没定），
+ * 对 Agent 来说是「有结果可取」，显示为 reviewed（GET /api/v1/pages?status=reviewed 也按这个筛）。其余同 effectiveStatus。
+ */
+export function agentStatus(db: Db, page: Pick<PageRow, 'id' | 'status' | 'archived_at' | 'current_version'>): PageStatusDTO {
+  const status = effectiveStatus(page);
+  return status === 'pending' ? agentStatusOf(status, hasUncollectedBatch(db, page.id, page.current_version)) : status;
+}
+
+/** agentStatus 的规则本身：已经知道当前版本有没有没取走的批次时（列表一次查好）直接用。 */
+export function agentStatusOf(status: PageStatusDTO, openBatch: boolean): PageStatusDTO {
+  return status === 'pending' && openBatch ? 'reviewed' : status;
+}
+
+/** 某一版有没有 Agent 还没取走的按题提交批次。 */
+export function hasUncollectedBatch(db: Db, pageId: string, version: number): boolean {
+  return !!db.get('SELECT 1 FROM review_batches WHERE page_id = ? AND version = ? AND collected_at IS NULL LIMIT 1', pageId, version);
+}
+
 export function pageUrl(deps: AppDeps, pageId: string): string {
   return `${deps.config.publicUrl}/p/${pageId}`;
 }
@@ -67,7 +86,7 @@ export function pageSummary(deps: AppDeps, page: PageRow, type: PageType) {
     title: page.title,
     ...reportTypeField(type),
     path: folderPath(deps.db, page.folder_id),
-    status: effectiveStatus(page),
+    status: agentStatus(deps.db, page),
     version: page.current_version,
     url: pageUrl(deps, page.id),
   };

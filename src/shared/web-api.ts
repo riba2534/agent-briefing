@@ -2,7 +2,7 @@
  * 网页接口（/api/web/*，会话 cookie + CSRF）的请求和响应类型。前后端共用，改动由 leader 负责。
  * 路由清单和错误码见 CONTRACT.md。时间字段都是 ISO 8601 UTC 字符串。
  */
-import type { AnnotationAnchor, AnnotationKind, BaseVerdict, PageType, QuickVerdict, ReviewAnswers, Verdict } from './briefing/types';
+import type { AnnotationAnchor, AnnotationKind, BaseVerdict, DecisionAnswer, PageType, QuickVerdict, ReviewAnswers, Verdict } from './briefing/types';
 import type { VersionDiff } from './briefing/version-diff';
 
 /* ---------------- 账号 ---------------- */
@@ -331,6 +331,18 @@ export interface PageListItemDTO {
    * 页面没有回复和进展时为 null；旧服务端不返回。
    */
   notes?: PageNotesSummaryDTO | null;
+  /**
+   * 按题提交：当前版本已经交给 Agent 的题数（含之前版本交的、题目没变的）和题目总数（列表上「已交 6/9」），
+   * 以及当前版本交过几批（大于 0 表示这一版交了一部分；提交后自动进入下一份时跳过这样的页面）。
+   * 没有交过任何一题时不返回；旧服务端不返回。
+   */
+  handover?: PageHandoverSummaryDTO;
+}
+
+export interface PageHandoverSummaryDTO {
+  done: number;
+  total: number;
+  batches: number;
 }
 
 export interface PageNotesSummaryDTO {
@@ -484,6 +496,33 @@ export interface PageDetailResponse {
    * 不受正在看哪一版影响：看旧版本时也返回整页的。
    */
   notes?: AgentNoteDTO[];
+  /**
+   * 按题提交：正在看的这一版已经交给 Agent 的题（这一版先交的几批，加上之前版本交的、题目一直没变的）。
+   * 这些题锁住不能再改；整页结论只管其余的题。没有交过任何一题时为 null；旧服务端不返回（undefined）。
+   */
+  handover?: HandoverDTO | null;
+}
+
+/** 交给 Agent 的一题。 */
+export interface HandedOverDTO {
+  /** 交在哪一版：小于正在看的这一版时，是之前的版本交的、题目一直没变（界面上写「已交（第 N 版）」）。 */
+  version: number;
+  /** 那一版的第几批。 */
+  batch: number;
+  submittedAt: string;
+  /** Agent 取走的时间；还没取走为 null（取走之前可以撤回）。 */
+  collectedAt: string | null;
+  /** 交出去时的答案。 */
+  answer: DecisionAnswer;
+}
+
+export interface HandoverDTO {
+  /** 键是题目 id。 */
+  decisions: Record<string, HandedOverDTO>;
+  /** 正在看的这一版交过几批（不含整页结论）。 */
+  batches: number;
+  /** 其中 Agent 还没取走的批数；撤回时一起撤回。 */
+  uncollected: number;
 }
 
 /* ---------------- Agent 的回复和进展 ---------------- */
@@ -568,7 +607,11 @@ export interface SubmitReviewRequest {
   comment: string;
 }
 
-/** POST /api/web/pages/:pageId/review/reopen：「修改批阅」，Agent 取走后返回 409 already_collected。 */
+/**
+ * POST /api/web/pages/:pageId/review/reopen：「修改批阅」「撤回」。把这一版 Agent 还没取走的都撤回：
+ * 已提交的整页结论回到草稿，按题提交还没取走的几批删掉（那几题回到可以改的草稿）。已经取走的不动。
+ * 整页结论已被取走返回 409 already_collected；没有可撤回的返回 409 review_not_submitted。
+ */
 export interface ReopenReviewRequest {
   version: number;
 }
@@ -576,6 +619,24 @@ export interface ReopenReviewRequest {
 export interface ReviewMutationResponse {
   review: ReviewDTO;
   page: PageListItemDTO;
+  /** 提交、撤回之后这一版已经交给 Agent 的题（见 PageDetailResponse.handover）。旧服务端不返回。 */
+  handover?: HandoverDTO | null;
+}
+
+/**
+ * POST /api/web/pages/:pageId/review/handover：按题提交，先把 ids 这几题交给 Agent，其余的留着以后再批。
+ * answers、comment 是当前的整份草稿（一起存下，和存草稿一样）。规则：
+ * - 只用于方案、当前版本、整页结论还没提交、页面没归档；这一版至少要有两道题；
+ * - ids 里每题都要答了或写了备注（canHandOver），按提交的规则检查（多选要够下限）；
+ * - 已经交过的题 409 already_handed_over（别的设备刚交过，刷新后再交）；
+ * - 交完至少还要剩一道题没交（全部交完用整页结论）：否则 400 handover_all。
+ * 批注和总评不随这一批交出，留到整页提交时一起交。撤回用 POST …/review/reopen（Agent 取走之前，撤回全部还没取走的）。
+ */
+export interface HandOverRequest {
+  version: number;
+  ids: string[];
+  answers: ReviewAnswers;
+  comment: string;
 }
 
 /** POST /api/web/pages/:pageId/annotations：只能写在当前版本、批阅未提交时。 */

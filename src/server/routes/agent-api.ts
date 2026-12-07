@@ -3,6 +3,7 @@ import type { AppDeps, AppEnv, ApiKeyContext } from '../context';
 import { keyPrefix, requireApiKey } from '../auth/api-keys';
 import { findPageByRef } from '../auth/access';
 import type { PageRow, PageVersionRow, ReviewRow, SpaceRow } from '../auth/rows';
+import type { Db } from '../db/db';
 import { ApiError, badRequest, notFound } from '../lib/errors';
 import { RateLimiter } from '../lib/rate-limit';
 import { normalizeFolderPath } from '../../shared/folder-path';
@@ -17,6 +18,7 @@ import { agentNotes, notesField, notesListNext, readNoteInput, writeNote } from 
 import { versionType } from '../pages/page-type';
 import { createPage, preparePublish, publishVersion } from '../pages/publish';
 import { agentVerdict, tryCollect } from '../pages/result';
+import { decisionsOfVersion, handedOver, latestBatchNo, listBatches } from '../pages/batches';
 import { reviewVerdict } from '../pages/verdict';
 import { MAX_WAIT_SECONDS, ReviewWaiters } from '../pages/wait';
 
@@ -55,8 +57,33 @@ function boolParam(deps: AppDeps, name: string, value: string | undefined, fallb
   });
 }
 
-/** type 是当前版本的类型：汇报只说「看没看」，不让 Agent 挂着 wait 等。 */
-function pageStatusNext(page: PageRow, review: ReviewRow | undefined, type: PageType): string {
+/** 按题提交的进展（当前版本交过几批时才有）：还有没取走的批次、已交几题、还剩几题没定。 */
+interface PartialProgress {
+  open: boolean;
+  decided: number;
+  undecided: number;
+  batch: number;
+}
+
+/** 当前版本按题提交的情况：交过的题（文档顺序）、没定的题、最新的批次号、有没有没取走的；这一版没有交过时为 null。 */
+function partialState(db: Db, page: PageRow, review: ReviewRow | undefined) {
+  const batches = listBatches(db, page.id, page.current_version);
+  if (batches.length === 0) return null;
+  const held = handedOver(db, page.id, page.current_version);
+  const decisions = [...decisionsOfVersion(db, page.id, page.current_version).keys()];
+  const final = review?.state === 'submitted';
+  return {
+    batches,
+    decided: decisions.filter((id) => held.has(id)),
+    undecided: final ? [] : decisions.filter((id) => !held.has(id)),
+    batch: latestBatchNo(db, page.id, page.current_version, review)!,
+    open: batches.some((b) => b.collected_at === null),
+    final,
+  };
+}
+
+/** type 是当前版本的类型：汇报只说「看没看」，不让 Agent 挂着 wait 等。partial：当前版本按题提交的进展（见 partialState）。 */
+function pageStatusNext(page: PageRow, review: ReviewRow | undefined, type: PageType, partial: PartialProgress | null = null): string {
   const ref = pageRef(page);
   if (type === 'report') {
     if (page.archived_at) {
@@ -76,7 +103,15 @@ function pageStatusNext(page: PageRow, review: ReviewRow | undefined, type: Page
   if (page.archived_at) {
     // 归档前已提交、还没取走的批阅照样能取
     if (page.status === 'reviewed') return `页面已归档，但用户归档前提交的批阅还没取走，用 GET /api/v1/pages/${ref}/review 取。`;
+    if (partial?.open) return `页面已归档，但用户归档前先交的几题（只是其中一部分，整页没有结论）还没取走，用 GET /api/v1/pages/${ref}/review 取。`;
     return '页面已归档。用户可以在网站上恢复；你也可以用 PUT 发布新版本，发布后会自动取消归档。';
+  }
+  // 按题提交、整页还没有结论：先说清只交了一部分
+  if (partial && page.status === 'pending') {
+    const head = `用户按题提交了其中 ${partial.decided} 题，还有 ${partial.undecided} 题没定，整页还没有结论（结论 partial）。`;
+    return partial.open
+      ? `${head}第 ${partial.batch} 批还没取走：用 GET /api/v1/pages/${ref}/review 取，照取到的那几题去做，其余的继续等。`
+      : `${head}交了的都已经取走：照它们去做；其余的继续等，用 GET /api/v1/pages/${ref}/review?wait=50 等下一批或整页结论。`;
   }
   if (page.status === 'reviewed') return `用户已提交批阅，用 GET /api/v1/pages/${ref}/review 取结果。`;
   if (page.status === 'collected') return `批阅结果已经取走。需要修改时用 PUT /api/v1/pages/${ref} 发布新版本。`;
@@ -174,19 +209,43 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const page = requirePage(c.get('apiKey'), c.req.param('ref'));
     const review = getReview(db, page.id, page.current_version);
     const type = versionType(db, page.id, page.current_version);
+    const partial = partialState(db, page, review);
+    let reviewObj: Record<string, unknown> | null = review
+      ? {
+          version: review.version,
+          state: review.state,
+          verdict: agentVerdict(reviewVerdict(review), type),
+          submitted_at: review.submitted_at,
+          collected_at: review.collected_at,
+        }
+      : null;
+    if (reviewObj && partial) {
+      // 按题提交：整页结论没提交时结论是 partial，时间按最新的一批；batch 每次有新的可取结果都会变
+      const last = partial.batches.at(-1)!;
+      reviewObj = {
+        ...reviewObj,
+        ...(partial.final
+          ? {}
+          : {
+              verdict: 'partial',
+              submitted_at: last.submitted_at,
+              collected_at: partial.open ? null : last.collected_at,
+            }),
+        batch: partial.batch,
+        decided: partial.decided,
+        undecided: partial.undecided,
+      };
+    }
     return c.json({
       page: { ...pageSummary(deps, page, type), updated_at: page.updated_at },
-      review: review
-        ? {
-            version: review.version,
-            state: review.state,
-            verdict: agentVerdict(reviewVerdict(review), type),
-            submitted_at: review.submitted_at,
-            collected_at: review.collected_at,
-          }
-        : null,
+      review: reviewObj,
       ...notesField(agentNotes(db, page.id)),
-      next: pageStatusNext(page, review, type),
+      next: pageStatusNext(
+        page,
+        review,
+        type,
+        partial ? { open: partial.open, decided: partial.decided.length, undecided: partial.undecided.length, batch: partial.batch } : null,
+      ),
     });
   });
 
@@ -238,6 +297,16 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
         : `${head}改用 GET /api/v1/pages/${ref}/review?wait=50 等最新版本。`;
     };
 
+    /** 按题提交、交了的都已经取走、整页还没有结论时，pending 的 next：先说清已经交了几题、还有几题没定。其余情况为 null。 */
+    const partialPendingNext = (fresh: PageRow): string | null => {
+      const partial = partialState(db, fresh, getReview(db, fresh.id, fresh.current_version));
+      if (!partial || partial.final || partial.open) return null;
+      return (
+        `用户按题提交了其中 ${partial.decided.length} 题（${partial.batch === 1 ? '第 1 批' : `第 1–${partial.batch} 批`}，你都已经取走了），还有 ${partial.undecided.length} 题没定，整页还没有结论。` +
+        `照已经取走的那几题去做；其余的继续等：可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50（wait 最多 50），或者先做别的事，过一会儿再来取。不要高频轮询。`
+      );
+    };
+
     /**
      * 取不到结果时的响应。页面已归档返回 archived（不会再有结果，让 Agent 别再等，多带 archived_at），优先于「这一版不是最新」；
      * 其余返回 pending。两者结构相同，只是 status 和 next 不同。
@@ -262,14 +331,17 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
             ? staleNext(fresh)
             : report
               ? `用户还没看这份汇报。汇报不用等：先做别的事，之后再用 ${reportCollectHint(page)}。不要高频轮询。`
-              : `用户还没提交。可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50 继续等（wait 最多 50），或者先做别的事，等用户说批完了再来取。不要高频轮询。`,
+              : (partialPendingNext(fresh) ??
+                `用户还没提交。可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50 继续等（wait 最多 50），或者先做别的事，等用户说批完了再来取。不要高频轮询。`),
       };
       if (stale) body.current_version = fresh.current_version;
       return body;
     };
 
-    // 先取结果：已提交没取走的，页面之后被归档也照样能取到。检查和订阅之间没有 await，提交、归档事件不会漏掉
-    const immediate = tryCollect(deps, key, page.id, version, peek);
+    // 先取结果：已提交没取走的，页面之后被归档也照样能取到。检查和订阅之间没有 await，提交、归档事件不会漏掉。
+    // 按题提交、交了的都取走了、还有题没定时：带 wait 是要等下一批，不把上次取到的再给一遍（不带 wait、旧版本、已归档时照旧再给一遍）
+    const partialReread = wait === 0 || version < page.current_version || page.archived_at !== null;
+    const immediate = tryCollect(deps, key, page.id, version, peek, partialReread);
     if (immediate) return c.json(immediate);
     if (wait === 0 || version < page.current_version) return c.json(noResult(0));
     // 已经归档：不用等满 wait，挂一小会儿就返回 archived（见 ARCHIVED_HOLD_SECONDS）
@@ -291,7 +363,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
         timeoutMs: holdSeconds * 1000,
         signal: c.req.raw.signal,
         check: () => {
-          const collected = tryCollect(deps, key, page.id, version, peek);
+          const collected = tryCollect(deps, key, page.id, version, peek, false);
           if (collected) return collected;
           const fresh = db.get<{ current_version: number; archived_at: string | null }>(
             'SELECT current_version, archived_at FROM pages WHERE id = ?',

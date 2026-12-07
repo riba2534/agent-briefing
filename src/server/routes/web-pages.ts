@@ -21,7 +21,7 @@ import { archivePage, parsePositiveInt } from '../pages/common';
 import { loadPageListItem } from '../pages/dto';
 import { getPageDetail } from '../pages/detail';
 import { isStatusFilter, listPagesForWeb } from '../pages/listing';
-import { reopenReview, saveDraft, submitReview } from '../pages/review';
+import { handOver, reopenReview, saveDraft, submitReview } from '../pages/review';
 import { createAnnotation, deleteAnnotation, resolveAnnotation, updateAnnotation } from '../pages/annotations';
 import { markNotesSeen, normalizeUpTo } from '../pages/notes';
 
@@ -48,6 +48,12 @@ const submitSchema = z.object({
   comment: commentSchema,
 });
 const reopenSchema = z.object({ version: versionSchema });
+const handOverSchema = z.object({
+  version: versionSchema,
+  ids: z.array(z.string().max(200)).min(1).max(500),
+  answers: answersSchema,
+  comment: commentSchema,
+});
 const anchorSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('text'),
@@ -125,6 +131,13 @@ export function webPageRoutes(deps: AppDeps): Hono<AppEnv> {
     const page = getOwnedPage(db, currentUser(c), c.req.param('pageId'));
     const body = await readJson(c, submitSchema);
     return c.json<ReviewMutationResponse>(submitReview(deps, page.id, { ...body, answers: body.answers as ReviewAnswers }));
+  });
+
+  // 按题提交：先把答好的几题交给 Agent（见 shared/web-api.ts 的 HandOverRequest）
+  app.post('/pages/:pageId/review/handover', requireUser, async (c) => {
+    const page = getOwnedPage(db, currentUser(c), c.req.param('pageId'));
+    const body = await readJson(c, handOverSchema);
+    return c.json<ReviewMutationResponse>(handOver(deps, page.id, { ...body, answers: body.answers as ReviewAnswers }));
   });
 
   app.post('/pages/:pageId/review/reopen', requireUser, async (c) => {
