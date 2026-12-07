@@ -316,7 +316,11 @@ describe('POST /api/v1/pages/{ref}/notes', () => {
     expect(await statusOf()).toBe('collected');
     await webRequest(t, alice.auth, 'POST', `/api/web/pages/${id}/archive`);
     const before = pageRow(t, id);
-    expect((await postNote(t, alice, { text: '已归档' })).status).toBe(201);
+    const archived = await postNote(t, alice, { text: '已归档' });
+    expect(archived.status).toBe(201);
+    // 已归档的页面：提醒 Agent 用户只在「已归档」里看得到
+    expect(archived.body.next).toContain('这个页面已经归档，用户只能在网站的「已归档」里看到它');
+    expect(archived.body.next).not.toContain('列表里也会标出');
     expect(await statusOf()).toBe('archived');
     expect(pageRow(t, id)).toEqual(before);
 
@@ -325,6 +329,35 @@ describe('POST /api/v1/pages/{ref}/notes', () => {
     const limited = await postNote(t, alice, { text: '太多了' });
     expect(limited.status).toBe(429);
     expect(limited.body.error.code).toBe('rate_limited');
+  });
+
+  it('只回复用户改不了的：所在那一版的批阅没取走时 409 review_not_collected，取走后、或者已经不是最新版时可以回复；没提交的批注 404', async () => {
+    const { t, alice } = await setup();
+    const { id, annotationId } = await reviewedPage(t, alice, '先补恢复演练', false);
+    for (const reply_to of ['comment', annotationId, { comment: 1 }, { annotation: annotationId }]) {
+      const r = await postNote(t, alice, { text: '收到', reply_to });
+      expect(r.status, JSON.stringify(reply_to)).toBe(409);
+      expect(r.body.error).toMatchObject({ code: 'review_not_collected', field: 'reply_to', docs: DOCS });
+      expect(r.body.error.hint).toContain(`GET /api/v1/pages/${REF}/review（不带 peek=true）`);
+    }
+    // peek 只看不取走：照样不能回复；进展不受限制
+    await get(t, alice, `/api/v1/pages/${REF}/review?peek=true`);
+    expect((await postNote(t, alice, { text: '收到', reply_to: 'comment' })).status).toBe(409);
+    expect((await postNote(t, alice, { text: '在改了' })).status).toBe(201);
+    // 发了第 2 版：第 1 版已经不能撤回，不取走也能回复；响应里的 reply_to 写法也接受
+    await call(agentRequest(t, alice.key.secret, 'PUT', `/api/v1/pages/${REF}`, revised(EXAMPLE_MD, 'v2')));
+    const c = await postNote(t, alice, { text: '收到', reply_to: { comment: 1 } });
+    expect(c.status).toBe(201);
+    expect(c.body.note.reply_to).toEqual({ comment: 1 });
+    expect(c.body.next).toContain('已写入（回复的是第 1 版的总评）。');
+    const a = await postNote(t, alice, { text: '收到', reply_to: { annotation: annotationId } });
+    expect(a.status).toBe(201);
+    expect(a.body.note.reply_to).toEqual({ annotation: annotationId });
+    // 第 2 版上还没提交的批注：用户还在写，不能回复
+    const draft = await annotate(t, alice.auth, id, { version: 2, block: blockIn(EXAMPLE_MD, '背景'), body: '还在写' });
+    const d = await postNote(t, alice, { text: '收到', reply_to: draft.body.annotation.id });
+    expect(d.status).toBe(404);
+    expect(d.body.error.code).toBe('reply_target_not_found');
   });
 
   it('不唤醒 review?wait=：正在等的请求照常等满再返回 pending', async () => {

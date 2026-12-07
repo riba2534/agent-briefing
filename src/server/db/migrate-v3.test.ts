@@ -421,6 +421,20 @@ describe('迁移 3：从结构版本 2 升级', () => {
     db.close();
   });
 
+  it('上次写快照时被杀掉（例如部署时健康检查超时）留下的临时文件和 -journal：这次启动先删掉，照常迁移；快照只给属主读写', () => {
+    seedV2(file);
+    const tmp = path.join(dir, 'briefing.pre-v3.db.tmp');
+    fs.writeFileSync(tmp, Buffer.alloc(4096, 1), { mode: 0o644 });
+    fs.writeFileSync(`${tmp}-journal`, Buffer.alloc(512, 2), { mode: 0o644 });
+    const db = new Db(file);
+    expect(migrate(db, MIGRATIONS, () => {})).toBe(3);
+    db.close();
+    expect(files().filter((f) => f.includes('.tmp'))).toEqual([]);
+    const snaps = snapshots();
+    expect(snaps).toHaveLength(1);
+    expect(fs.statSync(path.join(dir, snaps[0]!)).mode & 0o777).toBe(0o600);
+  });
+
   it('checkSnapshot：quick_check 报出问题（不抛错）、结构版本不对时不通过；完好的库通过', () => {
     const f = path.join(dir, 'check.db');
     const db = new DatabaseSync(f);
