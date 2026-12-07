@@ -73,6 +73,8 @@ export function decisionTags(changes: readonly DecisionChange[] | undefined, car
   if (!changes) return [];
   return changes.filter((c) => {
     if (!Object.hasOwn(DECISION_CHANGE_LABEL, c)) return false;
+    // 答案是从更早的版本沿用来的（例如第 1 版答过、第 2 版删了、第 3 版又加回来），不说「新增」
+    if (c === 'added') return !carry?.from;
     if (c === 'recommended') return !carry?.recChanged;
     if (c === 'question') return !carry?.changed;
     if (c === 'options') return !carry?.changed && !carry?.gone;
@@ -83,8 +85,11 @@ export function decisionTags(changes: readonly DecisionChange[] | undefined, car
 /** 总括的一段：普通文字，或可以点、跳到那一节的章节名。 */
 export type NotePart = string | { text: string; blockId: string };
 
+/** 双向文本控制符：章节名、题干里的这些字符会让总括后半句反着显示，显示前去掉。 */
+const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
 function clip(text: string, max = NAME_MAX): string {
-  return clipText(normalizeText(text), max).text;
+  return clipText(normalizeText(text.replace(BIDI_CONTROLS, '')), max).text;
 }
 
 /** 一、两、3、4……：「一节」「两节」「3 节」。 */

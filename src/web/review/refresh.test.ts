@@ -152,6 +152,12 @@ describe('批阅页回到前台时怎么更新（planRefresh）', () => {
     });
   });
 
+  it('在别处归档后又恢复并提交了：归档时特意留着的批注编辑框还开着，先不重建；只有没存上的草稿时不算（归档后本来就改不了）', () => {
+    const remote = fresh(2, 2, { review: submitted() }, 'reviewed');
+    expect(planRefresh(local({ pageStatus: 'archived', editing: true }), remote).kind).toBe('hold');
+    expect(planRefresh(local({ pageStatus: 'archived', draftUnsaved: true }), remote).kind).toBe('rebuild');
+  });
+
   it('在别处归档、恢复了：原地更新并提示；打开的编辑框也不算没保存（归档后照样能存批注，编辑框不收起）', () => {
     expect(planRefresh(local({ editing: true }), fresh(2, 2, { review: local().review }, 'archived'))).toEqual({
       kind: 'update',

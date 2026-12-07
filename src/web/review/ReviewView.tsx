@@ -99,7 +99,7 @@ import { nextPicked, pendingHighlight, tappedBlock, TOUCH_ACTION_LABEL, TOUCH_SE
 import { useDraftSync } from './useDraftSync';
 import { decisionChanges, decisionTags, SECTION_MARK_LABEL, sectionMarks } from './version-diff';
 import { VersionNote } from './VersionNote';
-import { conflictAnnotationMessage, conflictFromDetail, conflictNote, submittedElsewhereMessage, versionOptions, type VersionConflict } from './versions';
+import { conflictAnnotationMessage, conflictFromDetail, conflictNote, heldMessage, submittedElsewhereMessage, versionOptions, type VersionConflict } from './versions';
 import { planRefresh, refreshPath, sameJson } from './refresh';
 
 interface DraftState {
@@ -245,9 +245,14 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const collected = !!review?.collectedAt;
   /** 已归档的页面不能提交（Agent 那边被告知不要再等），恢复后才能批阅。 */
   const archived = isCurrent && pageStatus === 'archived';
-  const editable = isCurrent && !submitted && !conflict && !archived;
-  /** 页面在别处变成只读（发现了新版本、在别处归档）时，已经打开的批注编辑框不收起：写了一半的文字留着。 */
-  const keepEditors = isCurrent && !submitted && (conflict !== null || archived);
+  /**
+   * 批阅在别处提交了，而这里还有没保存的内容（草稿没存上、批注编辑框开着）：先不换成提交后的样子，页面变成只读、
+   * 写的东西留在原处，页头横幅让机主复制完再点「换成提交后的样子」。值是提示文字。
+   */
+  const [held, setHeld] = useState<string | null>(null);
+  const editable = isCurrent && !submitted && !conflict && !archived && !held;
+  /** 页面在别处变成只读（发现了新版本、在别处归档、在别处提交）时，已经打开的批注编辑框不收起：写了一半的文字留着。 */
+  const keepEditors = isCurrent && !submitted && (conflict !== null || archived || held !== null);
   const [busy, setBusy] = useState(false);
   /** 正在点一下就提交的结论（汇报的「已阅」、方案的「不归我管，别跟了」「先放着」），从点下去到跳走或留在本页；没有为 null。 */
   const [oneTap, setOneTap] = useState<Verdict | null>(null);
@@ -326,7 +331,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   /** 本机草稿所基于的服务端 updatedAt（见 LocalDraft.baseUpdatedAt）：载入时的值，之后跟着每次保存成功更新。 */
   const baseRef = useRef<string | null>(data.review?.updatedAt ?? null);
 
-  const handleWriteErrorRef = useRef<(err: unknown) => void>(() => {});
+  const handleWriteErrorRef = useRef<(err: unknown, offlineMessage?: string, fromDraft?: boolean) => void>(() => {});
   const { status: saveStatus, schedule, flush, cancel } = useDraftSync({
     pageId,
     // 总评超长时服务端会拒绝整份草稿：先截断再发，完整内容仍在本机，提交前 checkSubmit 会提示删减。
@@ -338,7 +343,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       baseRef.current = next?.baseUpdatedAt ?? r.updatedAt;
       if (next) writeLocalDraft(storage, pageId, version, next);
     },
-    onRejected: (err) => handleWriteErrorRef.current(err),
+    onRejected: (err) => handleWriteErrorRef.current(err, undefined, true),
   });
 
   useEffect(() => {
@@ -428,8 +433,20 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   }, [cancel, pageId]);
 
   /** 写操作失败：版本冲突、已提交、已被取走按各自的情况处理；断网时说清楚没改成功（offlineMessage）。 */
+  /** 批阅在别处提交了、这里还有没保存的内容：停止发送草稿，页面变成只读，等机主复制完自己点「换成提交后的样子」。 */
+  const holdForCopy = useCallback(
+    (message: string) => {
+      cancel();
+      setHeld((prev) => prev ?? message);
+    },
+    [cancel],
+  );
+  useEffect(() => {
+    if (held) toast(held);
+  }, [held, toast]);
+
   const handleWriteError = useCallback(
-    (err: unknown, offlineMessage: string = OFFLINE_ACTION_MESSAGE) => {
+    (err: unknown, offlineMessage: string = OFFLINE_ACTION_MESSAGE, fromDraft = false) => {
       if (isNetworkError(err)) {
         toast(offlineMessage);
         return;
@@ -442,6 +459,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       if (code === 'review_submitted') {
         // 自己刚提交时在途的草稿请求会收到这个错误，忽略。
         if (reviewRef.current?.state === 'submitted') return;
+        // 草稿没存上、批注写了一半：先不重新加载（重新加载会清掉本机草稿），停止发送，让机主先复制
+        if (fromDraft || popOpenRef.current || sideEditorOpen()) {
+          holdForCopy(heldMessage(isReport));
+          return;
+        }
         toast(submittedElsewhereMessage(isReport));
         onReload();
         return;
@@ -459,13 +481,14 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       }
       toast(errorMessage(err));
     },
-    [detectConflict, onReload, toast, isReport],
+    [detectConflict, onReload, toast, isReport, holdForCopy],
   );
   handleWriteErrorRef.current = handleWriteError;
 
   /** 跳到最新版：把这一版还没提交的答案带过去（新版本还没有批阅记录时），标沿用这一版（本来就是沿用的保留更早的版本号）。 */
   const goLatestCarrying = () => {
-    if (conflict?.latest && !conflict.latestHasReview) {
+    // 这一版已经提交过：交过的答案和总评不带到新版本（打开新版本时按上一版的答案预填，已提交的总评不预填，和正常打开一样）
+    if (conflict?.latest && !conflict.latestHasReview && reviewRef.current?.state !== 'submitted') {
       const d = draftRef.current;
       if (Object.keys(d.answers).length > 0 || d.comment.trim()) {
         writeLocalDraft(storage, pageId, conflict.latest, {
@@ -1051,14 +1074,34 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   /** 刷新时要看的最新状态（请求回来时组件已经重新渲染过）。blocked：正在提交、确认弹窗开着，这时不刷新。 */
   const liveRef = useRef({ pageStatus, conflict, saveStatus, blocked: false });
   liveRef.current = { pageStatus, conflict, saveStatus, blocked: busy || confirm !== null };
-  /** 「先不刷新」已经提示过的那次别处的改动：同一次不再提示。 */
-  const heldNoticeRef = useRef<string | null>(null);
 
+  /**
+   * 刷新后正文上方多出、少了东西（例如新的回复卡片、页头折行）时正文不能跳。有滚动锚定的浏览器自己会补；
+   * 没有的（iOS 26 及更早的 Safari）在换数据前记下屏幕上第一段正文的位置，渲染后把滚动位置补回来。
+   */
+  const scrollAnchorRef = useRef<{ el: Element; top: number } | null>(null);
+  const rememberScrollAnchor = () => {
+    if (scrollY <= 0 || typeof CSS === 'undefined' || CSS.supports('overflow-anchor', 'auto')) return;
+    const el = Array.from(document.querySelectorAll('.doc [data-block]')).find((b) => b.getBoundingClientRect().bottom > 0);
+    if (el) scrollAnchorRef.current = { el, top: el.getBoundingClientRect().top };
+  };
+  useLayoutEffect(() => {
+    const anchor = scrollAnchorRef.current;
+    if (!anchor) return;
+    scrollAnchorRef.current = null;
+    if (!anchor.el.isConnected) return;
+    const delta = anchor.el.getBoundingClientRect().top - anchor.top;
+    if (Math.abs(delta) >= 1) window.scrollBy(0, delta);
+  });
+
+  const refreshSeqRef = useRef(0);
   /** 重新取详情，按 refresh.ts 的规则更新。取不到（断网、服务器出错）时保持现状，下次回到前台或联网后再取。 */
   const refreshDetail = async () => {
     const w = writesRef.current;
     if (liveRef.current.blocked || w.inFlight > 0) return;
     const count = w.count;
+    // 两次刷新同时在途（回到前台和恢复联网挨着来）：只用最后发出的那次，先发后到的旧响应不要
+    const seq = ++refreshSeqRef.current;
     let fresh: PageDetailResponse;
     try {
       fresh = await api<PageDetailResponse>('GET', refreshPath(pageId, version, isCurrent));
@@ -1066,7 +1109,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       return;
     }
     const live = liveRef.current;
-    if (!aliveRef.current || live.blocked || w.count !== count) return;
+    if (!aliveRef.current || live.blocked || w.count !== count || seq !== refreshSeqRef.current) return;
     const editingNow = popOpenRef.current || sideEditorOpen();
     const unsaved = live.saveStatus === 'pending' || live.saveStatus === 'saving' || live.saveStatus === 'error' || live.saveStatus === 'rejected';
     const plan = planRefresh(
@@ -1080,6 +1123,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         setConflict(plan.conflict);
         return;
       case 'update':
+        rememberScrollAnchor();
         onFreshDetail?.(fresh, false);
         setPageStatus(fresh.page.status);
         if (plan.takeReview) {
@@ -1098,10 +1142,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         else onReload();
         return;
       case 'hold':
-        if (heldNoticeRef.current !== plan.key) {
-          heldNoticeRef.current = plan.key;
-          toast(plan.message);
-        }
+        holdForCopy(plan.message);
         return;
       case 'skip':
         return;
@@ -1246,7 +1287,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
           decision={d}
           index={(decisionIndex.get(d.id) ?? 0) + 1}
           answer={answers[d.id]}
-          editable={editable}
+          editable={editable && oneTap === null}
           carry={carry[d.id] ?? null}
           changes={decisionTags(decChanges.get(d.id), carry[d.id] ?? null)}
           need={need.has(d.id)}
@@ -1411,7 +1452,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       value={comment}
       maxLength={COMMENT_MAX_CHARS}
       // 汇报点了「已阅」、还在提交或找下一份时不再改（没有确认弹窗挡着）
-      readOnly={isReport && busy}
+      readOnly={oneTap !== null || (isReport && busy)}
       onChange={(e) => commit({ comment: e.target.value })}
       onBlur={() => {
         // 离开总评框就收回去（切到别的应用时也会失焦，那时不收）
@@ -1589,6 +1630,14 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         </MarkLabel>
       );
       text = conflict.latest ? `Agent 刚发布了第 ${conflict.latest} 版，这一版不能再提交` : 'Agent 刚发布了新版本，这一版不能再提交';
+    } else if (held) {
+      chip = <MarkLabel kind="idle">已在别处提交</MarkLabel>;
+      text = '这里没保存的内容还在，复制下来后再刷新';
+      actions = (
+        <button type="button" className="btn sm primary" onClick={onReload}>
+          换成提交后的样子
+        </button>
+      );
     } else if (archived) {
       chip = <MarkLabel kind="idle">已归档</MarkLabel>;
       text = isReport ? '页面已归档，恢复后才能点「已阅」' : '页面已归档，恢复后才能批阅';
@@ -1714,6 +1763,22 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
           {advancedFrom ? <AdvanceNotice from={advancedFrom} msgId={advancedMsgId} onDismiss={() => onAdvancedDismiss?.()} /> : null}
 
           <div className="r-banners">
+            {held && !conflict ? (
+              <div className="banner revise" role="alert">
+                <span className="ico" aria-hidden="true">
+                  !
+                </span>
+                <div className="grow">
+                  <b>{isReport ? '这份汇报已经在别处点了「已阅」。' : '这份批阅已经在别处提交。'}</b>
+                  <div className="sub">这里还有没保存的内容，页面先不刷新：需要的话先复制下来，再换成提交后的样子。</div>
+                </div>
+                <div className="acts">
+                  <button type="button" className="btn sm primary" onClick={onReload}>
+                    换成提交后的样子
+                  </button>
+                </div>
+              </div>
+            ) : null}
             {conflict ? (
               <div className="banner revise" role="alert">
                 <span className="ico" aria-hidden="true">
@@ -1721,8 +1786,14 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                 </span>
                 <div className="grow">
                   <b>Agent 刚发布了{conflict.latest ? `第 ${conflict.latest} 版` : '新版本'}。</b>
-                  {isReport ? '这一版不能再点「已阅」了。' : '这一版已不能再批阅。'}
-                  <div className="sub">{conflictNote(conflict, annotations.length > 0)}</div>
+                  {submitted ? (
+                    <div className="sub">{isReport ? '这一版你已经点过「已阅」，去新版本看看改了什么。' : '这一版你已经提交过，去新版本看看改了什么。'}</div>
+                  ) : (
+                    <>
+                      {isReport ? '这一版不能再点「已阅」了。' : '这一版已不能再批阅。'}
+                      <div className="sub">{conflictNote(conflict, annotations.length > 0)}</div>
+                    </>
+                  )}
                 </div>
                 <div className="acts">
                   <button type="button" className="btn sm primary" onClick={goLatestCarrying}>

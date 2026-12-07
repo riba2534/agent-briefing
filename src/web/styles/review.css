@@ -121,6 +121,8 @@
 .review-page .rec-text{font-size:15.5px;line-height:1.7;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* 这一版改了什么：Agent 写的 changes 在前、字大一些；自动标出的改动（总括）跟在后面，章节名可以点 */
+.review-page .rec-line.vd-said{padding:0;background:none;box-shadow:none;gap:8px;margin-top:2px}
+.review-page .vd-said .rec-ico{width:15px;height:15px;margin-top:3px}
 .review-page .vd-changes{margin:0;font-size:16.5px;line-height:1.65;font-weight:500;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;text-wrap:pretty}
 .review-page .vd-auto{margin:6px 0 0;font-size:13.5px;line-height:1.7;color:var(--ink-2);overflow-wrap:anywhere}
 .review-page .vd-auto.solo{margin-top:0;font-size:15px;color:var(--ink)}

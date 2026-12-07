@@ -10,7 +10,7 @@
  *   这里还有没保存的内容（打开的批注编辑框、还没存到服务端的草稿）时先不重建，只提示，免得把它们清掉。
  */
 import type { PageDetailResponse, PageStatusDTO, ReviewDTO } from '../../shared/web-api';
-import { conflictFromDetail, submittedElsewhereMessage, type VersionConflict } from './versions';
+import { conflictFromDetail, heldMessage, submittedElsewhereMessage, type VersionConflict } from './versions';
 
 /** 批阅视图手上的情况（取回详情时的最新值）。 */
 export interface RefreshLocal {
@@ -75,13 +75,12 @@ export function planRefresh(local: RefreshLocal, fresh: PageDetailResponse): Ref
     if (before === 'open') message = submittedElsewhereMessage(report);
     else if (after === 'open') message = report ? '「已阅」在别处撤回了，页面已刷新' : '这份批阅在别处撤回了提交，页面已刷新';
     else message = report ? '这份汇报在别处重新点过「已阅」，页面已刷新' : '这份批阅在别处重新提交过，页面已刷新';
-    if (editableBefore && (local.editing || local.draftUnsaved)) {
+    // 批注编辑框开着（包括在别处归档时特意留着的）就先不重建；草稿没存上只在这一版本来能改时才算
+    if (local.editing || (editableBefore && local.draftUnsaved)) {
       return {
         kind: 'hold',
         key: `${after}|${fresh.page.status}`,
-        message: report
-          ? '这份汇报已经在别处点了「已阅」。这里还有没保存的内容，页面先不刷新，需要的话先复制下来'
-          : '这份批阅已经在别处提交。这里还有没保存的内容，页面先不刷新，需要的话先复制下来',
+        message: heldMessage(report),
       };
     }
     return { kind: 'rebuild', message };

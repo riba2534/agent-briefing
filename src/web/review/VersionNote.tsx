@@ -1,5 +1,6 @@
 import type { Decision, TocEntry } from '../../shared/briefing/types';
 import type { VersionDiff } from '../../shared/briefing/version-diff';
+import { IconSparkle } from '../components/icons';
 import { headingAnchorId } from './markdown';
 import { diffSummary } from './version-diff';
 
@@ -24,7 +25,16 @@ export function VersionNote({ diff, changes, toc, decisions, onJumpSection }: Ve
   return (
     <div className="ov-sec vd-note">
       <div className="ov-label">这一版改了什么</div>
-      {changes ? <p className="vd-changes">{changes}</p> : null}
+      {changes ? (
+        // Agent 自己说的，和网站比对出来的总括分开：照「Agent 推荐」的样子标出来源
+        <div className="rec-line vd-said">
+          <IconSparkle className="rec-ico" />
+          <div className="rec-body">
+            <div className="rec-label">Agent 说</div>
+            <p className="vd-changes">{changes}</p>
+          </div>
+        </div>
+      ) : null}
       {parts ? (
         <p className={`vd-auto${changes ? '' : ' solo'}`}>
           {parts.map((p, i) =>

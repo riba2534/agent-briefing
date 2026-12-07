@@ -28,6 +28,13 @@ export function submittedElsewhereMessage(report: boolean): string {
   return report ? '这份汇报已经在别处点了「已阅」，页面已刷新' : '这份批阅已经在别处提交，页面已刷新';
 }
 
+/** 批阅在别处提交了、这里还有没保存的内容（先不刷新）时的提示。 */
+export function heldMessage(report: boolean): string {
+  return report
+    ? '这份汇报已经在别处点了「已阅」。这里还有没保存的内容，页面先不刷新，需要的话先复制下来'
+    : '这份批阅已经在别处提交。这里还有没保存的内容，页面先不刷新，需要的话先复制下来';
+}
+
 export interface VersionOption {
   value: number;
   label: string;
