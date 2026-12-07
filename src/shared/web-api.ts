@@ -3,6 +3,7 @@
  * 路由清单和错误码见 CONTRACT.md。时间字段都是 ISO 8601 UTC 字符串。
  */
 import type { AnnotationAnchor, AnnotationKind, PageType, ReviewAnswers, Verdict } from './briefing/types';
+import type { VersionDiff } from './briefing/version-diff';
 
 /* ---------------- 账号 ---------------- */
 
@@ -429,6 +430,11 @@ export interface PageDetailResponse {
    * 当前版本还没开始批时，按题目 id 预填 answers 并标「沿用第 N 版」，comment 不为空时预填总评。
    */
   previousReview: PreviousReviewDTO | null;
+  /**
+   * 正在看的这一版和紧挨着的上一版比改了什么（章节、选择题、页头字段）。第 1 版、上一版读不出来时为 null；
+   * 旧服务端不返回（undefined），前端按没有处理。查看旧版本时也返回（和那一版的上一版比）。
+   */
+  versionDiff?: VersionDiff | null;
 }
 
 export interface PreviousReviewDTO {

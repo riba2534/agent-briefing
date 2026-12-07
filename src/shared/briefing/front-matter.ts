@@ -1,6 +1,7 @@
 import { isSafeWebUrl } from '../safe-url';
 import { charCount, forbiddenChar, type DocsAnchor, type IssueCollector } from './issues';
 import {
+  CHANGES_MAX_CHARS,
   RELATED_LINK_LABEL_MAX,
   RELATED_LINKS_MAX,
   REPORT_OUTCOMES,
@@ -16,7 +17,7 @@ import {
 } from './types';
 import { entriesOf, isEmptyValue, parseYaml, scalarString, type YEntry, type YValue } from './yaml';
 
-const KNOWN_FIELDS = ['title', 'summary', 'type', 'stage', 'recommendation', 'path', 'slug', 'replies', 'outcome', 'links'];
+const KNOWN_FIELDS = ['title', 'summary', 'type', 'stage', 'recommendation', 'path', 'slug', 'replies', 'outcome', 'links', 'changes'];
 
 /** 只用于汇报的字段：方案里写了只给警告、忽略。 */
 const REPORT_ONLY_FIELDS = ['outcome', 'links'];
@@ -138,7 +139,27 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
     replies: readReplies(fields.get('replies'), issues),
     outcome,
     links,
+    changes: readChanges(fields.get('changes'), issues),
   };
+}
+
+/** changes：这一版改了什么，可选，可多行，最多 CHANGES_MAX_CHARS 字。 */
+function readChanges(entry: YEntry | undefined, issues: IssueCollector): string | null {
+  const text = readOptionalString(entry, 'changes', issues, true);
+  if (text === null || !entry) return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  if (charCount(trimmed) > CHANGES_MAX_CHARS) {
+    typeError(
+      issues,
+      entry,
+      'changes',
+      `changes 最多 ${CHANGES_MAX_CHARS} 字，现在是 ${charCount(trimmed)} 字`,
+      `changes 只写一两句话说明这一版改了什么，例如：changes: 按你的选择改用对象存储，补了「风险」一节；细节写进正文`,
+    );
+    return null;
+  }
+  return trimmed;
 }
 
 /**

@@ -54,6 +54,7 @@ describe('fixtures/example.md', () => {
       type: 'plan',
       outcome: null,
       links: [],
+      changes: null,
     });
   });
 

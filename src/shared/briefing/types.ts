@@ -12,6 +12,8 @@ export type BriefingIssue = ApiErrorItem;
 export const MAX_SOURCE_BYTES = 1024 * 1024;
 export const SUMMARY_MAX_CHARS = 200;
 export const TITLE_MAX_CHARS = 120;
+/** front matter 的 changes（这一版改了什么）最多几个字。 */
+export const CHANGES_MAX_CHARS = 300;
 
 export interface StageInfo {
   steps: string[];
@@ -73,6 +75,11 @@ export interface FrontMatter {
   outcome: ReportOutcome | null;
   /** 汇报的相关链接；没写或是方案时为空数组。 */
   links: RelatedLink[];
+  /**
+   * 这一版改了什么：Agent 发新版本时写的一句话（可多行），显示在页首，和自动标出的改动放在一起。
+   * 方案和汇报都能用；没写为 null。第 1 版写了也照样显示（没有上一版可比）。
+   */
+  changes: string | null;
 }
 
 /** slug 规则：小写字母、数字、连字符，1–80 位，不能以连字符开头或结尾，不能以 pg_ 开头。 */
