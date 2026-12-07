@@ -27,6 +27,19 @@ export interface AnnotationReply {
   reply: string;
 }
 
+/** front matter 的 replies 里回复某一版总评的一项：{ comment: 2, reply: "…" }。 */
+export interface CommentReply {
+  /** 回复第几版的总评。 */
+  version: number;
+  /** 去掉首尾空白后的回复。 */
+  reply: string;
+  /** 这一项在 replies 列表里的位置（从 0 开始），警告里用来指出是第几项。 */
+  index: number;
+}
+
+/** Agent 的一条回复或进展最多几个字（按码点，去掉首尾空白后）。front matter 里回复总评也按它限制。 */
+export const NOTE_TEXT_MAX_CHARS = 1000;
+
 /**
  * 页面类型：plan 方案（默认，用户作答、给结论）；report 汇报（用户看完点「已阅」，可以写批注）。
  * 由 front matter 的 type 字段决定，按版本算：同一个页面的不同版本可以是不同类型。
@@ -70,7 +83,10 @@ export interface FrontMatter {
   /** 原样保留 Agent 写的 path（未规范化）；规范化由服务端用 normalizeFolderPath 做。 */
   path: string | null;
   slug: string | null;
+  /** replies 里回复批注的项。 */
   replies: AnnotationReply[];
+  /** replies 里回复总评的项（{ comment: 版本号, reply }），按书写顺序。 */
+  commentReplies: CommentReply[];
   /** 汇报的结果状态；没写或是方案时为 null。 */
   outcome: ReportOutcome | null;
   /** 汇报的相关链接；没写或是方案时为空数组。 */

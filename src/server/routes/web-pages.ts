@@ -7,6 +7,7 @@ import { badRequest, notFound } from '../lib/errors';
 import { readJson } from '../lib/validate';
 import type {
   AnnotationResponse,
+  MarkNotesSeenResponse,
   OkResponse,
   PageDetailResponse,
   PageListResponse,
@@ -22,6 +23,7 @@ import { getPageDetail } from '../pages/detail';
 import { isStatusFilter, listPagesForWeb } from '../pages/listing';
 import { reopenReview, saveDraft, submitReview } from '../pages/review';
 import { createAnnotation, deleteAnnotation, resolveAnnotation, updateAnnotation } from '../pages/annotations';
+import { markNotesSeen, normalizeUpTo } from '../pages/notes';
 
 const versionSchema = z.number().int().min(1);
 const answerSchema = z.object({
@@ -68,6 +70,7 @@ const createAnnotationSchema = z.object({ version: versionSchema, anchor: anchor
 const updateAnnotationSchema = z.object({ kind: kindSchema.optional(), body: z.string().max(20_000).optional(), pageVersion: versionSchema.optional() });
 const resolveSchema = z.object({ resolved: z.boolean(), pageVersion: versionSchema.optional() });
 const moveSchema = z.object({ folderId: z.string().max(100).nullable() });
+const notesSeenSchema = z.object({ upTo: z.string({ error: 'upTo 必须是字符串' }).max(100) });
 
 /** DELETE 没有请求体，页面所在的版本放在查询参数 ?pageVersion= 里；不传（或为空）时不查。 */
 function pageVersionQuery(value: string | undefined): number | undefined {
@@ -152,6 +155,17 @@ export function webPageRoutes(deps: AppDeps): Hono<AppEnv> {
     const annotation = getOwnedAnnotation(db, currentUser(c), c.req.param('annotationId'));
     const body = await readJson(c, resolveSchema);
     return c.json<AnnotationResponse>({ annotation: resolveAnnotation(deps, annotation, body.resolved, body.pageVersion) });
+  });
+
+  // 机主看到了 Agent 的回复和进展：upTo（前端显示出来的最新一条的 createdAt）及之前写的标为已看。不改页面状态和更新时间
+  app.post('/pages/:pageId/notes/seen', requireUser, async (c) => {
+    const page = getOwnedPage(db, currentUser(c), c.req.param('pageId'));
+    const body = await readJson(c, notesSeenSchema);
+    const upTo = normalizeUpTo(body.upTo);
+    if (upTo === null) {
+      throw badRequest('invalid_request', 'upTo 不是合法的时间', { field: 'upTo', hint: '传显示出来的最新一条的 createdAt（ISO 8601）' });
+    }
+    return c.json<MarkNotesSeenResponse>({ unseen: markNotesSeen(deps, page.id, upTo) });
   });
 
   app.post('/pages/:pageId/move', requireUser, async (c) => {

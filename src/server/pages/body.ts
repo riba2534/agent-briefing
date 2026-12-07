@@ -63,7 +63,7 @@ function unsupported(deps: AppDeps, message: string): ApiError {
 }
 
 /** 按流读取请求体，超过 cap 字节立即停止。 */
-async function readCapped(req: Request, cap: number, onTooLarge: () => ApiError): Promise<Buffer> {
+export async function readCapped(req: Request, cap: number, onTooLarge: () => ApiError): Promise<Buffer> {
   const declared = Number(req.headers.get('content-length') ?? '');
   if (Number.isFinite(declared) && declared > cap) throw onTooLarge();
   if (!req.body) return Buffer.alloc(0);

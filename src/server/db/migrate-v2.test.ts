@@ -369,8 +369,9 @@ function expectHealthy(db: DatabaseSync): void {
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
 }
 
-/** 用新程序（完整的应用）打开一个已经迁移好的库。 */
+/** 用新程序（完整的应用）打开一个已经迁移好的库。新程序启动时先把库迁到它认识的最新结构版本（和 openDb 一样）。 */
 function newProgram(db: Db, dir: string): TestContext {
+  migrate(db, MIGRATIONS, () => {});
   const clock = { now: NOW };
   const deps: AppDeps = createDeps({ db, config: testConfig({ dataDir: dir, dbPath: db.filename }), now: () => clock.now });
   return { deps, app: createApp(deps), clock };
@@ -836,9 +837,9 @@ describe('迁移 2：从上一版的库升级', () => {
     // 回滚期间用旧链接注册的用户：补数补上了 invite_id，用户列表里能看到他用的邀请
     expect(db.get('SELECT invite_id FROM users WHERE id = ?', 'us_frank')).toEqual({ invite_id: 'iv_rb_used' });
     expect(listUsers(t.deps).find((u) => u.id === 'us_frank')!.invite).toMatchObject({ id: 'iv_rb_used', code: null });
-    // 补数可以重复执行：再启动一次不再改任何行
+    // 补数可以重复执行：新程序再启动一次不再改任何行
     const again: string[] = [];
-    migrate(db, V2, (m) => again.push(m));
+    migrate(db, MIGRATIONS, (m) => again.push(m));
     expect(again).toEqual([]);
     expectHealthy(db.raw);
     db.close();

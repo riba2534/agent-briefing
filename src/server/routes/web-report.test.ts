@@ -131,7 +131,7 @@ describe('SpaceDTO.counts.pendingReports', () => {
     const { t, alice } = await setup();
     expect((await space(t, alice)).counts).toMatchObject({ pending: 0, pendingReports: 0 });
     const ids = await seed(t, alice);
-    expect((await space(t, alice)).counts).toEqual({ pages: 4, pending: 2, pendingReports: 1, reviewed: 2, archived: 1, folders: 3, keys: 1 });
+    expect((await space(t, alice)).counts).toEqual({ pages: 4, pending: 2, pendingReports: 1, reviewed: 2, archived: 1, folders: 3, keys: 1, unseenNotes: 0 });
 
     tick(t);
     await submit(t, alice.auth, ids.C, { version: 1, verdict: 'approve' });

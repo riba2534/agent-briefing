@@ -13,6 +13,7 @@ export function llmsTxt(publicUrl: string): string {
 - [折叠块](${publicUrl}/agent-guide.md#details): > [!DETAILS] 标题，长日志和过程细节默认收起
 - [图片](${publicUrl}/agent-guide.md#images): 用 data 地址内联 png / jpeg / webp，先压缩；外链图片不显示
 - [取批阅结果](${publicUrl}/agent-guide.md#review): GET /api/v1/pages/{ref}/review?wait=50；方案 status 为 pending 时再等，为 archived（页面已归档）时不要再等；汇报不用等，之后不带 wait 再取
+- [回复和进展](${publicUrl}/agent-guide.md#notes): 不需要用户重新决定的事不发新版本：POST /api/v1/pages/{ref}/notes 回复总评、回复批注或写进展（例如已按用户的选择做完）；网站不会通知用户，写完在对话里告诉用户
 - [错误码](${publicUrl}/agent-guide.md#errors): 错误格式和常见错误的改法
 - [OpenAPI](${publicUrl}/openapi.json): 机器可读的接口描述（OpenAPI 3.1）
 `;
