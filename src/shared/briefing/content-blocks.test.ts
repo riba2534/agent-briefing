@@ -381,10 +381,10 @@ describe('内联图片：不合格的给警告 invalid_image，不显示', () =>
     return e;
   }
 
-  it('类型不对：svg、gif、其他类型、没写类型；hint 说怎么改', () => {
-    const svg = bad(`data:image/svg+xml;base64,${MARK}`);
-    expect(svg.message).toContain('类型是 image/svg+xml，只支持 PNG、JPEG、WebP');
-    expect(svg.hint).toContain('转成 PNG');
+  it('类型不对：gif、其他类型、没写类型；hint 说怎么改（image/svg+xml 按 ```svg 的规则校验，见 svg.test.ts）', () => {
+    const svg = bad(`data:image/svg;base64,${MARK}`);
+    expect(svg.message).toContain('类型是 image/svg，只支持 PNG、JPEG、WebP、SVG');
+    expect(svg.hint).toContain('```svg');
     expect(bad(`data:image/gif;base64,${MARK}`).hint).toContain('PNG 截图');
     const bmp = bad(`data:image/bmp;base64,${MARK}`);
     expect(bmp.message).toContain('image/bmp');

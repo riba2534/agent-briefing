@@ -4,12 +4,16 @@ import remarkFrontmatter from 'remark-frontmatter';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
+import { isChartCode, parseChart } from './chart';
 import { isDecisionCode, parseDecision } from './decision';
+import { isFlowCode, parseFlow } from './flow';
 import { parseFrontMatter, reportMissingFrontMatter } from './front-matter';
 import { oversizeImageNote, validateInlineImages } from './images';
 import { IssueCollector, sortIssues } from './issues';
 import { extractAlert, extractDetails, markNestedAlerts, sanitizeBody } from './markdown';
 import { isMetricsCode, parseMetrics } from './metrics';
+import { isSvgCode, parseSvgBlock } from './svg';
+import { isTimelineCode, parseTimeline } from './timeline';
 import {
   MAX_SOURCE_BYTES,
   type BriefingBlock,
@@ -104,6 +108,18 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
     } else if (node.type === 'code' && isMetricsCode(node)) {
       const metrics = parseMetrics(node, issues);
       if (metrics) block.metrics = metrics;
+    } else if (node.type === 'code' && isSvgCode(node)) {
+      const svg = parseSvgBlock(node, issues);
+      if (svg) block.svg = svg;
+    } else if (node.type === 'code' && isChartCode(node)) {
+      const chart = parseChart(node, issues);
+      if (chart) block.chart = chart;
+    } else if (node.type === 'code' && isFlowCode(node)) {
+      const flow = parseFlow(node, issues);
+      if (flow) block.flow = flow;
+    } else if (node.type === 'code' && isTimelineCode(node)) {
+      const timeline = parseTimeline(node, issues);
+      if (timeline) block.timeline = timeline;
     }
     blocks.push(block);
   });

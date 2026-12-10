@@ -1,9 +1,11 @@
 /**
  * 内联图片（![说明](data:image/png;base64,...)）的校验：类型、base64、文件头特征、宽高。
+ * SVG（data:image/svg+xml;base64,...）解开后按 ```svg 代码块的规则校验（svg.ts），不合格给 invalid_svg 警告。
  * 纯函数，浏览器和 Node 都能运行（不用 Buffer）。错误信息里只写行号、类型、大小、宽高，绝不带 base64 数据。
  */
 import type { Image, Nodes, RootContent } from 'mdast';
 import type { IssueCollector } from './issues';
+import { checkSvgSource, SVG_MAX_BYTES, svgDataUrl } from './svg';
 import { INLINE_IMAGE_KEY, type InlineImage, type InlineImageMime } from './types';
 
 /** 宽、高各自的上限（像素）。 */
@@ -19,18 +21,19 @@ const ALLOWED = new Map<string, InlineImageMime>([
   ['image/jpeg', 'image/jpeg'],
   ['image/jpg', 'image/jpeg'],
   ['image/webp', 'image/webp'],
+  ['image/svg+xml', 'image/svg+xml'],
 ]);
-const MIMES: readonly string[] = ['image/png', 'image/jpeg', 'image/webp'];
+const MIMES: readonly string[] = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
 
 type Detected = 'png' | 'jpeg' | 'webp' | 'gif' | 'svg' | 'bmp';
 
-const MIME_OF: Partial<Record<Detected, InlineImageMime>> = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' };
+const MIME_OF: Partial<Record<Detected, InlineImageMime>> = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml' };
 const NAME_OF: Record<Detected, string> = { png: 'PNG', jpeg: 'JPEG', webp: 'WebP', gif: 'GIF', svg: 'SVG', bmp: 'BMP' };
 
 const RESIZE_HINT = '缩小到宽 1600 像素以内再内联（例如 sips -Z 1600 shot.png，或 magick shot.png -resize 1600x shot.png）';
-const SVG_HINT = 'SVG 先转成 PNG 再内联（例如 rsvg-convert -o out.png in.svg）；图片在网上的话，正文里换成链接 [说明](https://…)';
+const SVG_HINT = 'SVG 写成 data:image/svg+xml;base64,<base64 数据>，或者更简单：把 SVG 源码直接写进 ```svg 代码块（#svg）';
 const GIF_HINT = '不支持 GIF（动图）：换成一张 PNG 截图；图片在网上的话，正文里换成链接 [说明](https://…)';
-const OTHER_TYPE_HINT = '只支持 PNG、JPEG、WebP：转成其中一种再内联；图片在网上的话，正文里换成链接 [说明](https://…)';
+const OTHER_TYPE_HINT = '只支持 PNG、JPEG、WebP 和 SVG：转成其中一种再内联；图片在网上的话，正文里换成链接 [说明](https://…)';
 const BASE64_HINT = '写成 data:image/png;base64,<base64 数据>：只支持 base64 编码（例如 base64 -i shot.png | tr -d \'\\n\' 生成）';
 const BROKEN_HINT = '重新生成 base64（例如 base64 -i shot.png | tr -d \'\\n\'），不要截断，也不要混进其他字符';
 
@@ -73,7 +76,10 @@ function checkImage(node: Image, issues: IssueCollector, page: { pixels: number 
   const mime = ALLOWED.get(declared);
   if (!mime) {
     const hint = declared.startsWith('image/svg') ? SVG_HINT : declared === 'image/gif' ? GIF_HINT : OTHER_TYPE_HINT;
-    fail(shown ? `${where}类型是 ${shown}，只支持 PNG、JPEG、WebP` : `${where}没有写明类型（只支持 image/png、image/jpeg、image/webp）`, hint);
+    fail(
+      shown ? `${where}类型是 ${shown}，只支持 PNG、JPEG、WebP、SVG` : `${where}没有写明类型（只支持 image/png、image/jpeg、image/webp、image/svg+xml）`,
+      hint,
+    );
     return;
   }
   if (comma < 0) {
@@ -81,7 +87,7 @@ function checkImage(node: Image, issues: IssueCollector, page: { pixels: number 
     return;
   }
   if (params.at(-1) !== 'base64') {
-    fail(`${where}（${mime}）没有用 base64 编码`, BASE64_HINT);
+    fail(`${where}（${mime}）没有用 base64 编码`, mime === 'image/svg+xml' ? SVG_HINT : BASE64_HINT);
     return;
   }
 
@@ -91,6 +97,10 @@ function checkImage(node: Image, issues: IssueCollector, page: { pixels: number 
     return;
   }
   const size = formatBytes(b64.length);
+  if (mime === 'image/svg+xml') {
+    checkSvgImage(node, b64, where, size, issues);
+    return;
+  }
   const detected = detectType(b64);
   const actual = detected ? MIME_OF[detected] : undefined;
   if (!detected || actual !== mime) {
@@ -128,6 +138,35 @@ function checkImage(node: Image, issues: IssueCollector, page: { pixels: number 
   page.pixels += width * height;
 
   const image: InlineImage = { mime, src: `data:${mime};base64,${b64.text}`, bytes: b64.length, width, height };
+  ((node.data ??= {}) as Record<string, unknown>)[INLINE_IMAGE_KEY] = image;
+}
+
+/**
+ * data:image/svg+xml;base64 的图片：解开后按 ```svg 代码块的规则校验，合格的和代码块一样重新拼 data 地址、按图片显示。
+ * 宽高是最大显示尺寸（见 SvgImage）；矢量图不占整页的像素额度。
+ */
+function checkSvgImage(node: Image, b64: Base64Bytes, where: string, size: string, issues: IssueCollector): void {
+  const line = node.position?.start.line;
+  const fail = (message: string, hint: string) => issues.warn('invalid_svg', `${where}（SVG，${size}）${message}；这张图不显示，只显示成「图片：说明」`, 'svg', { line, hint });
+  if (b64.length > SVG_MAX_BYTES) {
+    fail(`超过了单张 256 KB 的上限`, '删掉编辑器导出的元数据和注释、合并路径、坐标保留一两位小数');
+    return;
+  }
+  const bytes = new Uint8Array(b64.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = b64.at(i);
+  let source: string;
+  try {
+    source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    fail('不是 UTF-8 文本', '用 UTF-8 保存 SVG 再转 base64；也可以把 SVG 源码直接写进 ```svg 代码块');
+    return;
+  }
+  const r = checkSvgSource(source);
+  if (!r.ok) {
+    fail(`不合格：${r.message}${r.line === undefined ? '' : `（SVG 第 ${r.line} 行）`}`, r.hint);
+    return;
+  }
+  const image: InlineImage = { mime: 'image/svg+xml', src: svgDataUrl(r.source), bytes: b64.length, width: r.width, height: r.height };
   ((node.data ??= {}) as Record<string, unknown>)[INLINE_IMAGE_KEY] = image;
 }
 
