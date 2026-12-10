@@ -236,7 +236,7 @@ ssh ubuntu@server.example.com \
 
 | 路径 | 说明 |
 |---|---|
-| `/api/box/*` | `Cache-Control: no-store`；自己的 CSP（`sandbox allow-scripts`、`default-src 'none'`、`frame-ancestors` 只有本站），不带 `X-Frame-Options`；请求头 `Sec-Fetch-Dest` 不是 `iframe` 时 403 |
+| `/api/box/*` | `Cache-Control: no-store`；自己的 CSP（`sandbox allow-scripts`、`default-src 'none'`、`frame-ancestors` 只有本站和盒子地址自己的源），不带 `X-Frame-Options`；请求头 `Sec-Fetch-Dest` 不是 `iframe` 时 403 |
 | `/box-lib/*` | 带哈希的文件 `public, max-age=31536000, immutable`（升级库之后文件名跟着变），固定地址和清单 `public, max-age=86400`；都带 `Cross-Origin-Resource-Policy: cross-origin`（盒子是不透明源，加载它们算跨源）；文件不存在时 404 |
 
 反向代理不要改写这几个头，也不要给 `/api/box/*` 加缓存。盒子响应还带 `X-DNS-Prefetch-Control: off`。

@@ -33,7 +33,7 @@ const BOX_CSP = [
   "frame-src 'none'",
   "worker-src 'none'",
   "webrtc 'block'",
-  `frame-ancestors ${SITE}`,
+  `frame-ancestors 'self' ${SITE}`,
 ].join('; ');
 
 const PAGE = [
@@ -272,8 +272,8 @@ describe('三种盒子的文档', () => {
     const html = await (await get(t, url('b2'))).text();
     expect(html.startsWith('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="x-dns-prefetch-control" content="off"><script>')).toBe(true);
     expect(html).toContain('color-scheme:light');
-    expect(html).toContain(`parent.postMessage({type:t,height:h},o)`);
-    expect(html).toContain(`var o=${JSON.stringify(SITE)}`);
+    // 报高度的目标源是 '*'：页面的源和 PUBLIC_URL 不一样时消息也送得到（页面按来源窗口核对）
+    expect(html).toContain(`parent.postMessage({type:t,height:h},'*')`);
     expect(html.endsWith('<body><div id="n">0</div><script>document.getElementById("n").textContent = "1"</script></body></html>')).toBe(true);
   });
 
@@ -303,7 +303,7 @@ describe('三种盒子的文档', () => {
     expect(html).toContain('.ab-c{width:100%;height:360px}');
     const json = /<script type="application\/json" id="ab-opt">([\s\S]*?)<\/script>/.exec(html)![1]!;
     expect(JSON.parse(json)).toEqual({ xAxis: { data: ['一', '二'] }, yAxis: {}, series: [{ type: 'bar', data: [1, 2] }] });
-    expect(boxDocument({ kind: 'echarts', content: '{}', height: 500, parentOrigin: SITE })).toContain('.ab-c{width:100%;height:500px}');
+    expect(boxDocument({ kind: 'echarts', content: '{}', height: 500 })).toContain('.ab-c{width:100%;height:500px}');
   });
 
   it('有内置库清单时，Mermaid、ECharts 的模板用带内容哈希的地址（缓存一年）；清单里不像文件名的值不用', async () => {
@@ -326,7 +326,7 @@ describe('三种盒子的文档', () => {
 
   it('去掉 WebRTC 的脚本排在 Agent 的任何脚本之前（片段和完整文档写法都是），把那几个构造函数换成改不回来的 undefined', () => {
     for (const content of ['<script>new RTCPeerConnection()</script>', '<!-- x --><!doctype html><html><head><script>new RTCPeerConnection()</script></head></html>', '<html><script>1</script></html>']) {
-      const html = boxDocument({ kind: 'html', content, height: null, parentOrigin: SITE });
+      const html = boxDocument({ kind: 'html', content, height: null });
       const first = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
       expect(first).toContain('Object.defineProperty(w,n,{value:undefined,writable:false,configurable:false');
       for (const name of WEBRTC_GLOBALS) expect(first).toContain(name);
@@ -341,8 +341,8 @@ describe('三种盒子的文档', () => {
     expect(fullDocumentStart(notDoc)).toBe(-1);
     expect(fullDocumentStart(doc)).toBe(0);
     expect(fullDocumentStart('<!---->'.repeat(2000) + '<!DOCTYPE html><html>')).toBe(14000 + '<!DOCTYPE html>'.length);
-    expect(boxDocument({ kind: 'html', content: notDoc, height: null, parentOrigin: SITE })).toContain(`<body>${notDoc}</body>`);
-    expect(boxDocument({ kind: 'html', content: doc, height: null, parentOrigin: SITE }).endsWith(doc)).toBe(true);
+    expect(boxDocument({ kind: 'html', content: notDoc, height: null })).toContain(`<body>${notDoc}</body>`);
+    expect(boxDocument({ kind: 'html', content: doc, height: null }).endsWith(doc)).toBe(true);
     expect(performance.now() - t0).toBeLessThan(200);
     // 其余写法
     expect(fullDocumentStart('  <!doctype html>\n<html>')).toBe(17);

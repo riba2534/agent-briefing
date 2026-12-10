@@ -7,7 +7,7 @@ import { Hono } from 'hono';
 import type { AppDeps, AppEnv } from '../context';
 import { VersionCache } from '../lib/version-cache';
 import { getPageVersion } from '../pages/common';
-import { boxDocument, siteOrigin } from '../box/document';
+import { boxDocument } from '../box/document';
 import type { BoxLibFiles } from '../box/libs';
 import { verifyBoxToken } from '../box/token';
 import { parseBriefing } from '../../shared/briefing';
@@ -72,7 +72,7 @@ export function boxRoutes(deps: AppDeps, libs: BoxLibFiles): Hono<AppEnv> {
     // 页面已经不在了（空间被删）、主人被停用时不再给，哪怕缓存里还有
     const box = pageVisible(deps, claims.pageId) ? boxesOf(deps, claims.pageId, claims.version)?.get(claims.blockId) : undefined;
     if (!box) return c.text('没有这个盒子', 404);
-    const html = boxDocument({ kind: box.spec.kind, libs, content: box.content, height: box.spec.height, parentOrigin: siteOrigin(deps.config) });
+    const html = boxDocument({ kind: box.spec.kind, libs, content: box.content, height: box.spec.height });
     return c.body(html, 200, { 'Content-Type': 'text/html; charset=utf-8' });
   });
   return r;
