@@ -7,7 +7,7 @@ import { dueText } from '../../shared/live';
 import type { LiveCardDTO } from '../../shared/web-api';
 import { IconClock } from '../components/icons';
 import { formatDateTime, formatRelative } from '../ui/format';
-import { MarkLabel, StatusMark, type MarkKind } from '../ui/StatusChip';
+import { MarkLabel, type MarkKind } from '../ui/StatusChip';
 
 /** 事项状态的记号：等你=琥珀点（需要你处理），Agent 在做=光环，等外部=空心圈，先放着=暂停，已完结=对勾。 */
 export const STATE_MARK: Record<ItemState, MarkKind> = {
@@ -97,9 +97,4 @@ export function UnseenNotes({ card }: { card: Pick<LiveCardDTO, 'notes'> }) {
 /** 「展示」「事项」类型的记号（页面列表、页头）：和汇报的「汇报」小标签同一个样子。 */
 export function LiveTag({ type }: { type: 'item' | 'display' }) {
   return <span className="chip type-tag">{type === 'item' ? '事项' : '展示'}</span>;
-}
-
-/** 状态记号不带文字（窄处用）。 */
-export function StateMark({ state }: { state: ItemState }) {
-  return <StatusMark kind={STATE_MARK[state]} />;
 }
