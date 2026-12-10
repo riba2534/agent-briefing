@@ -5,12 +5,13 @@ import type { AppDeps } from '../context';
 import type { Db, SqlParam } from '../db/db';
 import type { FolderRow, PageRow } from '../auth/rows';
 import { findFolderByPath } from '../folders';
-import type { PageType } from '../../shared/briefing/types';
+import { isLiveType, type PageType } from '../../shared/briefing/types';
 import type { PageListResponse, PageStatusDTO, PageTypeFilter } from '../../shared/web-api';
 import { PAGE_LIST_SELECT, toPageListItem, type PageListRow } from './dto';
 import { agentStatusOf, effectiveStatus, pageRef, pageUrl } from './common';
 import { currentBatchStats, handoverSummaries } from './batches';
 import { noteSummaries } from './notes';
+import { versionFields } from './version-fields';
 import { currentPageType, reportTypeField } from './page-type';
 
 export const STATUS_FILTERS = ['all', 'pending', 'reviewed', 'collected', 'archived'] as const;
@@ -20,21 +21,45 @@ export function isStatusFilter(v: string): v is StatusFilter {
   return (STATUS_FILTERS as readonly string[]).includes(v);
 }
 
+/** Agent API 的状态筛选多一个 live：未归档的活页（事项、展示页）。 */
+export const AGENT_STATUS_FILTERS = [...STATUS_FILTERS, 'live'] as const;
+export type AgentStatusFilter = (typeof AGENT_STATUS_FILTERS)[number];
 
-/** 页面的有效状态（已归档优先）是否落在状态筛选里。和 statusCondition 的 SQL 条件一致。 */
-function matchesStatus(status: PageStatusDTO, filter: StatusFilter): boolean {
+export function isAgentStatusFilter(v: string): v is AgentStatusFilter {
+  return (AGENT_STATUS_FILTERS as readonly string[]).includes(v);
+}
+
+/**
+ * 页面的有效状态（已归档优先）是否落在状态筛选里。和 statusCondition 的 SQL 条件一致。
+ * 活页（库里存 collected）只在全部和已归档里，不算待处理、已处理、已被取走。
+ */
+function matchesStatus(status: PageStatusDTO, filter: StatusFilter, type: PageType): boolean {
   if (filter === 'all') return status !== 'archived';
+  if (filter !== 'archived' && isLiveType(type)) return false;
   return status === filter;
 }
 
 /** 当前版本有 Agent 还没取走的按题提交批次（见 agentStatus）。 */
 const OPEN_BATCH = 'EXISTS (SELECT 1 FROM review_batches b WHERE b.page_id = p.id AND b.version = p.current_version AND b.collected_at IS NULL)';
 
-/** Agent API 的状态筛选：先交的几题还没取走的页面算 reviewed，不算 pending（和 agentStatus 一致）。 */
-function agentStatusCondition(status: StatusFilter): string {
+/**
+ * Agent API 的状态筛选：先交的几题还没取走的页面算 reviewed，不算 pending（和 agentStatus 一致）。
+ * live 是未归档的活页（库里存 collected，再按类型挑，见 agentTypeOk）。
+ */
+function agentStatusCondition(status: AgentStatusFilter): string {
   if (status === 'reviewed') return `p.archived_at IS NULL AND (p.status = 'reviewed' OR (p.status = 'pending' AND ${OPEN_BATCH}))`;
   if (status === 'pending') return `p.archived_at IS NULL AND p.status = 'pending' AND NOT ${OPEN_BATCH}`;
+  if (status === 'live') return `p.archived_at IS NULL AND p.status = 'collected'`;
   return statusCondition(status);
+}
+
+/**
+ * Agent 列表还要按类型挑的情况：筛了类型；live 只要活页；待处理、已处理、已被取走不含活页。都不用挑时为 null（直接在 SQL 里取）。
+ */
+function agentTypeOk(q: Pick<AgentListQuery, 'type' | 'status'>): ((type: PageType) => boolean) | null {
+  const live = q.status === 'live' ? true : q.status === 'all' || q.status === 'archived' ? null : false;
+  if (q.type === 'all' && live === null) return null;
+  return (type) => (q.type === 'all' || type === q.type) && (live === null || isLiveType(type) === live);
 }
 
 function statusCondition(status: StatusFilter): string {
@@ -86,7 +111,7 @@ export function listPagesForWeb(
     ...params,
   );
   const counts = { all: 0, pending: 0, reviewed: 0, collected: 0, archived: 0 };
-  const typeCounts = { plan: 0, report: 0 };
+  const typeCounts = { plan: 0, report: 0, item: 0, display: 0 };
   const types = new Map<string, PageType>();
   const matched: string[] = [];
   for (const row of scope) {
@@ -94,31 +119,35 @@ export function listPagesForWeb(
     types.set(row.id, rowType);
     const rowStatus = effectiveStatus(row);
     const typeOk = type === 'all' || rowType === type;
-    const statusOk = matchesStatus(rowStatus, status);
+    const statusOk = matchesStatus(rowStatus, status, rowType);
     if (typeOk) {
       if (rowStatus === 'archived') counts.archived++;
       else {
         counts.all++;
-        counts[rowStatus]++;
+        // 活页库里存 collected，只算进全部
+        if (!isLiveType(rowType)) counts[rowStatus]++;
       }
     }
     if (statusOk) typeCounts[rowType]++;
     if (typeOk && statusOk) matched.push(row.id);
   }
-  // 按类型筛选时，把这次算出的页面 id 交给 SQL，排序和条数上限照旧在 SQL 里做
-  const typeCond = type === 'all' ? '' : ' AND p.id IN (SELECT value FROM json_each(?))';
+  // 按类型筛选、或者要排除活页时（待处理、已处理、已被取走），把这次算出的页面 id 交给 SQL，排序和条数上限照旧在 SQL 里做
+  const byIds = type !== 'all' || (status !== 'all' && status !== 'archived');
+  const typeCond = byIds ? ' AND p.id IN (SELECT value FROM json_each(?))' : '';
   const rows = db.all<PageListRow>(
     `${PAGE_LIST_SELECT} WHERE ${where} AND ${statusCondition(status)}${typeCond} ${webListOrder(status)} LIMIT ${WEB_LIST_LIMIT}`,
     ...params,
-    ...(type === 'all' ? [] : [JSON.stringify(matched)]),
+    ...(byIds ? [JSON.stringify(matched)] : []),
   );
   // 回复和进展的摘要：整屏一次查询；按题提交的「已交 6/9」只查交过题的页面
   const notes = noteSummaries(db, rows.map((r) => r.id));
   const handovers = handoverSummaries(db, rows);
+  const { item, display, ...base } = typeCounts;
   return {
     items: rows.map((r) => toPageListItem(db, r, types.get(r.id), notes.get(r.id) ?? null, handovers.get(r.id) ?? null)),
     counts,
-    typeCounts,
+    // 范围里没有事项、展示页时不带这两项（和以前的响应一样），前端按 0 处理
+    typeCounts: { ...base, ...(item > 0 ? { item } : {}), ...(display > 0 ? { display } : {}) },
   };
 }
 
@@ -128,7 +157,7 @@ export interface AgentListQuery {
   /** 规范化后的路径；undefined 表示整个空间。 */
   path: string | undefined;
   recursive: boolean;
-  status: StatusFilter;
+  status: AgentStatusFilter;
   /** 按当前版本的类型筛选；all 为全部。 */
   type: PageTypeFilter;
   cursor: { c: string; i: string } | null;
@@ -188,15 +217,16 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
   // 按创建时间倒序：排序键不随取走、发版、归档变化，游标翻页不会漏项
   const order = 'ORDER BY p.created_at DESC, p.id DESC';
   let rows: PageListRow[] = [];
+  const typeOk = agentTypeOk(q);
   if (missingFolder) {
     /* 目录不存在：空列表 */
-  } else if (q.type === 'all') rows = db.all<PageListRow>(`${PAGE_LIST_SELECT} WHERE ${where} ${order} LIMIT ${q.limit + 1}`, ...params);
+  } else if (!typeOk) rows = db.all<PageListRow>(`${PAGE_LIST_SELECT} WHERE ${where} ${order} LIMIT ${q.limit + 1}`, ...params);
   else {
     // 类型不在库里：先只扫 pages 表（不连大字段所在的 page_versions），在内存里按类型挑出 limit + 1 条
     // （多的一条只用来判断还有没有下一页），再一次取出这些行的完整数据
     const ids: string[] = [];
     for (const r of db.all<{ id: string; current_version: number }>(`SELECT p.id, p.current_version FROM pages p WHERE ${where} ${order}`, ...params)) {
-      if (currentPageType(db, r) === q.type) ids.push(r.id);
+      if (typeOk(currentPageType(db, r))) ids.push(r.id);
       if (ids.length > q.limit) break;
     }
     if (ids.length > 0) {
@@ -209,12 +239,28 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
   // 整页结论提交了页面就不是 pending），每次有新的可取结果都会变，轮询时和 slug、version 一起去重
   const stats = currentBatchStats(db, page.map((r) => r.id));
   const items = page.map((r) => {
+    const type = currentPageType(db, r);
+    if (isLiveType(type)) {
+      const f = versionFields(db, r.id, r.current_version);
+      return {
+        id: r.id,
+        slug: r.slug,
+        title: r.title,
+        type,
+        path: r.folder_path ?? '/',
+        status: r.archived_at ? 'archived' : 'live',
+        version: r.current_version,
+        updated_at: r.updated_at,
+        url: pageUrl(deps, r.id),
+        ...(type === 'item' ? { state: f.state, stage: f.stage, next: f.next, due: f.due } : {}),
+      };
+    }
     const s = stats.get(r.id);
     return {
       id: r.id,
       slug: r.slug,
       title: r.title,
-      ...reportTypeField(q.type === 'all' ? currentPageType(db, r) : q.type),
+      ...reportTypeField(type),
       path: r.folder_path ?? '/',
       status: agentStatusOf(effectiveStatus(r), (s?.open ?? 0) > 0),
       version: r.current_version,

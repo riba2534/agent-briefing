@@ -1,12 +1,14 @@
 import { Link, useNavigate } from 'react-router';
+import { isLiveType } from '../../shared/briefing/types';
 import { arrivedAt, type FolderNodeDTO, type PageListItemDTO } from '../../shared/web-api';
-import { StatusChip, TypeTag } from '../ui/StatusChip';
+import { LiveTag, StateLabel } from '../live/parts';
+import { MarkLabel, StatusChip, TypeTag } from '../ui/StatusChip';
 import { formatDateTime, formatRelative } from '../ui/format';
 import { displayPath } from '../pages/lib/folders';
 import { pageHref } from '../pages/lib/space-view';
-import { Dropdown } from './Dropdown';
-import { IconArchive, IconFolder, IconMore, IconMove, IconRestore } from './icons';
+import { IconFolder } from './icons';
 import { NotesHint } from './NotesHint';
+import { PageActionsMenu } from './PageActions';
 
 export interface PageListProps {
   /** 排在最前的子目录（目录视图的「全部」标签下才传） */
@@ -27,10 +29,10 @@ export interface PageListProps {
 
 /**
  * 「待你决定」一列：方案待批阅且有必答题时显示「n 项必答」（琥珀色）；按题提交过的（已经交给 Agent 一部分）显示「已交 6/9」。
- * 汇报没有必答题，为 null。
+ * 汇报没有必答题，为 null。事项、展示页不批阅，也是 null。
  */
 export function decisionText(page: Pick<PageListItemDTO, 'status' | 'requiredCount' | 'type' | 'handover'>): string | null {
-  if (page.type === 'report' || page.status !== 'pending') return null;
+  if (page.type === 'report' || isLiveType(page.type) || page.status !== 'pending') return null;
   if (page.handover && page.handover.done > 0) return `已交 ${page.handover.done}/${page.handover.total}`;
   return page.requiredCount > 0 ? `${page.requiredCount} 项必答` : null;
 }
@@ -39,9 +41,19 @@ export function decisionText(page: Pick<PageListItemDTO, 'status' | 'requiredCou
 export const REPORT_GLANCE_TEXT = '看一眼';
 
 /**
+ * 状态一列：方案、汇报是批阅状态；事项是它的 state（等你、Agent 在做……），展示页写「展示中」，已归档的活页写已归档。
+ */
+function StatusCell({ page }: { page: PageListItemDTO }) {
+  if (!isLiveType(page.type) || page.status === 'archived') return <StatusChip status={page.status} type={page.type} />;
+  if (page.type === 'item' && page.state) return <StateLabel state={page.state} />;
+  return <MarkLabel kind="halo">{page.type === 'item' ? '事项' : '展示中'}</MarkLabel>;
+}
+
+/**
  * 页面列表：一张白纸表格，行之间极细分隔线，悬停变亮；≤960px 每行折成两行（标题摘要 / 状态与时间）。
  * 时间一列是 Agent 发布当前版本的时间，和列表的顺序一致（待处理最早来的在前，其他最新发来的在前，见服务端 webListOrder）。
  * 汇报在标题前有「汇报」小标签，状态写待阅 / 已阅；方案的样子不变。type 缺失（旧服务端）按方案。
+ * 事项、展示页（活页）标题前有「事项」「展示」小标签，状态一列见 StatusCell。
  * Agent 给的标题、摘要、路径都按纯文本显示。
  */
 export function PageList({ folders, pages, showPath, pendingWord = '待批阅', folderHref, onMove, onArchive, onRestore, busyId, now }: PageListProps) {
@@ -108,11 +120,11 @@ export function PageList({ folders, pages, showPath, pendingWord = '待批阅', 
         return (
           <div key={p.id} className={`row${archived ? ' is-archived' : ''}`} role="row" onClick={() => navigate(href)}>
             <div className="c-status" role="cell">
-              <StatusChip status={p.status} type={p.type} />
+              <StatusCell page={p} />
             </div>
             <div className="c-title" role="cell">
               <div className="title">
-                <TypeTag type={p.type} />
+                {isLiveType(p.type) ? <LiveTag type={p.type} /> : <TypeTag type={p.type} />}
                 <Link to={href} onClick={(e) => e.stopPropagation()}>
                   {p.title || '（无标题）'}
                 </Link>
@@ -136,59 +148,13 @@ export function PageList({ folders, pages, showPath, pendingWord = '待批阅', 
               {formatRelative(arrivedAt(p), now)}
             </div>
             <div className="c-act" role="cell">
-              <Dropdown
-                align="right"
-                buttonClassName="icon-btn more-btn"
-                label={`「${p.title}」的操作`}
-                button={<IconMore />}
-              >
-                {(close) => (
-                  <>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="menu-item"
-                      disabled={busyId === p.id}
-                      onClick={() => {
-                        close();
-                        onMove(p);
-                      }}
-                    >
-                      <IconMove />
-                      移动到…
-                    </button>
-                    {archived ? (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="menu-item"
-                        disabled={busyId === p.id}
-                        onClick={() => {
-                          close();
-                          onRestore(p);
-                        }}
-                      >
-                        <IconRestore />
-                        恢复
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="menu-item"
-                        disabled={busyId === p.id}
-                        onClick={() => {
-                          close();
-                          onArchive(p);
-                        }}
-                      >
-                        <IconArchive />
-                        归档
-                      </button>
-                    )}
-                  </>
-                )}
-              </Dropdown>
+              <PageActionsMenu
+                page={p}
+                busy={busyId === p.id}
+                onMove={() => onMove(p)}
+                onArchive={() => onArchive(p)}
+                onRestore={() => onRestore(p)}
+              />
             </div>
           </div>
         );

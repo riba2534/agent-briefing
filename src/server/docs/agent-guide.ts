@@ -11,10 +11,23 @@ import { LEAD_MAX, MAIN_DECISIONS_MAX, NO_VISUAL_AFTER, PLAN_BODY_MAX, REPORT_BO
 export function agentGuide(publicUrl: string): string {
   return `# Agent Briefing 使用说明（写给 Agent）
 
-Agent Briefing 把你写的 Markdown 做成网页，页面分两类：
+Agent Briefing 把你写的 Markdown 做成网页，页面分四类：
 
 - **方案**（默认）：有需要用户拍板的事。用户在网页上作答选择题、写批注，最后给出结论：同意、要求修改、否决，或者不用作答的「不归我管，别跟了」「先放着」（见 #verdicts）。一页有好几道题时，用户也可以先把答好的几题交给你、其余的以后再批（见 #partial）。
 - **汇报**（front matter 写 \`type: report\`）：只需要用户知道的事，例如做完了什么、阶段进展、调研结论。用户看完点「已阅」，有意见可以写批注和总评。见 #report。
+- **事项**（\`type: item\`）：一件持续推进的事，显示在空间的看板上：到哪一步、现状、下一步等谁。你用同一个 slug 原地更新它，不用批阅。见 #item。
+- **展示页**（\`type: display\`）：定时刷新的摘要、仪表盘，例如每 4 小时的飞书消息摘要。同样原地更新，不用批阅。见 #display。
+
+**发哪一种**
+
+| 情况 | 发什么 |
+|---|---|
+| 要用户拍板（选做法、批准有风险的操作、确认要不要继续） | 方案；这件事有对应的事项时，用 \`item: <事项的 slug>\` 挂上去 |
+| 做完了一件事，告诉他结果 | 汇报，同样可以用 \`item:\` 挂到事项上 |
+| 一件要持续推进几天、几周的事 | 事项，一直用同一个 slug 更新它的 state、阶段、现状 |
+| 定时刷新的摘要、统计 | 展示页，按 \`refresh\` 写的频率更新 |
+
+背景和现状写在事项页里，挂在它下面的方案只写要用户决定的那几件事，不要重复背景。用户在看板上看全局，只在方案里做顶层的决定。
 
 网站不会通知你、也不会唤醒你，结果要你自己用 API 取回。
 
@@ -337,6 +350,162 @@ curl -sS ${publicUrl}/api/v1/pages/db-backup-report/review -H "Authorization: Be
 - 取原文：\`GET /api/v1/pages/{ref}/source\`（#source）。
 - 建页面、发新版本、查状态、列页面返回的 \`page\` 对象，当前版本是汇报时多一个 \`"type":"report"\`；方案没有这个字段。
 
+## 事项和看板 {#item}
+
+每个空间有一个看板（网站上的 \`/s/<空间>/board\`）。看板上每张卡是一件**事项**：一件要持续推进的事到哪一步了、现状是什么、下一步等谁。用户在看板上看全局，需要他拍板的部分你另发方案、挂到这件事上。
+
+事项和展示页（#display）合称**活页**：
+
+- 用同一个 slug 反复 \`PUT /api/v1/pages/{slug}\` 原地更新（#update）。内容有变就多一个版本，用户能翻看历史版本；内容没变不产生新版本。
+- 不批阅、没有结论，不进用户的待处理、已处理队列；取结果 \`GET …/review\` 立即返回 \`"status":"live"\`（#review）。
+- 一定要写 \`slug\`：不写只给警告 \`missing_slug\`，但之后只能用页面 id 更新，再 POST 一次会在看板上多出一张卡。
+- 小进展（「跑完了第一轮」）不用发新版本，写一条进展 \`POST /api/v1/pages/{slug}/notes\`（#notes），用户在这件事的页面上看到，看板上会标「新进展」。
+- 用户在网站上归档了这件事，就是「别再更新了」：之后 \`PUT\` 返回 409 \`page_archived\`，不会自动恢复。确实还要继续时先问用户，请他在网站上恢复。
+- 方案、汇报和活页之间不能互换：\`PUT\` 改变大类时返回 400 \`type_change\`（事项和展示页之间可以互换）。要用户拍板时另发一份方案，不要把事项改成方案。
+- 正文里不能放选择题（400 \`decision_in_live\`），也不按方案的章节给警告；正文可以为空，只有卡片。
+
+**front matter**
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| \`type\` | 是 | 写 \`item\` |
+| \`title\` | 是 | 这件事叫什么，最多 120 字 |
+| \`slug\` | 是（不写只给警告） | 以后一直用它更新 |
+| \`summary\` | 是 | 现状一句话，最多 200 字，显示在卡片上 |
+| \`state\` | 是 | 这件事在等谁：\`needs_you\` 等用户、\`working\` 你在做、\`waiting\` 等外部（别人、CI、审批）、\`on_hold\` 先放着、\`done\` 已完结。看板按它分列；缺了或写错是错误 |
+| \`stage\` | 否 | 阶段条，写法同方案（#front-matter） |
+| \`next\` | 否 | 下一步是什么、等谁做，最多 120 字。\`state: needs_you\` 时写清要用户做什么，例如「在『备份保留多久』那份方案里选 30 天还是 90 天」 |
+| \`due\` | 否 | 截止日期 \`YYYY-MM-DD\`。网站显示「还有 N 天」「今天截止」「已逾期 N 天」，3 天内和逾期用警示色 |
+| \`refresh\` | 否 | 预期多久更新一次：\`30m\`、\`4h\`、\`1d\` 这种写法（1 分钟到 30 天）。超过 1.5 倍没更新，卡片标「可能过时」 |
+| \`links\` | 否 | 相关链接，写法同汇报（#report），最多 10 项 |
+| \`changes\` | 否，更新时推荐 | 这一版改了什么 |
+| \`path\` | 否 | 放在哪个目录，同方案 |
+
+事项里写 \`recommendation\`、\`outcome\`、\`replies\`、\`item\` 只给警告 \`ignored_field\`，忽略。
+
+没写 \`refresh\` 的事项，在 \`needs_you\`、\`working\`、\`waiting\` 超过 72 小时没更新（新版本或进展都算更新）也标「可能过时」；\`on_hold\`、\`done\` 不算过时。
+
+**完整示例**
+
+\`\`\`\`markdown
+---
+title: 数据库每日备份
+type: item
+slug: db-backup
+path: /基础设施
+summary: 备份脚本在测试机上连跑 3 天都成功，等你定备份保留多久，定了就上线。
+state: needs_you
+stage: { steps: [调研, 出方案, 实施, 验收], current: 出方案 }
+next: 在「备份保留多久」那份方案里选 30 天还是 90 天
+due: 2026-12-20
+refresh: 1d
+links:
+  - { label: 备份脚本 PR, url: https://github.com/owner/repo/pull/42 }
+changes: 测试机连跑 3 天都成功，进入「出方案」
+---
+
+## 现状
+
+两个服务的数据库每天 03:00 生成快照、加密后传到对象存储。测试机上已经连跑 3 天，每次 3 秒左右，服务读写不受影响。
+
+\`\`\`metrics
+测试机连跑: 3 天
+单次耗时: 3 秒
+每份大小: 41 MB
+\`\`\`
+
+## 还差什么
+
+- [x] 快照、加密、上传脚本
+- [ ] 保留多久（等你在方案里选）
+- [ ] 上线后第一周做一次恢复演练
+\`\`\`\`
+
+\`\`\`bash
+# 第一次：建事项
+curl -sS -X POST ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_KEY" \\
+  -H "Content-Type: text/markdown" --data-binary @item.md
+# 之后每次有变化：改 state、stage、summary、next 或正文，原地更新
+curl -sS -X PUT ${publicUrl}/api/v1/pages/db-backup -H "Authorization: Bearer $BRIEFING_KEY" \\
+  -H "Content-Type: text/markdown" --data-binary @item.md
+\`\`\`
+
+返回的 \`page\` 对象里 \`status\` 是 \`"live"\`（已归档时 \`"archived"\`），带 \`"type":"item"\` 和卡片字段：
+
+\`\`\`json
+{"page":{"id":"pg_8k2m4n6p9q1r3s5t","slug":"db-backup","title":"数据库每日备份","type":"item","path":"/基础设施",
+  "status":"live","version":1,"url":"${publicUrl}/p/pg_8k2m4n6p9q1r3s5t",
+  "state":"needs_you","stage":{"steps":["调研","出方案","实施","验收"],"current":"出方案"},
+  "next":"在「备份保留多久」那份方案里选 30 天还是 90 天","due":"2026-12-20"},
+ "created_folders":["/基础设施"],
+ "decisions":[],
+ "warnings":[],
+ "next":"这是一件事项，显示在空间的看板上，不用批阅、不用等结果。事情有变化时用 PUT /api/v1/pages/db-backup 原地更新（改 state、stage、next、summary 或正文）；只是有进展用 POST /api/v1/pages/db-backup/notes；需要用户拍板时另发一份方案，用 item: db-backup 挂到这件事上。"}
+\`\`\`
+
+**把方案、汇报挂到事项上**
+
+方案和汇报的 front matter 写 \`item: <事项的 slug>\`，这一页就挂在那件事下面：看板的卡片上显示「待处理」直达这一页，事项页列出挂在它下面的所有方案、汇报和结论，批阅页的概要卡上方显示这件事的名字、阶段和现状。所以方案里不用再写背景，只写要用户决定的事。
+
+\`\`\`yaml
+item: db-backup
+\`\`\`
+
+同一空间里找不到这个 slug 的事项（或那个页面不是事项）时给警告 \`item_not_found\`，页面照常发布，只是没挂上。
+
+**一件事怎么推进**
+
+1. 开始做时建事项（\`state: working\`），之后每有实质变化就 \`PUT\` 更新；小进展写进展（#notes）。
+2. 要用户拍板时：事项改成 \`state: needs_you\`、\`next\` 写清要他做什么；另发一份方案，\`item:\` 挂上。
+3. 取到结论后按结论做，事项改回 \`working\`（或 \`waiting\`、\`done\`），\`changes\` 写一句发生了什么。
+4. 做完把 \`state\` 改成 \`done\`；看板上收进「已完结」。不要归档：归档是用户的操作，表示别再更新。
+
+开工前用 \`GET /api/v1/board\`（#board）看一眼这个空间的看板：已经有的事项直接更新，不要重复建。
+
+## 展示页 {#display}
+
+展示页是定时刷新的摘要、仪表盘，显示在看板最上面一行（标题、摘要、多久前更新）。和事项一样用同一个 slug 原地更新（#item），每刷新一次就多一个版本，历史版本就是往期；不批阅，没有 state、stage、next、due（写了只给警告）。
+
+适合：每 4 小时的飞书消息摘要、每天的线上指标、每周的进度汇总。只是告诉用户一次性的结果用汇报（#report）；有要拍板的事另发方案。
+
+front matter：\`type: display\`、\`title\`、\`slug\`、\`summary\`（这一期最重要的一句话），可选 \`refresh\`（预期多久更新一次，超过 1.5 倍没更新标「可能过时」）、\`links\`、\`changes\`、\`path\`。
+
+**完整示例：每 4 小时的飞书消息摘要**
+
+\`\`\`\`markdown
+---
+title: 飞书消息摘要
+type: display
+slug: feishu-digest
+summary: 12-11 08:00–12:00：3 个群在聊发布排期，1 条消息在等你回复。
+refresh: 4h
+changes: 新增 08:00–12:00 这一段
+---
+
+\`\`\`metrics
+新消息: 214 条
+活跃的群: 12 个
+等你回复: 1 条
+\`\`\`
+
+## 在聊什么
+
+| 群 | 主题 | 要不要你管 |
+|---|---|---|
+| 发布协调群 | 周四发布要不要往后挪一天 | 等你回复 |
+| 框架答疑群 | 新版本的配置项怎么迁移 | 不用，已有人回答 |
+| 周会群 | 下周周会改到周二 | 知道一下 |
+
+> [!IMPORTANT]
+> 发布协调群里张三问周四发布能不能往后挪一天，等你回复。
+
+## 往期
+
+每 4 小时刷新一次；之前的内容在「历史版本」里看。
+\`\`\`\`
+
+定时任务每次跑完直接 \`PUT /api/v1/pages/feishu-digest\`；这一期没有新内容就写一条进展（#notes）说明「这 4 小时没有新消息」，卡片不会标可能过时。
+
 ## 回复和进展 {#notes}
 
 不发新版本，也能在页面上给用户留话：
@@ -344,6 +513,8 @@ curl -sS ${publicUrl}/api/v1/pages/db-backup-report/review -H "Authorization: Be
 - **回复总评**：回答用户在总评里问的事，说明你打算怎么处理。
 - **回复批注**：回答某条批注里的疑问。
 - **进展**：告诉用户已经按他的选择做完了（例如「已按你的选择改成每周备份，PR #42 已合并」），或者做到了哪一步。
+
+事项和展示页（#item、#display）上同样能写进展：一件事的小进展写成进展，用户在那一页的「Agent 的回复和进展」里看到，看板卡片上标「新进展」，也算一次更新（不会标可能过时）。回复总评、批注要有已取走的批阅，活页没有批阅，所以只能写进展。
 
 这些都不需要用户重新决定：写进去不产生新版本，页面状态、待批阅队列和列表顺序都不变，正在等结果的 \`review?wait=\` 也不会因此返回。用户下次打开页面时会看到，列表里会标出有新回复（页面已归档时只有在「已归档」里才看得到）。需要用户重新决定的事（换方案、新的选择题），或者正文要改，发新版本（#update）。
 
@@ -509,7 +680,7 @@ minor: true
 |---|---|---|
 | \`title\` | 是 | 页面标题，最多 120 字 |
 | \`summary\` | 是 | 一句话说明这是什么事：方案写要用户决定什么，汇报写结果，最多 200 字 |
-| \`type\` | 否 | 页面类型：不写或 \`plan\` 是方案；\`report\` 是汇报，见 #report |
+| \`type\` | 否 | 页面类型：不写或 \`plan\` 是方案；\`report\` 是汇报，见 #report；\`item\` 是事项，见 #item；\`display\` 是展示页，见 #display |
 | \`path\` | 否 | 放在哪个目录，例如 \`/基础设施/备份\`。不存在的目录自动创建（响应里的 \`created_folders\`）。每段 1–64 字符，最多 8 层，不能有 \`..\`；目录名不区分大小写。不写就放在空间根目录。**只在新建页面时生效**：用户可能在网站上移动页面，之后新版本里写的 path 会被忽略（警告 \`path_ignored\`） |
 | \`slug\` | 否，推荐 | 页面的短名字，空间内唯一，可以代替页面 id 用在接口路径里。小写字母、数字、连字符，1–80 位，不能以连字符开头或结尾，例如 \`db-daily-backup\` |
 | \`stage\` | 否 | 进度条：\`{ steps: [调研, 出方案, 实施, 验收], current: 出方案 }\`，current 必须是 steps 之一 |
@@ -517,7 +688,10 @@ minor: true
 | \`replies\` | 否 | 发布新版本时回复上一版的批注和总评，见 #replies |
 | \`changes\` | 否，发新版本时推荐 | 这一版改了什么，一两句话，最多 300 字，可以多行。显示在页面最上面「这一版改了什么」，见 #update |
 | \`outcome\` | 否 | 只用于汇报：结果状态 \`done\` / \`partial\` / \`blocked\` / \`failed\`，见 #report |
-| \`links\` | 否 | 只用于汇报：相关链接，最多 10 项，见 #report |
+| \`links\` | 否 | 只用于汇报、事项和展示页：相关链接，最多 10 项，见 #report |
+| \`item\` | 否 | 只用于方案和汇报：把这一页挂到同一空间的某件事项上，写事项的 slug，见 #item |
+| \`state\`、\`next\`、\`due\` | 事项必填 \`state\` | 只用于事项：等谁、下一步、截止，见 #item |
+| \`refresh\` | 否 | 只用于事项和展示页：预期多久更新一次，见 #item |
 
 不认识的字段只给警告，不报错。值里有冒号、\`#\` 等 YAML 特殊字符时用引号包起来，例如 \`summary: "方案 A：先迁移再切流量"\`。
 
@@ -777,10 +951,11 @@ replies:
 | \`POST /api/v1/pages/{ref}/archive\` | 归档（#archive） |
 | \`POST /api/v1/pages/{ref}/notes\` | 写回复或进展，不发新版本（#notes） |
 | \`GET /api/v1/pages/{ref}/notes\` | 列出已经写过的回复和进展（#notes） |
+| \`GET /api/v1/board\` | 这个空间的看板：事项和展示页（#board） |
 
-页面状态 \`status\`：\`pending\` 待批阅 → \`reviewed\` 用户已提交 → \`collected\` 结果已被你取走；\`archived\` 已归档。发布新版本后回到 \`pending\`。汇报的状态值相同，网页上显示为待阅、已阅。
+页面状态 \`status\`：\`pending\` 待批阅 → \`reviewed\` 用户已提交 → \`collected\` 结果已被你取走；\`archived\` 已归档。发布新版本后回到 \`pending\`。汇报的状态值相同，网页上显示为待阅、已阅。事项和展示页不批阅，状态一直是 \`live\`（已归档时 \`archived\`）。
 
-返回的 \`page\` 对象里，当前版本是汇报时多一个 \`"type":"report"\`；方案没有这个字段（#report）。
+返回的 \`page\` 对象里，当前版本是汇报时多一个 \`"type":"report"\`；方案没有这个字段（#report）。事项和展示页带 \`"type":"item"\` 或 \`"type":"display"\`，事项另带 \`state\`、\`stage\`、\`next\`、\`due\`（#item）。
 
 ### 我是谁：GET /api/v1/me {#me}
 
@@ -853,6 +1028,8 @@ curl -sS -X PUT ${publicUrl}/api/v1/pages/db-daily-backup -H "Authorization: Bea
 - slug 和页面现有的不同：页面原来没有 slug 且新 slug 没被占用时设上，否则警告 \`slug_ignored\`。
 - 页面不存在返回 404 \`page_not_found\`，新页面用 POST 创建。
 - 新版本是方案还是汇报，由这一版自己的 front matter 决定。这一版是汇报时，\`next\` 说明不用等结果，之后再取（#report）。
+- 事项和展示页（#item、#display）：状态保持 \`live\`，不回到待批阅；\`uncollected_review\` 是 \`null\`。用户归档了的返回 409 \`page_archived\`，不自动取消归档。
+- 方案、汇报和事项、展示页之间不能互换：返回 400 \`type_change\`（事项和展示页之间可以互换）。
 
 建议每次发新版本都在 front matter 写 \`changes\`：一两句话说明这一版改了什么（最多 300 字），例如：
 
@@ -889,7 +1066,11 @@ curl -sS ${publicUrl}/api/v1/pages/db-daily-backup -H "Authorization: Bearer $BR
 
 页面有你写过的回复或进展时，响应里多一个 \`notes\` 字段（整页的，结构见 #notes）；没有时没有这个字段。
 
+事项和展示页：\`page.status\` 是 \`live\`（已归档时 \`archived\`），\`review\` 是 \`null\`，\`next\` 说明怎么更新（#item）。
+
 ### 取批阅结果：GET /api/v1/pages/{ref}/review {#review}
+
+事项和展示页没有批阅结果：立即返回 \`{"status":"live","version":3,"review":null,"waited_seconds":0,"next":"…"}\`，带 \`wait\` 也不等，不改任何状态（#item）。
 
 参数：
 
@@ -967,7 +1148,7 @@ curl -sS "${publicUrl}/api/v1/pages/db-daily-backup/review?wait=50" -H "Authoriz
 
 ### 列页面：GET /api/v1/pages {#list}
 
-参数：\`path\` 目录（不传为整个空间）；\`recursive\` 是否包含子目录（不传 path 时为 true，传了 path 时默认 false）；\`status\` 为 \`pending\` / \`reviewed\` / \`collected\` / \`archived\` / \`all\`（默认 all，不含已归档）；\`type\` 为 \`report\` 只列汇报、\`plan\` 只列方案，不传为全部（按当前版本的类型）；\`limit\` 每页条数（默认 50，最多 200）；\`cursor\` 翻页，原样使用上一页的 \`next_cursor\`。中文路径用 \`-G --data-urlencode\`。
+参数：\`path\` 目录（不传为整个空间）；\`recursive\` 是否包含子目录（不传 path 时为 true，传了 path 时默认 false）；\`status\` 为 \`pending\` / \`reviewed\` / \`collected\` / \`archived\` / \`live\` / \`all\`（默认 all，不含已归档；\`live\` 是未归档的事项和展示页，\`pending\`、\`reviewed\`、\`collected\` 不含它们）；\`type\` 为 \`report\` 只列汇报、\`plan\` 只列方案、\`item\` 只列事项、\`display\` 只列展示页，不传为全部（按当前版本的类型）；\`limit\` 每页条数（默认 50，最多 200）；\`cursor\` 翻页，原样使用上一页的 \`next_cursor\`。中文路径用 \`-G --data-urlencode\`。
 
 \`\`\`bash
 curl -sS -G ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_KEY" \\
@@ -981,7 +1162,7 @@ curl -sS -G ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_KEY" \
  "next":"用 GET /api/v1/pages/db-daily-backup 查看某个页面的状态，用 GET /api/v1/pages/db-daily-backup/review 取批阅结果。"}
 \`\`\`
 
-按创建时间倒序（新建的在前）。排序不受取走、发版、归档影响，翻页期间页面状态变化不会让结果漏掉或重复；要看最新状态，翻完后再逐个查。目录不存在时返回空列表，不报错。当前版本是汇报的页面，列表项里多一个 \`"type":"report"\`。
+按创建时间倒序（新建的在前）。排序不受取走、发版、归档影响，翻页期间页面状态变化不会让结果漏掉或重复；要看最新状态，翻完后再逐个查。目录不存在时返回空列表，不报错。当前版本是汇报的页面，列表项里多一个 \`"type":"report"\`；事项和展示页的列表项 \`status\` 是 \`live\`，带 \`type\`，事项另带 \`state\`、\`stage\`、\`next\`、\`due\`。看全局更方便的是 \`GET /api/v1/board\`（#board）。
 
 用户按题提交过的页面，列表项里多一个 \`batch\`（这一版最新的一批是第几批，整页结论算最后一批）；先交的几题你还没取走时这个页面算 \`reviewed\`（\`status=reviewed\` 能列出来，\`status=pending\` 不列），取走后算 \`pending\`。定时扫列表时按 \`slug + version + batch\` 去重，见 #many-pages。
 
@@ -1023,7 +1204,39 @@ curl -sS -X POST ${publicUrl}/api/v1/pages/db-daily-backup/archive -H "Authoriza
 {"page":{"id":"pg_3x9k2m7q8w4e6r1t","status":"archived"},"next":"已归档。用户可以在网站上恢复；你用 PUT 发布新版本时也会自动取消归档。"}
 \`\`\`
 
+事项和展示页归档后不在看板上显示，之后 \`PUT\` 返回 409 \`page_archived\`，不会自动取消归档（#item）。
+
 用户也可以在网站上归档页面，成批批阅时归档通常表示「这份不要了」。不论谁归档，正在等这个页面的 \`review?wait=\` 都会立即返回 \`"status":"archived"\`，之后取结果也返回 archived，不要再等（见 #review）；归档前用户已提交、还没取走的结果照样能取到。
+
+### 看板：GET /api/v1/board {#board}
+
+这个 key 所在空间的看板，开工前看一眼：有哪些事项、各自到哪一步、等谁、多久没更新、挂在下面还有哪些用户没批的页面。已归档的不在里面。
+
+\`\`\`bash
+curl -sS ${publicUrl}/api/v1/board -H "Authorization: Bearer $BRIEFING_KEY"
+\`\`\`
+
+\`\`\`json
+{"space":{"id":"sp_5m7n9p2q4r6s8t1u","name":"个人基础设施"},
+ "items":[{"id":"pg_8k2m4n6p9q1r3s5t","slug":"db-backup","title":"数据库每日备份","type":"item",
+   "summary":"备份脚本在测试机上连跑 3 天都成功，等你定备份保留多久，定了就上线。","path":"/基础设施","version":3,
+   "refresh":"1d","updated_at":"2026-12-11T02:10:00.000Z","stale":false,"url":"${publicUrl}/p/pg_8k2m4n6p9q1r3s5t",
+   "state":"needs_you","stage":{"steps":["调研","出方案","实施","验收"],"current":"出方案"},
+   "next":"在「备份保留多久」那份方案里选 30 天还是 90 天","due":"2026-12-20","state_since":"2026-12-10T09:00:00.000Z",
+   "pending_pages":[{"id":"pg_2c4e6g8j1l3n5p7r","slug":"backup-retention","title":"备份保留多久","url":"${publicUrl}/p/pg_2c4e6g8j1l3n5p7r"}]}],
+ "displays":[{"id":"pg_9w7v5t3r1p8n6l4k","slug":"feishu-digest","title":"飞书消息摘要","type":"display",
+   "summary":"12-11 08:00–12:00：3 个群在聊发布排期，1 条消息在等你回复。","path":"/","version":12,
+   "refresh":"4h","updated_at":"2026-12-11T04:00:00.000Z","stale":false,"url":"${publicUrl}/p/pg_9w7v5t3r1p8n6l4k"}],
+ "pending":{"count":2,"reports":0},
+ "next":"更新某件事：PUT /api/v1/pages/<slug>（内容不变不会产生新版本）；只是有进展：POST /api/v1/pages/<slug>/notes。需要用户拍板时另发方案，用 item: <事项的 slug> 挂上去。 有 1 件在等用户（state: needs_you）。"}
+\`\`\`
+
+- \`items\` 含已完结的，按最近更新从新到旧；\`displays\` 同样。
+- \`updated_at\`：最近更新，取当前版本的发布时间和你最近一条进展里较晚的那个。
+- \`stale\`：可能过时（规则见 #item）。看到 \`true\` 就检查一下这件事，有新情况就更新。
+- \`state_since\`：当前这个 \`state\` 从什么时候开始（往回找连续同一 state 的最早一版）。
+- \`pending_pages\`：挂在这件事下、还在用户待处理队列里的方案和汇报（汇报多一个 \`"type":"report"\`）。
+- \`pending\`：这个空间待处理的方案和汇报一共几份、其中汇报几份。
 
 ## 幂等与重试 {#idempotency}
 
@@ -1079,6 +1292,8 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 | 400 | \`invalid_markdown\` / \`invalid_front_matter\` / \`missing_field\` | front matter 或正文写错了：按 line 和 hint 改，见 #format、#front-matter；\`type\`、\`outcome\`、\`links\` 见 #report |
 | 400 | \`invalid_decision\` | 选择题写错了：见 #decision |
 | 400 | \`decision_in_report\` | 汇报里放了选择题：需要用户拍板就发成方案（去掉 \`type: report\`），否则把题目改写成正文，见 #report |
+| 400 | \`decision_in_live\` | 事项、展示页里放了选择题：另发一份方案，用 \`item:\` 挂到这件事上，见 #item |
+| 400 | \`type_change\` | 想把方案、汇报改成事项、展示页（或反过来）：另发一份新页面，见 #item |
 | 400 | \`invalid_request\` / \`invalid_json\` | 参数或 JSON 请求体不合法：看 field 和 hint |
 | 401 | \`missing_key\` / \`invalid_key\` / \`key_revoked\` | key 的问题，见 #auth |
 | 403 | \`cross_site_denied\` | 浏览器跨站请求被拒，请在服务端或命令行里调用 |
@@ -1086,6 +1301,7 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 | 404 | \`version_not_found\` | 没有这一版：用 \`GET /api/v1/pages/{ref}\` 看当前版本号 |
 | 404 | \`reply_target_not_found\` | 要回复的总评或批注不存在：按 hint 里有总评的版本写 version，批注 id 从取结果里取，见 #notes |
 | 409 | \`slug_taken\` | slug 已被另一份内容占用：改用 \`PUT /api/v1/pages/{slug}\` 发布新版本，或换一个 slug |
+| 409 | \`page_archived\` | 用户归档了这件事项或展示页，表示别再更新：停下，需要时先问用户，见 #item |
 | 409 | \`idempotency_conflict\` | 同一个 Idempotency-Key 用在了不同的请求上：换一个新值 |
 | 409 | \`too_many_notes\` | 这个页面的回复和进展满 100 条：要用户重新决定的事发新版本，见 #notes |
 | 409 | \`review_not_collected\` | 要回复的总评或批注所在那一版的批阅还没取走，用户还能改：先取走结果再回复，见 #notes |
@@ -1105,6 +1321,7 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 更多常见问题：
 
 - 警告 \`invalid_metrics\`、\`invalid_image\`：页面照常发布，但写错的关键数字按普通代码块显示、不合格的图片只显示成「图片：说明」。按 hint 改完再发一版（#metrics、#images）。
+- 警告 \`item_not_found\`：\`item:\` 写的事项在这个空间里找不到，页面照常发布但没挂上；警告 \`missing_slug\`：事项、展示页没写 slug（#item）。
 - 用户说已经批完，但 \`review\` 还是 pending：确认用的是同一个页面（slug 或 id）和当前版本；如果用户点了「修改批阅」，要等他重新提交。
 - 取结果返回 \`"status":"archived"\`：页面已归档，通常是用户不需要这份了。停止等待和轮询，需要时先问用户；还要推进就用 PUT 发布新版本，会自动取消归档。
 - 页面被用户移动到别的目录后，新版本里的 path 不会生效，这是预期行为。

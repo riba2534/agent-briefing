@@ -9,10 +9,11 @@ import { folderPath } from '../folders';
 import { unauthorized } from '../lib/errors';
 import { parseBriefing } from '../../shared/briefing';
 import { validCarriedFrom } from '../../shared/briefing/answers';
-import type { AnnotationAnchor, PageType, ParsedBriefing, ReviewAnswers } from '../../shared/briefing/types';
+import { isLiveType, type AnnotationAnchor, type PageType, type ParsedBriefing, type ReviewAnswers } from '../../shared/briefing/types';
 import type { AnnotationPlacement, PageStatusDTO } from '../../shared/web-api';
 import { reportTypeField } from './page-type';
 import { VERDICT_KEY } from './verdict';
+import { versionFields } from './version-fields';
 
 /**
  * 重新确认 key 仍然有效（没被吊销、空间所有者没被停用，条件同 requireApiKey）。
@@ -78,8 +79,25 @@ export function reportCollectHint(page: Pick<PageRow, 'id' | 'slug'>): string {
   return `GET /api/v1/pages/${pageRef(page)}/review 取（不带 wait）`;
 }
 
-/** Agent API 响应里的 page 对象。type 是当前版本的类型，汇报时多一个 type: report。 */
+/**
+ * Agent API 响应里的 page 对象。type 是当前版本的类型，汇报时多一个 type: report。
+ * 活页（事项、展示页）：status 是 live（已归档为 archived），带 type；事项另带 state、stage、next、due。
+ */
 export function pageSummary(deps: AppDeps, page: PageRow, type: PageType) {
+  if (isLiveType(type)) {
+    const f = versionFields(deps.db, page.id, page.current_version);
+    return {
+      id: page.id,
+      slug: page.slug,
+      title: page.title,
+      type,
+      path: folderPath(deps.db, page.folder_id),
+      status: page.archived_at ? 'archived' : 'live',
+      version: page.current_version,
+      url: pageUrl(deps, page.id),
+      ...(type === 'item' ? { state: f.state, stage: f.stage, next: f.next, due: f.due } : {}),
+    };
+  }
   return {
     id: page.id,
     slug: page.slug,

@@ -8,12 +8,13 @@ import { ApiError, badRequest, notFound } from '../lib/errors';
 import { RateLimiter } from '../lib/rate-limit';
 import { normalizeFolderPath } from '../../shared/folder-path';
 import { isPageTypeFilter } from '../../shared/web-api';
-import type { PageType } from '../../shared/briefing/types';
+import { isLiveType, type LivePageType, type PageType } from '../../shared/briefing/types';
 import { readPublishInput } from '../pages/body';
 import { archivePage, assertKeyActive, reportCollectHint, getPageVersion, getReview, pageRef, pageSummary, parsePositiveInt } from '../pages/common';
 import { guideUrl } from '../context';
 import { findIdempotent, readIdempotencyKey, saveIdempotent } from '../pages/idempotency';
-import { decodeCursor, folderTreeForAgent, isStatusFilter, listPagesForAgent } from '../pages/listing';
+import { decodeCursor, folderTreeForAgent, isAgentStatusFilter, listPagesForAgent } from '../pages/listing';
+import { boardForAgent } from '../pages/live';
 import { agentNotes, notesField, notesListNext, readNoteInput, writeNote } from '../pages/notes';
 import { versionType } from '../pages/page-type';
 import { createPage, preparePublish, publishVersion } from '../pages/publish';
@@ -80,6 +81,14 @@ function partialState(db: Db, page: PageRow, review: ReviewRow | undefined) {
     open: batches.some((b) => b.collected_at === null),
     final,
   };
+}
+
+/** 活页（事项、展示页）的状态说明：没有批阅结果，有变化就用同一个 slug 原地更新。 */
+function liveStatusNext(page: PageRow, type: LivePageType): string {
+  const ref = pageRef(page);
+  const noun = type === 'item' ? '事项' : '展示页';
+  if (page.archived_at) return `这个${noun}已经被用户归档了：不要再更新它（PUT 会返回 409 page_archived）。确实还要继续时先问用户，请他在网站上恢复。`;
+  return `这是${noun}，显示在空间的看板上，没有批阅结果，不用等。有变化时用 PUT /api/v1/pages/${ref} 原地更新；只是有进展用 POST /api/v1/pages/${ref}/notes。`;
 }
 
 /** type 是当前版本的类型：汇报只说「看没看」，不让 Agent 挂着 wait 等。partial：当前版本按题提交的进展（见 partialState）。 */
@@ -209,6 +218,14 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const page = requirePage(c.get('apiKey'), c.req.param('ref'));
     const review = getReview(db, page.id, page.current_version);
     const type = versionType(db, page.id, page.current_version);
+    if (isLiveType(type)) {
+      return c.json({
+        page: { ...pageSummary(deps, page, type), updated_at: page.updated_at },
+        review: null,
+        ...notesField(agentNotes(db, page.id)),
+        next: liveStatusNext(page, type),
+      });
+    }
     const partial = partialState(db, page, review);
     let reviewObj: Record<string, unknown> | null = review
       ? {
@@ -284,6 +301,11 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const { version } = requireVersion(page, c.req.query('version'));
     const peek = boolParam(deps, 'peek', c.req.query('peek'), false);
     const ref = pageRef(page);
+    // 活页（事项、展示页）没有批阅结果：立即返回 live，不等待、不改任何状态
+    const versionKind = versionType(db, page.id, version);
+    if (isLiveType(versionKind)) {
+      return c.json({ status: 'live', version, review: null, waited_seconds: 0, next: liveStatusNext(page, versionKind) });
+    }
     // 按请求的这一版的类型说话：汇报不用等，也不要挂着 wait
     const report = versionType(db, page.id, version) === 'report';
 
@@ -394,18 +416,18 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     }
     const recursive = boolParam(deps, 'recursive', c.req.query('recursive'), path === undefined);
     const status = c.req.query('status') || 'all';
-    if (!isStatusFilter(status)) {
-      throw badRequest('invalid_request', 'status 只能是 pending、reviewed、collected、archived、all 之一', {
+    if (!isAgentStatusFilter(status)) {
+      throw badRequest('invalid_request', 'status 只能是 pending、reviewed、collected、archived、live、all 之一', {
         field: 'status',
-        hint: '例如 status=reviewed；不传为 all（不含已归档）',
+        hint: '例如 status=reviewed；live 是事项和展示页；不传为 all（不含已归档）',
         docs: guideUrl(deps, 'list'),
       });
     }
     const type = c.req.query('type') || 'all';
     if (!isPageTypeFilter(type)) {
-      throw badRequest('invalid_request', 'type 只能是 report 或 plan', {
+      throw badRequest('invalid_request', 'type 只能是 plan、report、item、display 之一', {
         field: 'type',
-        hint: 'type 只能是 report 或 plan；不传为全部',
+        hint: 'type 只能是 plan、report、item、display 之一；不传为全部',
         docs: guideUrl(deps, 'list'),
       });
     }
@@ -455,7 +477,20 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const page = requirePage(c.get('apiKey'), c.req.param('ref'));
     assertKeyActive(deps, c.get('apiKey'));
     archivePage(deps, page);
-    return c.json({ page: { id: page.id, status: 'archived' }, next: '已归档。用户可以在网站上恢复；你用 PUT 发布新版本时也会自动取消归档。' });
+    const live = isLiveType(versionType(db, page.id, page.current_version));
+    return c.json({
+      page: { id: page.id, status: 'archived' },
+      next: live
+        ? '已归档，它不再出现在看板上。用户可以在网站上恢复；归档期间 PUT 会返回 409 page_archived。'
+        : '已归档。用户可以在网站上恢复；你用 PUT 发布新版本时也会自动取消归档。',
+    });
+  });
+
+  /** 这个 key 所在空间的看板：事项（卡片字段、更新时间、可能过时、挂在下面还没批的页面）和展示页。 */
+  app.get('/board', auth, (c) => {
+    const key = c.get('apiKey');
+    const space = db.get<SpaceRow>('SELECT * FROM spaces WHERE id = ?', key.spaceId)!;
+    return c.json({ space: { id: space.id, name: space.name }, ...boardForAgent(deps, key.spaceId) });
   });
 
   return app;

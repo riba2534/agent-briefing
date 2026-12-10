@@ -14,7 +14,7 @@ import type { AnnotationDTO } from '../../shared/web-api';
 import { pageCarry, type PageCarry } from './carry';
 import { getPage, getPageVersion, getReview, parseSource } from './common';
 import { toAnnotationDTO } from './dto';
-import { assertCurrentVersion, assertNotSubmitted } from './review';
+import { assertCurrentVersion, assertNotSubmitted, assertReviewable } from './review';
 
 function checkBody(body: string): string {
   const text = body.trim();
@@ -80,6 +80,7 @@ export function createAnnotation(
   return deps.db.tx(() => {
     const page = getPage(deps.db, pageId)!;
     assertEditable(deps, page, input.version);
+    assertReviewable(deps, page, input.version);
     const body = checkBody(input.body);
     const anchor = resolveAnchor(deps, page, input.version, input.anchor);
     const now = deps.now().toISOString();

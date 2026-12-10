@@ -17,6 +17,8 @@ import type { SubmittedPage } from './advance';
 import { loadErrorView, type LoadErrorKind } from './load-error';
 import { FROM_QUEUE } from './PageQueue';
 import { ReviewView } from './ReviewView';
+import { ItemBar } from '../live/ItemBar';
+import { LiveView } from '../live/LiveView';
 import '../styles/review.css';
 
 type LoadState =
@@ -123,6 +125,7 @@ export default function ReviewPage() {
       setAdvancedFrom(null);
     }
   }, []);
+  const freshLiveDetail = useCallback((detail: PageDetailResponse) => setState({ status: 'ready', data: detail }), []);
   const goVersion = useCallback(
     (version: number | null) => {
       navigate(pageHref(pageId, version));
@@ -168,9 +171,19 @@ export default function ReviewPage() {
   }
 
   const { data: detail } = state;
+  // 页面当前是事项、展示页（活页）：没有批阅，换成阅读视图（旧服务端不返回 live，不会走到这里）
+  const live = detail.live ?? null;
   return (
     <AppShell space={detail.page.space}>
-      {parsed ? (
+      {parsed && live ? (
+        <LiveView
+          key={`${detail.page.id}:${detail.version.version}:${reloadKey}`}
+          data={{ ...detail, live }}
+          parsed={parsed}
+          onGoVersion={goVersion}
+          onFreshDetail={freshLiveDetail}
+        />
+      ) : parsed ? (
         <ReviewView
           key={`${detail.page.id}:${detail.version.version}:${reloadKey}:${rebuilds}`}
           data={detail}
@@ -181,6 +194,7 @@ export default function ReviewPage() {
           advancedFrom={advancedFrom}
           onAdvancedDismiss={dismissAdvanced}
           onFreshDetail={freshDetail}
+          itemBar={detail.item ? <ItemBar card={detail.item} /> : undefined}
         />
       ) : (
         <StatePad title="这一版的内容无法解析" sub="请让 Agent 重新发布这一版。" />

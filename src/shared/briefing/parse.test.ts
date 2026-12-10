@@ -56,6 +56,11 @@ describe('fixtures/example.md', () => {
       outcome: null,
       links: [],
       changes: null,
+      state: null,
+      next: null,
+      due: null,
+      refresh: null,
+      item: null,
     });
   });
 

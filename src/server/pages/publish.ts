@@ -12,6 +12,7 @@ import { normalizeFolderPath } from '../../shared/folder-path';
 import { parseBriefing } from '../../shared/briefing';
 import { pageTypeOf } from '../../shared/briefing/front-matter';
 import {
+  isLiveType,
   SLUG_RE,
   type AnnotationReply,
   type BriefingIssue,
@@ -23,6 +24,7 @@ import {
 import type { PublishInput } from './body';
 import { latestBatchNo } from './batches';
 import { getPage, getPageVersion, getReview, pageRef, pageSummary, pageUrl, reportCollectHint } from './common';
+import { findItem } from './live';
 import { applyCommentReplies } from './notes';
 import { rememberPageType, reportTypeField, versionType } from './page-type';
 import { agentVerdict } from './result';
@@ -52,6 +54,8 @@ export interface PreparedPublish {
   replies: AnnotationReply[];
   /** front matter 的 replies 里回复总评的项（写进 agent_notes，见 notes.ts）。 */
   commentReplies: CommentReply[];
+  /** 方案、汇报挂在哪件事项上（事项的 slug）；活页、没写为 null。 */
+  item: string | null;
   decisions: DecisionSummary[];
   decisionCount: number;
   requiredCount: number;
@@ -99,11 +103,11 @@ export function preparePublish(deps: AppDeps, input: PublishInput): PreparedPubl
   const contentHash = sha256Hex(input.source);
   // 列表、计数、结果都用 pageTypeOf 只读 type（见 page-type.ts），入库前确认它和完整解析的结果一致
   if (pageTypeOf(input.source) !== fm.type) {
-    throw badRequest('invalid_front_matter', '没能确定这是方案还是汇报：front matter 里 type 的写法太特殊', {
+    throw badRequest('invalid_front_matter', '没能确定这是方案、汇报还是事项、展示页：front matter 里 type 的写法太特殊', {
       field: 'type',
       line: frontMatterLine(input.source, 'type'),
-      hint: 'type 单独写一行：type: report',
-      docs: guideUrl(deps, 'report'),
+      hint: isLiveType(fm.type) ? `type 单独写一行：type: ${fm.type}` : 'type 单独写一行：type: report',
+      docs: guideUrl(deps, isLiveType(fm.type) ? fm.type : 'report'),
     });
   }
 
@@ -142,6 +146,7 @@ export function preparePublish(deps: AppDeps, input: PublishInput): PreparedPubl
     slug: slug ?? null,
     replies: fm.replies,
     commentReplies: fm.commentReplies,
+    item: fm.item,
     decisions: parsed.decisions.map(summarizeDecision),
     decisionCount: parsed.decisions.length,
     requiredCount: parsed.decisions.filter((d) => d.required).length,
@@ -175,6 +180,48 @@ function findBySlug(db: Db, spaceId: string, slug: string): PageRow | undefined 
 
 function waitHint(page: Pick<PageRow, 'id' | 'slug'>): string {
   return `GET /api/v1/pages/${pageRef(page)}/review?wait=50`;
+}
+
+/** 方案、汇报用 item 挂的事项在这个空间里找不到（或那个页面不是事项）时的警告；照常发布。 */
+function itemWarnings(deps: AppDeps, spaceId: string, prep: Pick<PreparedPublish, 'item' | 'source'>): BriefingIssue[] {
+  if (!prep.item || findItem(deps.db, spaceId, prep.item)) return [];
+  const other = deps.db.get<PageRow>('SELECT * FROM pages WHERE space_id = ? AND slug = ?', spaceId, prep.item);
+  return [
+    {
+      code: 'item_not_found',
+      message: other
+        ? `slug 为 ${prep.item} 的页面不是事项（type: item），这一页没有挂上去`
+        : `这个空间里没有 slug 为 ${prep.item} 的事项，这一页没有挂上去`,
+      field: 'item',
+      line: frontMatterLine(prep.source, 'item'),
+      hint: '先用 POST /api/v1/pages 建这件事项（type: item，带 slug），或者用 GET /api/v1/board 看已有事项的 slug；页面照常发布了',
+      docs: guideUrl(deps, 'item'),
+    },
+  ];
+}
+
+/** 新建活页没有 slug：之后不能用 slug 原地更新，再 POST 一次会多出一张卡片。 */
+function liveSlugWarnings(deps: AppDeps, prep: Pick<PreparedPublish, 'type' | 'slug'>): BriefingIssue[] {
+  if (!isLiveType(prep.type) || prep.slug) return [];
+  const noun = prep.type === 'item' ? '事项' : '展示页';
+  return [
+    {
+      code: 'missing_slug',
+      message: `${noun}没有写 slug：之后只能用页面 id 更新，再用 POST 发一次会在看板上多出一张卡片`,
+      field: 'slug',
+      hint: `在 front matter 里写 slug（小写字母、数字和连字符），以后用 PUT /api/v1/pages/<slug> 原地更新这个${noun}`,
+      docs: guideUrl(deps, prep.type),
+    },
+  ];
+}
+
+/** 活页发布后告诉 Agent 接下来怎么做：不用等结果，有变化就用同一个 slug 原地更新。 */
+function liveNext(type: 'item' | 'display', page: Pick<PageRow, 'id' | 'slug'>, lead: string): string {
+  const ref = pageRef(page);
+  const noun = type === 'item' ? '事项' : '展示页';
+  return type === 'item'
+    ? `${lead}这是一件事项，显示在空间的看板上，不用批阅、不用等结果。事情有变化时用 PUT /api/v1/pages/${ref} 原地更新（改 state、stage、next、summary 或正文）；只是有进展用 POST /api/v1/pages/${ref}/notes；需要用户拍板时另发一份方案，用 item: ${page.slug ?? '<这件事项的 slug>'} 挂到这件事上。`
+    : `${lead}这是一个${noun}，显示在空间的看板上，不用批阅、不用等结果。到了下一次刷新时用 PUT /api/v1/pages/${ref} 原地更新，内容没变不会产生新版本。`;
 }
 
 /**
@@ -249,16 +296,18 @@ export function createPage(
         docs: guideUrl(deps, 'update'),
       });
     }
+    const same = `内容和已有页面的第 ${existing.current_version} 版完全相同，没有重复创建。`;
     const body: Record<string, unknown> = {
       page: pageSummary(deps, existing, prep.type),
       created_folders: [],
       decisions: prep.decisions,
-      warnings: prep.warnings,
+      warnings: [...prep.warnings, ...itemWarnings(deps, spaceId, prep)],
       replayed: true,
-      next:
-        prep.type === 'report'
-          ? `内容和已有页面的第 ${existing.current_version} 版完全相同，没有重复创建。这是一份汇报：把 url 发给用户，告诉他看完点「已阅」就行；汇报不用等结果，之后用 ${reportCollectHint(existing)}。`
-          : `内容和已有页面的第 ${existing.current_version} 版完全相同，没有重复创建。把 url 发给用户请他批阅；之后用 ${waitHint(existing)} 取结果。`,
+      next: isLiveType(prep.type)
+        ? liveNext(prep.type, existing, same)
+        : prep.type === 'report'
+          ? `${same}这是一份汇报：把 url 发给用户，告诉他看完点「已阅」就行；汇报不用等结果，之后用 ${reportCollectHint(existing)}。`
+          : `${same}把 url 发给用户请他批阅；之后用 ${waitHint(existing)} 取结果。`,
     };
     if (opts.dryRun) return { status: 200, body: { dry_run: true, valid: true, ...body } };
     return { status: 200, body };
@@ -276,10 +325,10 @@ export function createPage(
       body: {
         dry_run: true,
         valid: true,
-        page: { title: prep.title, ...reportTypeField(prep.type), slug: prep.slug, path: preview.path, version: 1 },
+        page: { title: prep.title, ...(isLiveType(prep.type) ? { type: prep.type } : reportTypeField(prep.type)), slug: prep.slug, path: preview.path, version: 1 },
         created_folders: preview.created,
         decisions: prep.decisions,
-        warnings: [...prep.warnings, ...replyWarnings],
+        warnings: [...prep.warnings, ...liveSlugWarnings(deps, prep), ...itemWarnings(deps, spaceId, prep), ...replyWarnings],
         next: '校验通过，没有写入。去掉 dry_run=true 再提交一次即可创建页面。',
       },
     };
@@ -299,7 +348,8 @@ export function createPage(
       slug: prep.slug,
       title: prep.title,
       summary: prep.summary,
-      status: 'pending',
+      // 活页不进待处理队列：存 collected（回滚到上一版程序时它只是一份「已被取走」的方案）
+      status: isLiveType(prep.type) ? 'collected' : 'pending',
       archived_at: null,
       current_version: 1,
       created_by_key_id: key.id,
@@ -319,9 +369,10 @@ export function createPage(
         page: pageSummary(deps, page, prep.type),
         created_folders: created,
         decisions: prep.decisions,
-        warnings: [...prep.warnings, ...replyWarnings],
-        next:
-          prep.type === 'report'
+        warnings: [...prep.warnings, ...liveSlugWarnings(deps, prep), ...itemWarnings(deps, spaceId, prep), ...replyWarnings],
+        next: isLiveType(prep.type)
+          ? liveNext(prep.type, page, '')
+          : prep.type === 'report'
             ? `这是一份汇报：把 url 发给用户，告诉他看完点「已阅」就行。汇报不用等结果；想知道用户有没有留批注，之后用 ${reportCollectHint(page)}。`
             : `把 url 发给用户请他批阅；之后用 ${waitHint(page)} 取结果。`,
       },
@@ -397,6 +448,19 @@ function openAnnotationCount(db: Db, pageId: string, beforeVersion: number): num
   );
 }
 
+/** 方案、汇报和活页之间不能互换（事项和展示页之间可以）：页面在看板上和在批阅队列里是两回事。 */
+function assertSameKind(deps: AppDeps, page: PageRow, from: PageType, to: PageType): void {
+  if (isLiveType(from) === isLiveType(to)) return;
+  const noun = (t: PageType) => (t === 'item' ? '事项' : t === 'display' ? '展示页' : t === 'report' ? '汇报' : '方案');
+  throw badRequest('type_change', `页面 ${pageRef(page)} 现在是${noun(from)}，不能改成${noun(to)}`, {
+    field: 'type',
+    hint: isLiveType(from)
+      ? `事项、展示页不用批阅。需要用户拍板或要汇报时另发一份新页面（换一个 slug），在 front matter 里写 item: ${page.slug ?? '<事项的 slug>'} 挂到这件事上`
+      : '方案、汇报不能变成事项或展示页。新建一个事项（type: item，换一个 slug），再在这份方案、汇报里写 item: <事项的 slug> 挂上去',
+    docs: guideUrl(deps, isLiveType(from) ? from : 'item'),
+  });
+}
+
 export function publishVersion(
   deps: AppDeps,
   key: ApiKeyContext,
@@ -408,20 +472,32 @@ export function publishVersion(
   const run = () => {
     const page = db.get<PageRow>('SELECT * FROM pages WHERE id = ? AND space_id = ?', pageId, key.spaceId)!;
     const current = getPageVersion(db, page.id, page.current_version)!;
+    const live = isLiveType(prep.type);
+    assertSameKind(deps, page, versionType(db, page.id, page.current_version), prep.type);
+    // 机主归档了活页就是「别再更新了」：不自动恢复（方案、汇报照旧在发布新版本时自动取消归档）
+    if (live && page.archived_at !== null) {
+      const noun = prep.type === 'item' ? '事项' : '展示页';
+      throw conflict('page_archived', `这个${noun}已经被用户归档了，不能再更新`, {
+        hint: `归档表示用户不需要再看它了：停止更新这个${noun}。确实还要继续时先问用户，请他在网站上恢复后再 PUT`,
+        docs: guideUrl(deps, prep.type),
+      });
+    }
 
     if (current.content_hash === prep.contentHash) {
-      const pending = uncollectedReview(db, page.id, page.current_version + 1);
+      const pending = live ? null : uncollectedReview(db, page.id, page.current_version + 1);
+      const same = `内容和第 ${page.current_version} 版完全相同，没有产生新版本。`;
       const body: Record<string, unknown> = {
         page: pageSummary(deps, page, prep.type),
         changed: false,
         annotations_carried: { open: openAnnotationCount(db, page.id, page.current_version) },
         replies_applied: 0,
         uncollected_review: pending,
-        warnings: prep.warnings,
-        next:
-          prep.type === 'report'
-            ? `内容和第 ${page.current_version} 版完全相同，没有产生新版本。汇报不用等结果；用户看完后用 ${reportCollectHint(page)}。`
-            : `内容和第 ${page.current_version} 版完全相同，没有产生新版本。用户批阅后用 ${waitHint(page)} 取结果。`,
+        warnings: [...prep.warnings, ...itemWarnings(deps, key.spaceId, prep)],
+        next: isLiveType(prep.type)
+          ? liveNext(prep.type, page, same)
+          : prep.type === 'report'
+            ? `${same}汇报不用等结果；用户看完后用 ${reportCollectHint(page)}。`
+            : `${same}用户批阅后用 ${waitHint(page)} 取结果。`,
       };
       return { body: opts.dryRun ? { dry_run: true, valid: true, ...body } : body, published: false };
     }
@@ -459,6 +535,7 @@ export function publishVersion(
       }
     }
 
+    warnings.push(...itemWarnings(deps, key.spaceId, prep));
     if (page.archived_at !== null) {
       warnings.push({
         code: 'unarchived',
@@ -466,7 +543,7 @@ export function publishVersion(
       });
     }
 
-    const pending = uncollectedReview(db, page.id, version);
+    const pending = live ? null : uncollectedReview(db, page.id, version);
     const carried = openAnnotationCount(db, page.id, version);
     const newRef = slug ?? page.id;
 
@@ -476,7 +553,15 @@ export function publishVersion(
         body: {
           dry_run: true,
           valid: true,
-          page: { id: page.id, slug, title: prep.title, ...reportTypeField(prep.type), path: currentPath, version, url: pageUrl(deps, page.id) },
+          page: {
+            id: page.id,
+            slug,
+            title: prep.title,
+            ...(live ? { type: prep.type } : reportTypeField(prep.type)),
+            path: currentPath,
+            version,
+            url: pageUrl(deps, page.id),
+          },
           changed: true,
           annotations_carried: { open: carried },
           replies_applied: applied,
@@ -488,13 +573,15 @@ export function publishVersion(
       };
     }
 
+    // 新版本回到待处理；活页不进队列，存 collected
     db.run(
-      `UPDATE pages SET title = ?, summary = ?, slug = ?, current_version = ?, status = 'pending', archived_at = NULL, updated_at = ?
+      `UPDATE pages SET title = ?, summary = ?, slug = ?, current_version = ?, status = ?, archived_at = NULL, updated_at = ?
        WHERE id = ?`,
       prep.title,
       prep.summary,
       slug,
       version,
+      live ? 'collected' : 'pending',
       now,
       page.id,
     );
@@ -502,8 +589,9 @@ export function publishVersion(
     const { applied, warnings: replyWarnings } = applyReplies(deps, key, page.id, prep, version, now);
     const updated = getPage(db, page.id)!;
 
-    let next =
-      prep.type === 'report'
+    let next = isLiveType(prep.type)
+      ? liveNext(prep.type, { id: page.id, slug }, `已更新到第 ${version} 版。`)
+      : prep.type === 'report'
         ? `已发布第 ${version} 版，状态回到待阅。把 url 发给用户请他再看一眼；汇报不用等结果，之后用 ${reportCollectHint({ id: page.id, slug })}。`
         : `已发布第 ${version} 版，状态回到待批阅。把 url 发给用户请他再看一遍；之后用 GET /api/v1/pages/${newRef}/review?wait=50 取结果。`;
     if (pending) {

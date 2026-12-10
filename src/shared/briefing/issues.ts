@@ -4,8 +4,20 @@ import type { BriefingIssue } from './types';
  * 说明文档（agent-guide.md）里的小节锚点。format：front matter 和正文格式；decision：选择题；
  * report：汇报；metrics：关键数字；details：折叠块；images：图片；replies：front matter 的 replies（回复批注和总评）；
  * writing：怎么写才看得懂（篇幅提醒）。
+ * item：事项；display：展示页；board：看板（GET /api/v1/board）。
  */
-export type DocsAnchor = 'format' | 'decision' | 'report' | 'metrics' | 'details' | 'images' | 'replies' | 'writing';
+export type DocsAnchor =
+  | 'format'
+  | 'decision'
+  | 'report'
+  | 'metrics'
+  | 'details'
+  | 'images'
+  | 'replies'
+  | 'writing'
+  | 'item'
+  | 'display'
+  | 'board';
 
 export interface IssueInput {
   line?: number;

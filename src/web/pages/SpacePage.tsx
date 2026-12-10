@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useMatch, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, errorMessage, errorStatus } from '../api';
 import { useToast } from '../ui/toast';
 import { useForegroundRefresh } from '../ui/foreground';
 import { checkFolderName } from '../../shared/folder-path';
 import type {
+  BoardResponse,
   FolderNodeDTO,
   FolderTreeResponse,
   PageListItemDTO,
@@ -24,6 +25,7 @@ import {
   IconFolder,
   IconInbox,
   IconMenu,
+  IconTray,
   IconMove,
   IconPencil,
   IconPlus,
@@ -33,17 +35,21 @@ import {
   IconTrash,
 } from '../components/icons';
 import { PageList } from '../components/PageList';
+import { BoardPane } from '../live/BoardPane';
 import { EmptyState, Loading, LoadError, SpaceNotReady } from '../components/StateViews';
 import { StatusMark } from '../ui/StatusChip';
 import { findFolder, folderTrail } from './lib/folders';
 import {
+  boardHref,
   emptyListText,
+  landsOnBoard,
   pageListPath,
   parseScope,
   parseStatus,
   parseType,
   pendingSummary,
   pendingWord,
+  liveInView,
   reportsInView,
   spaceHref,
   spaceSettingsHref,
@@ -62,17 +68,22 @@ type Dialog =
   | { kind: 'deleteFolder'; folder: FolderNodeDTO }
   | { kind: 'movePage'; page: PageListItemDTO };
 
-/** 空间（/s/:spaceId）：左侧视图和目录树，右侧按状态分标签（有汇报时还能按类型筛选）的页面列表。 */
+/**
+ * 空间（/s/:spaceId）：左侧视图和目录树，右侧按状态分标签（有汇报时还能按类型筛选）的页面列表；
+ * /s/:spaceId/board 右侧是看板。空间里有事项、展示页时，从别处进来（地址不带参数）默认落在看板。
+ */
 export default function SpacePage() {
   const { spaceId = '' } = useParams();
-  // 换空间时整体重建，展开状态、弹窗等都从头开始
+  // 换空间时整体重建，展开状态、弹窗等都从头开始；在同一个空间里切看板和列表不重建（两个地址是同一个组件）
   return <SpaceView key={spaceId} spaceId={spaceId} />;
 }
 
 function SpaceView({ spaceId }: { spaceId: string }) {
   const [params] = useSearchParams();
+  const { search } = useLocation();
   const navigate = useNavigate();
   const toast = useToast();
+  const onBoard = useMatch('/s/:spaceId/board') !== null;
   const scope = parseScope(params.get('folder'));
   const status = parseStatus(params.get('status'));
   const type = parseType(params.get('type'));
@@ -80,7 +91,17 @@ function SpaceView({ spaceId }: { spaceId: string }) {
 
   const space = useApiGet<{ space: SpaceDTO }>(`/api/web/spaces/${enc}`);
   const tree = useApiGet<FolderTreeResponse>(`/api/web/spaces/${enc}/folders`);
-  const list = useApiGet<PageListResponse>(pageListPath(spaceId, scope, status, type));
+  const list = useApiGet<PageListResponse>(onBoard ? null : pageListPath(spaceId, scope, status, type));
+  const board = useApiGet<BoardResponse>(onBoard ? `/api/web/spaces/${enc}/board` : null);
+
+  // 进入空间的第一屏：地址不带参数、空间里有事项或展示页时换到看板（只在刚进来时换一次，之后点「全部页面」照常看列表）
+  const landed = useRef(false);
+  const spaceCounts = space.data?.space.counts;
+  useEffect(() => {
+    if (landed.current || !spaceCounts) return;
+    landed.current = true;
+    if (!onBoard && landsOnBoard(search, spaceCounts)) navigate(boardHref(spaceId), { replace: true });
+  }, [spaceCounts, onBoard, search, navigate, spaceId]);
 
   // 这个空间用到了汇报：显示类型筛选、待处理改用两类都通顺的说法。见过一次就一直算（换状态标签页时筛选不忽隐忽现）
   const [reportsSeen, setReportsSeen] = useState(false);
@@ -98,7 +119,8 @@ function SpaceView({ spaceId }: { spaceId: string }) {
   useForegroundRefresh(() => {
     space.reload();
     tree.reload();
-    list.reload();
+    if (onBoard) board.reload();
+    else list.reload();
   });
 
   const activeFolderId = scope.kind === 'folder' ? scope.id : null;
@@ -157,7 +179,8 @@ function SpaceView({ spaceId }: { spaceId: string }) {
   const reloadAll = () => {
     space.reload();
     tree.reload();
-    list.reload();
+    if (onBoard) board.reload();
+    else list.reload();
   };
   const reloadStructure = () => {
     space.reload();
@@ -179,9 +202,10 @@ function SpaceView({ spaceId }: { spaceId: string }) {
 
   const c = spaceData.counts;
   const pendingTitle = pendingSummary(c);
-  const inAllView = scope.kind === 'all';
+  const inAllView = scope.kind === 'all' && !onBoard;
   const viewOn = (s: StatusFilter) =>
     inAllView && (s === 'all' ? !['pending', 'reviewed', 'archived'].includes(status) : status === s);
+  const needsYou = c.itemsNeedYou ?? 0;
 
   const sidebar = (
     <aside className="sidebar" aria-label="空间导航" ref={sideRef}>
@@ -190,6 +214,20 @@ function SpaceView({ spaceId }: { spaceId: string }) {
       </Link>
       <div className="side-title">视图</div>
       <div className="side-group">
+        <Link
+          to={boardHref(spaceId)}
+          className={`side-link${onBoard ? ' on' : ''}`}
+          aria-current={onBoard ? 'page' : undefined}
+          onClick={closeDrawer}
+        >
+          <IconTray className="side-ico" />
+          <span className="label">看板</span>
+          {needsYou > 0 ? (
+            <span className="count hot" title={`${needsYou} 件事在等你`}>
+              {needsYou}
+            </span>
+          ) : null}
+        </Link>
         <Link
           to={spaceHref(spaceId, { kind: 'all' })}
           className={`side-link${viewOn('all') ? ' on' : ''}`}
@@ -289,22 +327,26 @@ function SpaceView({ spaceId }: { spaceId: string }) {
         {sidebar}
         <div className="drawer-mask" onClick={closeDrawer} aria-hidden="true" />
         <div className="main-pane">
-          <MainPane
-            spaceId={spaceId}
-            space={spaceData}
-            scope={scope}
-            status={status}
-            type={type}
-            hasReports={hasReports}
-            folders={folders}
-            treeLoading={tree.loading}
-            list={list}
-            busyId={busyId}
-            onDialog={setDialog}
-            onArchive={(p) => void archive(p, 'archive')}
-            onRestore={(p) => void archive(p, 'restore')}
-            onNotEmpty={() => toast('目录里还有页面（含已归档）或子目录，移走后才能删除')}
-          />
+          {onBoard ? (
+            <BoardPane spaceId={spaceId} space={spaceData} board={board} />
+          ) : (
+            <MainPane
+              spaceId={spaceId}
+              space={spaceData}
+              scope={scope}
+              status={status}
+              type={type}
+              hasReports={hasReports}
+              folders={folders}
+              treeLoading={tree.loading}
+              list={list}
+              busyId={busyId}
+              onDialog={setDialog}
+              onArchive={(p) => void archive(p, 'archive')}
+              onRestore={(p) => void archive(p, 'restore')}
+              onNotEmpty={() => toast('目录里还有页面（含已归档）或子目录，移走后才能删除')}
+            />
+          )}
         </div>
       </div>
 
@@ -448,7 +490,8 @@ function MainPane({
   }
 
   const counts = list.data?.counts;
-  const typeCounts = hasReports ? list.data?.typeCounts : undefined;
+  // 有汇报或者有事项、展示页时显示类型筛选
+  const typeCounts = hasReports || liveInView(list.data ?? null, type) ? list.data?.typeCounts : undefined;
   const viewWording = hasReports ? 'mixed' : 'plan';
   const tabWording = statusWording(type, hasReports);
 
@@ -591,7 +634,7 @@ function MainPane({
           </div>
           {typeCounts ? (
             <div className="seg type-seg" role="group" aria-label="按类型筛选">
-              {typeTabs(typeCounts).map((t) => (
+              {typeTabs(typeCounts, type).map((t) => (
                 <Link
                   key={t.key}
                   aria-current={t.key === type ? 'true' : undefined}

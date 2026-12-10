@@ -493,7 +493,7 @@ describe('GET /api/v1/pages：type 字段和 ?type= 筛选', () => {
     expect(bad.body.error).toMatchObject({
       code: 'invalid_request',
       field: 'type',
-      hint: 'type 只能是 report 或 plan；不传为全部',
+      hint: 'type 只能是 plan、report、item、display 之一；不传为全部',
       docs: `${BASE}/agent-guide.md#list`,
     });
   });

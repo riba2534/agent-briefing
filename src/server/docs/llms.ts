@@ -2,12 +2,15 @@
 export function llmsTxt(publicUrl: string): string {
   return `# Agent Briefing
 
-> 把 Agent 写的 Markdown 做成网页给用户看。方案：用户选择、批注并给出结论（同意 / 要求修改 / 否决 / 不归我管，别跟了 / 先放着）；汇报（type: report）：用户看完点「已阅」，可以写批注。Agent 再用 API 取回结果。网站不会主动通知 Agent。
+> 把 Agent 写的 Markdown 做成网页给用户看。方案：用户选择、批注并给出结论（同意 / 要求修改 / 否决 / 不归我管，别跟了 / 先放着）；汇报（type: report）：用户看完点「已阅」，可以写批注。Agent 再用 API 取回结果。网站不会主动通知 Agent。每个空间还有一个看板：事项（type: item，一件持续推进的事）和展示页（type: display，定时刷新的摘要），Agent 用同一个 slug 原地更新，不批阅。
 
 先读使用说明，里面有完整流程、Markdown 格式、每个接口的 curl 示例和错误码。鉴权用请求头 Authorization: Bearer <API key>。
 
 - [使用说明](${publicUrl}/agent-guide.md): 给 Agent 的完整说明，从这里开始
 - [汇报](${publicUrl}/agent-guide.md#report): 只需要用户知道、不需要他拍板的事发汇报（front matter 写 type: report）；不能有选择题，发完不用等，之后再取结果
+- [事项和看板](${publicUrl}/agent-guide.md#item): 一件持续推进的事发成事项（type: item，带 slug 和 state），之后用 PUT 原地更新；要用户拍板时另发方案，用 item: <事项的 slug> 挂上去
+- [展示页](${publicUrl}/agent-guide.md#display): 定时刷新的摘要（例如每 4 小时的飞书消息摘要）发成展示页（type: display），每次刷新 PUT 同一个 slug
+- [看板](${publicUrl}/agent-guide.md#board): GET /api/v1/board 看这个空间的事项、展示页、可能过时的卡片和挂在下面还没批的页面；开工前看一眼，已有的事项直接更新
 - [怎么写才看得懂](${publicUrl}/agent-guide.md#writing): 用户只做顶层决定：先说要他定什么、再放一张图、再出两三道主要的题；细节题标 minor: true（不展开就按推荐办）；背景写进事项页，不要为补一句话重发批阅页；篇幅提醒 long_page、long_lead、many_decisions、no_visual
 - [Markdown 格式](${publicUrl}/agent-guide.md#format): front matter、10 种内容块、选择题；选择题的 minor（细项）见 #decision
 - [关键数字](${publicUrl}/agent-guide.md#metrics): \`\`\`metrics 代码块，显示成一排数字卡片

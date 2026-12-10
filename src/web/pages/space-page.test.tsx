@@ -214,3 +214,44 @@ describe('空间页：只用方案', () => {
     expect(html).toContain('2 项必答');
   });
 });
+
+describe('空间页：看板', () => {
+  function renderBoard(url: string): string {
+    return renderToStaticMarkup(
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route path="/s/:spaceId" element={<SpacePage />} />
+          <Route path="/s/:spaceId/board" element={<SpacePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  it('/s/:spaceId/board：请求看板、不请求列表；侧栏「看板」是视图组第一项并选中，等你的数是琥珀色', () => {
+    setup({ ...space(0), counts: { ...space(0).counts, live: 3, items: 2, itemsNeedYou: 1 } }, {});
+    mocks.responses.set('/api/web/spaces/sp_1/board', { displays: [], items: [], pending: { count: 0, reports: 0, first: null } });
+    const html = renderBoard('/s/sp_1/board');
+    expect(mocks.requested).toContain('/api/web/spaces/sp_1/board');
+    expect(mocks.requested.some((p) => p.startsWith('/api/web/spaces/sp_1/pages'))).toBe(false);
+    const views = html.slice(html.indexOf('<div class="side-title">视图</div>'), html.indexOf('<div class="side-title with-action">'));
+    expect([...views.matchAll(/<span class="label">([^<]*)<\/span>/g)].map((m) => m[1])).toEqual(['看板', '全部页面', '待批阅', '等 Agent 取走']);
+    expect(views).toMatch(/class="side-link on" aria-current="page" href="\/s\/sp_1\/board"/);
+    expect(views).toMatch(/<span class="count hot" title="1 件事在等你">1<\/span>/);
+    expect(views.match(/side-link on/g)).toHaveLength(1);
+    expect(html).toContain('看板上还没有东西');
+  });
+
+  it('列表视图：请求列表、不请求看板；有事项时类型筛选多「事项」一档', () => {
+    setup(space(1), {
+      '/api/web/spaces/sp_1/pages': { items: [item('pg_1')], counts: { all: 3, pending: 1, reviewed: 0, collected: 0, archived: 0 }, typeCounts: { plan: 1, report: 0, item: 2 } },
+    });
+    const html = renderBoard('/s/sp_1');
+    expect(mocks.requested.some((p) => p.includes('/board'))).toBe(false);
+    expect(segItems(html, '按类型筛选').map((t) => [t[0], t[1]])).toEqual([
+      ['全部', '3'],
+      ['方案', '1'],
+      ['汇报', '0'],
+      ['事项', '2'],
+    ]);
+  });
+});
