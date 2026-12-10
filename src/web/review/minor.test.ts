@@ -8,7 +8,7 @@ import type { DecisionAnswer, ReviewAnswers } from '../../shared/briefing/types'
 import type { HandoverDTO, PreviousReviewDTO } from '../../shared/web-api';
 import { applyRecommended, recommendedTargets, type CarryMap } from './carry';
 import { handoverPlan, handoverProgress } from './handover';
-import { attentionMinors, attentionText, collapsedMinors, decisionNumbers, minorNotices, minorRecapText, minorSummaryText, pendingMinorText } from './minor';
+import { attentionMinors, attentionText, canCollapseMinor, collapsedMinors, decisionNumbers, minorNotices, minorRecapText, minorSummaryText, pendingMinorText } from './minor';
 import { lastDecision, nextUnanswered, previousDecision } from './navigation';
 import { diffSummary } from './version-diff';
 
@@ -243,5 +243,42 @@ describe('要机主看一眼的细项（推荐变了、他以前答过）', () =
 
   it('概要卡那一行：结论不是同意、要求修改时不说按推荐办', () => {
     expect(minorSummaryText(2, true, false)).toBe('另有 2 项细节');
+  });
+});
+
+describe('一侧没有推荐、收起按钮', () => {
+  /** 第 1 版的批阅：b 的推荐（可以没有）、e 当时是带推荐的单选。 */
+  function prevV1(bRec: string[], eAsSingle = false): PreviousReviewDTO {
+    return {
+      version: 1,
+      answers: {},
+      comment: '',
+      submitted: true,
+      decisions: {
+        b: { question: '乙？', recommended: bRec, options: { o1: '一', o2: '二' } },
+        ...(eAsSingle ? { e: { question: '戊？', recommended: ['o1'], options: { o1: 'zstd', o2: 'gzip' } } } : {}),
+      },
+    };
+  }
+
+  it('上一版这道题没有推荐、这一版有：要看一眼，说「当时没有推荐，现在是…」，before 为空数组', () => {
+    const n = minorNotices(decisions, {}, prevV1([]));
+    expect(n.get('b')).toEqual({ reason: 'recommendation_changed', version: 1, before: [] });
+    expect(attentionText(decisions[1]!, NO_CARRY, n)).toBe('推荐和第 1 版不同：当时没有推荐，现在是「二」');
+  });
+
+  it('这一版是没有推荐的填空细项、上一版有推荐：不提示（不展开就是不答，推荐替不了他做决定）', () => {
+    expect(minorNotices(decisions, {}, prevV1(['o2'], true)).has('e')).toBe(false);
+  });
+
+  it('canCollapseMinor：点开过、没作答的给收起；要看一眼的、作答过的、已交的、没点开的不给', () => {
+    const b = decisions[1]!;
+    const opened = new Set(['b']);
+    expect(canCollapseMinor(b, undefined, opened, NO_IDS, null)).toBe(true);
+    expect(canCollapseMinor(b, undefined, opened, new Set(['b']), null)).toBe(false);
+    expect(canCollapseMinor(b, ans(['o1']), opened, NO_IDS, null)).toBe(false);
+    expect(canCollapseMinor(b, undefined, opened, NO_IDS, handed('b'))).toBe(false);
+    expect(canCollapseMinor(b, undefined, NO_IDS, NO_IDS, null)).toBe(false);
+    expect(canCollapseMinor(decisions[0]!, undefined, new Set(['a']), NO_IDS, null)).toBe(false);
   });
 });

@@ -162,7 +162,7 @@ describe('活页阅读视图', () => {
   }
 
   it('没有提交栏、作答和批注入口；页头是卡片字段，下面依次是正文、进展（新的在上）、相关页面、相关链接', () => {
-    const html = wrap(<LiveView data={detail()} parsed={parsed} onGoVersion={() => {}} onFreshDetail={() => {}} />);
+    const html = wrap(<LiveView data={detail()} parsed={parsed} onGoVersion={() => {}} onFreshDetail={() => {}} requested={null} />);
     for (const absent of ['class="dock', 'submit-bar', 'blk-add', 'dec-slot', 'r-side']) expect(html, absent).not.toContain(absent);
     expect(html).toContain('事项</span>');
     expect(html).toContain('等你');
@@ -189,7 +189,7 @@ describe('活页阅读视图', () => {
           data={{ ...d, version: { ...d.version, version: 1, source, isCurrent: false } }}
           parsed={parseBriefing(source)}
           onGoVersion={() => {}}
-          onFreshDetail={() => {}}
+          onFreshDetail={() => {}} requested={null}
         />,
       );
     // 当前版本是等你、等了 5 小时；第 1 版是 Agent 在做，没写 next、due
@@ -206,15 +206,15 @@ describe('活页阅读视图', () => {
     expect(display).toContain('展示中');
     expect(display).toContain('挂在这件事下的方案和汇报');
     // 当前版本照常显示已等多久
-    expect(wrap(<LiveView data={d} parsed={parsed} onGoVersion={() => {}} onFreshDetail={() => {}} />)).toContain('class="lv-waited">已等');
+    expect(wrap(<LiveView data={d} parsed={parsed} onGoVersion={() => {}} onFreshDetail={() => {}} requested={null} />)).toContain('class="lv-waited">已等');
   });
 
   it('已归档：页头写已归档，给恢复；看旧版本：提示不是最新的', () => {
-    const archived = wrap(<LiveView data={detail({ status: 'archived' })} parsed={parsed} onGoVersion={() => {}} onFreshDetail={() => {}} />);
+    const archived = wrap(<LiveView data={detail({ status: 'archived' })} parsed={parsed} onGoVersion={() => {}} onFreshDetail={() => {}} requested={null} />);
     expect(archived).toContain('已归档');
     expect(archived).toContain('Agent 也不能再更新它');
     const d = detail();
-    const old = wrap(<LiveView data={{ ...d, version: { ...d.version, version: 1, isCurrent: false } }} parsed={parsed} onGoVersion={() => {}} onFreshDetail={() => {}} />);
+    const old = wrap(<LiveView data={{ ...d, version: { ...d.version, version: 1, isCurrent: false } }} parsed={parsed} onGoVersion={() => {}} onFreshDetail={() => {}} requested={null} />);
     expect(old).toContain('这是第 1 版');
     expect(old).toContain('看最新版');
   });

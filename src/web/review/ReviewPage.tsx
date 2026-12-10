@@ -20,7 +20,7 @@ import { ReviewView } from './ReviewView';
 import { ItemBar } from '../live/ItemBar';
 import { LiveView } from '../live/LiveView';
 import { BoxScope } from './blocks/Box';
-import { detailMatchesRoute } from '../live/refetch';
+import { detailMatchesRoute, liveDetailPath } from '../live/refetch';
 import '../styles/review.css';
 
 type LoadState =
@@ -78,8 +78,7 @@ export default function ReviewPage() {
     setAdvancedFrom(null);
     let alive = true;
     setState({ status: 'loading' });
-    const query = v ? `?version=${encodeURIComponent(v)}` : '';
-    api<PageDetailResponse>('GET', `/api/web/pages/${encodeURIComponent(pageId)}${query}`)
+    api<PageDetailResponse>('GET', liveDetailPath(pageId, v))
       .then((data) => alive && setState({ status: 'ready', data }))
       .catch((error: unknown) => alive && setState({ status: 'error', error }));
     return () => {
@@ -191,6 +190,7 @@ export default function ReviewPage() {
             parsed={parsed}
             onGoVersion={goVersion}
             onFreshDetail={freshLiveDetail}
+            requested={v}
           />
         ) : parsed ? (
           <ReviewView

@@ -23,7 +23,7 @@ import { useForegroundRefresh } from '../ui/foreground';
 import { MarkLabel, StatusChip, StatusMark, TypeTag, VerdictChip } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
 import { DueLine, StageMini, StateLabel, UpdatedLine } from './parts';
-import { LatestOnly, loadLatest } from './refetch';
+import { LatestOnly, liveDetailPath, loadLatest } from './refetch';
 import '../styles/board.css';
 
 export interface LiveViewProps {
@@ -33,6 +33,8 @@ export interface LiveViewProps {
   onGoVersion: (version: number | null) => void;
   /** 回到前台、归档恢复移动之后取到了新详情：原地换上。 */
   onFreshDetail: (detail: PageDetailResponse) => void;
+  /** 地址栏上要看的版本（?v=，没有为 null）：刷新按它取，和 ReviewPage 核对的是同一个。 */
+  requested: string | null;
 }
 
 /** 正文里的选择题：活页不能有（发布时就拒收），万一有也不显示题目卡片。 */
@@ -58,7 +60,7 @@ function RelatedRow({ page }: { page: RelatedPageDTO }) {
   );
 }
 
-export function LiveView({ data, parsed, onGoVersion, onFreshDetail }: LiveViewProps) {
+export function LiveView({ data, parsed, onGoVersion, onFreshDetail, requested }: LiveViewProps) {
   const toast = useToast();
   const { card, related } = data.live;
   const pageId = data.page.id;
@@ -72,16 +74,16 @@ export function LiveView({ data, parsed, onGoVersion, onFreshDetail }: LiveViewP
   const [busy, setBusy] = useState(false);
   const [moveTree, setMoveTree] = useState<FolderTreeResponse | null>(null);
 
-  // 卸载后（切到别的版本、别的页面）回来的响应丢掉；几次刷新同时在途时只认最后发出的那次（同 ReviewView 的 refreshDetail）
+  // 卸载后（切到别的版本、别的页面）回来的响应丢掉；几次刷新同时在途时丢掉先发后到的（见 refetch.ts）
   const [guard] = useState(() => new LatestOnly());
   useEffect(() => {
     guard.attach();
     return () => guard.detach();
   }, [guard]);
-  const refetch = useCallback(() => {
-    const query = isCurrent ? '' : `?version=${version}`;
-    return loadLatest(guard, () => api<PageDetailResponse>('GET', `/api/web/pages/${encodeURIComponent(pageId)}${query}`), onFreshDetail);
-  }, [guard, isCurrent, version, pageId, onFreshDetail]);
+  const refetch = useCallback(
+    () => loadLatest(guard, () => api<PageDetailResponse>('GET', liveDetailPath(pageId, requested)), onFreshDetail),
+    [guard, pageId, requested, onFreshDetail],
+  );
   // 回到前台、恢复联网时原地换上新详情（Agent 可能刚更新过）
   useForegroundRefresh(() => void refetch().catch(() => undefined));
 

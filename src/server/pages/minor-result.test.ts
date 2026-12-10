@@ -2,7 +2,7 @@
  * 细项（minor: true）在给 Agent 的结果里：没展开的和「没作答的普通题」分得开（minor、by_recommendation 两个字段，摘要写「细项，没展开」），
  * next 说照推荐执行、不用再问；按题提交时没交的细项列在 undecided 里、标 minor，不算「还剩几题」；没有细项的页面结果和以前一样。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { agentRequest, answer, call, EXAMPLE_MD, handOver, publish, RECOMMENDED_ANSWERS, setup, submit, webRequest, type Actor } from './test-fixtures';
 import type { TestContext } from '../test/helpers';
 import { undecidedCountText } from './result';
@@ -307,5 +307,54 @@ describe('细项：按题提交只剩细项', () => {
     await handOver(t, alice.auth, pageId, { version: 1, ids: ['storage'], answers: MAIN_ANSWERS });
     const s = await call(agentRequest(t, alice.key.secret, 'GET', `/api/v1/pages/${SLUG}`));
     expect(s.body.next).toContain('用户按题提交了其中 1 题，还有 1 题和 2 项细项没定，整页还没有结论');
+  });
+});
+
+describe('细项提示：一侧没有推荐、少查库', () => {
+  it('上一版这道题没有推荐（普通的可不答题）、这一版变成带推荐的细项：minor_notice.before 为空数组，摘要写「当时这道题没有推荐」', async () => {
+    const { t, alice } = await setup();
+    const v1 = MINOR_MD.replace('recommended: zstd\nminor: true', 'required: false');
+    const pageId = (await publish(t, alice.key.secret, v1)).page.id;
+    await submit(t, alice.auth, pageId, { version: 1, verdict: 'revise', answers: MAIN_ANSWERS, comment: '再想想' });
+    await collect(t, alice);
+    await put(t, alice, minorVersion({ tag: 'v2' }));
+    await submit(t, alice.auth, pageId, { version: 2, verdict: 'approve', answers: MAIN_ANSWERS });
+    const r = await collect(t, alice);
+    expect(byId(r.body.review.decisions, 'format').minor_notice).toEqual({ reason: 'recommendation_changed', version: 1, before: [] });
+    expect(r.body.markdown).toContain('→ 细项，没展开：按推荐办（zstd）（推荐和用户在第 1 版见到的不同，当时这道题没有推荐，页面上提示过用户）');
+    expect(r.body.markdown).not.toContain('当时是，');
+  });
+
+  it('没有细项的页面取结果：不查更早版本的批阅', async () => {
+    const { t, alice } = await setup();
+    const pageId = (await publish(t, alice.key.secret, EXAMPLE_MD)).page.id;
+    await submit(t, alice.auth, pageId, { version: 1, verdict: 'approve', answers: RECOMMENDED_ANSWERS });
+    const sql: string[] = [];
+    const get = t.deps.db.get.bind(t.deps.db);
+    const spy = vi.spyOn(t.deps.db, 'get').mockImplementation(((q: string, ...p: unknown[]) => (sql.push(q), get(q, ...(p as [])))) as typeof t.deps.db.get);
+    expect((await collect(t, alice, 'db-daily-backup')).status).toBe(200);
+    spy.mockRestore();
+    expect(sql.filter((q) => q.includes('FROM reviews WHERE page_id = ? AND version < ?'))).toEqual([]);
+  });
+
+  it('网页详情的 lastSubmitted 用按版本的缓存：第二次打开不再读那一版的原文', async () => {
+    const { t, alice } = await setup();
+    const pageId = await minorPage(t, alice);
+    await submit(t, alice.auth, pageId, { version: 1, verdict: 'revise', answers: MAIN_ANSWERS, comment: '再想想' });
+    await put(t, alice, minorVersion({ tag: 'v2' }));
+    expect((await saveDraft(t, alice, pageId, 2, MAIN_ANSWERS)).status).toBe(200);
+    await put(t, alice, minorVersion({ tag: 'v3' }));
+    const open = () => call(webRequest(t, alice.auth, 'GET', `/api/web/pages/${pageId}`));
+    expect((await open()).body.previousReview.lastSubmitted.version).toBe(1);
+    const reads: unknown[] = [];
+    const get = t.deps.db.get.bind(t.deps.db);
+    const spy = vi.spyOn(t.deps.db, 'get').mockImplementation(((q: string, ...p: unknown[]) => {
+      if (q.includes('FROM page_versions WHERE page_id = ? AND version = ?')) reads.push(p[1]);
+      return get(q, ...(p as []));
+    }) as typeof t.deps.db.get);
+    const again = await open();
+    spy.mockRestore();
+    expect(again.body.previousReview.lastSubmitted.decisions.format.recommended).toEqual(['o1']);
+    expect(reads).not.toContain(1);
   });
 });
