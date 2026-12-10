@@ -1,0 +1,97 @@
+/**
+ * 盒子报来的高度怎么用（Box.tsx）。盒子里的内容不可信：消息只认来自那个 iframe 窗口、源是 "null"（sandbox 的不透明源）的；
+ * 高度夹在上下限之间；改得太勤会让整页跟着反复重排，所以 150 毫秒内最多改一次，短时间里来回跳得太频繁就停止跟随、固定在当前高度。
+ * 纯函数和可注入时钟，测试里不用浏览器。
+ */
+import { BOX_AUTO_HEIGHT_MAX } from '../../../shared/briefing/box';
+import { readBoxMessage } from '../../../shared/box';
+
+/** 自动高度的下限：内容是空的也留一条，占位和失败提示放得下。 */
+export const BOX_AUTO_HEIGHT_MIN = 32;
+/** 两次改高度之间至少隔多久。期间收到的只留最后一个，到点再改。 */
+export const HEIGHT_THROTTLE_MS = 150;
+/** 这段时间里来回变（上一次变高、这一次变矮，或者反过来）超过 JITTER_MAX_REVERSALS 次，就停止跟随。 */
+export const JITTER_WINDOW_MS = 3000;
+export const JITTER_MAX_REVERSALS = 6;
+
+/**
+ * message 事件是不是这个盒子发来的高度消息：来源是 win（这个 iframe 的窗口）、源是 "null"。
+ * 是的话返回高度（「加载到了」是 null），不是返回 undefined。
+ */
+export function boxMessageHeight(e: Pick<MessageEvent, 'source' | 'origin' | 'data'>, win: unknown): number | null | undefined {
+  if (!win || e.source !== win || e.origin !== 'null') return undefined;
+  return readBoxMessage(e.data);
+}
+
+export interface FollowerClock {
+  now(): number;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+export interface HeightFollower {
+  /** 盒子报了一个高度。 */
+  report(height: number): void;
+  /** 是不是已经因为来回跳停止跟随了。 */
+  readonly locked: boolean;
+  dispose(): void;
+}
+
+/** apply：真正改高度；onLock：停止跟随的那一刻调用一次。 */
+export function createHeightFollower(apply: (height: number) => void, clock: FollowerClock, onLock?: () => void): HeightFollower {
+  let last: number | null = null;
+  let lastAt = Number.NEGATIVE_INFINITY;
+  let direction = 0;
+  const reversals: number[] = [];
+  let pending: number | null = null;
+  let timer: unknown;
+  let locked = false;
+
+  function commit(height: number): void {
+    if (locked || height === last) return;
+    const now = clock.now();
+    if (last !== null) {
+      const d = Math.sign(height - last);
+      if (direction !== 0 && d !== direction) {
+        reversals.push(now);
+        while (reversals.length > 0 && reversals[0]! <= now - JITTER_WINDOW_MS) reversals.shift();
+        if (reversals.length > JITTER_MAX_REVERSALS) {
+          locked = true;
+          onLock?.();
+          return;
+        }
+      }
+      direction = d;
+    }
+    last = height;
+    lastAt = now;
+    apply(height);
+  }
+
+  return {
+    report(raw) {
+      if (locked) return;
+      const height = Math.min(BOX_AUTO_HEIGHT_MAX, Math.max(BOX_AUTO_HEIGHT_MIN, Math.ceil(raw)));
+      const wait = lastAt + HEIGHT_THROTTLE_MS - clock.now();
+      if (wait <= 0 && timer === undefined) {
+        commit(height);
+        return;
+      }
+      pending = height;
+      if (timer !== undefined) return;
+      timer = clock.setTimeout(() => {
+        timer = undefined;
+        const next = pending;
+        pending = null;
+        if (next !== null) commit(next);
+      }, Math.max(0, wait));
+    },
+    get locked() {
+      return locked;
+    },
+    dispose() {
+      if (timer !== undefined) clock.clearTimeout(timer);
+      timer = undefined;
+    },
+  };
+}

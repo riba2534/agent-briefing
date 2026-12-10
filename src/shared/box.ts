@@ -37,8 +37,3 @@ export function readBoxMessage(data: unknown): number | null | undefined {
   if (m.height === null) return null;
   return typeof m.height === 'number' && Number.isFinite(m.height) && m.height >= 0 ? m.height : undefined;
 }
-
-/** 盒子的地址：页面详情给的前缀（BoxAccessDTO.base）后面接块 id。 */
-export function boxUrl(base: string, blockId: string): string {
-  return `${base}/${encodeURIComponent(blockId)}`;
-}

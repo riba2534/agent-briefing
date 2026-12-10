@@ -12,19 +12,21 @@ import { BOX_SANDBOX, BoxScope } from './blocks/Box';
 import { blockSnippet, BriefingDocument } from './markdown';
 
 const FRONT = '---\ntitle: 测试页\nsummary: 测试\n---\n\n';
-const BASE = '/api/box/pg_abc.1.1999999999.SIG';
+const TOKEN = 'pg_abc.1.1999999999.SIG';
+/** 每个盒子一个地址；b9 不在里面（比如旧服务端、或者页面详情里漏了）。 */
+const URLS = { b1: `/api/box/${TOKEN}1/b1`, b2: `/api/box/${TOKEN}2/b2` };
 
 function blocksOf(markdown: string): BriefingBlock[] {
   return parseBriefing(FRONT + markdown).blocks;
 }
 
 const doc = (blocks: BriefingBlock[]) => <BriefingDocument blocks={blocks} renderDecision={() => null} onBlockAnnotate={() => {}} />;
-const render = (blocks: BriefingBlock[], base: string | null = BASE) =>
+const render = (blocks: BriefingBlock[], urls: Record<string, string> | null = URLS) =>
   renderToStaticMarkup(
-    base === null ? (
+    urls === null ? (
       doc(blocks)
     ) : (
-      <BoxScope pageId="pg_abc" version={1} box={{ base, expiresAt: '2033-05-18T03:33:19.000Z' }}>
+      <BoxScope pageId="pg_abc" version={1} box={{ urls, expiresAt: '2033-05-18T03:33:19.000Z' }}>
         {doc(blocks)}
       </BoxScope>
     ),
@@ -37,11 +39,11 @@ describe('盒子', () => {
     expect(BOX_SANDBOX).toBe('allow-scripts');
   });
 
-  it('iframe：地址是前缀加块 id、sandbox="allow-scripts"、懒加载、不带 Referer；写了 height 就固定这么高；加载中有占位', () => {
+  it('iframe：地址是页面详情给这个盒子的那一个、sandbox="allow-scripts"、懒加载、不带 Referer；写了 height 就固定这么高；加载中有占位', () => {
     const blocks = blocksOf(fence('html-box', '<p>你好</p><script>1</script>', 'height=420 每个群的消息量'));
     const html = render(blocks);
     const iframe = /<iframe [^>]*>/.exec(html)![0];
-    expect(iframe).toContain(`src="${BASE}/b1"`);
+    expect(iframe).toContain(`src="${URLS.b1}"`);
     expect(iframe).toContain('sandbox="allow-scripts"');
     expect(iframe).toContain('loading="lazy"');
     expect(iframe).toContain('referrerPolicy="no-referrer"');
@@ -65,13 +67,13 @@ describe('盒子', () => {
     expect(html).toContain('<figure class="box box-echarts"');
     expect(html).toContain('title="Mermaid 图"');
     expect(html).toContain('title="ECharts 图"');
-    expect(html).toContain(`src="${BASE}/b2"`);
+    expect(html).toContain(`src="${URLS.b2}"`);
     expect(html.match(/height:160px/g)).toHaveLength(2);
   });
 
-  it('拿不到地址前缀（旧服务端、不在 BoxScope 里）：按普通代码块显示源码', () => {
+  it('拿不到这个盒子的地址（旧服务端、不在 BoxScope 里、详情里没有它）：按普通代码块显示源码', () => {
     const blocks = blocksOf(fence('html-box', '<p>你好</p>'));
-    for (const html of [render(blocks, null), render(blocks, '')]) {
+    for (const html of [render(blocks, null), render(blocks, {}), render(blocks, { b2: URLS.b2 })]) {
       expect(html).not.toContain('<iframe');
       expect(html).toContain('<span class="code-lang" data-nq="">html-box</span>');
       expect(html).toContain('&lt;p&gt;你好&lt;/p&gt;');
