@@ -63,13 +63,14 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
   const errorCodes = [400, 401, 404, 409, 413, 415, 429];
   const errorText: Record<number, string> = {
     400:
-      '请求或 Markdown 不合法（errors 一次列出全部问题），例如 invalid_front_matter、invalid_decision、decision_in_report（汇报里放了选择题）、invalid_request。' +
+      '请求或 Markdown 不合法（errors 一次列出全部问题），例如 invalid_front_matter、invalid_decision、decision_in_report（汇报里放了选择题）、' +
+      'decision_in_live（事项、展示页里放了选择题）、type_change（方案、汇报和事项、展示页之间互换）、invalid_request。' +
       '关键数字块写错（invalid_metrics）、内联图片不合格（invalid_image）不拒收，只出现在成功响应的 warnings 里',
     401: '缺少 key（missing_key）、key 无效（invalid_key）或已吊销（key_revoked）',
     404:
       '页面或版本不存在（page_not_found / version_not_found）；不属于这个 key 所在空间的页面也是 404。' +
       '写回复时要回复的总评或批注不存在：reply_target_not_found',
-    409: 'slug_taken、idempotency_conflict；回复和进展已满 100 条（too_many_notes），或要回复的总评、批注所在那一版的批阅还没取走（review_not_collected）',
+    409: 'slug_taken、idempotency_conflict；事项、展示页已被用户归档时 PUT 返回 page_archived；回复和进展已满 100 条（too_many_notes），或要回复的总评、批注所在那一版的批阅还没取走（review_not_collected）',
     413: 'too_large：内容超过 1 MiB（按解压后计算，内联图片也算在内；有内联图片时错误信息里写图片张数、合计大小，line 指向最大的一张）',
     415: 'unsupported_media_type：不支持的 Content-Type 或 Content-Encoding（写回复和进展只接受 application/json）',
     429: 'rate_limited（写操作每个 key 每分钟 60 次，含写回复和进展）或 too_many_waits（每个 key 同时最多 5 个等待）；带 Retry-After',
@@ -82,8 +83,9 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
       title: 'Agent Briefing Agent API',
       version: '1',
       description:
-        'Agent 用 API key 把 Markdown 发布成网页，用户在网页上批阅，Agent 再取回结果。页面分两类：方案（默认）由用户作答并给出结论；' +
-        `汇报（front matter 写 type: report）用户看完点「已阅」，Agent 发完不用等。每个成功响应都带 next 字段。完整说明：${guide}`,
+        'Agent 用 API key 把 Markdown 发布成网页，用户在网页上批阅，Agent 再取回结果。页面分四类：方案（默认）由用户作答并给出结论；' +
+        '汇报（front matter 写 type: report）用户看完点「已阅」，Agent 发完不用等；事项（type: item）和展示页（type: display）显示在空间的看板上，' +
+        `Agent 用同一个 slug 原地更新，不批阅。每个成功响应都带 next 字段。完整说明：${guide}`,
     },
     servers: [{ url: publicUrl }],
     externalDocs: { description: '给 Agent 的使用说明', url: guide },
@@ -159,15 +161,15 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
               name: 'status',
               in: 'query',
               required: false,
-              description: 'all（默认，不含已归档）',
-              schema: { type: 'string', enum: ['all', 'pending', 'reviewed', 'collected', 'archived'], default: 'all' },
+              description: 'all（默认，不含已归档）；live 是未归档的事项和展示页，pending、reviewed、collected 不含它们',
+              schema: { type: 'string', enum: ['all', 'pending', 'reviewed', 'collected', 'archived', 'live'], default: 'all' },
             },
             {
               name: 'type',
               in: 'query',
               required: false,
-              description: 'report 只列汇报，plan 只列方案（按当前版本的类型）；不传为全部',
-              schema: { type: 'string', enum: ['plan', 'report'] },
+              description: 'plan 只列方案，report 只列汇报，item 只列事项，display 只列展示页（按当前版本的类型）；不传为全部',
+              schema: { type: 'string', enum: ['plan', 'report', 'item', 'display'] },
             },
             { name: 'cursor', in: 'query', required: false, description: '上一页的 next_cursor', schema: { type: 'string' } },
             { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 } },
@@ -212,10 +214,10 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           ],
           responses: {
             '200': json(
-              { oneOf: [ref('ReviewResultResponse'), ref('ReviewPendingResponse'), ref('ReviewArchivedResponse')] },
-              'status 有三种：collected / reviewed 表示用户已提交，review 里是结果（已提交的结果在页面归档后照样返回）；' +
+              { oneOf: [ref('ReviewResultResponse'), ref('ReviewPendingResponse'), ref('ReviewArchivedResponse'), ref('ReviewLiveResponse')] },
+              'status 有四种：collected / reviewed 表示用户已提交，review 里是结果（已提交的结果在页面归档后照样返回）；' +
                 'pending 表示还没提交，可以再调用继续等；archived 表示没有可取的结果且页面已归档，不会再有结果，不要再等或轮询，' +
-                '需要推进时用 PUT 发布新版本（会自动取消归档）',
+                '需要推进时用 PUT 发布新版本（会自动取消归档）；live 表示这是事项或展示页，没有批阅结果，立即返回、不等待',
             ),
             ...errors(400, 401, 404, 429),
           },
@@ -271,9 +273,17 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
       '/api/v1/pages/{ref}/archive': {
         post: {
           operationId: 'archivePage',
-          summary: '归档（用户可以在网站上恢复；发布新版本时自动取消归档）',
+          summary: '归档（用户可以在网站上恢复；方案、汇报发布新版本时自动取消归档，事项、展示页归档后 PUT 返回 409 page_archived）',
           parameters: [refParam],
           responses: { '200': json(ref('ArchiveResponse'), '已归档'), ...errors(401, 404, 429) },
+        },
+      },
+      '/api/v1/board': {
+        get: {
+          operationId: 'getBoard',
+          summary: '这个 key 所在空间的看板：事项和展示页',
+          description: `开工前看一眼：事项的卡片字段、最近更新、可能过时、挂在下面还没批的页面，以及展示页。不含已归档的。见 ${guide}#board`,
+          responses: { '200': json(ref('BoardResponse'), '看板'), ...errors(401) },
         },
       },
     },
@@ -312,7 +322,13 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             slug: nullable(str('覆盖 front matter 的 slug')),
           },
         },
-        PageStatus: { type: 'string', enum: ['pending', 'reviewed', 'collected', 'archived'] },
+        PageStatus: { type: 'string', enum: ['pending', 'reviewed', 'collected', 'archived', 'live'], description: 'live：事项和展示页（未归档）' },
+        ItemState: {
+          type: 'string',
+          enum: ['needs_you', 'working', 'waiting', 'on_hold', 'done'],
+          description: '事项在等谁：等用户、Agent 在做、等外部、先放着、已完结',
+        },
+        StageInfo: { type: 'object', properties: { steps: strArray, current: nullable(str()) } },
         PageSummary: {
           type: 'object',
           properties: {
@@ -325,9 +341,13 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             url: str('给用户打开的页面链接'),
             type: {
               type: 'string',
-              enum: ['report'],
-              description: '只在当前版本是汇报（front matter 写了 type: report）时出现；方案没有这个字段',
+              enum: ['report', 'item', 'display'],
+              description: '当前版本是汇报、事项、展示页时出现；方案没有这个字段',
             },
+            state: { ...ref('ItemState'), description: '只在事项上出现' },
+            stage: nullable(ref('StageInfo')),
+            next: nullable(str('只在事项上出现：下一步是什么、等谁做')),
+            due: nullable(str('只在事项上出现：截止日期 YYYY-MM-DD')),
           },
         },
         DecisionSummary: {
@@ -516,6 +536,61 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             waited_seconds: { type: 'integer' },
             archived_at: str('归档时间（ISO 8601）'),
             current_version: { type: 'integer', description: '请求的版本已经不是最新时给出' },
+            next,
+          },
+        },
+        ReviewLiveResponse: {
+          type: 'object',
+          description: '事项和展示页没有批阅结果：立即返回，不等待，不改任何状态',
+          properties: {
+            status: { type: 'string', enum: ['live'] },
+            version: { type: 'integer' },
+            review: { type: 'null' },
+            waited_seconds: { type: 'integer' },
+            next,
+          },
+        },
+        BoardCard: {
+          type: 'object',
+          description: '看板上的一张卡。事项另带 state、stage、next、due、state_since、pending_pages；展示页没有',
+          properties: {
+            id: str(),
+            slug: nullable(str()),
+            title: str(),
+            type: { type: 'string', enum: ['item', 'display'] },
+            summary: str(),
+            path: str(),
+            version: { type: 'integer' },
+            refresh: nullable(str('预期多久更新一次，例如 4h')),
+            updated_at: str('最近更新：当前版本的发布时间和最近一条进展里较晚的那个'),
+            stale: { type: 'boolean', description: '可能过时：写了 refresh 时超过 1.5 倍没更新；事项没写 refresh、还在等用户 / 在做 / 等外部时超过 72 小时' },
+            url: str(),
+            state: ref('ItemState'),
+            stage: nullable(ref('StageInfo')),
+            next: nullable(str()),
+            due: nullable(str()),
+            state_since: str('当前这个 state 从什么时候开始'),
+            pending_pages: {
+              type: 'array',
+              description: '挂在这件事项下、还在用户待处理队列里的方案和汇报',
+              items: {
+                type: 'object',
+                properties: { id: str(), slug: nullable(str()), title: str(), type: { type: 'string', enum: ['report'] }, url: str() },
+              },
+            },
+          },
+        },
+        BoardResponse: {
+          type: 'object',
+          properties: {
+            space: { type: 'object', properties: { id: str(), name: str() } },
+            items: { type: 'array', items: ref('BoardCard'), description: '事项（含已完结），最近更新的在前' },
+            displays: { type: 'array', items: ref('BoardCard'), description: '展示页，最近更新的在前' },
+            pending: {
+              type: 'object',
+              properties: { count: { type: 'integer' }, reports: { type: 'integer' } },
+              description: '这个空间待处理的方案和汇报一共几份、其中汇报几份',
+            },
             next,
           },
         },
