@@ -167,6 +167,34 @@ bash deploy/deploy.sh
 
 新容器 30 秒内没有通过健康检查（起不来、反复重启、`/healthz` 返回的版本不是这次的提交号）时，脚本会打印新容器最近 40 行日志，删掉新容器，把旧容器改回原名并启动，然后以非 0 退出。`deployment.json` 的 `last_action` 是 `auto_rollback`，`last_failed_commit` 记录失败的提交。
 
+### 升级到带看板的版本之前：查一下有没有写了 type: item、type: display 的旧页面
+
+带看板的版本把 front matter 写了 `type: item`、`type: display` 的页面当成事项、展示页（活页）。上一版程序不认识这两个值，只给一条警告、按方案存进待处理。如果库里有这样的旧页面，升级后它会被认成活页：每次启动时被移出待处理，机主不能再批阅它；机主已经提交、Agent 还没取走的批阅，Agent 再取只会拿到 `"status":"live"`，那份结果就取不到了。
+
+升级前在服务器上跑下面这条只读查询（以只读方式打开数据库，不改任何东西，旧版本正在运行时就可以跑），列出待处理、已批阅里当前版本没有选择题、front matter 写了这两种 type 的页面：
+
+```bash
+ssh ubuntu@server.example.com 'docker exec -i agent-briefing node -' <<'JS'
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync('/data/agent-briefing.db', { readOnly: true });
+const rows = db.prepare(`
+  SELECT p.id, p.slug, p.title, p.status, p.archived_at, v.version, substr(v.source_md, 1, 8192) AS head
+  FROM pages p JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
+  WHERE p.status IN ('pending', 'reviewed') AND v.decision_count = 0`).all();
+const hits = rows.filter((r) => {
+  const fm = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(r.head);
+  return fm && /^type[ \t]*:[ \t]*["']?(item|display)["']?[ \t]*(#.*)?$/m.test(fm[1]);
+});
+for (const r of hits) console.log([r.status, r.archived_at ? '已归档' : '未归档', r.slug ?? r.id, `第 ${r.version} 版`, r.title].join('\t'));
+console.log(`共 ${hits.length} 个`);
+JS
+```
+
+每行是状态（`pending` 待批阅、`reviewed` 机主已提交）、是否已归档、slug（没有时是页面 id）、版本和标题，最后一行是总数。输出「共 0 个」就可以直接升级。有的话先处理完再升级，处理完再查一次：
+
+- `reviewed`：先让 Agent 用 `GET /api/v1/pages/<slug>/review` 取走结果（已归档的也能取）。
+- `pending`：让 Agent 发一版去掉 `type: item` / `type: display` 的新版本（要它当汇报就写 `type: report`），升级后它照旧是方案或汇报；或者确认不需要了，在网站上归档。
+
 ### 本机中断或断网时，以服务器上的结果为准
 
 真正替换容器的是服务器上的 `remote-deploy.sh`，本机只负责上传和显示输出。
