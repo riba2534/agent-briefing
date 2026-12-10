@@ -64,7 +64,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 }
 
-/** BOX_ORIGIN：只能是 http(s) 的源（协议 + 主机 + 端口），不能带路径、查询和用户名密码，也不能和本站同源。没设返回 null。 */
+/** 主机名的一段：字母、数字、连字符，不以连字符开头或结尾，最多 63 个字符（URL 已经转成小写、国际化域名转成 xn--）。 */
+const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const IPV6_RE = /^\[[0-9a-f:.]+\]$/;
+
+/**
+ * BOX_ORIGIN：只能是 http(s) 的源（协议 + 主机 + 端口），不能带路径、查询和用户名密码；本站是 https 时它也必须是 https；
+ * 主机名只能有合法的主机名字符（它会原样写进 CSP）；和本站的主机不能相同，也不能有父子域名关系（那样就不是独立的网站，
+ * cookie 可以共享）。不合格时启动报错。没设返回 null。
+ */
 function parseBoxOrigin(value: string | undefined, publicUrl: string): string | null {
   const raw = value?.trim().replace(/\/+$/, '');
   if (!raw) return null;
@@ -77,8 +85,17 @@ function parseBoxOrigin(value: string | undefined, publicUrl: string): string | 
   if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
     throw new Error(`BOX_ORIGIN 只写协议和域名（可以带端口），例如 https://box.example.net：${raw}`);
   }
-  if (url.origin === new URL(publicUrl).origin) {
-    throw new Error('BOX_ORIGIN 和 PUBLIC_URL 是同一个源：不需要独立域名时不要设 BOX_ORIGIN');
+  const site = new URL(publicUrl);
+  if (site.protocol === 'https:' && url.protocol !== 'https:') {
+    throw new Error(`PUBLIC_URL 是 https，BOX_ORIGIN 也要用 https：${raw}`);
+  }
+  const host = url.hostname;
+  if (!IPV6_RE.test(host) && !host.split('.').every((label) => HOST_LABEL_RE.test(label))) {
+    throw new Error(`BOX_ORIGIN 的主机名里有不允许的字符：${raw}`);
+  }
+  const siteHost = site.hostname;
+  if (host === siteHost || host.endsWith(`.${siteHost}`) || siteHost.endsWith(`.${host}`)) {
+    throw new Error(`BOX_ORIGIN 要用另外注册的域名，不能和 PUBLIC_URL 的主机相同，也不能是它的子域名或上级域名：${raw}`);
   }
   return url.origin;
 }

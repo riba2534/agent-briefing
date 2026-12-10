@@ -23,6 +23,7 @@ import { docsRoutes } from './routes/docs';
 import { boxRoutes } from './routes/box';
 import { boxContentSecurityPolicy } from './box/document';
 import { hashedBoxLibs, loadBoxLibs } from './box/libs';
+import { redactBoxToken } from './box/token';
 import { settleLivePages } from './pages/live';
 import { CACHE_PREFIX, MANIFEST_URL, SW_MARKER_HEADER, SW_MARKER_VALUE, SW_URL } from '../shared/pwa';
 import { BOX_LIB_PREFIX, BOX_PATH_PREFIX } from '../shared/box';
@@ -89,6 +90,15 @@ export function createDeps(input: { db: Db; config: Config; now?: () => Date; bo
   };
 }
 
+/** 请求的主机（含非默认端口，小写），来自 Host 头。 */
+function requestHost(c: Context<AppEnv>): string {
+  try {
+    return new URL(c.req.url).host.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
 function clientIp(c: Context<AppEnv>, trustProxy: boolean): string {
   if (trustProxy) {
     const xff = c.req.header('x-forwarded-for');
@@ -126,6 +136,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       // 盒子：自己的 CSP（不透明源、不能联网、只许本站嵌入），不带 X-Frame-Options（它要被本站的页面嵌入）
       c.header('Cross-Origin-Resource-Policy', 'same-origin');
       c.header('Content-Security-Policy', boxCsp);
+      // DNS 预解析不受 CSP 管，可以被用来往外带数据：盒子里关掉
+      c.header('X-DNS-Prefetch-Control', 'off');
     } else {
       c.header('X-Frame-Options', 'DENY');
       // 盒子是不透明源，加载 /box-lib/ 的脚本算跨源请求，same-origin 会把它挡掉
@@ -135,6 +147,24 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     if (deps.config.cookieSecure) c.header('Strict-Transport-Security', 'max-age=31536000');
     if (p.startsWith('/api/')) c.header('Cache-Control', 'no-store');
   });
+
+  // 设了 BOX_ORIGIN：盒子的源上只有盒子和内置库（GET、HEAD），别的一律 404，那里登录不了、也调不了接口；
+  // 本站的源上不再给盒子，盒子只从盒子的源出。按 Host 分（反向代理要原样转发 Host）
+  if (deps.config.boxOrigin) {
+    const boxHost = new URL(deps.config.boxOrigin).host;
+    app.use('*', async (c, next) => {
+      const p = c.req.path;
+      const isBox = p.startsWith(BOX_PATH_PREFIX);
+      if (requestHost(c) === boxHost) {
+        const allowed = (c.req.method === 'GET' || c.req.method === 'HEAD') && (isBox || p.startsWith(BOX_LIB_PREFIX));
+        if (!allowed) return c.text('Not Found', 404);
+      } else if (isBox) {
+        const item = { code: 'not_found', message: `没有这个接口：${c.req.method} ${p}` };
+        return c.json({ error: item, errors: [item] }, 404);
+      }
+      await next();
+    });
+  }
 
   app.onError((err, c) => {
     if (err instanceof ApiError) {
@@ -147,7 +177,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       body.errors.push(body.error);
       return c.json(body, status);
     }
-    console.error('[error]', c.req.method, c.req.path, err);
+    // 盒子地址里的令牌不进日志
+    console.error('[error]', c.req.method, redactBoxToken(c.req.path), err);
     const item = { code: 'internal_error', message: '服务器内部错误，请稍后重试' };
     return c.json({ error: item, errors: [item] }, 500);
   });

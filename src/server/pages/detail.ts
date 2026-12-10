@@ -12,11 +12,10 @@ import { getPageVersion, getReview, listAnnotations, parseAnswersJson, parseStor
 import { loadPageListItem, toReviewDTO } from './dto';
 import { itemCardFor, liveDetailOf } from './live';
 import { versionType } from './page-type';
-import { isLiveType } from '../../shared/briefing/types';
+import { isLiveType, type BriefingBlock } from '../../shared/briefing/types';
 import { noteDTOs } from './notes';
 import { versionDiffOf } from './version-diff';
-import { boxOriginOf } from '../box/document';
-import { issueBoxToken } from '../box/token';
+import { boxTokenExpiry, issueBoxToken } from '../box/token';
 import { BOX_PATH_PREFIX } from '../../shared/box';
 
 function breadcrumbs(deps: AppDeps, folderId: string | null): { id: string; name: string }[] {
@@ -115,14 +114,17 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
     live: isLiveType(currentType) ? liveDetailOf(deps, page, currentType) : null,
     // 方案、汇报：正在看的这一版用 item 挂的事项（批阅页的事项条）
     item: itemCardFor(deps, page, versionNo, versionType(db, page.id, versionNo)),
-    // 盒子（html-box、mermaid、echarts）的地址前缀：带这一版的令牌，iframe 只凭它加载，不带 cookie 也能取
-    box: boxAccess(deps, page.id, versionNo),
+    // 盒子（html-box、mermaid、echarts）的地址：每个盒子一个令牌，iframe 只凭它加载，不带 cookie 也能取
+    box: boxAccess(deps, page.id, versionNo, carry.parsed(versionNo)?.blocks ?? []),
   };
 }
 
-/** 第 version 版盒子的地址前缀。没设 BOX_ORIGIN 时是站内路径（和页面同源），设了用那个源的完整地址。 */
-function boxAccess(deps: AppDeps, pageId: string, version: number): PageDetailResponse['box'] {
-  const { token, expiresAt } = issueBoxToken(deps, pageId, version);
-  const path = `${BOX_PATH_PREFIX}${token}`;
-  return { base: deps.config.boxOrigin ? `${boxOriginOf(deps.config)}${path}` : path, expiresAt: expiresAt.toISOString() };
+/** 第 version 版每个盒子的地址。没设 BOX_ORIGIN 时是站内路径（和页面同源），设了用那个源的完整地址。 */
+function boxAccess(deps: AppDeps, pageId: string, version: number, blocks: readonly BriefingBlock[]): PageDetailResponse['box'] {
+  const exp = boxTokenExpiry(deps.now());
+  const urls: Record<string, string> = {};
+  for (const b of blocks) {
+    if (b.box) urls[b.id] = `${deps.config.boxOrigin ?? ''}${BOX_PATH_PREFIX}${issueBoxToken(deps, pageId, version, b.id, exp)}/${b.id}`;
+  }
+  return { urls, expiresAt: new Date(exp * 1000).toISOString() };
 }

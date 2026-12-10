@@ -40,6 +40,8 @@ export function boxContentSecurityPolicy(config: Pick<Config, 'publicUrl' | 'box
     "base-uri 'none'",
     "frame-src 'none'",
     "worker-src 'none'",
+    // 不认识这条指令的浏览器会忽略它（WebRTC 另外在文档开头的脚本里去掉，见 NO_WEBRTC_SCRIPT）
+    "webrtc 'block'",
     `frame-ancestors ${siteOrigin(config)}`,
   ].join('; ');
 }
@@ -74,9 +76,23 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 }
 
+/**
+ * CSP 管不到 WebRTC：建一个 RTCPeerConnection 就能向任意 STUN/TURN 服务器发包，把盒子里的内容带出去。
+ * 盒子文档最前面的脚本先把这几个构造函数换成不能再改回来的 undefined（在 Agent 的任何脚本之前运行）。
+ * 这只是能挡的尽量挡：浏览器对 WebRTC 和 DNS 预解析的限制并不完整，说明文档里写明了。
+ */
+export const WEBRTC_GLOBALS = ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection', 'RTCDataChannel'] as const;
+const NO_WEBRTC_SCRIPT = `(function(){var w=window;${scriptJson(WEBRTC_GLOBALS)}.forEach(function(n){try{Object.defineProperty(w,n,{value:undefined,writable:false,configurable:false,enumerable:false})}catch(e){}})})();`;
+
+/**
+ * 每个盒子文档开头的固定部分。顺序要紧：关掉 DNS 预解析的 meta、去掉 WebRTC 的脚本排在最前面，
+ * 完整文档写法的 html-box 也是先放这一段、再放 Agent 自己的内容（见 boxDocument）。
+ */
 function head(parentOrigin: string, extraStyle = ''): string {
   return (
-    '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<meta charset="utf-8"><meta http-equiv="x-dns-prefetch-control" content="off">' +
+    `<script>${NO_WEBRTC_SCRIPT}</script>` +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<style>${BASE_STYLE}${extraStyle}</style><script>${reporterScript(parentOrigin)}</script>`
   );
 }
@@ -85,9 +101,30 @@ function page(parentOrigin: string, body: string, extraStyle = ''): string {
   return `<!doctype html><html lang="zh-CN"><head>${head(parentOrigin, extraStyle)}</head><body>${body}</body></html>`;
 }
 
-/** 内容是不是完整的 HTML 文档（以 <!doctype 或 <html 开头，前面可以有空白和注释）。 */
-const FULL_DOC_RE = /^\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s|<html[\s>])/i;
-const DOCTYPE_RE = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i;
+const isSpace = (ch: string | undefined) => ch !== undefined && /\s/.test(ch);
+
+/**
+ * 内容是不是完整的 HTML 文档：跳过开头的空白和注释之后，以 <!doctype（后面跟空白）或 <html（后面跟空白或 >）开头。
+ * 是的话返回它自己的内容从哪里接着放：有 doctype 时在 doctype 之后（开头的注释和 doctype 一起去掉），没有时是 0；不是返回 -1。
+ * 逐个字符往前扫，用 indexOf 找注释的结尾，耗时和长度成正比。不能写成 (?:<!--[\s\S]*?-->\s*)* 这种带嵌套量词的正则：
+ * 一串 <!----> 后面跟一个对不上的字符会让它指数级回溯，几百字节的盒子就能把单线程的服务卡住几个小时。
+ */
+export function fullDocumentStart(s: string): number {
+  let i = 0;
+  for (;;) {
+    while (isSpace(s[i])) i++;
+    if (!s.startsWith('<!--', i)) break;
+    const end = s.indexOf('-->', i + 4);
+    if (end < 0) return -1;
+    i = end + 3;
+  }
+  const lead = s.slice(i, i + 10).toLowerCase();
+  if (lead.startsWith('<!doctype') && isSpace(lead[9])) {
+    const end = s.indexOf('>', i);
+    return end < 0 ? 0 : end + 1;
+  }
+  return lead.startsWith('<html') && (isSpace(lead[5]) || lead[5] === '>') ? 0 : -1;
+}
 
 /** 出错时在盒子里显示的样式和函数（Mermaid、ECharts 共用）：一段纯文本，不插 HTML。 */
 const FAIL_STYLE = '.ab-fail{margin:0;padding:10px 12px;border-radius:9px;background:#f4f5f8;color:#5a6070;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap}';
@@ -109,10 +146,10 @@ export interface BoxDocumentInput {
 export function boxDocument(input: BoxDocumentInput): string {
   const { kind, content, parentOrigin } = input;
   if (kind === 'html') {
-    if (!FULL_DOC_RE.test(content)) return page(parentOrigin, content);
+    const start = fullDocumentStart(content);
+    if (start < 0) return page(parentOrigin, content);
     // 完整文档：基础样式和报高度的脚本放在它自己的内容前面（解析器会把它们放进 <head>，它的 <html>、<head> 标签照常合并）
-    const doctype = DOCTYPE_RE.exec(content);
-    return `<!doctype html>${head(parentOrigin)}${doctype ? content.slice(doctype[0].length) : content}`;
+    return `<!doctype html>${head(parentOrigin)}${content.slice(start)}`;
   }
   if (kind === 'mermaid') {
     const body =
