@@ -321,3 +321,102 @@ describe('```svg：浏览器解析不了的 XML 在校验时拦下', () => {
     expect(check(`<svg viewBox="0 0 1 1" ${NS}><rect a:x="1"/></svg>`).ok).toBe(true);
   });
 });
+
+describe('```svg：脚本和外部引用只查该查的属性；<style> 拼起来一起查（增量审查 B #6）', () => {
+  const NS = 'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"';
+  const check = (inner: string, attrs = '') => checkSvgSource(`<svg ${NS}${attrs}>${inner}</svg>`);
+  const ok = (inner: string, attrs = '') => {
+    const r = check(inner, attrs);
+    expect(r.ok, `${inner}${attrs}\n${r.ok ? '' : r.message}`).toBe(true);
+  };
+  const rejected = (inner: string, attrs = '') => {
+    const r = check(inner, attrs);
+    expect(r.ok, `${inner}${attrs}`).toBe(false);
+    return r as Extract<ReturnType<typeof checkSvgSource>, { ok: false }>;
+  };
+
+  it('名字空间声明和带前缀的 on…不是事件属性：xmlns:on、on:click、foo:onload 都不算脚本', () => {
+    ok('<rect width="1" height="1"/>', ' xmlns:on="http://example.com/ns"');
+    ok('<rect width="1" height="1" on:click="x" foo:onload="y" xmlns:foo="urn:foo"/>', ' xmlns:on="urn:on"');
+    // 前缀恰好叫 href、src、fill 的名字空间声明也不是地址或样式
+    ok('<rect width="1" height="1" href:x="1" fill:y="2"/>', ' xmlns:href="http://example.com/ns" xmlns:fill="url(http://example.com/ns)"');
+    // 真正的事件属性照样拦
+    expect(rejected('<rect width="1" height="1" onmouseover="x"/>').hint).toContain('<animate>');
+    expect(rejected('', ' OnLoad="x"').hint).toContain('<animate>');
+  });
+
+  it('不是样式也不写地址的属性（aria-*、data-*、id、class、title 这类）里写什么都行', () => {
+    ok('<rect width="1" height="1" aria-label="url(foo)"/>');
+    ok('<rect width="1" height="1" data-note="@import url(http://example.com/a.css)" class="url(x)" id="g"/>');
+    ok('<a href="#g" aria-description="javascript: 是一种语言"><text>x</text></a>');
+    ok('<text font-family="url(x)" textLength="10">url(http://example.com)</text>');
+  });
+
+  it('style 属性、能写 url() 的呈现属性照样查（还原 CSS 转义后）', () => {
+    for (const attrs of [
+      ' style="background:url(http://example.com/a.png)"',
+      ' style="background:\\75rl(http://example.com/a.png)"',
+      ' style="background-image:image-set(\'https://example.com/a.png\' 1x)"',
+      ' fill="url(https://example.com/p.svg#g)"',
+      ' stroke="u\\72l(//example.com/g)"',
+      ' filter="url(\'http://example.com/f.svg#f\')"',
+      ' mask="url(http://example.com/m.svg#m)"',
+      ' marker-end="url(http://example.com/m.svg#m)"',
+    ]) {
+      expect(rejected(`<rect width="1" height="1"${attrs}/>`).hint, attrs).toContain('内联');
+    }
+    ok('<rect width="1" height="1" fill="url(#g)" style="fill:url(&quot;#g&quot;);background:url(data:image/png;base64,AAAA)"/>');
+  });
+
+  it('<style> 里用 XML 注释把 @import、url( 拆开，分成几段文字或 CDATA：拼起来一起查', () => {
+    for (const inner of [
+      '<style>@im<!--x-->port url(a.css);</style>',
+      '<style>.a { background: u<!--x-->rl(http://example.com/a.png) }</style>',
+      '<style><![CDATA[@im]]>port url(a.css);</style>',
+      '<style><![CDATA[.a { background: u]]><![CDATA[rl(http://example.com/a.png) }]]></style>',
+      '<style>.a { background: ur<!--1-->l(<!--2-->http://example.com/a.png) }</style>',
+      '<style>&#64;import url(a.css);</style>',
+    ]) {
+      const r = rejected(inner);
+      expect(r.message, inner).toMatch(/^<style> 里/);
+      expect(r.hint).toContain('内联');
+    }
+  });
+
+  it('<style> 里的 CSS 转义（\\75rl(、@\\69mport）和夹在 url( 里的 CSS 注释也查得出来', () => {
+    for (const inner of [
+      '<style>.a { background: \\75rl(http://example.com/a.png) }</style>',
+      '<style>.a { background: \\000075 rl(http://example.com/a.png) }</style>',
+      '<style>@\\69mport "a.css";</style>',
+      '<style>.a { background: url(/**/"http://example.com/a.png") }</style>',
+      '<style>.a {} \\/* x */ .b { background: url(http://example.com/a.png) }</style>',
+    ]) {
+      expect(rejected(inner).message, inner).toMatch(/^<style> 里/);
+    }
+    // 图里的引用、注释、动画照常
+    ok('<style>/* 注释 */ .a { fill: url(#g) } @keyframes k { to { opacity: 0 } } .b { background: url("data:image/png;base64,AAAA") }</style>');
+    ok('<style><![CDATA[ .a > .b { fill: url(#g) } ]]><!-- 注释 --> .c { stroke: #333 }</style>');
+  });
+
+  it('动画元素：from、to、by、values 按 attributeName 指的属性查（<set attributeName="href" to="https://…"> 和直接写 href 一样）', () => {
+    for (const inner of [
+      '<a><set attributeName="href" to="https://example.com"/><text>x</text></a>',
+      '<a><animate attributeName="xlink:href" values="#a;https://example.com/b"/><text>x</text></a>',
+      '<a><set attributeName="href" from="#a" to="javascript:alert(1)"/><text>x</text></a>',
+      '<rect width="1" height="1"><animate attributeName="fill" values="url(#a);url(https://example.com/p.svg#g)"/></rect>',
+      '<rect width="1" height="1"><set attributeName="style" to="background:url(http://example.com/a.png)"/></rect>',
+      '<rect width="1" height="1"><set attributeName="onclick" to="alert(1)"/></rect>',
+    ]) {
+      expect(rejected(inner).message, inner).toContain('改成的值');
+    }
+    ok('<rect width="1" height="1"><animate attributeName="opacity" values="0;1;0" dur="2s" repeatCount="indefinite"/><set attributeName="fill" to="url(#g)"/></rect>');
+    ok('<a><set attributeName="href" to="#b"/><text>x</text></a>');
+  });
+
+  it('<foreignObject> 里 HTML 写地址的属性也查：srcset、表单的 action', () => {
+    const fo = (html: string) => `<foreignObject width="10" height="10"><div xmlns="http://www.w3.org/1999/xhtml">${html}</div></foreignObject>`;
+    expect(rejected(fo('<img src="data:image/png;base64,AAAA" srcset="data:image/png;base64,AAAA 1x, https://example.com/a.png 2x"/>')).hint).toContain('内联');
+    expect(rejected(fo('<form action="javascript:alert(1)"><button>x</button></form>')).hint).toContain('<animate>');
+    ok(fo('<img src="data:image/png;base64,AAAA" srcset="data:image/png;base64,AAAA 1x"/>'));
+  });
+});
