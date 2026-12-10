@@ -11,7 +11,7 @@ import { layoutFlow, MARK_W, NOTE_FS } from './flow-layout';
 import { textWidth, useWidth } from './measure';
 
 export const NODE_STATE_LABEL: Record<FlowNodeState, string> = { done: '完成', current: '进行中', todo: '未开始', problem: '有问题' };
-export const EDGE_STATE_LABEL: Record<FlowEdgeState, string> = { active: '流动中', idle: '空闲', broken: '中断' };
+const EDGE_STATE_LABEL: Record<FlowEdgeState, string> = { active: '流动中', idle: '空闲', broken: '中断' };
 
 export function Flow({ spec }: { spec: FlowSpec }) {
   const [ref, width] = useWidth<HTMLDivElement>(640);

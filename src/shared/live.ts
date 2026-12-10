@@ -5,10 +5,10 @@
 import type { ItemState, LivePageType } from './briefing/types';
 
 /** 事项没写 refresh 时，在等你 / 在做 / 等外部超过这么久没更新算可能过时。 */
-export const ITEM_STALE_MS = 72 * 60 * 60 * 1000;
+const ITEM_STALE_MS = 72 * 60 * 60 * 1000;
 
 /** 写了 refresh 时，超过它的这么多倍没更新算可能过时。 */
-export const REFRESH_STALE_FACTOR = 1.5;
+const REFRESH_STALE_FACTOR = 1.5;
 
 /** 不会过时的事项状态：先放着、已完结。 */
 const NEVER_STALE: readonly ItemState[] = ['on_hold', 'done'];
@@ -29,7 +29,7 @@ export function isStale(
 }
 
 /** 截止日期离今天（按 now 所在时区的日历）还有几天：今天为 0，逾期为负数。due 不是 YYYY-MM-DD 时为 null。 */
-export function daysUntil(due: string, now: Date): number | null {
+function daysUntil(due: string, now: Date): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(due);
   if (!m) return null;
   const dueDay = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
@@ -38,7 +38,7 @@ export function daysUntil(due: string, now: Date): number | null {
 }
 
 /** 截止在这么多天以内（含逾期）用警示色。 */
-export const DUE_SOON_DAYS = 3;
+const DUE_SOON_DAYS = 3;
 
 /** 截止的说法：「还有 N 天」「今天截止」「已逾期 N 天」；soon 表示 3 天内或已逾期（警示色）。已完结的事项不警示。 */
 export function dueText(due: string, now: Date, state: ItemState | null = null): { text: string; soon: boolean } | null {

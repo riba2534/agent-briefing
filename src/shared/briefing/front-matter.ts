@@ -254,7 +254,7 @@ function readDue(entry: YEntry | undefined, issues: IssueCollector): string | nu
 const REFRESH_RE = /^(\d{1,6})\s*([mhd])$/;
 const REFRESH_UNIT_MINUTES: Record<string, number> = { m: 1, h: 60, d: 24 * 60 };
 /** refresh 的上限：30 天。 */
-export const REFRESH_MAX_MINUTES = 30 * 24 * 60;
+const REFRESH_MAX_MINUTES = 30 * 24 * 60;
 
 /** 把 refresh 的写法换算成分钟；不合法或超出 1 分钟到 30 天时返回 null。 */
 export function refreshMinutes(text: string): number | null {

@@ -21,7 +21,7 @@ export function isStatusFilter(v: string): v is StatusFilter {
 }
 
 /** Agent API 的状态筛选多一个 live：未归档的活页（事项、展示页）。 */
-export const AGENT_STATUS_FILTERS = [...STATUS_FILTERS, 'live'] as const;
+const AGENT_STATUS_FILTERS = [...STATUS_FILTERS, 'live'] as const;
 export type AgentStatusFilter = (typeof AGENT_STATUS_FILTERS)[number];
 
 export function isAgentStatusFilter(v: string): v is AgentStatusFilter {
