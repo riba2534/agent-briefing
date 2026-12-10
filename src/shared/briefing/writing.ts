@@ -3,8 +3,10 @@
  * 把 Agent 往「短、先说要定什么、用图」的方向推。只是警告，不影响发布。事项、展示页这些活页不查。
  */
 import { toString } from 'mdast-util-to-string';
+import { normalizeText } from '../text';
+import { isMinor } from './answers';
 import { charCount, type IssueCollector } from './issues';
-import type { BriefingBlock, Decision } from './types';
+import { PAGE_TYPE_NOUN, type BriefingBlock, type Decision } from './types';
 import { isVisualBlock } from './visual';
 
 /** 机主要读的正文上限（字）：方案。 */
@@ -29,12 +31,12 @@ export const PLAN_OUTLINE = '开头一两句话说要他定什么 → 一张图 
  */
 export function readingChars(block: BriefingBlock): number {
   if (block.decisionId || block.node.type === 'code' || block.details || isVisualBlock(block)) return 0;
-  return charCount(toString(block.node).replace(/\s+/g, ' ').trim());
+  return plainChars(toString(block.node));
 }
 
 /** 码点数，连续空白算一个；null 为 0。 */
 function plainChars(s: string | null): number {
-  return s ? charCount(s.replace(/\s+/g, ' ').trim()) : 0;
+  return s ? charCount(normalizeText(s)) : 0;
 }
 
 /** 一道题机主要读的字：题干、各选项的 label 和 detail、推荐理由（不算 placeholder 和「其他」）。 */
@@ -70,7 +72,7 @@ export function writingStats(blocks: BriefingBlock[], decisions: Decision[]): Wr
     }
     body += readingChars(b);
   }
-  return { body, lead, leadLine, main: decisions.filter((d) => d.minor !== true), visual: blocks.some(isVisualBlock) };
+  return { body, lead, leadLine, main: decisions.filter((d) => !isMinor(d)), visual: blocks.some(isVisualBlock) };
 }
 
 /**
@@ -81,7 +83,7 @@ export function writingStats(blocks: BriefingBlock[], decisions: Decision[]): Wr
 export function checkWriting(type: 'plan' | 'report', blocks: BriefingBlock[], decisions: Decision[], issues: IssueCollector): void {
   const s = writingStats(blocks, decisions);
   const isPlan = type === 'plan';
-  const kind = isPlan ? '方案' : '汇报';
+  const kind = PAGE_TYPE_NOUN[type];
   const bodyMax = isPlan ? PLAN_BODY_MAX : REPORT_BODY_MAX;
 
   if (s.body > bodyMax) {

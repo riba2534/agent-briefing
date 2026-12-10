@@ -52,7 +52,8 @@ export type PageType = 'plan' | 'report' | 'item' | 'display';
 /** 活页的两种类型。 */
 export type LivePageType = Extract<PageType, 'item' | 'display'>;
 
-export const LIVE_PAGE_TYPES: readonly LivePageType[] = ['item', 'display'];
+/** 页面类型的叫法（警告、错误、Agent API 的 next 里用）。 */
+export const PAGE_TYPE_NOUN: Record<PageType, string> = { plan: '方案', report: '汇报', item: '事项', display: '展示页' };
 
 /** 是不是活页（事项、展示页）：不用批阅，没有结论，不进待处理 / 已处理队列。 */
 export function isLiveType(type: PageType | null | undefined): type is LivePageType {
