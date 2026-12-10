@@ -6,6 +6,7 @@ import type { BriefingIssue } from './types';
  * writing：怎么写才看得懂（篇幅提醒）。
  * item：事项；display：展示页；board：看板（GET /api/v1/board）。
  * svg、chart、flow、timeline：四种图块。
+ * html-box、mermaid、echarts：三种盒子（在隔离的小窗口里运行的内容）。
  */
 export type DocsAnchor =
   | 'format'
@@ -22,7 +23,10 @@ export type DocsAnchor =
   | 'svg'
   | 'chart'
   | 'flow'
-  | 'timeline';
+  | 'timeline'
+  | 'html-box'
+  | 'mermaid'
+  | 'echarts';
 
 export interface IssueInput {
   line?: number;

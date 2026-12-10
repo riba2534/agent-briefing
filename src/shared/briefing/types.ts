@@ -225,6 +225,22 @@ export interface BriefingBlock {
   chart?: ChartSpec;
   flow?: FlowSpec;
   timeline?: TimelineItem[];
+  /**
+   * 盒子（```html-box、```mermaid、```echarts）写对了时的设置，node 仍是对应语言的 code 节点（内容就是 node.value）。
+   * 页面用 iframe 加载服务器单独返回的这一块（GET /api/box/<令牌>/<块 id>），见 server/box/。写错的不设，按普通代码块显示。
+   */
+  box?: BoxSpec;
+}
+
+/** 盒子的种类：html（```html-box）、mermaid、echarts。 */
+export type BoxKind = 'html' | 'mermaid' | 'echarts';
+
+export interface BoxSpec {
+  kind: BoxKind;
+  /** 围栏后面写的 height=（像素）：盒子固定这么高；没写为 null，跟着内容自动长高（有上限，见 box.ts）。 */
+  height: number | null;
+  /** 图注：围栏后面除 height= 以外的文字；没写为 null。 */
+  caption: string | null;
 }
 
 /**

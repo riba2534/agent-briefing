@@ -4,6 +4,7 @@ import remarkFrontmatter from 'remark-frontmatter';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
+import { boxKindOf, parseBoxBlock } from './box';
 import { isChartCode, parseChart } from './chart';
 import { isDecisionCode, parseDecision } from './decision';
 import { isFlowCode, parseFlow } from './flow';
@@ -76,6 +77,7 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
   const toc: TocEntry[] = [];
   const seenIds = new Map<string, number>();
   let section: string | null = null;
+  let boxes = 0;
 
   nodes.forEach((node: RootContent, i) => {
     const block: BriefingBlock = { id: `b${i + 1}`, node, section, line: node.position?.start.line ?? 1 };
@@ -119,6 +121,12 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
     } else if (node.type === 'code' && isTimelineCode(node)) {
       const timeline = parseTimeline(node, issues);
       if (timeline) block.timeline = timeline;
+    } else if (node.type === 'code' && boxKindOf(node)) {
+      const box = parseBoxBlock(node, boxKindOf(node)!, boxes, issues);
+      if (box) {
+        block.box = box;
+        boxes++;
+      }
     }
     blocks.push(block);
   });
@@ -193,7 +201,7 @@ function reportTooLarge(source: string, bytes: number, issues: IssueCollector): 
 }
 
 function reportHtml(lines: number[], issues: IssueCollector): void {
-  const hint = '第一版不支持 HTML，改用 Markdown：加粗写 **文字**，提示框写 > [!NOTE]，表格用 GFM 表格';
+  const hint = '正文里不能直接写 HTML，改用 Markdown：加粗写 **文字**，提示框写 > [!NOTE]，表格用 GFM 表格；要带脚本的交互内容写成 ```html-box 代码块（#html-box）';
   for (const line of lines.slice(0, HTML_WARNING_LIMIT)) {
     issues.warn('raw_html_dropped', `第 ${line} 行的原始 HTML 已删除`, 'format', { line, hint });
   }

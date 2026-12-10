@@ -38,6 +38,12 @@ describe('isVisualBlock', () => {
     expect(blocks.map(isVisualBlock)).toEqual([false, false, false]);
   });
 
+  it('写对了的盒子（html-box、mermaid、echarts）算图；写错的按普通代码块，不算图', () => {
+    const blocks = blocksOf('```html-box\n<p>x</p>\n```\n\n```mermaid\ngraph LR\nA-->B\n```\n\n```echarts\n{}\n```\n\n```echarts\n[]\n```\n\n```html\n<p>x</p>\n```');
+    expect(blocks.map((b) => b.box?.kind ?? null)).toEqual(['html', 'mermaid', 'echarts', null, null]);
+    expect(blocks.map(isVisualBlock)).toEqual([true, true, true, false, false]);
+  });
+
   it('块上设了同名字段的围栏块都算图（svg、chart、flow、timeline 由各自的解析器设）', () => {
     const [block] = blocksOf('一段话');
     for (const lang of VISUAL_CODE_LANGS) {
