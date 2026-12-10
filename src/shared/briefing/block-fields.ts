@@ -1,23 +1,60 @@
 /**
  * 图块（```metrics、```chart、```flow、```timeline）共用的 YAML 字段读取。写错只给警告（不拒收），这一块按普通代码块显示；
  * 不认识的字段给 unknown_field 警告、照常显示。
+ *
+ * 一个块里的警告最多逐条列 BLOCK_WARNINGS_MAX 条，再多合成一条「另有 N 处」；YAML 超过 YAML_BLOCK_MAX_BYTES 不解析。
+ * 两条一起保证：误把上万行日志贴进图块时，发布请求不会卡住几秒、也不会返回几 MB 的警告。
  */
 import type { Code } from 'mdast';
 import { charCount, forbiddenChar, type DocsAnchor, type IssueCollector } from './issues';
+import type { BriefingIssue } from './types';
 import { isEmptyValue, parseYaml, type YMap, type YValue } from './yaml';
+
+/** 一个图块最多逐条列几条警告。 */
+export const BLOCK_WARNINGS_MAX = 20;
+/** 写 YAML 的图块最多多少字节（UTF-8）：合法的图表、链路图、时间线都远小于它。 */
+export const YAML_BLOCK_MAX_BYTES = 64 * 1024;
 
 /** 记一条这一块写错了的警告。field 是出错的字段，hint 是改法。 */
 export type BlockFail = (message: string, line: number, field?: string, hint?: string) => void;
 
-/** 这一块的警告收集器：fail() 记成 code 警告（信息末尾统一加「按普通代码块显示」），failed() 表示有没有记过。 */
-export function blockFailer(issues: IssueCollector, code: string, anchor: DocsAnchor): { fail: BlockFail; failed: () => boolean } {
+/** 只记警告的那部分 IssueCollector（图块里的 unknown_field、ignored_field 也走它，一起算条数）。 */
+export type BlockWarn = IssueCollector['warn'];
+
+/**
+ * 有条数上限的警告：前 BLOCK_WARNINGS_MAX 条照常记，之后只记一条「另有 N 处」并随数量更新，行号是第一处被省略的问题。
+ */
+export function cappedWarn(issues: IssueCollector): BlockWarn {
+  let count = 0;
+  let summary: BriefingIssue | null = null;
+  return (code, message, anchor, extra = {}) => {
+    count++;
+    if (count <= BLOCK_WARNINGS_MAX) {
+      issues.warn(code, message, anchor, extra);
+      return;
+    }
+    const more = count - BLOCK_WARNINGS_MAX;
+    const text = `这一块另有 ${more} 处问题没有逐条列出（每块最多列 ${BLOCK_WARNINGS_MAX} 条）`;
+    if (summary) {
+      summary.message = text;
+      return;
+    }
+    issues.warn(code, text, anchor, { line: extra.line, hint: '先按前面几条改，改完再发一次会看到剩下的' });
+    summary = issues.warnings[issues.warnings.length - 1]!;
+  };
+}
+
+/** 这一块的警告收集器：fail() 记成 code 警告（信息末尾统一加「按普通代码块显示」），failed() 表示有没有记过。warn 记不拦显示的警告。 */
+export function blockFailer(issues: IssueCollector, code: string, anchor: DocsAnchor): { fail: BlockFail; failed: () => boolean; warn: BlockWarn } {
   let failed = false;
+  const warn = cappedWarn(issues);
   return {
     fail(message, line, field, hint) {
       failed = true;
-      issues.warn(code, `${message}，按普通代码块显示`, anchor, { line, field, hint });
+      warn(code, `${message}，按普通代码块显示`, anchor, { line, field, hint });
     },
     failed: () => failed,
+    warn,
   };
 }
 
@@ -33,9 +70,15 @@ export function openYamlBlock(
   noun: string,
   shapeHint: string,
   quoteHint = '值里有「: 」「#」时用引号包起来',
-): { root: YValue; fenceLine: number; fail: BlockFail; failed: () => boolean } | null {
+): { root: YValue; fenceLine: number; fail: BlockFail; failed: () => boolean; warn: BlockWarn } | null {
   const fenceLine = code.position?.start.line ?? 1;
-  const { fail, failed } = blockFailer(issues, warnCode, anchor);
+  const { fail, failed, warn } = blockFailer(issues, warnCode, anchor);
+  // 先看大小再解析：上万行的内容不进 YAML 解析器
+  const bytes = new TextEncoder().encode(code.value).byteLength;
+  if (bytes > YAML_BLOCK_MAX_BYTES) {
+    fail(`${noun}有 ${Math.ceil(bytes / 1024)} KB，超过了 ${YAML_BLOCK_MAX_BYTES / 1024} KB`, fenceLine, undefined, `${noun}只写要画的数据；长的原始数据（日志、CSV）放进折叠块或换成链接，先汇总再画`);
+    return null;
+  }
   const parsed = parseYaml(code.value, fenceLine + 1);
   if (!parsed.ok) {
     fail(`${noun}的 YAML 写法有误：${parsed.message}`, parsed.line, undefined, `${quoteHint}。${shapeHint}`);
@@ -45,14 +88,14 @@ export function openYamlBlock(
     fail(`第 ${fenceLine} 行的${noun}是空的`, fenceLine, undefined, shapeHint);
     return null;
   }
-  return { root: parsed.root, fenceLine, fail, failed };
+  return { root: parsed.root, fenceLine, fail, failed, warn };
 }
 
-/** 不认识的字段：给 unknown_field 警告，忽略。where 是「图表」「链路图的第 2 个节点」这样的说法。 */
-export function warnUnknownFields(map: YMap, known: readonly string[], where: string, anchor: DocsAnchor, issues: IssueCollector): void {
+/** 不认识的字段：给 unknown_field 警告，忽略。where 是「图表」「链路图的第 2 个节点」这样的说法。warn 用这一块的 warn（一起算条数）。 */
+export function warnUnknownFields(map: YMap, known: readonly string[], where: string, anchor: DocsAnchor, warn: BlockWarn): void {
   for (const e of map.entries) {
     if (known.includes(e.key)) continue;
-    issues.warn('unknown_field', `${where}的字段 ${e.key} 不认识，已忽略`, anchor, {
+    warn('unknown_field', `${where}的字段 ${e.key} 不认识，已忽略`, anchor, {
       line: e.line,
       field: e.key,
       hint: `${where}支持的字段：${known.join('、')}`,

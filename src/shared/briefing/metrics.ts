@@ -31,30 +31,32 @@ export function isMetricsCode(node: Code): boolean {
 export function parseMetrics(code: Code, issues: IssueCollector): MetricItem[] | null {
   const block = openYamlBlock(code, issues, 'invalid_metrics', 'metrics', '关键数字', SHAPE_HINT, QUOTE_HINT);
   if (!block) return null;
-  const { root, fenceLine, fail, failed } = block;
+  const { root, fenceLine, fail, failed, warn } = block;
+  // 先查项数：超了只记一条，不逐项读（误贴进来的上万行不会变成上万条警告）
+  const all = root.kind === 'map' ? root.entries : root.kind === 'seq' ? root.items : [];
+  if (all.length > METRICS_MAX) {
+    fail(`关键数字最多 ${METRICS_MAX} 项，现在有 ${all.length} 项`, all[METRICS_MAX]!.line, undefined, '只留最关键的几项，其余写进正文或表格');
+    return null;
+  }
 
   const items: MetricItem[] = [];
-  /** 每一项所在行，用来指出第 13 项在哪。 */
-  const lines: number[] = [];
   if (root.kind === 'map') {
     for (const entry of root.entries) {
       const name = `「${shortText(entry.key)}」`;
       const label = readText(entry.key, entry.line, 'label', METRIC_LABEL_MAX, `${name}的名称`, fail);
       const value = readValue(entry, name, fail);
       if (label !== null && value !== null) items.push({ label, value, detail: null });
-      lines.push(entry.line);
     }
   } else if (root.kind === 'seq') {
     root.items.forEach((item, i) => {
       const nth = `关键数字第 ${i + 1} 项`;
-      lines.push(item.line);
       if (item.kind !== 'map') {
         fail(`${nth}要写成 { label, value, detail }`, item.line, undefined, SHAPE_HINT);
         return;
       }
       for (const e of item.entries) {
         if (!ITEM_FIELDS.includes(e.key)) {
-          issues.warn('unknown_field', `${nth}的字段 ${e.key} 不认识，已忽略`, 'metrics', {
+          warn('unknown_field', `${nth}的字段 ${e.key} 不认识，已忽略`, 'metrics', {
             line: e.line,
             field: e.key,
             hint: `完整写法每项只支持 ${ITEM_FIELDS.join('、')}；简写不用加「- 」，直接每行写「名称: 数值」`,
@@ -90,12 +92,7 @@ export function parseMetrics(code: Code, issues: IssueCollector): MetricItem[] |
     return null;
   }
 
-  const count = lines.length;
-  if (count === 0) {
-    fail(`第 ${fenceLine} 行的关键数字是空的`, fenceLine, undefined, SHAPE_HINT);
-  } else if (count > METRICS_MAX) {
-    fail(`关键数字最多 ${METRICS_MAX} 项，现在有 ${count} 项`, lines[METRICS_MAX]!, undefined, '只留最关键的几项，其余写进正文或表格');
-  }
+  if (all.length === 0) fail(`第 ${fenceLine} 行的关键数字是空的`, fenceLine, undefined, SHAPE_HINT);
   return failed() ? null : items;
 }
 
