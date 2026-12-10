@@ -5,6 +5,7 @@ import type { BriefingIssue } from './types';
  * report：汇报；metrics：关键数字；details：折叠块；images：图片；replies：front matter 的 replies（回复批注和总评）；
  * writing：怎么写才看得懂（篇幅提醒）。
  * item：事项；display：展示页；board：看板（GET /api/v1/board）。
+ * svg、chart、flow、timeline：四种图块。
  */
 export type DocsAnchor =
   | 'format'
@@ -17,7 +18,11 @@ export type DocsAnchor =
   | 'writing'
   | 'item'
   | 'display'
-  | 'board';
+  | 'board'
+  | 'svg'
+  | 'chart'
+  | 'flow'
+  | 'timeline';
 
 export interface IssueInput {
   line?: number;

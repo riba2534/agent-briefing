@@ -12,10 +12,14 @@ export function llmsTxt(publicUrl: string): string {
 - [展示页](${publicUrl}/agent-guide.md#display): 定时刷新的摘要（例如每 4 小时的飞书消息摘要）发成展示页（type: display），每次刷新 PUT 同一个 slug
 - [看板](${publicUrl}/agent-guide.md#board): GET /api/v1/board 看这个空间的事项、展示页、可能过时的卡片和挂在下面还没批的页面；开工前看一眼，已有的事项直接更新
 - [怎么写才看得懂](${publicUrl}/agent-guide.md#writing): 用户只做顶层决定：先说要他定什么、再放一张图、再出两三道主要的题；细节题标 minor: true（不展开就按推荐办）；背景写进事项页，不要为补一句话重发批阅页；篇幅提醒 long_page、long_lead、many_decisions、long_decision、no_visual
-- [Markdown 格式](${publicUrl}/agent-guide.md#format): front matter、10 种内容块、选择题；选择题的 minor（细项）见 #decision
+- [Markdown 格式](${publicUrl}/agent-guide.md#format): front matter、14 种内容块、选择题；选择题的 minor（细项）见 #decision
 - [关键数字](${publicUrl}/agent-guide.md#metrics): \`\`\`metrics 代码块，显示成一排数字卡片
 - [折叠块](${publicUrl}/agent-guide.md#details): > [!DETAILS] 标题，长日志和过程细节默认收起
-- [图片](${publicUrl}/agent-guide.md#images): 用 data 地址内联 png / jpeg / webp，先压缩；外链图片不显示
+- [图表](${publicUrl}/agent-guide.md#chart): \`\`\`chart 代码块，只写 YAML 数据，网站画柱状图、折线图、面积图、饼图、环形图
+- [链路图](${publicUrl}/agent-guide.md#flow): \`\`\`flow 代码块，写节点和连线（带状态），网站自动排版，流动中的连线上有移动的点
+- [时间线](${publicUrl}/agent-guide.md#timeline): \`\`\`timeline 代码块，先后发生了什么
+- [SVG 图](${publicUrl}/agent-guide.md#svg): \`\`\`svg 代码块，别的图块画不了的示意图，按图片显示（不执行脚本），可以用 <animate> 做动画
+- [图片](${publicUrl}/agent-guide.md#images): 用 data 地址内联 png / jpeg / webp（svg 也行），先压缩；外链图片不显示
 - [取批阅结果](${publicUrl}/agent-guide.md#review): GET /api/v1/pages/{ref}/review?wait=50；方案 status 为 pending 时再等，为 archived（页面已归档）时不要再等；汇报不用等，之后不带 wait 再取
 - [回复和进展](${publicUrl}/agent-guide.md#notes): 不需要用户重新决定的事不发新版本：POST /api/v1/pages/{ref}/notes 回复总评、回复批注或写进展（例如已按用户的选择做完）；网站不会通知用户，写完在对话里告诉用户
 - [按结论继续](${publicUrl}/agent-guide.md#verdicts): review.verdict 有 approve、revise、reject、not_mine（不归我管：停止跟进、归档）、on_hold（先放着：不做也不催）、acknowledged（汇报已阅）、partial（只交了一部分题）；照响应里的 next 做

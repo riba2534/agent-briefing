@@ -1,6 +1,6 @@
 # 界面设计系统
 
-界面样式分四个文件：
+界面样式分五个文件：
 
 | 文件 | 内容 |
 |---|---|
@@ -8,6 +8,7 @@
 | `src/web/styles/app.css` | 应用页面：顶栏（含头像上的待处理数）、登录注册、申请邀请码和申请查询、空间列表、目录树和页面列表、空间设置、用户设置、空状态 |
 | `src/web/styles/admin.css` | 管理后台（申请、邀请码、用户）、账号页的管理后台入口 |
 | `src/web/styles/review.css` | 批阅视图：概要卡（含汇报概要卡）、正文（含关键数字、折叠块、图片）、选择题、批注、提交栏，规则都挂在 `.review-page` 下 |
+| `src/web/styles/blocks.css` | 正文里的图块：图表、链路图、时间线（`.viz` 下），SVG 图；分类色 `--viz-1` … `--viz-8` |
 
 页面 CSS 只用设计变量，不写十六进制颜色。视觉语言参考了 [Kaze](https://kaze.build/) 的做法（色相驱动的颜色、颗粒背板、白纸面、墨色药丸按钮、克制的状态记号），样式和组件都是本项目自己实现的。
 
@@ -77,5 +78,31 @@
 | 弹窗、菜单、轻提示 | `.modal`、`.menu`、`.menu-item`、`.toast` | 弹窗的取消按钮用 `CancelButton`（`src/web/components/dialogs.tsx`）；手机上弹窗底部按钮撑满一行 |
 | 伸展位 | `.grow` | flex 行里占满剩余宽度（`flex:1; min-width:0`） |
 | 品牌 | `LogoMark`（`src/web/components/Logo.tsx`）、`public/favicon.svg` | 色板底上一张白纸，右下角一枚墨色对勾 |
+
+## 图块
+
+正文里的四种图块（```` ```chart ````、```` ```flow ````、```` ```timeline ````、```` ```svg ````）。前三种是 React 画的 SVG 和元素（`src/web/review/blocks/`），样式在 `blocks.css`，根元素都带 `.viz`；SVG 图按图片显示。站点只有浅色，图按白纸设计。
+
+**分类色**：图表的系列按固定顺序取色，不循环（所以最多 8 个系列、饼图最多 8 块）；只用来区分系列，不表达好坏，文字一律用墨色。由 `--hue` 推出，和整站一起换色相，第 1 色就是强调色的色相：
+
+| 变量 | 值（hue 256 时的色相） | |
+|---|---|---|
+| `--viz-1` | `oklch(.56 .16 var(--hue))` | 蓝（256） |
+| `--viz-2` | `oklch(.68 .17 calc(var(--hue) - 211))` | 橙（45） |
+| `--viz-3` | `oklch(.68 .12 calc(var(--hue) - 81))` | 青绿（175） |
+| `--viz-4` | `oklch(.52 .19 calc(var(--hue) + 34))` | 紫（290） |
+| `--viz-5` | `oklch(.66 .16 calc(var(--hue) + 94))` | 粉（350） |
+| `--viz-6` | `oklch(.55 .10 calc(var(--hue) - 201))` | 棕（55） |
+| `--viz-7` | `oklch(.70 .11 calc(var(--hue) - 36))` | 天蓝（220） |
+| `--viz-8` | `oklch(.62 .13 calc(var(--hue) - 121))` | 橄榄绿（135） |
+
+顺序是用 dataviz 的校验脚本（OKLab 色差、Machado 色觉模拟）在所有排列里挑的：相邻两色在红绿色弱下色差 ≥ 12.8、正常视觉下 ≥ 18.2，亮度都在 0.52–0.70、彩度 ≥ 0.10。第 3、7 色和白底对比度不到 3:1，所以柱子上标数值、图例里写名称，并有给读屏软件的文字说明，不只靠颜色。不用琥珀色（它只表示「需要你处理」）。系列用 `.s1` … `.s8` 类名取色（`--c`），不在属性里写颜色。
+
+| 组件 | 类名 | 说明 |
+|---|---|---|
+| 图表 | `figure.viz.chart` > `.viz-title`、`.viz-legend`（`.viz-key`、`.viz-swatch`）、`.viz-canvas` > `svg.viz-svg`、`.viz-note` | 按容器的实际像素宽度排版（字号不随屏幕缩小）。坐标轴字 12px、`--ink-3`，网格线 `--hair`，零线 `--edge-2`；柱子 4px 圆角（远离 0 的一端），堆叠段之间 2px 白缝；折线 2px，点有白圈。悬停（触屏点一下）出提示框 `.viz-tip`，柱状图该类别有 `--fill` 底带、折线有竖线。饼图、环形图是 `.viz-pie`：图 + 图例行（名称、数值、占比），窄屏图例换到下面 |
+| 链路图 | `figure.viz.flow`（`data-dir="right\|down"`）> `.flow-node`（`.flow-box`、`.flow-label`、`.flow-note`）、`.flow-edge.e-*`、`.flow-legend` | 节点是白纸圆角框，进行中描强调色边、有问题描红边。状态记号 `.flow-mark`：完成=绿底对勾，进行中=强调色圆环加点，未开始=空心圈，有问题=红底叹号。连线：默认墨色实线，`active` 强调色加流动的点（`@keyframes flow-dots`，减少动态效果时不动），`idle` 灰色虚线，`broken` 红色虚线加叉。图下面列出用到的记号 |
+| 时间线 | `.viz.tl` > `.tl-item.st-*`（`.tl-time`、`.tl-rail` > `.tl-dot`、`.tl-body` > `.tl-title`、`.tl-detail`） | 记号和链路图同一套，竖线连起来。容器宽于 520px 时时间在左边一列，否则在标题上方（容器查询） |
+| SVG 图 | `figure.fig.svg-fig` | 和内联图片一样（`<img>` + data 地址，点了看大图），不加描边；显示宽度不超过它声明的宽度和正文宽度 |
 
 颗粒纹理 `src/web/assets/grain.png` 由 `node scripts/make-grain.mjs [种子] [透明度系数]` 生成（64×64，约 2.5 KB），随构建打包，由本站提供。透明度系数（默认 0.6）烘进图片，`body`、`.plate`、`.plate-soft` 把它作为最上层背景直接叠在渐变上，不另设 opacity。

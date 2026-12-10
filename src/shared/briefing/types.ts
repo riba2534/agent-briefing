@@ -217,6 +217,96 @@ export interface BriefingBlock {
    * 第一段开头的 [!DETAILS] 标记和同一行的标题已从 node 的子节点里删掉，剩下的是折叠起来的内容。
    */
   details?: { title: string };
+  /**
+   * 下面四个是图块（```svg、```chart、```flow、```timeline）写对了时的内容，node 仍是对应语言的 code 节点，渲染时改用图。
+   * 写错的不设这个字段（只给警告），渲染端按普通代码块显示。字段名和围栏的语言名相同（visual.ts 靠它判断算不算图）。
+   */
+  svg?: SvgImage;
+  chart?: ChartSpec;
+  flow?: FlowSpec;
+  timeline?: TimelineItem[];
+}
+
+/**
+ * 校验过的 SVG（```svg 代码块）。按图片显示（<img> + data 地址）：不执行脚本、不加载外部资源，SVG 自带的动画照常播放。
+ */
+export interface SvgImage {
+  /** data:image/svg+xml;base64,<数据>，由解析器按校验过（补过 xmlns）的源码重新拼出。 */
+  src: string;
+  /**
+   * 最大显示尺寸（像素）：根元素数字的 width、height；只写了一个或都没写时按 viewBox 的比例补出另一个，都没写时就是 viewBox 的宽高。
+   * 显示宽度不超过 width，也不超过正文宽度；高度按比例。
+   */
+  width: number;
+  height: number;
+  /** 图注：围栏后面的文字；没写为 null。 */
+  caption: string | null;
+}
+
+export type ChartType = 'bar' | 'line' | 'area' | 'pie' | 'donut';
+
+export interface ChartSeries {
+  /** 只有一个系列且没写名称时为空串（不显示图例）。 */
+  name: string;
+  /** 和 ChartSpec.categories 一一对应，都是有限数字。 */
+  values: number[];
+}
+
+/** ```chart 代码块：网站自己画的图表。 */
+export interface ChartSpec {
+  type: ChartType;
+  title: string | null;
+  /** 数值后缀（例如 ms、%、次）。 */
+  unit: string | null;
+  /** 图下面的一行小字。 */
+  note: string | null;
+  /** 堆叠（只用于 bar、area）。 */
+  stacked: boolean;
+  /** 横向柱状图（只用于 bar）。 */
+  horizontal: boolean;
+  /** 类别（柱状图的每一组、折线的横轴、饼图的每一块）。 */
+  categories: string[];
+  /** 1–8 个系列；饼图、环形图只有一个。 */
+  series: ChartSeries[];
+}
+
+/** 链路图节点和时间线条目的状态：完成 / 正在做 / 还没做 / 有问题。 */
+export type FlowNodeState = 'done' | 'current' | 'todo' | 'problem';
+/** 链路图连线的状态：正在流动 / 空闲 / 断了。 */
+export type FlowEdgeState = 'active' | 'idle' | 'broken';
+
+export interface FlowNode {
+  id: string;
+  label: string;
+  note: string | null;
+  state: FlowNodeState | null;
+}
+
+export interface FlowEdge {
+  from: string;
+  to: string;
+  label: string | null;
+  state: FlowEdgeState | null;
+}
+
+/** ```flow 代码块：节点和连线的链路图。 */
+export interface FlowSpec {
+  title: string | null;
+  /** 默认 right；窄屏放不下时渲染端自动改成 down。 */
+  direction: 'right' | 'down';
+  /** active 的连线上有没有流动的点（默认 true；系统设了减少动态效果时不动）。 */
+  animate: boolean;
+  nodes: FlowNode[];
+  /** 没写 edges 时由解析器按 nodes 的顺序串成一条链。 */
+  edges: FlowEdge[];
+}
+
+/** ```timeline 代码块的一项。 */
+export interface TimelineItem {
+  time: string;
+  title: string;
+  detail: string | null;
+  state: FlowNodeState | null;
 }
 
 /** 关键数字的一项：名称 + 数值（都是纯文本），detail 是数值下面的一行小字。 */
@@ -226,8 +316,8 @@ export interface MetricItem {
   detail: string | null;
 }
 
-/** 内联图片（data 地址）允许的类型。 */
-export type InlineImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
+/** 内联图片（data 地址）允许的类型。SVG 按 ```svg 代码块的规则校验，见 svg.ts。 */
+export type InlineImageMime = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/svg+xml';
 
 /**
  * 校验通过的内联图片。解析器把它挂在 mdast image 节点的 data.inlineImage 上（见 INLINE_IMAGE_KEY）；
