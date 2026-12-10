@@ -7,7 +7,7 @@
  * 手机和电脑宽度上每个盒子各截一张图（test-results 里的 box-<尺寸>-<第几个>.png）。
  */
 import type { ConsoleMessage, Frame } from '@playwright/test';
-import { fixture } from './support/api';
+import { BASE_URL, fixture } from './support/api';
 import { expect, openReview, test, type Locator, type Page } from './support/test';
 
 /** 外站：盒子想去的地方。所有发往这里的请求都被记下来（应当一个都没有）。 */
@@ -26,7 +26,11 @@ async function frameOf(box: Locator): Promise<Frame> {
   return frame;
 }
 
-const isCspMessage = (m: ConsoleMessage) => /content[- ]security[- ]policy|refused to/i.test(m.text());
+/**
+ * 被 CSP 拦下的东西。盒子 CSP 里的 webrtc 'block' 是有意写的：不认识它的浏览器（Chromium）会提示一句「不认识这条指令」并忽略，不算拦截。
+ */
+const isCspMessage = (m: ConsoleMessage) =>
+  /content[- ]security[- ]policy|refused to/i.test(m.text()) && !/unrecognized content-security-policy directive 'webrtc'/i.test(m.text());
 
 test('三种盒子都画出来了：没有被 CSP 拦下的东西；自动高度、固定高度；不超出正文、没有横向溢出', async ({ page, touch, size, space }, testInfo) => {
   const csp: string[] = [];
@@ -94,13 +98,31 @@ test('三种盒子都画出来了：没有被 CSP 拦下的东西；自动高度
   }
 });
 
-/** 在盒子里跑的探针：结果写进 #r（JSON）。和 Agent 写的脚本一样是内联脚本。 */
-const PROBE = `<pre id="r">running</pre>
+/**
+ * 在盒子里跑的探针：一加载就跑的结果写进 #r，点按钮（有用户手势）之后的结果写进 #g（都是 JSON）。和 Agent 写的脚本一样是内联脚本。
+ * 按钮：window.open、<a target="_blank">、给 top.location 赋值、提交表单，都指向外站。
+ */
+const PROBE = `<pre id="r">running</pre><pre id="g">{}</pre>
+<button id="b-open">open</button> <a id="b-link" href="${EVIL}/link" target="_blank">link</a> <button id="b-top">top</button>
+<form id="f" action="${EVIL}/form" method="post"><input name="q" value="1"><button id="b-form">form</button></form>
 <script>
+const g = {};
+const note = (k, v) => { g[k] = v; document.getElementById('g').textContent = JSON.stringify(g); };
+document.getElementById('b-open').addEventListener('click', () => {
+  try { note('open', 'returned:' + String(window.open('${EVIL}/popup-click'))); } catch (e) { note('open', 'threw:' + e.name); }
+});
+document.getElementById('b-link').addEventListener('click', () => note('link', 'clicked'));
+document.getElementById('b-top').addEventListener('click', () => {
+  try { top.location.href = '${EVIL}/top-click'; note('top', 'no-throw'); } catch (e) { note('top', 'threw:' + e.name); }
+});
+document.getElementById('f').addEventListener('submit', () => note('form', 'submit-event'));
 (async () => {
   const r = {};
   r.origin = String(window.origin);
   try { r.cookie = 'value:' + document.cookie; } catch (e) { r.cookie = 'threw:' + e.name; }
+  r.rtc = [typeof RTCPeerConnection, typeof window.webkitRTCPeerConnection, typeof RTCDataChannel].join(',');
+  try { delete window.RTCPeerConnection; window.RTCPeerConnection = function () {}; } catch (e) {}
+  r.rtcAfter = typeof RTCPeerConnection;
   try { r.parent = 'read:' + typeof parent.document.body; } catch (e) { r.parent = 'threw:' + e.name; }
   try { r.storage = 'read:' + localStorage.length; } catch (e) { r.storage = 'threw:' + e.name; }
   try { r.open = 'returned:' + String(window.open('${EVIL}/popup')); } catch (e) { r.open = 'threw:' + e.name; }
@@ -119,12 +141,14 @@ async function publishProbe(space: { publish(md: string): Promise<{ id: string }
 test.describe('隔离', () => {
   test.beforeEach(({ size }) => test.skip(size !== 'desktop' && size !== 'phone', '隔离和尺寸无关，只在电脑和手机上跑'));
 
-  test('盒内：不透明源、读不到 cookie、fetch 失败、碰不到 parent.document、弹窗和改 top.location 无效、跳到外站被挡；直接打开盒子地址拿不到 HTML', async ({
+  test('盒内：不透明源、读不到 cookie、fetch 失败、碰不到 parent.document、WebRTC 去掉了、弹窗和改 top.location 无效、跳到外站被挡；直接打开盒子地址拿不到 HTML', async ({
     page,
     context,
     touch,
     space,
   }) => {
+    // 父页面上种一个不是 HttpOnly 的哨兵 cookie：盒子要是跑在本站的源里就读得到它
+    await context.addCookies([{ name: 'ab_canary', value: 'canary-1', url: BASE_URL }]);
     // 发往外站的请求一律记下来（应当一个都没有）；弹出的新页面也记下来
     const hits: string[] = [];
     await context.route(`${EVIL}/**`, (route) => {
@@ -149,8 +173,12 @@ test.describe('隔离', () => {
     await expect(frame.locator('#r')).not.toHaveText('running', { timeout: 10_000 });
     const r = JSON.parse((await frame.locator('#r').textContent())!) as Record<string, string>;
 
+    expect(await page.evaluate(() => document.cookie), '父页面读得到哨兵 cookie').toContain('ab_canary=canary-1');
     expect(r.origin, '盒内 window.origin').toBe('null');
     expect(r.cookie, '盒内 document.cookie').toMatch(/^(threw:SecurityError|value:)$/);
+    expect(r.cookie).not.toContain('canary');
+    expect(r.rtc, '盒内的 WebRTC 构造函数').toBe('undefined,undefined,undefined');
+    expect(r.rtcAfter, '删掉再赋值也改不回来').toBe('undefined');
     expect(r.parent, '盒内 parent.document').toBe('threw:SecurityError');
     expect(r.storage, '盒内 localStorage').toMatch(/^threw:/);
     expect(r.open, '盒内 window.open').toMatch(/^(returned:null|threw:)/);
@@ -159,6 +187,22 @@ test.describe('隔离', () => {
     // 改 top.location 没有效果（不论有没有抛错）
     await page.waitForTimeout(500);
     expect(page.url()).toBe(pageUrl);
+
+    // 有用户手势的时候也一样：在盒子里真点按钮（浏览器给的是可信的点击）
+    const frameUrl = frame.url();
+    for (const id of ['#b-open', '#b-link', '#b-top', '#b-form']) {
+      await frame.locator(id).click();
+      await page.waitForTimeout(300);
+    }
+    await page.waitForTimeout(700);
+    const gesture = JSON.parse((await frame.locator('#g').textContent())!) as Record<string, string>;
+    expect(gesture.open, '点击里 window.open').toMatch(/^(returned:null|threw:)/);
+    expect(gesture.link, '点了 <a target="_blank">').toBe('clicked');
+    expect(gesture.top, '点击里给 top.location 赋值').toBeDefined();
+    expect(page.url(), '顶层页面没有被带走').toBe(pageUrl);
+    expect(frame.url(), '表单没有把盒子带走').toBe(frameUrl);
+    expect(popups, '点击后弹出的新页面').toEqual([]);
+    expect(hits, '点击后发到外站的请求').toEqual([]);
 
     // 盒子把自己跳到外站：父页面的 frame-src 挡住，请求根本没发出去
     await frame.evaluate((url) => {
@@ -180,6 +224,53 @@ test.describe('隔离', () => {
     expect(await tab.evaluate(() => document.contentType)).toBe('text/plain');
     expect(await tab.content()).not.toContain('id="r"');
     await tab.close();
+  });
+});
+
+test.describe('隔离：只有响应头那一层', () => {
+  // 要拦截盒子地址的请求：不让 Service Worker 注册（受它控制的页面里，新标签页的导航先经过它，拦截不到）
+  test.use({ serviceWorkers: 'block' });
+  test.beforeEach(({ size }) => test.skip(size !== 'desktop' && size !== 'phone', '隔离和尺寸无关，只在电脑和手机上跑'));
+
+  test('只靠响应头里的 sandbox：去掉 Sec-Fetch-Dest 后在新标签页打开盒子地址，拿到的文档仍是不透明源', async ({ page, context, touch, space }) => {
+    await context.addCookies([{ name: 'ab_canary', value: 'canary-1', url: BASE_URL }]);
+    // 只读不跳的探针：在顶层打开时 top 就是它自己，探针里给 top.location 赋值会把这个标签页带走
+    const probe = `<pre id="r">running</pre>
+<script>
+(async () => {
+  const r = { origin: String(window.origin) };
+  try { r.cookie = 'value:' + document.cookie; } catch (e) { r.cookie = 'threw:' + e.name; }
+  try { const res = await fetch('/api/web/session', { credentials: 'include' }); r.fetch = 'status:' + res.status; } catch (e) { r.fetch = 'threw:' + e.name; }
+  document.getElementById('r').textContent = JSON.stringify(r);
+})();
+</script>`;
+    const md = ['---', 'title: 响应头那一层', 'summary: 只读探针', 'type: report', 'slug: box-csp-only', '---', '', '## 做了什么', '', '```html-box height=120', probe, '```', ''].join('\n');
+    const p = await space.publish(md);
+    await openReview(page, touch, p.id);
+    const box = page.locator('.doc figure.box').first();
+    await boxReady(box);
+    const src = (await box.locator('iframe').getAttribute('src'))!;
+    // 浏览器发的请求换成不带 Sec-Fetch-Dest 的（老浏览器的样子，从测试进程直接请求服务器）：服务器给 HTML，
+    // 这时没有 iframe 的 sandbox，只剩响应头那一层；响应原样（含全部响应头）交给浏览器
+    await context.route('**/api/box/**', async (route) => {
+      const res = await fetch(route.request().url());
+      // 逐跳的头（分块传输、连接、长度）不转交，其余（CSP 等）原样
+      const headers = Object.fromEntries([...res.headers].filter(([k]) => !['transfer-encoding', 'connection', 'keep-alive', 'content-length'].includes(k)));
+      await route.fulfill({ status: res.status, headers, body: Buffer.from(await res.arrayBuffer()) });
+    });
+    const tab = await context.newPage();
+    const resp = await tab.goto(src);
+    expect(resp!.status()).toBe(200);
+    expect(resp!.headers()['content-security-policy']).toMatch(/^sandbox allow-scripts;/);
+    await expect(tab.locator('#r')).not.toHaveText('running', { timeout: 10_000 });
+    const r = JSON.parse((await tab.locator('#r').textContent())!) as Record<string, string>;
+    expect(await tab.evaluate(() => String(window.origin))).toBe('null');
+    expect(r.origin).toBe('null');
+    expect(r.cookie).toMatch(/^(threw:SecurityError|value:)$/);
+    expect(r.cookie).not.toContain('canary');
+    expect(r.fetch).toMatch(/^threw:/);
+    await tab.close();
+    await context.unroute('**/api/box/**');
   });
 });
 
@@ -207,8 +298,39 @@ test.describe('内置库', () => {
   });
 });
 
-test.describe('Service Worker', () => {
+test.describe('高度消息', () => {
   test.beforeEach(({ size }) => test.skip(size !== 'desktop' && size !== 'phone', '和尺寸无关，只在电脑和手机上跑'));
+
+  test('盒子不停地在最矮和最高之间来回报高度：页面很快停止跟随，固定在当前高度', async ({ page, touch, space }) => {
+    const script = "<script>let i = 0; setInterval(() => parent.postMessage({ type: 'ab-box', height: (i++ & 1) ? 1200 : 40 }, '*'), 16);</script>";
+    const md = ['---', 'title: 抖动', 'summary: 来回报高度', 'type: report', 'slug: box-jitter', '---', '', '## 做了什么', '', '```html-box', script, '```', ''].join('\n');
+    const p = await space.publish(md);
+    await openReview(page, touch, p.id);
+    const box = page.locator('.doc figure.box').first();
+    await boxReady(box);
+    await expect(box).toHaveAttribute('data-box-locked', '', { timeout: 5000 });
+    const h1 = await box.locator('iframe').evaluate((el) => el.getBoundingClientRect().height);
+    await page.waitForTimeout(800);
+    const h2 = await box.locator('iframe').evaluate((el) => el.getBoundingClientRect().height);
+    expect(h2).toBe(h1);
+  });
+});
+
+/** 等 Service Worker 装好，最多 15 秒；装不上时明确地失败，不吃满整条检查的超时。 */
+async function swReady(page: Page): Promise<void> {
+  const ok = await page.evaluate(() =>
+    Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 15_000))]),
+  );
+  expect(ok, 'Service Worker 15 秒内没有装好（navigator.serviceWorker.ready 没有兑现）').toBe(true);
+}
+
+test.describe('Service Worker', () => {
+  test.beforeEach(({ size, browserName }) => {
+    test.skip(size !== 'desktop' && size !== 'phone', '和尺寸无关，只在电脑和手机上跑');
+    // CI 的 macOS WebKit 上 navigator.serviceWorker.ready 一直不兑现（Playwright 的 WebKit 装不上 Service Worker，
+    // 仓库里别的检查也没有在 WebKit 上等过它）。Service Worker 的行为以 Chromium、Firefox 为准
+    test.skip(browserName === 'webkit', 'Playwright 的 WebKit 里 Service Worker 装不上，以 Chromium、Firefox 为准');
+  });
 
   test('装着 Service Worker 的页面里盒子照常加载，Service Worker 没有注销', async ({ page, touch, space }) => {
     const p = await space.publish(fixture('box.md', { slug: 'box-sw' }));
@@ -221,7 +343,7 @@ test.describe('Service Worker', () => {
     };
     // 第一次打开：Service Worker 在页面加载完之后安装；装好后重新加载，页面就受它控制
     await openReview(page, touch, p.id);
-    await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+    await swReady(page);
     await page.waitForLoadState('networkidle');
     await page.reload();
     await page.locator('.dock .submit-bar').waitFor();
@@ -238,6 +360,38 @@ test.describe('Service Worker', () => {
     await allReady();
     expect(await sw(page)).toEqual({ controlled: true, registrations: 1 });
   });
+
+  test('盒子把自己跳到编码过的地址（/%61pi/box/…）之后，Service Worker 还在', async ({ page, touch, space }) => {
+    const script = [
+      '<p id="hop">跳之前</p>',
+      '<script>',
+      "  if (location.pathname.startsWith('/api/box/')) setTimeout(() => location.replace('/%61pi/box/' + location.pathname.slice('/api/box/'.length)), 300);",
+      '</script>',
+    ].join('\n');
+    const md = ['---', 'title: 编码路径', 'summary: 盒子跳到 /%61pi/', 'type: report', 'slug: box-sw-hop', '---', '', '## 做了什么', '', '```html-box height=120', script, '```', ''].join('\n');
+    const p = await space.publish(md);
+    const sw = async () =>
+      page.evaluate(async () => ({ controlled: !!navigator.serviceWorker.controller, registrations: (await navigator.serviceWorker.getRegistrations()).length }));
+    await openReview(page, touch, p.id);
+    await swReady(page);
+    await page.waitForLoadState('networkidle');
+    await page.reload();
+    await page.locator('.dock .submit-bar').waitFor();
+    await expect.poll(sw, { message: 'Service Worker 接管了页面' }).toEqual({ controlled: true, registrations: 1 });
+
+    const box = page.locator('.doc figure.box').first();
+    await boxReady(box);
+    const frame = await frameOf(box);
+    // 盒子跳走了：新地址上服务器只给 JSON 的 404，不是盒子的 HTML
+    await expect.poll(() => frame.url(), { message: '盒子跳到了编码过的地址' }).toContain('/%61pi/box/');
+    await expect(frame.locator('body')).toContainText('not_found');
+    await page.waitForTimeout(1500);
+    expect(await sw()).toEqual({ controlled: true, registrations: 1 });
+    expect(await page.evaluate(async () => (await caches.keys()).filter((k) => k.startsWith('ab-shell-')).length)).toBe(1);
+    await page.reload();
+    await page.locator('.dock .submit-bar').waitFor();
+    expect(await sw()).toEqual({ controlled: true, registrations: 1 });
+  });
 });
 
 test.describe('加载失败和离线', () => {
@@ -248,7 +402,7 @@ test.describe('加载失败和离线', () => {
   const onePage = (slug: string) =>
     ['---', 'title: 一个盒子', 'summary: 加载失败和离线', 'type: report', `slug: ${slug}`, '---', '', '## 做了什么', '', '```html-box', '<p id="ok">加载好了</p>', '```', ''].join('\n');
 
-  test('加载失败（令牌过期、服务重启）时给「重新加载」：点了重新取页面详情拿新令牌，再加载', async ({ page, touch, space }) => {
+  test('加载失败（令牌过期、服务重启）时给「重新加载」：点了重新取页面详情拿新令牌，用新地址再加载', async ({ page, touch, space }) => {
     const urls: string[] = [];
     await page.route('**/api/box/**', (route) => {
       urls.push(route.request().url());
@@ -257,6 +411,16 @@ test.describe('加载失败和离线', () => {
       return route.continue();
     });
     const p = await space.publish(onePage('box-retry'));
+    // 「重新加载」取到的详情里，盒子地址换成一个认得出来的新地址（服务端不看查询参数，照样能取）
+    await page.route(
+      (u) => u.pathname === `/api/web/pages/${p.id}` && u.searchParams.has('version'),
+      async (route) => {
+        const resp = await route.fetch();
+        const json = (await resp.json()) as { box: { urls: Record<string, string> } };
+        for (const k of Object.keys(json.box.urls)) json.box.urls[k] += '?renewed=1';
+        await route.fulfill({ response: resp, json });
+      },
+    );
     await openReview(page, touch, p.id);
     const box = page.locator('.doc figure.box').first();
     await box.scrollIntoViewIfNeeded();
@@ -272,6 +436,8 @@ test.describe('加载失败和离线', () => {
     await expect(box).toHaveAttribute('data-box-state', 'ready');
     await expect((await frameOf(box)).locator('#ok')).toHaveText('加载好了');
     expect(urls).toHaveLength(2);
+    expect(urls[0]).not.toContain('renewed');
+    expect(urls[1], '第二次用的是重新取到的地址').toMatch(/\?renewed=1$/);
   });
 
   test('离线时还没加载出来的盒子显示占位，联网后自动显示', async ({ page, context, touch, space }) => {
