@@ -15,6 +15,8 @@ export const REPORT_BODY_MAX = 4000;
 export const LEAD_MAX = 1000;
 /** 一页主要的题（不是细项）最多几道。 */
 export const MAIN_DECISIONS_MAX = 4;
+/** 一道主要的题（题干 + 各选项的 label 和 detail + reason）最多几个字。 */
+export const DECISION_MAX = 300;
 /** 要读的正文超过这么多字、又没有一张图时提醒用图。 */
 export const NO_VISUAL_AFTER = 1200;
 
@@ -28,6 +30,19 @@ export const PLAN_OUTLINE = '开头一两句话说要他定什么 → 一张图 
 export function readingChars(block: BriefingBlock): number {
   if (block.decisionId || block.node.type === 'code' || block.details || isVisualBlock(block)) return 0;
   return charCount(toString(block.node).replace(/\s+/g, ' ').trim());
+}
+
+/** 码点数，连续空白算一个；null 为 0。 */
+function plainChars(s: string | null): number {
+  return s ? charCount(s.replace(/\s+/g, ' ').trim()) : 0;
+}
+
+/** 一道题机主要读的字：题干、各选项的 label 和 detail、推荐理由（不算 placeholder 和「其他」）。 */
+export function decisionChars(d: Decision): { total: number; question: number; options: number; reason: number } {
+  const question = plainChars(d.question);
+  const options = d.options.reduce((n, o) => n + plainChars(o.label) + plainChars(o.detail), 0);
+  const reason = plainChars(d.reason);
+  return { total: question + options + reason, question, options, reason };
 }
 
 /** 页面的篇幅数字：要读的字数、第一道题之前的字数、主要的题有几道、有没有图。 */
@@ -59,8 +74,9 @@ export function writingStats(blocks: BriefingBlock[], decisions: Decision[]): Wr
 }
 
 /**
- * 方案（plan）和汇报（report）的篇幅提醒：long_page、long_lead、many_decisions、no_visual。
- * 后两种只给方案（汇报里不能有选择题）；long_lead 只在方案有题时查。
+ * 方案（plan）和汇报（report）的篇幅提醒：long_page、long_lead、many_decisions、long_decision、no_visual。
+ * long_lead、many_decisions、long_decision 只给方案（汇报里不能有选择题）；long_lead 只在方案有题时查；
+ * long_decision 只查主要的题（细项收成一行，机主不展开就不读）。
  */
 export function checkWriting(type: 'plan' | 'report', blocks: BriefingBlock[], decisions: Decision[], issues: IssueCollector): void {
   const s = writingStats(blocks, decisions);
@@ -87,6 +103,23 @@ export function checkWriting(type: 'plan' | 'report', blocks: BriefingBlock[], d
       line: over.line,
       hint: `机主只做顶层决定：细节题加 minor: true（收成一行，不展开就按推荐办），把主要的题减到 ${MAIN_DECISIONS_MAX} 道以内；互不相关的事拆成几页`,
     });
+  }
+  if (isPlan) {
+    for (const d of s.main) {
+      const c = decisionChars(d);
+      if (c.total <= DECISION_MAX) continue;
+      issues.warn(
+        'long_decision',
+        `选择题 ${d.id} 有 ${c.total} 字要读（题干 ${c.question}、选项 ${c.options}、理由 ${c.reason}），建议一道题不超过 ${DECISION_MAX} 字`,
+        'writing',
+        {
+          line: d.line,
+          hint:
+            '题干一句话问清楚要定什么；每个选项的 detail 只写选了会怎样，保持现状的那一项写不处理的后果；理由一两句；' +
+            '更多依据放进折叠块（> [!DETAILS] 标题）或事项页',
+        },
+      );
+    }
   }
   if (s.body > NO_VISUAL_AFTER && !s.visual) {
     issues.warn('no_visual', `正文有 ${s.body} 字要读，没有一张图（超过 ${NO_VISUAL_AFTER} 字建议至少放一张）`, 'writing', {

@@ -6,7 +6,7 @@
  * （解析器用 DocsAnchor 里的 #format、#decision、#report、#metrics、#details、#images、#writing）。
  * #writing 里的篇幅阈值取自 shared/briefing/writing.ts，和校验器用的是同一组常量。
  */
-import { LEAD_MAX, MAIN_DECISIONS_MAX, NO_VISUAL_AFTER, PLAN_BODY_MAX, REPORT_BODY_MAX } from '../../shared/briefing/writing';
+import { DECISION_MAX, LEAD_MAX, MAIN_DECISIONS_MAX, NO_VISUAL_AFTER, PLAN_BODY_MAX, REPORT_BODY_MAX } from '../../shared/briefing/writing';
 
 export function agentGuide(publicUrl: string): string {
   return `# Agent Briefing 使用说明（写给 Agent）
@@ -101,10 +101,11 @@ curl -sS -X POST ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_K
 
 1. 开头一两句话：要他定什么，不定会怎样。不用标题。
 2. 一张图：把链路、对比、先后画出来，关键数字用 \`\`\`\` \`\`\`metrics \`\`\`\`，截图和图表用内联图片（图的写法见 #blocks）。用户看图比看字快。
-3. \`## 需要你决定\`：一页两三道主要的题，最多 ${MAIN_DECISIONS_MAX} 道。每道题写：
+3. \`## 需要你决定\`：一页两三道主要的题，最多 ${MAIN_DECISIONS_MAX} 道。每道题不超过 ${DECISION_MAX} 字（题干、选项和理由加起来），写：
+   - \`question\`：一句话问清楚要定什么；
    - \`recommended\`：你推荐哪个；
    - \`reason\`：一两句理由；
-   - 保持现状会怎样：写在「先不做」这类选项的 \`detail\` 里，或者写进 \`reason\`。
+   - 每个选项的 \`detail\`：只写选了会怎样；保持现状的那一项写不处理的后果。更多依据放进折叠块或事项页。
 4. 细节题标 \`minor: true\`（#decision）：网页上收成一行「细项：题干，按推荐：…」，用户不展开就按推荐办，你取结果时这道题 \`by_recommendation\` 为 true，照推荐执行，不用再问。用户可能在意的题不要标。
 5. 过程、日志、逐条核对放进折叠块（#details）。结论和要用户注意的风险不要折叠。
 
@@ -112,13 +113,14 @@ curl -sS -X POST ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_K
 
 **状态变了，更新事项或写进展，不要重发批阅页。** 只是补一句事实、说做到了哪一步：更新事项页，或者在这一页写一条进展（#notes）。为了补一句话发新版本，页面会在待处理里排到最后（按发版的时间排），用户还得从头再看一遍。用户还没批的页面，除非要他定的事变了，不要发新版本。
 
-**篇幅提醒。** 发布时按下面的规则给警告（只是警告，照常发布）。「要读的字」是正文的纯文本字数，不算 front matter、选择题、代码块、折叠块里的内容和图。只查方案和汇报：
+**篇幅提醒。** 发布时按下面的规则给警告（只是警告，照常发布）。「要读的字」是正文的纯文本字数，不算 front matter、选择题、代码块、折叠块里的内容和图（选择题的字由 \`long_decision\` 单独按题算）。只查方案和汇报：
 
 | 警告 | 什么时候给 | 怎么改 |
 |---|---|---|
 | \`long_page\` | 方案要读的字超过 ${PLAN_BODY_MAX}，汇报超过 ${REPORT_BODY_MAX} | 背景和现状挪进事项页（\`item:\` 挂上去），过程和日志放进折叠块，互不相关的事拆成几页 |
 | \`long_lead\` | 方案第一道题之前要读的字超过 ${LEAD_MAX} | 开头先用一两句话说要他定什么，接着放图，然后出题；题目的理由写进 \`reason\` |
 | \`many_decisions\` | 方案主要的题（不算细项）超过 ${MAIN_DECISIONS_MAX} 道 | 细节题标 \`minor: true\`，互不相关的事拆成几页 |
+| \`long_decision\` | 方案里一道主要的题超过 ${DECISION_MAX} 字（题干 + 各选项的 label 和 detail + reason，细项不查），\`line\` 是这道题 | 题干一句话问清楚；每个选项的 detail 只写选了会怎样，保持现状的那一项写不处理的后果；理由一两句；更多依据放进折叠块或事项页 |
 | \`no_visual\` | 要读的字超过 ${NO_VISUAL_AFTER}，却没有一张图（表格不算图） | 用图把链路、对比、先后画出来 |
 
 警告的 \`message\` 写着现在多少、建议多少，\`hint\` 写着下一步怎么改。符合这套写法的完整示例见 #format。
@@ -1314,7 +1316,7 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 
 | code | 原因和改法 |
 |---|---|
-| \`long_page\` / \`long_lead\` / \`many_decisions\` / \`no_visual\` | 篇幅提醒：正文太长、第一道题之前铺垫太长、主要的题太多、字多却没有一张图。message 写着现在多少、建议多少，按 hint 改，见 #writing |
+| \`long_page\` / \`long_lead\` / \`many_decisions\` / \`long_decision\` / \`no_visual\` | 篇幅提醒：正文太长、第一道题之前铺垫太长、主要的题太多、一道题写得太长、字多却没有一张图。message 写着现在多少、建议多少，按 hint 改，见 #writing |
 | \`missing_section\` | 汇报缺少推荐的章节（做了什么、结果、下一步），见 #report。方案不再有这条警告 |
 | \`unknown_field\` / \`ignored_field\` | 不认识的字段、这种页面或题型用不上的字段，已忽略。细项写了 \`required: true\`、单选多选的细项没写 \`recommended\` 也是 \`ignored_field\`，见 #decision |
 
