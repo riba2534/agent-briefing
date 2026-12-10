@@ -472,6 +472,14 @@ export interface AnnotationDTO {
 }
 
 /** GET /api/web/pages/:pageId?version=N（不传 version 为当前版本） */
+/** 盒子的地址前缀（PageDetailResponse.box）。 */
+export interface BoxAccessDTO {
+  /** 同源时是站内路径 /api/box/<令牌>；设了 BOX_ORIGIN 时是那个源上的完整地址。后面接 /<块 id>。 */
+  base: string;
+  /** 令牌的过期时间（ISO 8601）。 */
+  expiresAt: string;
+}
+
 export interface PageDetailResponse {
   page: PageListItemDTO & {
     space: { id: string; name: string };
@@ -528,6 +536,12 @@ export interface PageDetailResponse {
   live?: LiveDetailDTO | null;
   /** 方案、汇报用 front matter 的 item 挂在某件事项上时，那件事项的卡片（批阅页的事项条）。没挂或找不到为 null；旧服务端不返回。 */
   item?: LiveCardDTO | null;
+  /**
+   * 这一版的盒子（```html-box、```mermaid、```echarts）从哪里加载：页面用 iframe 打开 `${box.base}/<块 id>`。
+   * 令牌绑定这个页面和正在看的这一版，12 小时后过期，服务端重启后也失效（盒子加载失败时重新取一次详情）。
+   * 旧服务端不返回（undefined），前端把盒子按普通代码块显示。
+   */
+  box?: BoxAccessDTO;
 }
 
 /* ---------------- 活页（事项、展示页）和看板 ---------------- */

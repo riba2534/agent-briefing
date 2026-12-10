@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono, type Context } from 'hono';
@@ -19,30 +20,41 @@ import { webSpaceRoutes } from './routes/web-spaces';
 import { webPageRoutes } from './routes/web-pages';
 import { agentApiRoutes } from './routes/agent-api';
 import { docsRoutes } from './routes/docs';
+import { boxRoutes } from './routes/box';
+import { boxContentSecurityPolicy } from './box/document';
 import { settleLivePages } from './pages/live';
 import { CACHE_PREFIX, MANIFEST_URL, SW_MARKER_HEADER, SW_MARKER_VALUE, SW_URL } from '../shared/pwa';
+import { BOX_LIB_PREFIX, BOX_PATH_PREFIX } from '../shared/box';
 
 /**
  * 网页的内容安全策略：不允许内联脚本和样式表、不加载外部资源、开启 Trusted Types。
  * Trusted Types 只允许建一个策略 ab-sw（src/web/pwa/register.ts 的 SW_TRUSTED_TYPES_POLICY）：
  * navigator.serviceWorker.register() 只收 TrustedScriptURL，这个策略只放行 /sw.js 一个地址。
+ * frame-src 只放行盒子（```html-box 等，见 server/box/）：本站同源，设了 BOX_ORIGIN 时换成那一个源。
+ * 浏览器按父页面的 frame-src 检查子框架的每次导航，盒子把自己跳到外站会被它挡住。
  */
-export const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "img-src 'self' data:",
-  "font-src 'self'",
-  "connect-src 'self'",
-  "worker-src 'self'",
-  "manifest-src 'self'",
-  "object-src 'none'",
-  "base-uri 'none'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-  "require-trusted-types-for 'script'",
-  "trusted-types ab-sw",
-].join('; ');
+export function contentSecurityPolicy(config: Pick<Config, 'boxOrigin'>): string {
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    `frame-src ${config.boxOrigin ?? "'self'"}`,
+    "worker-src 'self'",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "require-trusted-types-for 'script'",
+    "trusted-types ab-sw",
+  ].join('; ');
+}
+
+/** 没设 BOX_ORIGIN 时的网页 CSP。 */
+export const CONTENT_SECURITY_POLICY = contentSecurityPolicy({ boxOrigin: null });
 
 /**
  * dist 里没有 sw.js（PWA=off 的应急构建、以后不再带 Service Worker 的版本）时，/sw.js 发这个「自毁」脚本。
@@ -66,8 +78,14 @@ self.addEventListener('activate', (event) => {
 /** 网页接口单个请求体的上限：要容得下最大的批阅草稿（每题填空和备注各 4000 字），同时挡住无界的请求体。 */
 export const WEB_BODY_MAX_BYTES = 4 * 1024 * 1024;
 
-export function createDeps(input: { db: Db; config: Config; now?: () => Date }): AppDeps {
-  return { db: input.db, config: input.config, now: input.now ?? (() => new Date()), events: new AppEvents() };
+export function createDeps(input: { db: Db; config: Config; now?: () => Date; boxKey?: Uint8Array }): AppDeps {
+  return {
+    db: input.db,
+    config: input.config,
+    now: input.now ?? (() => new Date()),
+    events: new AppEvents(),
+    boxKey: input.boxKey ?? randomBytes(32),
+  };
 }
 
 function clientIp(c: Context<AppEnv>, trustProxy: boolean): string {
@@ -92,19 +110,29 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   if (settled > 0) console.log(`启动时把 ${settled} 个事项、展示页从待处理放回了看板`);
 
   const app = new Hono<AppEnv>();
+  const pageCsp = contentSecurityPolicy(deps.config);
+  const boxCsp = boxContentSecurityPolicy(deps.config);
 
   app.use('*', async (c, next) => {
     c.set('clientIp', clientIp(c, deps.config.trustProxy));
     await next();
+    const p = c.req.path;
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Referrer-Policy', 'no-referrer');
-    c.header('X-Frame-Options', 'DENY');
     c.header('Cross-Origin-Opener-Policy', 'same-origin');
-    c.header('Cross-Origin-Resource-Policy', 'same-origin');
     c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
-    c.header('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+    if (p.startsWith(BOX_PATH_PREFIX)) {
+      // 盒子：自己的 CSP（不透明源、不能联网、只许本站嵌入），不带 X-Frame-Options（它要被本站的页面嵌入）
+      c.header('Cross-Origin-Resource-Policy', 'same-origin');
+      c.header('Content-Security-Policy', boxCsp);
+    } else {
+      c.header('X-Frame-Options', 'DENY');
+      // 盒子是不透明源，加载 /box-lib/ 的脚本算跨源请求，same-origin 会把它挡掉
+      c.header('Cross-Origin-Resource-Policy', p.startsWith(BOX_LIB_PREFIX) ? 'cross-origin' : 'same-origin');
+      c.header('Content-Security-Policy', pageCsp);
+    }
     if (deps.config.cookieSecure) c.header('Strict-Transport-Security', 'max-age=31536000');
-    if (c.req.path.startsWith('/api/')) c.header('Cache-Control', 'no-store');
+    if (p.startsWith('/api/')) c.header('Cache-Control', 'no-store');
   });
 
   app.onError((err, c) => {
@@ -156,6 +184,9 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   web.route('/', webPageRoutes(deps));
   app.route('/api/web', web);
 
+  // 盒子：只认令牌，不经过会话和 CSRF（iframe 的请求不带 CSRF 头）；要在下面 /api/* 的 JSON 404 之前
+  app.route(BOX_PATH_PREFIX.slice(0, -1), boxRoutes(deps));
+
   app.all('/api/*', (c) => {
     const item = {
       code: 'not_found',
@@ -203,6 +234,15 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     });
     // 带哈希的资源找不到时不能回退成入口 HTML：浏览器和 Service Worker 会把 HTML 当成脚本或样式
     app.get('/assets/*', (c) => {
+      c.header('Cache-Control', 'no-store');
+      return c.text('Not Found', 404);
+    });
+    // 盒子里用的内置库（构建时从 node_modules 拷来，文件名不带哈希）：缓存一天；找不到时同样不回退成入口 HTML
+    app.get(`${BOX_LIB_PREFIX}*`, (c, next) => {
+      c.header('Cache-Control', 'public, max-age=86400');
+      return staticFiles(c, next);
+    });
+    app.get(`${BOX_LIB_PREFIX}*`, (c) => {
       c.header('Cache-Control', 'no-store');
       return c.text('Not Found', 404);
     });
