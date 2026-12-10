@@ -506,6 +506,12 @@ describe('说明文档', () => {
     }
     // 发哪一种：方案、汇报、事项、展示页都写了；方案挂到事项上
     for (const word of ['type: item', 'type: display', 'item: <事项的 slug>']) expect(text).toContain(word);
+    // #writing 和 #item 互相链接：背景写进事项页、方案用 item: 挂上去；篇幅提醒不查活页
+    const writing = sectionOf(text, 'writing');
+    expect(writing).toContain('见 #item');
+    expect(writing).toContain('`item: <事项的 slug>`');
+    expect(writing).toContain('事项和展示页（#item、#display）不查');
+    expect(item).toContain('见 #writing');
 
     // 响应示例的字段和真实响应一致：建事项、看板
     const created = await publish(t, alice.key.secret, itemMd!);
