@@ -111,7 +111,7 @@ function Cartesian({ spec, width }: { spec: ChartSpec; width: number }) {
   return (
     <svg ref={svgRef} className="viz-svg" width={g.W} height={g.H} viewBox={`0 0 ${g.W} ${g.H}`} aria-hidden="true" focusable="false" onClick={stop}>
       {spec.unit ? (
-        <text className="viz-axis-text" x={0} y={12}>
+        <text className="viz-axis-text" x={2} y={15}>
           单位：{spec.unit}
         </text>
       ) : null}
@@ -209,7 +209,8 @@ function verticalGeometry(spec: ChartSpec, width: number): Geometry {
   const ticks = niceTicks(lo, hi, width < 480 ? 4 : 5);
   const fmtTick = tickFormatter(ticks.step, Math.max(Math.abs(ticks.min), Math.abs(ticks.max)));
   const left = Math.ceil(Math.max(...ticks.values.map((v) => textWidth(fmtTick(v), FS)))) + 10;
-  const top = (spec.unit ? 24 : 8) + (isBar ? 12 : 4);
+  // 「单位：…」一行（基线在 15，Firefox 量文字框按字体的上伸部算，离顶边要留够）
+  const top = (spec.unit ? 26 : 8) + (isBar ? 12 : 4);
   const W = Math.max(width, 160);
   const plot = { x: left, y: top, w: Math.max(40, W - left - 8), h: plotH };
   const H = top + plotH + 26;
@@ -350,7 +351,7 @@ function horizontalGeometry(spec: ChartSpec, width: number): Geometry {
     : spec.series.flatMap((s, j) => s.values.map((v, i) => ({ i, j, v })));
   const showValues = single || thick >= 11;
   const valueW = showValues ? Math.max(...items.map((it) => textWidth(formatCompact(it.v), FS))) : 0;
-  const top = spec.unit ? 24 : 6;
+  const top = spec.unit ? 26 : 6;
   const plot = { x: left, y: top, w: Math.max(40, W - left - 10 - (showValues ? valueW + 6 : 0)), h: n * rowH };
   // 有负数时左边也要留出数值标注的位置
   if (showValues && ticks.min < 0) {

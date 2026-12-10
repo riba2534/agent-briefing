@@ -45,7 +45,7 @@ test('四种图块都画出来了：SVG 图片加载成功、图不超出正文�
       const frame = rect(svg);
       for (const t of svg.querySelectorAll('text')) {
         const r = rect(t);
-        if (r.width && (r.left < frame.left - 0.5 || r.right > frame.right + 0.5 || r.top < frame.top - 0.5 || r.bottom > frame.bottom + 0.5)) out.push(`第 ${k + 1} 张图的字被裁掉：「${t.textContent}」`);
+        if (r.width && (r.left < frame.left - 0.5 || r.right > frame.right + 0.5 || r.top < frame.top - 0.5 || r.bottom > frame.bottom + 0.5)) out.push(`第 ${k + 1} 张图的字被裁掉：「${t.textContent}」（文字 ${Math.round(r.left - frame.left)},${Math.round(r.top - frame.top)} 到 ${Math.round(r.right - frame.left)},${Math.round(r.bottom - frame.top)}，图 ${Math.round(frame.width)}×${Math.round(frame.height)}）`);
       }
       const texts = [...svg.querySelectorAll('text')].filter((t) => !t.closest('.viz-tip') && t.textContent?.trim()).map((t) => ({ t: t.textContent!, r: rect(t) }));
       for (let i = 0; i < texts.length; i++) {
@@ -78,7 +78,7 @@ test('四种图块都画出来了：SVG 图片加载成功、图不超出正文�
         items: document.querySelectorAll('.doc .tl-item').length,
       },
       flowDir: flow?.dataset.dir,
-      canvas: Math.round(flow?.querySelector('.viz-canvas')?.getBoundingClientRect().width ?? 0),
+      canvas: Math.floor(flow?.querySelector('.viz-canvas')?.getBoundingClientRect().width ?? 0),
       overflow: Math.round(document.documentElement.scrollWidth - innerWidth),
     };
   });
