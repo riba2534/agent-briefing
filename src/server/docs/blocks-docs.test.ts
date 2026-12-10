@@ -45,7 +45,7 @@ describe('说明文档：四种图块', () => {
   it('写清了什么时候用、警告码；SVG 一节写了要点（viewBox、浅色背景、字号、动画）', () => {
     for (const anchor of ANCHORS) expect(sectionOf(anchor), `#${anchor}`).toContain(`invalid_${anchor}`);
     const svg = sectionOf('svg');
-    for (const s of ['viewBox', '浅色', '字号不小于 12', '<animate>', '不执行脚本', '256 KB', '&amp;']) expect(svg, s).toContain(s);
+    for (const s of ['viewBox', '浅色', '字号不小于 12', '<animate>', '256 KB', '&amp;', '`<script>`', '`javascript:`', '`@import`', '`<foreignObject>`', 'Safari', '`--`', '`&#0;`']) expect(svg, s).toContain(s);
     const chart = sectionOf('chart');
     for (const t of ['怎么选', '`1e15`', '`1e-9`', '64 KB', '另有 N 处']) expect(chart, t).toContain(t);
     // 内容块表和「什么时候用哪种图」

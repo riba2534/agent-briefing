@@ -208,3 +208,116 @@ describe('内联 SVG 图片 ![说明](data:image/svg+xml;base64,...)', () => {
     expect(warned(r, 'invalid_image')[0]!.hint).toContain('data:image/svg+xml;base64,');
   });
 });
+
+describe('```svg：纵深防御（脚本和外部引用一律拒收）', () => {
+  const NS = 'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"';
+  const check = (inner: string, attrs = '') => checkSvgSource(`<svg ${NS}${attrs}>${inner}</svg>`);
+  const rejected = (inner: string, attrs = '') => {
+    const r = check(inner, attrs);
+    expect(r.ok, inner || attrs).toBe(false);
+    return r as Extract<ReturnType<typeof checkSvgSource>, { ok: false }>;
+  };
+
+  it('脚本：<script>（带前缀的也算）、on… 事件属性、javascript: 地址（实体写法、动画改 href 也算）；提示改用 SMIL 或 CSS 动画', () => {
+    for (const [inner, attrs] of [
+      ['<script>alert(1)</script>', ''],
+      ['<svg:script xmlns:svg="http://www.w3.org/2000/svg">alert(1)</svg:script>', ''],
+      ['', ' onload="alert(1)"'],
+      ['<rect width="1" height="1" ONCLICK="alert(1)"/>', ''],
+      ['<a href="javascript:alert(1)"><text>x</text></a>', ''],
+      ['<a href="&#106;ava&#x73;cript:alert(1)"><text>x</text></a>', ''],
+      ['<a href=" java\tscript:alert(1)"><text>x</text></a>', ''],
+      ['<a><animate attributeName="href" values="javascript:alert(1)"/><text>x</text></a>', ''],
+    ] as const) {
+      const r = rejected(inner, attrs);
+      expect(r.hint, inner || attrs).toContain('<animate>');
+      expect(r.hint).toContain('@keyframes');
+    }
+  });
+
+  it('外部引用：href、xlink:href、src 不是 # 或 data: 开头的，CSS 里的 url(http…)、@import，处理指令，嵌入别的文档的元素；提示把外部资源内联', () => {
+    for (const [inner, attrs] of [
+      ['<image href="https://example.com/a.png" width="10" height="10"/>', ''],
+      ['<image xlink:href="http://example.com/a.png" width="10" height="10"/>', ''],
+      ['<use href="other.svg#icon"/>', ''],
+      ['<a href="https://example.com"><text>x</text></a>', ''],
+      ['<rect width="1" height="1" style="fill:url(http://example.com/p.svg#g)"/>', ''],
+      ['<rect width="1" height="1" fill="url(\'//example.com/g\')"/>', ''],
+      ['<style>@import url(a.css);</style>', ''],
+      ['<style><![CDATA[ .a { background: url("https://example.com/x.png") } ]]></style>', ''],
+      ['<?xml-stylesheet href="https://example.com/a.css"?>', ''],
+      ['<foreignObject width="10" height="10"><iframe xmlns="http://www.w3.org/1999/xhtml" src="https://example.com"></iframe></foreignObject>', ''],
+      ['<foreignObject width="10" height="10"><img xmlns="http://www.w3.org/1999/xhtml" src="https://example.com/a.png"/></foreignObject>', ''],
+    ] as const) {
+      expect(rejected(inner, attrs).hint, inner).toContain('内联');
+    }
+  });
+
+  it('图里的引用、内联的数据、<foreignObject> 里的文字照常接受', () => {
+    for (const inner of [
+      '<defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient></defs><rect width="1" height="1" fill="url(#g)"/>',
+      '<style>.a { fill: url(#g) } @keyframes k { to { opacity: 0 } }</style>',
+      '<use href="#g"/><use xlink:href="#g"/><a href=""><text>x</text></a>',
+      '<image href="data:image/png;base64,AAAA" width="10" height="10"/>',
+      '<foreignObject width="80" height="40"><div xmlns="http://www.w3.org/1999/xhtml">会自动换行的一段文字</div></foreignObject>',
+      '<text>写在文字里的 url(http://example.com) 和 onload 只是字</text>',
+    ]) {
+      const r = check(inner);
+      expect(r.ok, `${inner}\n${r.ok ? '' : r.message}`).toBe(true);
+    }
+  });
+
+  it('审查报告里的输入：都拦下来', () => {
+    const cases = [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><script>alert(1)</script></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" onload="alert(1)"></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><image href="https://evil.example/a.png"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100"><image xlink:href="https://evil.example/a.png"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><style>@import url(https://evil.example/a.css);</style></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></div></foreignObject></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><?xml-stylesheet href="https://evil.example/a.css"?></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="1e999 0 100 100"></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g xmlns:a="urn:a"><rect a:x="1"/></g><rect a:y="1"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><!-- a -- b --></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text>&#0;</text></svg>',
+    ];
+    for (const c of cases) expect(checkSvgSource(c).ok, c).toBe(false);
+  });
+});
+
+describe('```svg：浏览器解析不了的 XML 在校验时拦下', () => {
+  const check = (src: string) => checkSvgSource(src);
+  const bad = (src: string) => {
+    const r = check(src);
+    expect(r.ok, src).toBe(false);
+    return r.ok ? '' : r.message;
+  };
+
+  it('viewBox 四个数都要有限', () => {
+    expect(bad('<svg viewBox="1e999 0 100 100"></svg>')).toContain('viewBox');
+    expect(bad('<svg viewBox="0 -1e400 100 100"></svg>')).toContain('viewBox');
+    expect(bad('<svg viewBox="0 0 1e309 100"></svg>')).toContain('viewBox');
+  });
+
+  it('注释里有 --、以 - 结尾', () => {
+    expect(bad('<svg viewBox="0 0 1 1"><!-- a -- b --></svg>')).toContain('注释里有 --');
+    expect(bad('<svg viewBox="0 0 1 1"><!-- a ---></svg>')).toContain('注释里有 --');
+    expect(check('<svg viewBox="0 0 1 1"><!-- a - b --></svg>').ok).toBe(true);
+  });
+
+  it('数字字符引用要指向 XML 允许的字符；原文里也不能有控制字符', () => {
+    for (const ref of ['&#0;', '&#x1;', '&#xFFFE;', '&#xD800;', '&#x110000;', '&#9999999;']) expect(bad(`<svg viewBox="0 0 1 1"><text>${ref}</text></svg>`), ref).toContain('不允许的字符引用');
+    expect(bad('<svg viewBox="0 0 1 1"><text title="&#0;">x</text></svg>')).toContain('不允许的字符引用');
+    for (const ref of ['&#9;', '&#x4E2D;', '&#x1F600;', '&#65;']) expect(check(`<svg viewBox="0 0 1 1"><text>${ref}</text></svg>`).ok, ref).toBe(true);
+    expect(bad('<svg viewBox="0 0 1 1"><text>a\u0001b</text></svg>')).toContain('控制字符 U+0001');
+  });
+
+  it('名字空间前缀按元素的作用域算：兄弟元素上的声明管不到这里，外层的、自己身上的声明算数', () => {
+    const NS = 'xmlns:a="urn:a"';
+    expect(bad(`<svg viewBox="0 0 1 1"><g ${NS}><rect a:x="1"/></g><rect a:y="1"/></svg>`)).toContain('没有声明的名字空间前缀 a:');
+    expect(bad(`<svg viewBox="0 0 1 1"><rect ${NS} a:x="1"/><a:thing/></svg>`)).toContain('没有声明的名字空间前缀 a:');
+    expect(check(`<svg viewBox="0 0 1 1"><g ${NS}><g><rect a:x="1"/><a:thing/></g></g></svg>`).ok).toBe(true);
+    expect(check(`<svg viewBox="0 0 1 1"><rect ${NS} a:x="1"/></svg>`).ok).toBe(true);
+    expect(check(`<svg viewBox="0 0 1 1" ${NS}><rect a:x="1"/></svg>`).ok).toBe(true);
+  });
+});
