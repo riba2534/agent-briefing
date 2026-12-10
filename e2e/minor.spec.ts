@@ -325,7 +325,8 @@ test('场景 C 之后点「先放着」：只读页上这道细项只写没展�
   const row = page.locator('#dec-format');
   await expect(row).toHaveClass('dec-mini');
   await expect(row).toContainText('没展开（推荐：gzip）');
-  await expect(page.getByText('不改就按现在的推荐办')).toHaveCount(0);
+  // 空间名带着这条检查的标题（项目名短的尺寸上标题没被截掉这半句），顶栏和面包屑里的空间名不算
+  await expect(page.getByText('不改就按现在的推荐办').filter({ hasNotText: '场景 C' })).toHaveCount(0);
   await expect(page.locator('.overview .todo-list').first().locator('.todo', { hasText: '压缩格式？' })).toHaveCount(0);
   const r = await collect(space, slug);
   expect(r.review.decisions.find((d) => d.id === 'format')).toMatchObject({ minor_notice: { reason: 'previous_answer', version: 1 } });
