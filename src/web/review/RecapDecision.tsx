@@ -5,8 +5,8 @@ import { answerSummary, optionLabels } from './submit';
 
 export interface RecapDecisionProps {
   decision: Decision;
-  /** 第几题（从 1 开始）。 */
-  index: number;
+  /** 第几题（从 1 开始，见 decisionNumbers）；细项为 null，标「细」。 */
+  index: number | null;
   answer: DecisionAnswer | undefined;
   carry: DecisionCarry | null;
   /** 按题提交的确认框：没选、只写了备注的题写「只写了备注」，不写「未作答」（这样的题能交）。 */
@@ -20,7 +20,7 @@ export function RecapDecision({ decision: d, index, answer: a, carry: c, handing
   return (
     <div className="rc-row">
       <dt>
-        <span className="rc-n">{index}</span>
+        <span className="rc-n">{index ?? '细'}</span>
         {d.question}
       </dt>
       <dd>

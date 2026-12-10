@@ -16,11 +16,18 @@ const uniq = (testInfo: { project: { name: string }; testId: string }) => `${tes
 
 const CHECKLIST_TITLE = '待处理的 MR 清单';
 
-/** 9 道单选题的清单（每个 MR 一题：合入、关掉、先放着）。 */
-function checklistMd(slug: string): string {
+/**
+ * 9 道单选题的清单（每个 MR 一题：合入、关掉、先放着）。minor 时第 9 题后面再加两道细项（单选 squash、填空 tag），
+ * 细项收成一行、不算进「已交 6/9」「还剩 3 题」。
+ */
+function checklistMd(slug: string, minor = false): string {
   const lines = ['---', `title: ${CHECKLIST_TITLE}`, 'summary: 9 个 MR 等你拍板，每个一题。', `slug: ${slug}`, '---', '', '## 背景', '这些 MR 都过了 CI。', '', '## 需要你决定'];
   for (let i = 1; i <= 9; i++) {
     lines.push('```decision', `id: mr${i}`, `question: MR !${100 + i} 怎么处理？`, 'options: [合入, 关掉, 先放着]', 'recommended: 合入', '```', '');
+  }
+  if (minor) {
+    lines.push('```decision', 'id: squash', 'question: 合入时压成一个提交吗？', 'options: [压成一个, 保留原样]', 'recommended: 压成一个', 'minor: true', '```', '');
+    lines.push('```decision', 'id: tag', 'question: 合入后打什么标签？', 'type: text', 'minor: true', '```', '');
   }
   lines.push('## 风险', '合入后观察一天。', '');
   return lines.join('\n');
@@ -37,10 +44,10 @@ interface Seeded {
   others: { id: string; slug: string; title: string }[];
 }
 
-/** 先发清单，再发几份短方案：清单排在待处理最前面。 */
-async function seed(account: Session, name: string, others: string[]): Promise<Seeded> {
+/** 先发清单，再发几份短方案：清单排在待处理最前面。minor：清单里带两道细项。 */
+async function seed(account: Session, name: string, others: string[], minor = false): Promise<Seeded> {
   const space = await createSpace(name, account);
-  const c = await space.publish(checklistMd('mr-list'));
+  const c = await space.publish(checklistMd('mr-list', minor));
   const out: Seeded['others'] = [];
   for (const [i, title] of others.entries()) {
     await new Promise((r) => setTimeout(r, 15));
@@ -53,7 +60,13 @@ async function seed(account: Session, name: string, others: string[]): Promise<S
 
 interface AgentResult {
   status: string;
-  review: { verdict: string; batch?: number; decisions: { id: string; answer_labels: string[] | null }[]; undecided?: { id: string }[]; decided_earlier?: { id: string }[] } | null;
+  review: {
+    verdict: string;
+    batch?: number;
+    decisions: { id: string; answer_labels: string[] | null; minor?: true; by_recommendation?: boolean }[];
+    undecided?: { id: string }[];
+    decided_earlier?: { id: string }[];
+  } | null;
   next: string;
 }
 
@@ -166,39 +179,49 @@ test('答了 6 题：提交栏「更多」里先交这 6 题，确认框列出�
   });
 });
 
-test('交了 6 题之后剩下的整页同意：确认框说已交的不受影响、只列剩下的题；Agent 只拿到剩下的 3 题', async ({ page, touch, account }, testInfo) => {
-  const { space, checklist } = await seed(account, `剩下的同意 ${uniq(testInfo)}`, []);
-  await openReview(page, touch, checklist.id);
-  for (const n of [1, 2, 3, 4, 5, 6]) await pick(page, touch, n);
-  await handOverFromMenu(page, touch, 6);
-  await confirmHandOver(page, touch, 6);
-  // 空间里没有别的待批阅：留在本页，剩下的题接着能答
-  await stayed(page);
-  await expect(page.locator('.r-banners .handover-banner')).toContainText('已交 6/9 题给 Agent，还剩 3 题');
-  // Agent 先取走这 6 题
-  expect((await agentReview(space, checklist.slug)).review?.batch).toBe(1);
-  for (const n of [7, 8, 9]) await pick(page, touch, n, '先放着');
-  // 全部答完：「先交已答的」不再出现（全部交用整页结论）
-  await pressAt(page, touch, page.locator('.dock .more-btn'));
-  await expect(page.locator('.dock .quick-menu').getByRole('menuitem')).toHaveText([/^不归我管，别跟了/, /^先放着/]);
-  await page.keyboard.press('Escape');
-  if (await page.locator('.dock .quick-menu').count()) await pressAt(page, touch, page.locator('.dock .more-btn'));
+for (const minor of [false, true]) {
+  test(`交了 6 题之后剩下的整页同意：确认框说已交的不受影响、只列剩下的题；Agent 只拿到剩下的 3 题${minor ? '（带细项：细项不算还剩、只剩细项时不再给「先交」，整页同意时按推荐办）' : ''}`, async ({ page, touch, account }, testInfo) => {
+    const { space, checklist } = await seed(account, `剩下的同意 ${uniq(testInfo)}`, [], minor);
+    await openReview(page, touch, checklist.id);
+    for (const n of [1, 2, 3, 4, 5, 6]) await pick(page, touch, n);
+    await handOverFromMenu(page, touch, 6);
+    await confirmHandOver(page, touch, 6);
+    // 空间里没有别的待批阅：留在本页，剩下的题接着能答
+    await stayed(page);
+    await expect(page.locator('.r-banners .handover-banner')).toContainText('已交 6/9 题给 Agent，还剩 3 题');
+    // Agent 先取走这 6 题
+    expect((await agentReview(space, checklist.slug)).review?.batch).toBe(1);
+    for (const n of [7, 8, 9]) await pick(page, touch, n, '先放着');
+    // 全部答完：「先交已答的」不再出现（全部交用整页结论）
+    await pressAt(page, touch, page.locator('.dock .more-btn'));
+    await expect(page.locator('.dock .quick-menu').getByRole('menuitem')).toHaveText([/^不归我管，别跟了/, /^先放着/]);
+    await page.keyboard.press('Escape');
+    if (await page.locator('.dock .quick-menu').count()) await pressAt(page, touch, page.locator('.dock .more-btn'));
 
-  await press(touch, page.locator('.dock .btn.primary', { hasText: '同意并提交' }));
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('已交给 Agent 的 6 题不受影响，这个结论只管还没交的 3 题');
-  await expect(dialog.locator('.rc-row').filter({ hasText: 'MR !' })).toHaveCount(3);
-  await press(touch, dialog.getByRole('button', { name: '确认提交' }));
-  await expect(page.locator('.r-banners .banner.ok:not(.next-up)')).toContainText('提交了批阅，结论');
-  const r = await agentReview(space, checklist.slug);
-  expect(r.review?.verdict).toBe('approve');
-  expect(r.review?.decisions.map((d) => [d.id, d.answer_labels?.[0]])).toEqual([
-    ['mr7', '先放着'],
-    ['mr8', '先放着'],
-    ['mr9', '先放着'],
-  ]);
-  expect(r.review?.decided_earlier).toHaveLength(6);
-});
+    await press(touch, page.locator('.dock .btn.primary', { hasText: '同意并提交' }));
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('已交给 Agent 的 6 题不受影响，这个结论只管还没交的 3 题');
+    await expect(dialog.locator('.rc-row').filter({ hasText: 'MR !' })).toHaveCount(3);
+    if (minor) await expect(dialog.locator('.rc-row.rc-minor')).toContainText('1 项没展开，按推荐办；1 项填空没展开，不填');
+    await press(touch, dialog.getByRole('button', { name: '确认提交' }));
+    await expect(page.locator('.r-banners .banner.ok:not(.next-up)')).toContainText('提交了批阅，结论');
+    const r = await agentReview(space, checklist.slug);
+    expect(r.review?.verdict).toBe('approve');
+    expect(r.review?.decisions.map((d) => [d.id, d.answer_labels?.[0]])).toEqual([
+      ['mr7', '先放着'],
+      ['mr8', '先放着'],
+      ['mr9', '先放着'],
+      ...(minor ? [['squash', undefined], ['tag', undefined]] : []),
+    ]);
+    if (minor) {
+      expect(r.review?.decisions.filter((d) => d.minor).map((d) => [d.id, d.by_recommendation])).toEqual([
+        ['squash', true],
+        ['tag', false],
+      ]);
+    }
+    expect(r.review?.decided_earlier).toHaveLength(6);
+  });
+}
 
 test('有了「先交已答的」和已交的题以后：提交栏行数和高度不变，进度文字没被挤没；菜单整个在视口里，每项都点得到', async ({ page, touch, size, account }, testInfo) => {
   const { checklist } = await seed(account, `按题提交布局 ${uniq(testInfo)}`, ['第二份']);

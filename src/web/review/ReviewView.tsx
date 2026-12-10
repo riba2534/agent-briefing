@@ -21,6 +21,7 @@ import {
 import { createPortal, flushSync } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { isDecisionAnswered } from '../../shared/briefing';
+import { canHandOver, isMinor } from '../../shared/briefing/answers';
 import { effectivePageType } from '../../shared/briefing/front-matter';
 import { isAnnotatableBlock } from '../../shared/briefing/markdown';
 import { isQuickVerdict, QUICK_VERDICTS, type AnnotationAnchor, type AnnotationKind, type BriefingBlock, type DecisionAnswer, type PageType, type ParsedBriefing, type QuickVerdict, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
@@ -68,7 +69,7 @@ import {
 } from './annotations';
 import { annotationReplies, placeNotes } from './agent-notes';
 import { AgentNotesCard, useNotesSeen } from './AgentNotes';
-import { DecisionCard, type NextTarget } from './DecisionCard';
+import { DecisionCard, MinorRow, type NextTarget } from './DecisionCard';
 import { dockClearance, scrollIntoClearView, useDockHeight, useRevealTabFocus } from './dock';
 import { blockText, highlightSupported, rangeFromOffsets, selectionOffsets, setHighlight } from './dom-text';
 import {
@@ -86,7 +87,8 @@ import {
   writeLocalDraft,
 } from './draft';
 import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR, openDetailsFor } from './markdown';
-import { autoNext, isTypingTarget, nextUnanswered, previousDecision, queueAnchorOf } from './navigation';
+import { autoNext, isTypingTarget, lastDecision, nextUnanswered, previousDecision, queueAnchorOf } from './navigation';
+import { collapsedMinors, decisionNumbers, minorRecapText } from './minor';
 import { findNextReview, within, type QueueData, type SubmittedPage } from './advance';
 import { AdvanceNotice, cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
 import { buildQuote, locateQuote } from './quote';
@@ -237,7 +239,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     effectivePageType(parsed) === 'report' && (!storedVerdict || storedVerdict === 'approve') ? 'report' : 'plan';
   const isReport = pageType === 'report';
   const blockById = useMemo(() => new Map(blocks.map((b) => [b.id, b])), [blocks]);
-  const decisionIndex = useMemo(() => new Map(decisions.map((d, i) => [d.id, i])), [decisions]);
+  /** 题目编号：主要的题 1、2、3……，细项不占编号（见 decisionNumbers；没有细项的页面就是在全部题目里的位置）。 */
+  const numbers = useMemo(() => decisionNumbers(decisions), [decisions]);
 
   const [pageStatus, setPageStatus] = useState(data.page.status);
   const [review, setReview] = useState(data.review);
@@ -407,6 +410,10 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   }, []);
 
   const [need, setNeed] = useState<ReadonlySet<string>>(new Set());
+  /** 机主点开的细项（点了「改」、或者在概要卡里点了它）：不再收成一行。 */
+  const [openedMinors, setOpenedMinors] = useState<ReadonlySet<string>>(() => new Set());
+  /** 正文里收起的细项（见 collapsedMinors），每次渲染更新：「下一题」、J / K 跳过它们。 */
+  const collapsedRef = useRef<ReadonlySet<string>>(new Set());
 
   /** 最近一次作答、聚焦或跳到的题：「下一题」「上一题」从这里算起（见 currentDecision）。 */
   const lastDecRef = useRef<string | null>(null);
@@ -1322,7 +1329,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
 
   /** 下一题：下一道还没答的题（必答优先），全部答完就去提交。 */
   const goNext = (focus: boolean | 'choice') => {
-    const target = nextUnanswered(decisions, draftRef.current.answers, currentDecision(), handedIds(handoverRef.current));
+    const target = nextUnanswered(decisions, draftRef.current.answers, currentDecision(), handedIds(handoverRef.current), collapsedRef.current);
     if (target) jumpTo(target.id, focus);
     else goSubmit();
   };
@@ -1333,11 +1340,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     // 「批注」「总评」按钮也在提交栏里，但焦点在它们上面（例如收起批注面板后）不算「在提交栏」
     const inBar = !!active && !!barRef.current?.contains(active) && !active.closest('.anno-btn, .comment-toggle');
     const cur = inBar ? null : currentDecision();
-    let target = inBar ? (decisions[decisions.length - 1] ?? null) : null;
+    // 收起的细项不算（和「下一题」一样跳过）
+    const skip = collapsedRef.current;
+    let target = inBar ? lastDecision(decisions, skip) : null;
     if (cur) {
       // 当前这题已经整个滚出了屏幕上方：先回到它
       const r = document.getElementById(`dec-${cur}`)?.getBoundingClientRect();
-      target = r && r.bottom <= 0 ? (decisions.find((d) => d.id === cur) ?? null) : previousDecision(decisions, cur);
+      target = r && r.bottom <= 0 && !skip.has(cur) ? (decisions.find((d) => d.id === cur) ?? null) : previousDecision(decisions, cur, skip);
       if (!target) toast('已经是第一题了');
     } else if (!inBar) {
       toast('前面没有题了');
@@ -1351,6 +1360,22 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   // 引用不变的回调，题目卡片不会因为它们每次渲染都重画
   const onCardNext = useCallback((id: string, viaKeyboard: boolean) => navRef.current.jumpTo(id, viaKeyboard), []);
   const onGoSubmit = useCallback(() => navRef.current.goSubmit(), []);
+  /** 展开一道细项（正文里的「改」、概要卡里的细项）并跳过去：先同步渲染出完整的卡片，再按跳题的规则滚到顶栏和提交栏之间。 */
+  const openMinor = useCallback((id: string, viaKeyboard: boolean) => {
+    flushSync(() => setOpenedMinors((prev) => (prev.has(id) ? prev : new Set(prev).add(id))));
+    navRef.current.jumpTo(id, viaKeyboard);
+  }, []);
+  /** 收起一道还没作答的细项：焦点放到收起后那一行的「改」上，键盘用户不丢位置。 */
+  const collapseMinor = useCallback((id: string) => {
+    flushSync(() =>
+      setOpenedMinors((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      }),
+    );
+    document.getElementById(`dec-${id}`)?.querySelector<HTMLElement>('.mini-open')?.focus({ preventScroll: true });
+  }, []);
   useEffect(() => {
     if (!editable || decisions.length === 0) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1377,7 +1402,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const handPlan = handoverPlan(decisions, answers, handover);
   const canHandOverNow = editable && !isReport && handPlan.available;
   const handLabel = handoverActionLabel(handPlan.ready.length);
-  const handHint = handoverActionHint(handPlan.open.length - handPlan.ready.length);
+  const handHint = handoverActionHint(handPlan.left);
   // 沿用的题：沿用第几版、推荐已改、上一版的选项已经没有了、题目和上一版不同。只在能作答时标
   const previousReview = data.previousReview;
   const carry = useMemo<CarryMap>(
@@ -1385,11 +1410,16 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     [editable, decisions, answers, previousReview, init.changed],
   );
   const recChangedAny = decisions.some((d) => carry[d.id]?.recChanged);
+  // 正文里收起的细项（没作答、没展开），不展开就按推荐办
+  const collapsed = useMemo(() => collapsedMinors(decisions, answers, openedMinors, handover, carry), [decisions, answers, openedMinors, handover, carry]);
+  collapsedRef.current = collapsed;
   // 和上一版比改了什么（服务端算好的；第 1 版、旧服务端没有）：章节标题和目录旁的记号、题目卡片上的记号
   const versionDiff = data.versionDiff;
   const marks = useMemo(() => sectionMarks(parsed.toc, versionDiff), [parsed.toc, versionDiff]);
   const decChanges = useMemo(() => decisionChanges(versionDiff), [versionDiff]);
   const answeredAll = decisions.filter((d) => isDecisionAnswered(d, answers[d.id])).length;
+  // 只读时的「已答 x/y 题」：没作答的细项（按推荐办）不算进 y，没有细项的页面和以前一样
+  const decisionTotal = decisions.filter((d) => !isMinor(d) || isDecisionAnswered(d, answers[d.id])).length;
   // 上一版的批注：已经发给 Agent 的（可标为已解决）和没随批阅提交过、等 Agent 发布下一版时带过去的（只读）
   const { sent: sentPrev, unsent: unsentPrev } = splitPrevious(prevAnnotations);
   // Agent 的回复和进展（旧服务端没有 notes）：只读 data.notes，回到前台刷新时跟着换。回复的批注在批注栏里的跟在那条批注下面，其余放进卡片
@@ -1421,12 +1451,18 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     (block: BriefingBlock) => {
       const d = decisions.find((x) => x.id === block.decisionId);
       if (!d) return null;
-      const n = editable ? nextUnanswered(decisions, answers, d.id, settled) : null;
-      const next: NextTarget | null = n ? { id: n.id, index: (decisionIndex.get(n.id) ?? 0) + 1, question: n.question, required: n.required } : null;
+      if (collapsed.has(d.id)) {
+        // 收起的细项：一行「细项：题干，按推荐：…」和「改」；和上一版比的变化照样标出来
+        return <MinorRow decision={d} changes={decisionTags(decChanges.get(d.id), null)} editable={editable && oneTap === null} onOpen={openMinor} />;
+      }
+      const n = editable ? nextUnanswered(decisions, answers, d.id, settled, collapsed) : null;
+      const next: NextTarget | null = n ? { id: n.id, index: numbers.get(n.id) ?? null, question: n.question, required: n.required } : null;
+      // 点开的细项还没作答、也没写备注时可以收起（作答过的保持展开）
+      const collapsible = isMinor(d) && openedMinors.has(d.id) && !handedOf(handover, d.id) && !canHandOver(d, answers[d.id]);
       return (
         <DecisionCard
           decision={d}
-          index={(decisionIndex.get(d.id) ?? 0) + 1}
+          index={numbers.get(d.id) ?? null}
           answer={answers[d.id]}
           editable={editable && oneTap === null}
           carry={carry[d.id] ?? null}
@@ -1437,10 +1473,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
           onNext={onCardNext}
           onGoSubmit={onGoSubmit}
           handed={handedRecord(d.id)}
+          onCollapse={collapsible ? collapseMinor : undefined}
         />
       );
     },
-    [decisions, decisionIndex, answers, editable, carry, decChanges, need, onAnswer, onCardNext, onGoSubmit, handover, version, settled],
+    [decisions, numbers, answers, editable, carry, decChanges, need, onAnswer, onCardNext, onGoSubmit, handover, version, settled, collapsed, openedMinors, oneTap, openMinor, collapseMinor],
   );
 
   /** 跳到某一节的标题（目录、页首总括里的章节名）：滚到顶栏下面，焦点跟到标题上，键盘用户接着往下读，面板收起后焦点也不会丢。 */
@@ -1633,7 +1670,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     );
   } else if (editable) {
     const pct = required.total === 0 ? 100 : Math.round((required.answered / required.total) * 100);
-    const hasOpen = nextUnanswered(decisions, answers, null, settled) !== null;
+    const hasOpen = nextUnanswered(decisions, answers, null, settled, collapsed) !== null;
     // 有推荐已改的沿用题时不给「都好了」的暗示：进度照算，但不画对勾、「同意并提交」不突出
     const ready = required.total > 0 && required.answered === required.total && !recChangedAny;
     bar = (
@@ -1750,7 +1787,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       </>
     );
   } else {
-    const summary = isReport ? `批注 ${annotations.length} 条` : `已答 ${answeredAll}/${decisions.length} 题 · 批注 ${annotations.length} 条`;
+    const summary = isReport ? `批注 ${annotations.length} 条` : `已答 ${answeredAll}/${decisionTotal} 题 · 批注 ${annotations.length} 条`;
     let chip: ReactNode;
     let text: string;
     let actions: ReactNode = null;
@@ -1850,6 +1887,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       </span>
     </div>
   ) : null;
+
+  // 确认框里的「细节」一行：几项细项没展开、按推荐办（没有这样的细项时不显示）
+  const minorRecap = confirm ? minorRecapText(decisions, answers, handover, confirm) : null;
 
   const floating = (
     <div className="review-page">
@@ -2132,6 +2172,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               quickActions={quickActions}
               handover={handover}
               version={version}
+              onOpenMinor={openMinor}
               handoverAction={
                 // 一页两道题以上就一直摆着（答之前、全答完时按钮不能点）：答第一题时它才冒出来的话，正文会被往下推一截，
                 // 没有滚动锚定的 Safari 上正在答的题会跳走
@@ -2141,7 +2182,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                       type="button"
                       className="btn sm handover-btn"
                       disabled={busy || !canHandOverNow}
-                      title={canHandOverNow ? undefined : handPlan.open.length > 0 && handPlan.ready.length === handPlan.open.length ? '都答完了：直接给整页结论' : '先答几题再交'}
+                      title={canHandOverNow ? undefined : handPlan.ready.length > 0 && handPlan.left === 0 ? '都答完了：直接给整页结论' : '先答几题再交'}
                       onClick={startHandOver}
                     >
                       <StatusMark kind="done" />
@@ -2344,9 +2385,18 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                 <VerdictChip verdict={confirm} />
               </dd>
             </div>
-            {decisions.map((d, i) =>
-              handedOf(handover, d.id) ? null : <RecapDecision key={d.id} decision={d} index={i + 1} answer={answers[d.id]} carry={carry[d.id] ?? null} />,
+            {decisions.map((d) =>
+              // 没作答、也没写备注的细项不逐个列，下面合成一行「细节」
+              handedOf(handover, d.id) || (isMinor(d) && !canHandOver(d, answers[d.id])) ? null : (
+                <RecapDecision key={d.id} decision={d} index={numbers.get(d.id) ?? null} answer={answers[d.id]} carry={carry[d.id] ?? null} />
+              ),
             )}
+            {minorRecap ? (
+              <div className="rc-row rc-minor">
+                <dt>细节</dt>
+                <dd>{minorRecap}</dd>
+              </div>
+            ) : null}
             {progress.done > 0 ? (
               <div className="rc-row">
                 <dt>已交给 Agent</dt>
@@ -2382,12 +2432,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
           }
         >
           <p className="dialog-text">
-            其余 {progress.left - handConfirm.length} 题留着以后再批。交出去的题 Agent 取走之前可以撤回。
+            其余 {progress.left - handConfirm.filter((id) => !isMinor(decisions.find((d) => d.id === id) ?? {})).length} 题留着以后再批。交出去的题 Agent 取走之前可以撤回。
             {comment.trim() || annotations.length > 0 ? '总评和批注不随这次交出，整页提交时再交。' : null}
           </p>
           <dl className="recap">
-            {decisions.map((d, i) =>
-              handConfirm.includes(d.id) ? <RecapDecision key={d.id} decision={d} index={i + 1} answer={answers[d.id]} carry={null} handing /> : null,
+            {decisions.map((d) =>
+              handConfirm.includes(d.id) ? <RecapDecision key={d.id} decision={d} index={numbers.get(d.id) ?? null} answer={answers[d.id]} carry={null} handing /> : null,
             )}
           </dl>
         </Modal>

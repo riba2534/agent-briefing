@@ -11,21 +11,38 @@ import { arrivedAt, type PageListItemDTO, type PageListResponse, type SpaceDTO }
  * 「下一题」（题目卡片上的按钮、提交栏的按钮、快捷键 J）要去的那道题：从 fromId 往后找还没答的题，
  * 先找必答题，必答都答了再找可不答的；往后找不到就从头绕回来，fromId 自己排在最后。
  * fromId 为 null（还没到过任何题）时从第一题找起。全部答完返回 null，表示该去提交了。settled 里的题（已经交给 Agent）算答了。
+ * skip 里的题（正文里收起的细项，不展开就按推荐办）不去。
  */
-export function nextUnanswered(decisions: Decision[], answers: ReviewAnswers, fromId: string | null, settled?: ReadonlySet<string>): Decision | null {
+export function nextUnanswered(
+  decisions: Decision[],
+  answers: ReviewAnswers,
+  fromId: string | null,
+  settled?: ReadonlySet<string>,
+  skip?: ReadonlySet<string>,
+): Decision | null {
   const n = decisions.length;
   const from = fromId === null ? -1 : decisions.findIndex((d) => d.id === fromId);
   // 从 from 的下一题开始绕一圈：from+1 … n-1, 0 … from
   const order = Array.from({ length: n }, (_, i) => decisions[(from + 1 + i + n) % n]!);
   // settled：已经交给 Agent 的题（按题提交），算答了
-  const open = order.filter((d) => !isDecisionAnswered(d, answers[d.id]) && !settled?.has(d.id));
+  const open = order.filter((d) => !isDecisionAnswered(d, answers[d.id]) && !settled?.has(d.id) && !skip?.has(d.id));
   return open.find((d) => d.required) ?? open[0] ?? null;
 }
 
-/** 「上一题」（快捷键 K）：文档顺序里的前一题，不管答没答；已经是第一题时为 null。 */
-export function previousDecision(decisions: Decision[], fromId: string): Decision | null {
-  const i = decisions.findIndex((d) => d.id === fromId);
-  return i > 0 ? decisions[i - 1]! : null;
+/** 「上一题」（快捷键 K）：文档顺序里的前一题，不管答没答，跳过 skip 里的（收起的细项）；前面没有了为 null。 */
+export function previousDecision(decisions: Decision[], fromId: string, skip?: ReadonlySet<string>): Decision | null {
+  for (let i = decisions.findIndex((d) => d.id === fromId) - 1; i >= 0; i--) {
+    if (!skip?.has(decisions[i]!.id)) return decisions[i]!;
+  }
+  return null;
+}
+
+/** 最后一道题（焦点在提交栏时按 K 回到它），跳过 skip 里的；没有为 null。 */
+export function lastDecision(decisions: Decision[], skip?: ReadonlySet<string>): Decision | null {
+  for (let i = decisions.length - 1; i >= 0; i--) {
+    if (!skip?.has(decisions[i]!.id)) return decisions[i]!;
+  }
+  return null;
 }
 
 /** 键盘事件的目标是不是正在打字的地方（文本框、下拉框、可编辑区域）；单选框、多选框、按钮不算。 */

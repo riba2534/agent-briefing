@@ -9,7 +9,7 @@ const DOCS = 'https://briefing.example.com/agent-guide.md';
 const exampleSource = readFileSync(new URL('./fixtures/example.md', import.meta.url), 'utf8');
 const exampleLines = exampleSource.split('\n');
 
-/** 带完整推荐章节的正文，避免 missing_section 警告干扰。 */
+/** 分了几节的短正文（方案已经不按章节提醒，这里只是一段普通正文）。 */
 const FULL_BODY = ['## 背景', '正文', '## 做了什么', '## 方案', '## 需要你决定', '## 风险', '## 下一步', ''].join('\n');
 const FM = '---\ntitle: 标题\nsummary: 摘要\n---\n';
 
@@ -607,12 +607,10 @@ describe('正文结构', () => {
     expect(types).not.toContain('definition');
   });
 
-  it('缺推荐章节：一条汇总警告', () => {
+  it('方案缺章节不再警告（篇幅提醒见 writing.test.ts）', () => {
     const r = parse(`${FM}## 背景\n内容\n## 方案说明\n`);
     expect(r.ok).toBe(true);
-    expect(r.warnings).toEqual([
-      expect.objectContaining({ code: 'missing_section', message: '缺少推荐的章节：做了什么、需要你决定、风险、下一步' }),
-    ]);
+    expect(r.warnings).toEqual([]);
   });
 
   it('正文为空：警告', () => {
@@ -623,11 +621,11 @@ describe('正文结构', () => {
   });
 
   it('警告按行号排序，没有行号的排在最后', () => {
-    const r = parse(`---\ntitle: 标题\nsummary: 摘要\nzzz: 1\n---\n<b>x</b>\n`);
+    const r = parse(`---\ntitle: 标题\nsummary: 摘要\nzzz: 1\n---\n<b>x</b>\n\n${'字'.repeat(1300)}\n`);
     expect(r.warnings.map((w) => [w.code, w.line])).toEqual([
       ['unknown_field', 4],
       ['raw_html_dropped', 6],
-      ['missing_section', undefined],
+      ['no_visual', undefined],
     ]);
   });
 });
@@ -738,5 +736,59 @@ describe('控制字符和双向文本控制字符', () => {
       ['invalid_decision', 'reason', lineOf(src, 'reason:')],
       ['invalid_decision', 'placeholder', lineOf(src, 'placeholder:')],
     ]);
+  });
+});
+
+describe('细项 minor', () => {
+  it('默认 false；写了 true 就是细项，不必答（没写 required 也是）', () => {
+    const r = parse(
+      withDecisions(
+        'id: a\nquestion: 一？\ntype: single\noptions: [甲, 乙]\nrecommended: 甲',
+        'id: b\nquestion: 二？\ntype: multi\noptions: [甲, 乙]\nrecommended: [甲, 乙]\nminor: true',
+        'id: c\nquestion: 三？\ntype: text\nminor: true',
+        'id: d\nquestion: 四？\ntype: single\noptions: [甲, 乙]\nrecommended: 乙\nminor: false',
+      ),
+    );
+    expect(r.ok).toBe(true);
+    expect(r.warnings).toEqual([]);
+    expect(r.decisions.map((d) => [d.id, d.minor, d.required])).toEqual([
+      ['a', false, true],
+      ['b', true, false],
+      ['c', true, false],
+      ['d', false, true],
+    ]);
+  });
+
+  it('细项写了 required: true：ignored_field 警告，按不必答处理', () => {
+    const src = withDecisions('id: a\nquestion: 一？\ntype: single\noptions: [甲, 乙]\nrecommended: 甲\nminor: true\nrequired: true');
+    const r = parse(src);
+    expect(r.ok).toBe(true);
+    expect(r.warnings).toEqual([
+      expect.objectContaining({ code: 'ignored_field', field: 'required', line: lineOf(src, 'required: true'), docs: `${DOCS}#decision` }),
+    ]);
+    expect(r.decisions[0]).toMatchObject({ minor: true, required: false });
+    // required: false 本来就是细项的意思，不警告
+    expect(parse(withDecisions('id: a\nquestion: 一？\ntype: single\noptions: [甲, 乙]\nrecommended: 甲\nminor: true\nrequired: false')).warnings).toEqual([]);
+  });
+
+  it('单选、多选的细项没写 recommended：警告，按普通的可不答题处理', () => {
+    const src = withDecisions('id: a\nquestion: 一？\ntype: multi\noptions: [甲, 乙]\nminor: true');
+    const r = parse(src);
+    expect(r.ok).toBe(true);
+    expect(r.warnings).toEqual([
+      expect.objectContaining({ code: 'ignored_field', field: 'minor', line: lineOf(src, 'minor: true'), hint: expect.stringContaining('recommended') }),
+    ]);
+    expect(r.decisions[0]).toMatchObject({ minor: false, required: false });
+  });
+
+  it('填空题的细项没有推荐也照样是细项', () => {
+    const r = parse(withDecisions('id: a\nquestion: 一？\ntype: text\nminor: true\nrequired: true'));
+    expect(r.decisions[0]).toMatchObject({ minor: true, required: false });
+    expect(r.warnings.map((w) => w.field)).toEqual(['required']);
+  });
+
+  it('minor 要写布尔值', () => {
+    const r = parse(withDecisions('id: a\nquestion: 一？\ntype: single\noptions: [甲, 乙]\nrecommended: 甲\nminor: 是'));
+    expect(r.errors).toEqual([expect.objectContaining({ code: 'invalid_decision', field: 'minor' })]);
   });
 });
