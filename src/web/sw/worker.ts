@@ -136,14 +136,17 @@ export function createShellWorker(deps: WorkerDeps) {
     ): Promise<Response> | null {
       if (request.method !== 'GET') return null;
       const url = new URL(request.url);
-      if (url.origin !== deps.origin || swBypasses(url.pathname)) {
+      // 只有顶层页面的导航才接管（用缓存的外壳、做回滚检测）。iframe 里的导航（盒子）一律不接管：
+      // 盒子里的脚本能把自己跳到任意同源地址，不能让它拿一份没有 X-Briefing-Sw 的 HTML 骗 Service Worker 注销自己
+      const topLevel = request.mode === 'navigate' && request.destination === 'document';
+      if (url.origin !== deps.origin || swBypasses(url.pathname) || (request.mode === 'navigate' && !topLevel)) {
         // 不接管的导航（例如在应用里打开 /agent-guide.md）：开了 Navigation Preload 时浏览器已经发出了请求，
         // 用掉它的响应（不读写缓存），不然浏览器会丢掉它再发一次。其他旁路请求照旧不接管
         if (request.mode === 'navigate' && preload) return preload.then((r) => r ?? deps.fetch(request));
         return null;
       }
       let handled: Promise<Response>;
-      if (request.mode === 'navigate') handled = navigate(request, preload, waitUntil);
+      if (topLevel) handled = navigate(request, preload, waitUntil);
       else if (url.pathname.startsWith('/assets/') || cacheFirstPaths.has(url.pathname)) handled = cacheFirst(request, url, waitUntil);
       else return null;
       // 缓存出了任何意外（存储被清、配额、浏览器实现差异）都退回直接请求网络，不能让页面打不开

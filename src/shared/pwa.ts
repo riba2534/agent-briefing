@@ -28,9 +28,18 @@ const SW_BYPASS_PREFIXES: readonly string[] = ['/api/'];
 /** Service Worker 不接管的完整路径：健康检查、给 Agent 读的说明、Service Worker 脚本和 Manifest 本身。 */
 const SW_BYPASS_PATHS: readonly string[] = ['/healthz', '/agent-guide.md', '/llms.txt', '/openapi.json', SW_URL, MANIFEST_URL];
 
-/** 路径是否必须直接走网络（不经过 Service Worker 的缓存）。 */
+/**
+ * 路径是否必须直接走网络（不经过 Service Worker 的缓存）。原始路径和解码后的路径都看：浏览器不解码路径里的 %xx，
+ * 服务端（Hono）会，/%61pi/box/… 在这里是 /%61pi/…，到了服务端却是 /api/box/…。解码失败的（不合法的 %xx）一律旁路。
+ */
 export function swBypasses(pathname: string): boolean {
-  return SW_BYPASS_PATHS.includes(pathname) || SW_BYPASS_PREFIXES.some((p) => pathname.startsWith(p));
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return true;
+  }
+  return [pathname, decoded].some((p) => SW_BYPASS_PATHS.includes(p) || SW_BYPASS_PREFIXES.some((prefix) => p.startsWith(prefix)));
 }
 
 /** 页面和 Service Worker 之间的消息。 */
