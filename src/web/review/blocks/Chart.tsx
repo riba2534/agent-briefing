@@ -5,11 +5,10 @@
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import type { ChartSpec } from '../../../shared/briefing/types';
-import { NO_QUOTE_ATTR } from '../dom-text';
-import { arcPath, barPath, labelEvery, niceTicks, valueDomain } from './chart-layout';
-import { formatCompact, formatValue, textWidth, tickFormatter, truncate, useWidth, withUnit } from './measure';
+import { NO_QUOTE as nq } from '../dom-text';
+import { arcPath, barPath, labelEvery, niceTicks, stackTotal, valueDomain } from './chart-layout';
+import { formatCompact, formatPercent, formatValue, textWidth, tickFormatter, truncate, useWidth, withUnit } from './measure';
 
-const nq = { [NO_QUOTE_ATTR]: '' };
 /** 坐标轴、图例、提示框的字号。 */
 const FS = 12;
 const KIND: Record<ChartSpec['type'], string> = { bar: '柱状图', line: '折线图', area: '面积图', pie: '饼图', donut: '环形图' };
@@ -55,7 +54,7 @@ function ChartText({ spec }: { spec: ChartSpec }) {
       {spec.categories.map((c, i) => (
         <div key={i}>
           {pie
-            ? `${c}：${withUnit(formatValue(spec.series[0]!.values[i]!), spec.unit)}（${percent(spec.series[0]!.values[i]! / total)}）`
+            ? `${c}：${withUnit(formatValue(spec.series[0]!.values[i]!), spec.unit)}（${formatPercent(spec.series[0]!.values[i]! / total)}）`
             : `${c}：${spec.series.map((s) => `${multi ? `${s.name} ` : ''}${withUnit(formatValue(s.values[i]!), spec.unit)}`).join('，')}`}
         </div>
       ))}
@@ -63,20 +62,16 @@ function ChartText({ spec }: { spec: ChartSpec }) {
   );
 }
 
-function percent(r: number): string {
-  return `${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(r * 100)}%`;
-}
-
 /** 触屏上点了某一项之后，点到图以外的地方就收起。 */
-function useDismiss(root: RefObject<Element | null>, active: number | null, clear: () => void): void {
+function useDismiss(root: RefObject<Element | null>, active: number | null, setActive: (i: number | null) => void): void {
   useEffect(() => {
     if (active === null) return;
     const onDown = (e: PointerEvent) => {
-      if (!(e.target instanceof Node) || !root.current?.contains(e.target)) clear();
+      if (!(e.target instanceof Node) || !root.current?.contains(e.target)) setActive(null);
     };
     document.addEventListener('pointerdown', onDown, true);
     return () => document.removeEventListener('pointerdown', onDown, true);
-  }, [active, root, clear]);
+  }, [active, root, setActive]);
 }
 
 /** 图里的点击不往外传：触屏上点图看数值，不算「点选这一段准备写批注」（批阅视图的 onDocClick）。 */
@@ -92,8 +87,7 @@ interface Tip {
 function Cartesian({ spec, width }: { spec: ChartSpec; width: number }) {
   const [active, setActive] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const clear = useMemo(() => () => setActive(null), []);
-  useDismiss(svgRef, active, clear);
+  useDismiss(svgRef, active, setActive);
   const g = useMemo(() => (spec.type === 'bar' && spec.horizontal ? horizontalGeometry(spec, width) : verticalGeometry(spec, width)), [spec, width]);
   const n = spec.categories.length;
 
@@ -129,7 +123,7 @@ function Cartesian({ spec, width }: { spec: ChartSpec; width: number }) {
 function tipFor(spec: ChartSpec, i: number): Tip {
   const multi = spec.series.length > 1;
   const rows = spec.series.map((s, j) => ({ cls: `s${j + 1}`, name: multi ? s.name : '数值', value: withUnit(formatValue(s.values[i]!), spec.unit) }));
-  if (spec.stacked && multi) rows.push({ cls: '', name: '合计', value: withUnit(formatValue(spec.series.reduce((a, s) => a + s.values[i]!, 0)), spec.unit) });
+  if (spec.stacked && multi) rows.push({ cls: '', name: '合计', value: withUnit(formatValue(stackTotal(spec, i)), spec.unit) });
   return { title: spec.categories[i]!, rows };
 }
 
@@ -268,7 +262,7 @@ function verticalGeometry(spec: ChartSpec, width: number): Geometry {
     );
     // 数值标注：每个都放得下才标（单系列标在柱子上方，堆叠标合计；分组的柱子窄，只在够宽时标）
     const items = spec.stacked
-      ? spec.categories.map((_, i) => ({ i, j: -1, v: spec.series.reduce((a, s) => a + s.values[i]!, 0), x: cx(i) }))
+      ? spec.categories.map((_, i) => ({ i, j: -1, v: stackTotal(spec, i), x: cx(i) }))
       : spec.series.flatMap((s, j) => s.values.map((v, i) => ({ i, j, v, x: barX(i, j) + bw / 2 })));
     const room = spec.stacked || m === 1 ? step - 4 : bw + gap + 2;
     if (items.length <= 40 && items.every((it) => textWidth(formatCompact(it.v), FS) <= room)) {
@@ -347,7 +341,7 @@ function horizontalGeometry(spec: ChartSpec, width: number): Geometry {
   const left = Math.ceil(catW) + 12;
   const segs = segments(spec);
   const items = spec.stacked
-    ? spec.categories.map((_, i) => ({ i, j: -1, v: spec.series.reduce((a, s) => a + s.values[i]!, 0) }))
+    ? spec.categories.map((_, i) => ({ i, j: -1, v: stackTotal(spec, i) }))
     : spec.series.flatMap((s, j) => s.values.map((v, i) => ({ i, j, v })));
   const showValues = single || thick >= 11;
   const valueW = showValues ? Math.max(...items.map((it) => textWidth(formatCompact(it.v), FS))) : 0;
@@ -429,8 +423,7 @@ function horizontalGeometry(spec: ChartSpec, width: number): Geometry {
 function Pie({ spec, width }: { spec: ChartSpec; width: number }) {
   const [active, setActive] = useState<number | null>(null);
   const root = useRef<HTMLDivElement | null>(null);
-  const clear = useMemo(() => () => setActive(null), []);
-  useDismiss(root, active, clear);
+  useDismiss(root, active, setActive);
   const values = spec.series[0]!.values;
   const total = values.reduce((a, b) => a + b, 0);
   const D = Math.min(Math.max(width, 120), width < 480 ? 200 : 220);
@@ -470,7 +463,7 @@ function Pie({ spec, width }: { spec: ChartSpec; width: number }) {
               {truncate(withUnit(formatCompact(active === null ? total : values[active]!), spec.unit), ir * 1.7, 18)}
             </text>
             <text className="viz-center-label" x={D / 2} y={D / 2 + 21} textAnchor="middle">
-              {active === null ? '合计' : truncate(`${spec.categories[active]} ${percent(values[active]! / total)}`, ir * 1.7, FS)}
+              {active === null ? '合计' : truncate(`${spec.categories[active]} ${formatPercent(values[active]! / total)}`, ir * 1.7, FS)}
             </text>
           </g>
         ) : null}
@@ -487,7 +480,7 @@ function Pie({ spec, width }: { spec: ChartSpec; width: number }) {
             <span className="viz-swatch" />
             <span className="viz-pie-name">{c}</span>
             <span className="viz-pie-value">{withUnit(formatValue(values[i]!), spec.unit)}</span>
-            <span className="viz-pie-pct">{percent(values[i]! / total)}</span>
+            <span className="viz-pie-pct">{formatPercent(values[i]! / total)}</span>
           </div>
         ))}
       </div>

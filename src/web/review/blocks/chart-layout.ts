@@ -37,13 +37,18 @@ export function niceTicks(lo: number, hi: number, count: number): Ticks {
   return { min, max, step, values };
 }
 
+/** 第 i 个类别各系列的合计（堆叠图）。 */
+export function stackTotal(spec: ChartSpec, i: number): number {
+  return spec.series.reduce((a, s) => a + s.values[i]!, 0);
+}
+
 /** 数值轴要覆盖的范围：堆叠时按每个类别的合计；柱状图和面积图从 0 开始；折线图离 0 不远时也带上 0。 */
 export function valueDomain(spec: ChartSpec): [number, number] {
   let lo = Infinity;
   let hi = -Infinity;
   if (spec.stacked) {
     spec.categories.forEach((_, i) => {
-      const sum = spec.series.reduce((a, s) => a + s.values[i]!, 0);
+      const sum = stackTotal(spec, i);
       lo = Math.min(lo, sum);
       hi = Math.max(hi, sum);
     });

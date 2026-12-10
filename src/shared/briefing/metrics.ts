@@ -1,7 +1,8 @@
 import type { Code } from 'mdast';
 import { charCount, forbiddenChar, type IssueCollector } from './issues';
 import type { MetricItem } from './types';
-import { entriesOf, isEmptyValue, parseYaml, type YEntry, type YValue } from './yaml';
+import { openYamlBlock, shortText, type BlockFail } from './block-fields';
+import { entriesOf, isEmptyValue, type YEntry, type YValue } from './yaml';
 
 /** 关键数字最多几项。 */
 export const METRICS_MAX = 12;
@@ -22,38 +23,22 @@ export function isMetricsCode(node: Code): boolean {
   return node.lang?.toLowerCase() === 'metrics';
 }
 
-type Fail = (message: string, line: number, field?: string, hint?: string) => void;
-
 /**
  * 解析一个顶层的 ```metrics 块。简写是 YAML map（名称: 数值，保持书写顺序），完整写法是列表，每项 { label, value, detail }。
  * 数值保留 YAML 标量的原文（0.50 不会变成 0.5）。写得不对时返回 null，渲染端按普通代码块显示：
  * 问题只记成警告、不拒收（以前 ```metrics 只是普通代码块，已经在用它放别的内容的 Agent 不能因此发布失败）。
  */
 export function parseMetrics(code: Code, issues: IssueCollector): MetricItem[] | null {
-  const fenceLine = code.position?.start.line ?? 1;
-  let failed = false;
-  const fail: Fail = (message, line, field, hint) => {
-    failed = true;
-    issues.warn('invalid_metrics', `${message}，按普通代码块显示`, 'metrics', { line, field, hint });
-  };
-
-  const parsed = parseYaml(code.value, fenceLine + 1);
-  if (!parsed.ok) {
-    fail(`关键数字的 YAML 写法有误：${parsed.message}`, parsed.line, undefined, `${QUOTE_HINT}。${SHAPE_HINT}`);
-    return null;
-  }
-  const root = parsed.root;
-  if (root === null) {
-    fail(`第 ${fenceLine} 行的关键数字是空的`, fenceLine, undefined, SHAPE_HINT);
-    return null;
-  }
+  const block = openYamlBlock(code, issues, 'invalid_metrics', 'metrics', '关键数字', SHAPE_HINT, QUOTE_HINT);
+  if (!block) return null;
+  const { root, fenceLine, fail, failed } = block;
 
   const items: MetricItem[] = [];
   /** 每一项所在行，用来指出第 13 项在哪。 */
   const lines: number[] = [];
   if (root.kind === 'map') {
     for (const entry of root.entries) {
-      const name = `「${shortName(entry.key)}」`;
+      const name = `「${shortText(entry.key)}」`;
       const label = readText(entry.key, entry.line, 'label', METRIC_LABEL_MAX, `${name}的名称`, fail);
       const value = readValue(entry, name, fail);
       if (label !== null && value !== null) items.push({ label, value, detail: null });
@@ -111,11 +96,11 @@ export function parseMetrics(code: Code, issues: IssueCollector): MetricItem[] |
   } else if (count > METRICS_MAX) {
     fail(`关键数字最多 ${METRICS_MAX} 项，现在有 ${count} 项`, lines[METRICS_MAX]!, undefined, '只留最关键的几项，其余写进正文或表格');
   }
-  return failed ? null : items;
+  return failed() ? null : items;
 }
 
 /** 数值：一个非空的标量，保留原文写法。 */
-function readValue(entry: YEntry, name: string, fail: Fail): string | null {
+function readValue(entry: YEntry, name: string, fail: BlockFail): string | null {
   const v: YValue = entry.value;
   if (isEmptyValue(v)) {
     fail(`${name}缺少数值`, v.line, 'value', `写成「名称: 数值」，例如：测试: 912 项通过。${QUOTE_HINT}`);
@@ -128,14 +113,8 @@ function readValue(entry: YEntry, name: string, fail: Fail): string | null {
   return readText(v.text, v.line, 'value', METRIC_VALUE_MAX, `${name}的数值`, fail);
 }
 
-/** 错误信息里引用名称时最多 20 个字，控制字符换成空格。 */
-function shortName(s: string): string {
-  const chars = [...s.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').trim()];
-  return chars.length > 20 ? `${chars.slice(0, 20).join('')}…` : chars.join('');
-}
-
 /** 单行纯文本：去掉首尾空白，非空、不超长、没有换行和控制字符；不合格时报错并返回 null。 */
-function readText(raw: string, line: number, field: string, max: number, what: string, fail: Fail): string | null {
+function readText(raw: string, line: number, field: string, max: number, what: string, fail: BlockFail): string | null {
   const text = raw.trim();
   if (!text) {
     fail(`${what}是空的`, line, field, SHAPE_HINT);

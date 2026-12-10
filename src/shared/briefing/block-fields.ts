@@ -1,9 +1,10 @@
 /**
- * 图块（```chart、```flow、```timeline）共用的 YAML 字段读取。写错只给警告（不拒收），这一块按普通代码块显示；
+ * 图块（```metrics、```chart、```flow、```timeline）共用的 YAML 字段读取。写错只给警告（不拒收），这一块按普通代码块显示；
  * 不认识的字段给 unknown_field 警告、照常显示。
  */
+import type { Code } from 'mdast';
 import { charCount, forbiddenChar, type DocsAnchor, type IssueCollector } from './issues';
-import { isEmptyValue, type YMap, type YValue } from './yaml';
+import { isEmptyValue, parseYaml, type YMap, type YValue } from './yaml';
 
 /** 记一条这一块写错了的警告。field 是出错的字段，hint 是改法。 */
 export type BlockFail = (message: string, line: number, field?: string, hint?: string) => void;
@@ -18,6 +19,33 @@ export function blockFailer(issues: IssueCollector, code: string, anchor: DocsAn
     },
     failed: () => failed,
   };
+}
+
+/**
+ * 图块的开头：解析 YAML。写法有误时记「{noun}的 YAML 写法有误」，内容是空的时记「第 N 行的{noun}是空的」，都返回 null；
+ * 根节点该是 map 还是列表由各块自己查。quoteHint 是 YAML 写错时 hint 的前半句。
+ */
+export function openYamlBlock(
+  code: Code,
+  issues: IssueCollector,
+  warnCode: string,
+  anchor: DocsAnchor,
+  noun: string,
+  shapeHint: string,
+  quoteHint = '值里有「: 」「#」时用引号包起来',
+): { root: YValue; fenceLine: number; fail: BlockFail; failed: () => boolean } | null {
+  const fenceLine = code.position?.start.line ?? 1;
+  const { fail, failed } = blockFailer(issues, warnCode, anchor);
+  const parsed = parseYaml(code.value, fenceLine + 1);
+  if (!parsed.ok) {
+    fail(`${noun}的 YAML 写法有误：${parsed.message}`, parsed.line, undefined, `${quoteHint}。${shapeHint}`);
+    return null;
+  }
+  if (parsed.root === null) {
+    fail(`第 ${fenceLine} 行的${noun}是空的`, fenceLine, undefined, shapeHint);
+    return null;
+  }
+  return { root: parsed.root, fenceLine, fail, failed };
 }
 
 /** 不认识的字段：给 unknown_field 警告，忽略。where 是「图表」「链路图的第 2 个节点」这样的说法。 */

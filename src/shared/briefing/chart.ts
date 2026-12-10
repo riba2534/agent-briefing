@@ -3,10 +3,10 @@
  * 写错只给 invalid_chart 警告，这一块按普通代码块显示。
  */
 import type { Code } from 'mdast';
-import { blockFailer, readBool, readEnum, readText, shortText, warnUnknownFields, type BlockFail } from './block-fields';
+import { openYamlBlock, readBool, readEnum, readText, shortText, warnUnknownFields, type BlockFail } from './block-fields';
 import type { IssueCollector } from './issues';
 import type { ChartSeries, ChartSpec, ChartType } from './types';
-import { entriesOf, isEmptyValue, parseYaml, type YValue } from './yaml';
+import { entriesOf, isEmptyValue, type YValue } from './yaml';
 
 export const CHART_TYPES: readonly ChartType[] = ['bar', 'line', 'area', 'pie', 'donut'];
 /** 最多几个系列（分类色只有 8 个）。 */
@@ -50,16 +50,11 @@ export function isChartCode(node: Code): boolean {
 
 /** 解析一个顶层的 ```chart 块；写错时给警告、返回 null。 */
 export function parseChart(code: Code, issues: IssueCollector): ChartSpec | null {
-  const fenceLine = code.position?.start.line ?? 1;
-  const { fail, failed } = blockFailer(issues, 'invalid_chart', 'chart');
-  const parsed = parseYaml(code.value, fenceLine + 1);
-  if (!parsed.ok) {
-    fail(`图表的 YAML 写法有误：${parsed.message}`, parsed.line, undefined, `值里有「: 」「#」时用引号包起来。${SHAPE_HINT}`);
-    return null;
-  }
-  const root = parsed.root;
-  if (root === null || root.kind !== 'map') {
-    fail(root === null ? `第 ${fenceLine} 行的图表是空的` : '图表要写成「字段: 值」的形式', root?.line ?? fenceLine, undefined, SHAPE_HINT);
+  const block = openYamlBlock(code, issues, 'invalid_chart', 'chart', '图表', SHAPE_HINT);
+  if (!block) return null;
+  const { root, fenceLine, fail, failed } = block;
+  if (root.kind !== 'map') {
+    fail('图表要写成「字段: 值」的形式', root.line, undefined, SHAPE_HINT);
     return null;
   }
   warnUnknownFields(root, FIELDS, '图表', 'chart', issues);
@@ -67,7 +62,8 @@ export function parseChart(code: Code, issues: IssueCollector): ChartSpec | null
   const v = (k: string) => f.get(k)?.value;
   const lineOf = (k: string) => f.get(k)?.line ?? root.line;
 
-  const type = readEnum(v('type'), CHART_TYPES, '图表的 type', 'type', fail) ?? (v('type') === undefined || isEmptyValue(v('type')) ? 'bar' : undefined);
+  const typeRead = readEnum(v('type'), CHART_TYPES, '图表的 type', 'type', fail);
+  const type = typeRead === null ? 'bar' : typeRead;
   const title = readText(v('title'), '图表的 title', 'title', CHART_TITLE_MAX, fail);
   const unit = readText(v('unit'), '图表的 unit', 'unit', CHART_UNIT_MAX, fail, { hint: 'unit 写数值后面的单位，例如 ms、%、次' });
   const note = readText(v('note'), '图表的 note', 'note', CHART_NOTE_MAX, fail);

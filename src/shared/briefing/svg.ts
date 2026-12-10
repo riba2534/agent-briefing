@@ -6,6 +6,7 @@
  * 标签配对、属性带引号、& 都是合法的实体、没有 DOCTYPE 和 ENTITY、名字空间前缀都声明过。纯函数，浏览器和 Node 都能运行。
  */
 import type { Code } from 'mdast';
+import { blockFailer } from './block-fields';
 import { charCount, forbiddenChar, type IssueCollector } from './issues';
 import type { SvgImage } from './types';
 
@@ -121,29 +122,28 @@ export function svgDataUrl(source: string): string {
 /** 解析一个顶层的 ```svg 块；写错时给 invalid_svg 警告、返回 null（渲染端按普通代码块显示）。 */
 export function parseSvgBlock(code: Code, issues: IssueCollector): SvgImage | null {
   const fenceLine = code.position?.start.line ?? 1;
-  const warn = (message: string, line: number, hint: string, field?: string) =>
-    issues.warn('invalid_svg', `${message}，按普通代码块显示`, 'svg', { line, hint, field });
+  const { fail: warn } = blockFailer(issues, 'invalid_svg', 'svg');
 
   const caption = (code.meta ?? '').trim() || null;
   if (caption !== null) {
     const bad = forbiddenChar(caption, false);
     if (bad !== null) {
-      warn(`SVG 的图注含有不允许的字符 ${bad}`, fenceLine, '图注写在 ```svg 同一行的后面，只能是一行可见文字', 'caption');
+      warn(`SVG 的图注含有不允许的字符 ${bad}`, fenceLine, 'caption', '图注写在 ```svg 同一行的后面，只能是一行可见文字');
       return null;
     }
     const n = charCount(caption);
     if (n > SVG_CAPTION_MAX) {
-      warn(`SVG 的图注有 ${n} 个字，超过了 ${SVG_CAPTION_MAX} 字`, fenceLine, '图注只写一句话说明这张图；长的说明写进正文', 'caption');
+      warn(`SVG 的图注有 ${n} 个字，超过了 ${SVG_CAPTION_MAX} 字`, fenceLine, 'caption', '图注只写一句话说明这张图；长的说明写进正文');
       return null;
     }
   }
   if (!code.value.trim()) {
-    warn(`第 ${fenceLine} 行的 SVG 是空的`, fenceLine, `在 \`\`\`svg 和结尾的 \`\`\` 之间写一个完整的 <svg> 元素，例如 ${EXAMPLE_HEAD} … </svg>`);
+    warn(`第 ${fenceLine} 行的 SVG 是空的`, fenceLine, undefined, `在 \`\`\`svg 和结尾的 \`\`\` 之间写一个完整的 <svg> 元素，例如 ${EXAMPLE_HEAD} … </svg>`);
     return null;
   }
   const r = checkSvgSource(code.value);
   if (!r.ok) {
-    warn(r.message, r.line === undefined ? fenceLine : fenceLine + r.line, r.hint);
+    warn(r.message, r.line === undefined ? fenceLine : fenceLine + r.line, undefined, r.hint);
     return null;
   }
   return { src: svgDataUrl(r.source), width: r.width, height: r.height, caption };

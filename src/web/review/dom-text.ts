@@ -7,6 +7,9 @@ import { locateOffset } from './quote';
 /** 不计入引文的界面元素（整段批注按钮、链接旁的域名、代码块的语言标签等）带这个属性。 */
 export const NO_QUOTE_ATTR = 'data-nq';
 
+/** 展开到元素上的 NO_QUOTE_ATTR（{...NO_QUOTE}）。 */
+export const NO_QUOTE = { [NO_QUOTE_ATTR]: '' };
+
 interface BlockText {
   text: string;
   nodes: Text[];

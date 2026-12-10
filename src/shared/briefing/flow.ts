@@ -3,10 +3,10 @@
  * 写错只给 invalid_flow 警告，这一块按普通代码块显示。
  */
 import type { Code } from 'mdast';
-import { blockFailer, readBool, readEnum, readText, shortText, warnUnknownFields } from './block-fields';
+import { openYamlBlock, readBool, readEnum, readText, shortText, warnUnknownFields } from './block-fields';
 import type { IssueCollector } from './issues';
 import type { FlowEdge, FlowEdgeState, FlowNode, FlowNodeState, FlowSpec } from './types';
-import { entriesOf, isEmptyValue, parseYaml } from './yaml';
+import { entriesOf, isEmptyValue } from './yaml';
 
 export const FLOW_NODE_STATES: readonly FlowNodeState[] = ['done', 'current', 'todo', 'problem'];
 export const FLOW_EDGE_STATES: readonly FlowEdgeState[] = ['active', 'idle', 'broken'];
@@ -47,16 +47,11 @@ export function isFlowCode(node: Code): boolean {
 
 /** 解析一个顶层的 ```flow 块；写错时给警告、返回 null。 */
 export function parseFlow(code: Code, issues: IssueCollector): FlowSpec | null {
-  const fenceLine = code.position?.start.line ?? 1;
-  const { fail, failed } = blockFailer(issues, 'invalid_flow', 'flow');
-  const parsed = parseYaml(code.value, fenceLine + 1);
-  if (!parsed.ok) {
-    fail(`链路图的 YAML 写法有误：${parsed.message}`, parsed.line, undefined, `值里有「: 」「#」时用引号包起来。${SHAPE_HINT}`);
-    return null;
-  }
-  const root = parsed.root;
-  if (root === null || root.kind !== 'map') {
-    fail(root === null ? `第 ${fenceLine} 行的链路图是空的` : '链路图要写成「字段: 值」的形式，至少有 nodes', root?.line ?? fenceLine, undefined, SHAPE_HINT);
+  const block = openYamlBlock(code, issues, 'invalid_flow', 'flow', '链路图', SHAPE_HINT);
+  if (!block) return null;
+  const { root, fail, failed } = block;
+  if (root.kind !== 'map') {
+    fail('链路图要写成「字段: 值」的形式，至少有 nodes', root.line, undefined, SHAPE_HINT);
     return null;
   }
   warnUnknownFields(root, FIELDS, '链路图', 'flow', issues);
