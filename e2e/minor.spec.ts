@@ -210,7 +210,7 @@ test('进度、「下一题」、J / K 只算主要的题；「全部按推荐�
 });
 
 /** 一份小方案：一道必答的主要的题 storage、一道单选细项 format（选项和推荐可换）、一道填空细项 label。tag 让内容不同、成为新版本。 */
-function smallPlan(slug: string, opts: { formatOptions?: string; formatRec?: string; tag?: string } = {}): string {
+function smallPlan(slug: string, opts: { formatOptions?: string; formatRec?: string; tag?: string; labelQuestion?: string } = {}): string {
   return [
     '---',
     'title: 细项要看一眼',
@@ -239,7 +239,7 @@ function smallPlan(slug: string, opts: { formatOptions?: string; formatRec?: str
     '',
     '```decision',
     'id: label',
-    'question: 文件名前缀？',
+    `question: ${opts.labelQuestion ?? '文件名前缀？'}`,
     'type: text',
     'minor: true',
     '```',
@@ -303,10 +303,52 @@ test('场景 A：第 1 版没展开的细项，第 2 版改了推荐、第 3 版
   const recap = await approveAndReadFormatRow(page, touch);
   expect(recap).toContain('没改，按推荐办：gzip');
   expect(recap).toContain('推荐和第 1 版不同：当时是「zstd」，现在是「gzip」');
+  // 提交以后的只读页：和发给 Agent 的一致，写按推荐办，不再提示看一眼
+  await expect(page.locator('#dec-format')).toHaveClass('dec-mini');
+  await expect(page.locator('#dec-format')).toContainText('按推荐：gzip');
+  await expect(page.locator('.minor-notice')).toHaveCount(0);
   const r = await collect(space, slug);
   const format = r.review.decisions.find((d) => d.id === 'format');
   expect(format).toMatchObject({ by_recommendation: true, minor_notice: { reason: 'recommendation_changed', version: 1, before: ['zstd'] } });
   expect(r.markdown).toContain('页面上提示过用户');
+});
+
+test('场景 C 之后点「先放着」：只读页上这道细项只写没展开，不再写「不改就按现在的推荐办」，没有待处理记号；Agent 取到 on_hold 和 minor_notice', async ({ page, touch, space, account }) => {
+  const slug = 'look-c-hold';
+  const p = await space.publish(smallPlan(slug));
+  await reviseV1(account, p.id, { storage: ANS(['o1']), format: ANS(['o1']) });
+  await space.update(slug, smallPlan(slug, { formatOptions: '[gzip, xz]', formatRec: 'gzip', tag: '（第 2 版）' }));
+  await openReview(page, touch, p.id);
+  await expect(page.locator('#dec-format')).toHaveClass(/\bdec minor\b/);
+  await press(touch, page.locator('.overview .ov-quick').getByRole('button', { name: '先放着' }));
+  await expect(page.locator('.r-banners .next-up')).toBeVisible();
+  const row = page.locator('#dec-format');
+  await expect(row).toHaveClass('dec-mini');
+  await expect(row).toContainText('没展开（推荐：gzip）');
+  await expect(page.getByText('不改就按现在的推荐办')).toHaveCount(0);
+  await expect(page.locator('.overview .todo-list').first().locator('.todo', { hasText: '压缩格式？' })).toHaveCount(0);
+  const r = await collect(space, slug);
+  expect(r.review.decisions.find((d) => d.id === 'format')).toMatchObject({ minor_notice: { reason: 'previous_answer', version: 1 } });
+});
+
+test('要看一眼的细项改了又清空：不出现点了没用的「收起」，卡片照旧展开', async ({ page, touch, space, account }) => {
+  const slug = 'look-close';
+  const p = await space.publish(smallPlan(slug));
+  await reviseV1(account, p.id, { storage: ANS(['o1']), label: ANS([], '主机名') });
+  await space.update(slug, smallPlan(slug, { labelQuestion: '备份文件名用什么前缀？', tag: '（第 2 版）' }));
+  await openReview(page, touch, p.id);
+  const card = page.locator('#dec-label');
+  await expect(card).toHaveClass(/\bdec minor\b/);
+  const input = card.locator('textarea').first();
+  await input.evaluate(async (e) => {
+    e.scrollIntoView({ block: 'center', behavior: 'instant' });
+    await window.__ab.settle();
+  });
+  await pressAt(page, touch, input);
+  await page.keyboard.type('日期');
+  await input.fill('');
+  await expect(card).toHaveClass(/\bdec minor\b/);
+  await expect(card.locator('.minor-close')).toHaveCount(0);
 });
 
 test('场景 C：第 1 版亲手选的选项第 2 版没了：不收起、概要卡主清单写已经没有了，确认框不算进「没展开，按推荐办」而是逐项列出，Agent 取到 minor_notice', async ({ page, touch, space, account }) => {

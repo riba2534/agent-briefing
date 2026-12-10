@@ -6,7 +6,7 @@
  */
 import { answerOf, byRecommendation, canHandOver, isMinor } from '../../shared/briefing/answers';
 import { minorNotice, minorNoticeText, type MinorNotice, type SeenDecision } from '../../shared/briefing/minor';
-import type { Decision, ReviewAnswers, Verdict } from '../../shared/briefing/types';
+import type { Decision, DecisionAnswer, ReviewAnswers, Verdict } from '../../shared/briefing/types';
 import type { HandoverDTO, PreviousReviewDTO } from '../../shared/web-api';
 import { changedText, goneText, type CarryMap } from './carry';
 import { handedOf } from './handover';
@@ -95,6 +95,20 @@ export function collapsedMinors(
     out.add(d.id);
   }
   return out;
+}
+
+/**
+ * 展开着的细项给不给「收起」：机主点开过（或改过）、现在没作答也没写备注、没交给 Agent、不是要看一眼的
+ * （要看一眼的本来就不收起，给了也点不动）。
+ */
+export function canCollapseMinor(
+  d: Decision,
+  answer: DecisionAnswer | undefined,
+  opened: ReadonlySet<string>,
+  attention: ReadonlySet<string>,
+  handover: HandoverDTO | null | undefined,
+): boolean {
+  return isMinor(d) && opened.has(d.id) && !attention.has(d.id) && !handedOf(handover, d.id) && !canHandOver(d, answer);
 }
 
 /**

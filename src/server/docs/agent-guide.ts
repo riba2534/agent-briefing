@@ -803,7 +803,7 @@ minor: true
 - 单选、多选的细项必须写 \`recommended\`：没写时给警告 \`ignored_field\`，按普通的可不答题处理。细项写了 \`required: true\` 也给 \`ignored_field\`，按不必答处理。填空题的细项没有推荐，用户不展开就是不答。
 - 取结果时细项多两个字段：\`minor: true\`，以及 \`by_recommendation\`。用户没展开（没作答、也没写备注）的单选、多选细项 \`by_recommendation\` 为 true（\`skipped\` 仍为 true、\`answer\` 为 null），结论是 \`approve\`、\`revise\` 时照推荐执行，不用再问；\`markdown\` 摘要里写「细项，没展开：按推荐办（…）」。用户展开作答过的细项和普通题一样，\`by_recommendation\` 为 false。普通题没有这两个字段。
 - 「不展开就按推荐办」只适用于用户从没对它表过态、推荐也没变过的细项。下面几种细项网页上不收起，和主要的题列在一起、写明原因，确认提交时逐项列出将按哪一项办：推荐和用户上次见到的不一样（和他最近批过的那一版、最近提交过批阅的那一版都比，中间隔着只改错字的版本也算）；他以前答过、这一版没沿用上（选的选项没了、题目改了）；沿用的答案推荐已改。所以改细项的推荐、选项要当心：每改一次，用户就要再看一眼。
-- 这样的细项用户看过提示仍没作答就提交了，取结果时多一个 \`minor_notice\`：\`reason\` 是 \`recommendation_changed\`（推荐和他在第 \`version\` 版见到的不同，\`before\` 是当时的推荐项）或 \`previous_answer\`（他在第 \`version\` 版答过，\`before\` 是当时选的、填的），\`by_recommendation\` 照常为 true；\`markdown\` 摘要在那一题后面注明「页面上提示过用户」。结论是 \`approve\`、\`revise\` 时照推荐执行，不用再问。
+- 这样的细项用户看过提示仍没作答就提交了，取结果时多一个 \`minor_notice\`：\`reason\` 是 \`recommendation_changed\`（推荐和他在第 \`version\` 版见到的不同，\`before\` 是当时的推荐项；那一版这道题没有推荐时 \`before\` 是空数组；填空题的细项没有推荐，不会因为推荐变了提示）或 \`previous_answer\`（他在第 \`version\` 版答过，\`before\` 是当时选的、填的，只写了备注时是「只写了备注」，不会为空），\`by_recommendation\` 照常为 true；\`markdown\` 摘要在那一题后面注明「页面上提示过用户」。结论是 \`approve\`、\`revise\` 时照推荐执行，不用再问。
 - 用户可能在意的题不要标细项：标了之后用户多半不会展开。
 
 常见错误和改法：
