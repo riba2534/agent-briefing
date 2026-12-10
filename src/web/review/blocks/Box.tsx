@@ -18,13 +18,19 @@ import type { PageDetailResponse } from '../../../shared/web-api';
 import { api } from '../../api';
 import { useOnline, useReconnect } from '../../ui/network';
 import { NO_QUOTE } from '../dom-text';
-import { boxMessageHeight, createHeightFollower, followsNewUrl, retryPlan, type FollowerClock } from './box-height';
+import { boxMessageHeight, createHeightFollower, followsNewUrl, reloadAfterRenew, retryPlan, scopeUrls, type FollowerClock, type RenewedUrls } from './box-height';
 
 /** iframe 的 sandbox：只许运行脚本。不能加 allow-same-origin（盒子就跑在本站的源里了）、allow-top-navigation、allow-popups、allow-forms。 */
 export const BOX_SANDBOX = 'allow-scripts';
 
 /** iframe 触发 load 之后还没收到盒子的第一条消息，再等这么久就算加载失败（403、404、断网时盒子的脚本不会运行）。 */
 const READY_GRACE_MS = 1500;
+
+/**
+ * 在眼前的盒子最多停在「正在加载」这么久，之后算没有加载出来、给「重新加载」。请求一直没有回音、
+ * 浏览器不触发 load（Firefox 里断网时就是这样）都不能让盒子无限期停着。
+ */
+export const LOADING_LIMIT_MS = 20_000;
 
 interface BoxAccess {
   /** 每个盒子的地址（BoxAccessDTO.urls：块 id → 地址，每个令牌只能取它自己那一个）；旧服务端没给为 null。 */
@@ -46,10 +52,13 @@ const browserClock: FollowerClock = {
  * box 是页面详情里的（回到前台刷新时换上新的；已经加载好的盒子不跟着换，见 BoxFrame）。
  */
 export function BoxScope({ pageId, version, box, children }: { pageId: string; version: number; box: PageDetailResponse['box']; children: ReactNode }) {
-  const [renewed, setRenewed] = useState<{ from: Record<string, string> | null; urls: Record<string, string> } | null>(null);
+  const [renewed, setRenewed] = useState<RenewedUrls | null>(null);
   const given = box?.urls ?? null;
   // 页面详情又给了新的地址（回到前台刷新）时用它；重新加载拿到的比它新时用重新加载的
-  const urls = renewed && renewed.from === given ? renewed.urls : given;
+  const urls = scopeUrls(given, renewed);
+  // 重新取回来时按那一刻的 given 记：请求在途时页面详情可能已经换过一次（回到前台刷新），用发请求时的旧值记下的结果会被丢掉
+  const givenRef = useRef(given);
+  givenRef.current = given;
   // 同一时间只取一次：几个盒子一起失败、一起点「重新加载」时共用这一次请求。拿到的新地址经 urls 传下去，
   // 还没加载出来的盒子都会跟着换（见 BoxFrame），所以一次就够
   const inflight = useRef<Promise<Record<string, string> | null> | null>(null);
@@ -58,7 +67,7 @@ export function BoxScope({ pageId, version, box, children }: { pageId: string; v
       inflight.current ??= api<PageDetailResponse>('GET', `/api/web/pages/${encodeURIComponent(pageId)}?version=${version}`)
         .then((detail) => {
           const next = detail.box?.urls ?? null;
-          if (next) setRenewed({ from: given, urls: next });
+          if (next) setRenewed({ from: givenRef.current, urls: next });
           return next;
         })
         .finally(() => {
@@ -66,7 +75,7 @@ export function BoxScope({ pageId, version, box, children }: { pageId: string; v
         });
       return (await inflight.current)?.[blockId] ?? null;
     },
-    [pageId, version, given],
+    [pageId, version],
   );
   return <BoxContext.Provider value={{ urls, renew }}>{children}</BoxContext.Provider>;
 }
@@ -123,10 +132,13 @@ function BoxFrame({ spec, blockId, url, renew, title }: { spec: BoxSpec; blockId
   };
 
   /** 用 next 这个地址重新加载（iframe 换一个新的）。 */
+  // 正在用的地址的最新值：「重新加载」等重取页面详情回来时，要知道这期间盒子是不是已经换过地址了
+  const srcRef = useRef(src);
   const reload = useCallback((next: string) => {
     heard.current = false;
     clearTimeout(timer.current);
     setState('loading');
+    srcRef.current = next;
     setSrc(next);
     setAttempt((n) => n + 1);
   }, []);
@@ -137,16 +149,34 @@ function BoxFrame({ spec, blockId, url, renew, title }: { spec: BoxSpec; blockId
     if (followsNewUrl(heard.current, src, url)) reload(url);
   }, [url, src, reload]);
 
-  // 「重新加载」：先用当前最新的地址；它就是刚才失败的那个时，才重新取一次页面详情拿新令牌（拿到的经上面的 effect 换上）
+  // 「重新加载」：先用当前最新的地址；它就是刚才失败的那个时，才重新取一次页面详情拿新令牌。
+  // 取回来以后自己重载这个盒子（不只靠上面的 effect：请求在途时页面详情可能换过，effect 不一定会动），除非盒子已经换过地址
   const retry = useCallback(async () => {
     if (retryPlan(src, url) === 'latest') {
       reload(url);
       return;
     }
+    const failed = srcRef.current;
     setState('loading');
     const next = await renew(blockId).catch(() => null);
-    if (!next || next === src) reload(src);
+    const target = reloadAfterRenew(failed, srcRef.current, next);
+    if (target !== null) reload(target);
   }, [src, url, renew, blockId, reload]);
+
+  // 兜底：在眼前（离视口 200 像素以内）的盒子停在「正在加载」超过 LOADING_LIMIT_MS 还没有任何结果，就算没有加载出来，给「重新加载」。
+  // 不在眼前的懒加载盒子还没开始取，不算
+  const figure = useRef<HTMLElement>(null);
+  const [inView, setInView] = useState(false);
+  useEffect(() => {
+    const el = figure.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+    const io = new IntersectionObserver((entries) => setInView(entries.some((e) => e.isIntersecting)), { rootMargin: '200px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
 
   // 断网时加载失败的，联网后用当前最新的地址再试一次；不每个盒子各取一次页面详情
   useReconnect(() => {
@@ -155,9 +185,16 @@ function BoxFrame({ spec, blockId, url, renew, title }: { spec: BoxSpec; blockId
 
   // 离线、还没加载出来的不放 iframe（放了只会显示浏览器的错误页），联网后再放
   const offline = !online && state !== 'ready';
+  useEffect(() => {
+    if (state !== 'loading' || !inView || offline) return;
+    const limit = setTimeout(() => {
+      if (!heard.current) setState('failed');
+    }, LOADING_LIMIT_MS);
+    return () => clearTimeout(limit);
+  }, [state, inView, offline, attempt]);
   const height = fixed ?? autoHeight ?? BOX_PLACEHOLDER_HEIGHT;
   return (
-    <figure className={`box box-${spec.kind}`} data-box-state={offline ? 'offline' : state} data-box-locked={locked ? '' : undefined}>
+    <figure ref={figure} className={`box box-${spec.kind}`} data-box-state={offline ? 'offline' : state} data-box-locked={locked ? '' : undefined}>
       <div className="box-frame">
         {offline ? null : (
           <iframe

@@ -4,7 +4,18 @@
  */
 import { describe, expect, it } from 'vitest';
 import { BOX_AUTO_HEIGHT_MAX } from '../../../shared/briefing/box';
-import { BOX_AUTO_HEIGHT_MIN, boxMessageHeight, createHeightFollower, followsNewUrl, HEIGHT_THROTTLE_MS, JITTER_MAX_REVERSALS, JITTER_WINDOW_MS, retryPlan } from './box-height';
+import {
+  BOX_AUTO_HEIGHT_MIN,
+  boxMessageHeight,
+  createHeightFollower,
+  followsNewUrl,
+  HEIGHT_THROTTLE_MS,
+  JITTER_MAX_REVERSALS,
+  JITTER_WINDOW_MS,
+  reloadAfterRenew,
+  retryPlan,
+  scopeUrls,
+} from './box-height';
 
 /** 手动推进的时钟。 */
 function fakeClock() {
@@ -149,5 +160,34 @@ describe('新地址和重新加载', () => {
   it('重新加载：最新的地址和失败的不一样就直接用它，一样才去重新取页面详情', () => {
     expect(retryPlan('/api/box/old/b1', '/api/box/new/b1')).toBe('latest');
     expect(retryPlan('/api/box/same/b1', '/api/box/same/b1')).toBe('renew');
+  });
+});
+
+describe('重新加载和回到前台刷新同时发生', () => {
+  const U1 = '/api/box/token-1/b1';
+  const U2 = '/api/box/token-2/b1';
+
+  it('重新加载在途时页面详情换过一次（同一秒签发、地址没变），取回来的新地址照样用上，盒子不会一直停在「正在加载」', () => {
+    const G1 = { b1: U1 };
+    const G2 = { b1: U1 };
+    const G3 = { b1: U2 };
+    // 1. 页面拿到 G1，盒子用 U1 失败；点「重新加载」：最新的地址就是 U1，要重取页面详情
+    expect(retryPlan(U1, scopeUrls(G1, null)!.b1!)).toBe('renew');
+    // 2. 请求在途时回到前台刷新，页面详情换成新对象 G2（同一秒签发，b1 还是 U1）：盒子不动
+    expect(followsNewUrl(false, U1, scopeUrls(G2, null)!.b1!)).toBe(false);
+    // 3. 重取回来 G3：按取回那一刻的页面详情（G2）记下，往下传的就是 G3，盒子跟着换成 U2
+    const renewed = { from: G2, urls: G3 };
+    expect(scopeUrls(G2, renewed)).toBe(G3);
+    expect(followsNewUrl(false, U1, scopeUrls(G2, renewed)!.b1!)).toBe(true);
+    // 按发请求时的 G1 记会被丢掉，往下传的还是 G2（这就是以前卡住的原因）
+    expect(scopeUrls(G2, { from: G1, urls: G3 })).toBe(G2);
+    // 4. 重新加载的收尾：盒子已经换过地址就不再动；还停在失败的地址上就自己用新地址重载
+    expect(reloadAfterRenew(U1, U2, U2)).toBeNull();
+    expect(reloadAfterRenew(U1, U1, U2)).toBe(U2);
+  });
+
+  it('重取到的地址和失败的一样、或者没取到：按原地址再试一次，不停在「正在加载」', () => {
+    expect(reloadAfterRenew(U1, U1, U1)).toBe(U1);
+    expect(reloadAfterRenew(U1, U1, null)).toBe(U1);
   });
 });

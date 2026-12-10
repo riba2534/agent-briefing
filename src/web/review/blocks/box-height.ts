@@ -108,3 +108,23 @@ export function followsNewUrl(loaded: boolean, src: string, latest: string): boo
 export function retryPlan(failedSrc: string, latest: string): 'latest' | 'renew' {
   return latest !== failedSrc ? 'latest' : 'renew';
 }
+
+/** BoxScope 重新取到的地址表，以及取回来那一刻页面详情给的地址表（from）。 */
+export interface RenewedUrls {
+  from: Readonly<Record<string, string>> | null;
+  urls: Record<string, string>;
+}
+
+/** BoxScope 往下传哪张地址表：页面详情之后又换过（from 对不上）就用页面详情的，否则用重新取到的（更新）。 */
+export function scopeUrls(given: Record<string, string> | null, renewed: RenewedUrls | null): Record<string, string> | null {
+  return renewed && renewed.from === given ? renewed.urls : given;
+}
+
+/**
+ * 「重新加载」重取页面详情回来以后，这个盒子要用哪个地址重载；返回 null 表示不用再动（这期间它已经换过地址，正在加载那个）。
+ * failed：点重新加载时失败的那个地址；current：现在正在用的地址；next：重新取到的这个盒子的地址（取不到为 null）。
+ */
+export function reloadAfterRenew(failed: string, current: string, next: string | null): string | null {
+  if (current !== failed) return null;
+  return next ?? failed;
+}

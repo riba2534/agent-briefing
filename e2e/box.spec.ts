@@ -541,6 +541,29 @@ test.describe('加载失败和离线', () => {
     expect(renews, '联网后没有为盒子重取详情').toBe(0);
   });
 
+  test('盒子的请求一直没有回音：在眼前停在「正在加载」20 秒后算没有加载出来，给「重新加载」', async ({ page, touch, space }) => {
+    test.setTimeout(90_000);
+    let hang = true;
+    await page.route('**/api/box/**', async (route) => {
+      if (hang) return; // 不回应：请求一直挂着
+      await route.continue();
+    });
+    const p = await space.publish(onePage('box-hang'));
+    await openReview(page, touch, p.id);
+    const box = page.locator('.doc figure.box').first();
+    await box.scrollIntoViewIfNeeded();
+    await expect(box).toHaveAttribute('data-box-state', 'loading');
+    await page.waitForTimeout(15_000);
+    await expect(box, '20 秒之前还在加载').toHaveAttribute('data-box-state', 'loading');
+    await expect(box).toHaveAttribute('data-box-state', 'failed', { timeout: 10_000 });
+    const retry = box.getByRole('button', { name: '重新加载' });
+    await expect(retry).toBeVisible();
+    hang = false;
+    if (touch) await retry.tap();
+    else await retry.click();
+    await expect(box).toHaveAttribute('data-box-state', 'ready', { timeout: 10_000 });
+  });
+
   test('离线时还没加载出来的盒子显示占位，联网后自动显示', async ({ page, context, touch, space }) => {
     // 盒子的请求先挂着不回，模拟加载到一半断网
     let release!: () => void;
