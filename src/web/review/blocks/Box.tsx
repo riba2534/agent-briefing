@@ -16,9 +16,7 @@ import { boxUrl, readBoxMessage } from '../../../shared/box';
 import type { PageDetailResponse } from '../../../shared/web-api';
 import { api } from '../../api';
 import { useOnline, useReconnect } from '../../ui/network';
-import { NO_QUOTE_ATTR } from '../dom-text';
-
-const nq = { [NO_QUOTE_ATTR]: '' };
+import { NO_QUOTE } from '../dom-text';
 
 /** iframe 的 sandbox：只许运行脚本。不能加 allow-same-origin（盒子就跑在本站的源里了）、allow-top-navigation、allow-popups、allow-forms。 */
 export const BOX_SANDBOX = 'allow-scripts';
@@ -140,7 +138,7 @@ function BoxFrame({ spec, blockId, access, title }: { spec: BoxSpec; blockId: st
           />
         )}
         {offline || state !== 'ready' ? (
-          <div className={`box-state${offline ? ' box-offline' : ''}`} style={offline ? { height } : undefined} {...nq}>
+          <div className={`box-state${offline ? ' box-offline' : ''}`} style={offline ? { height } : undefined} {...NO_QUOTE}>
             {offline ? (
               <span>离线时不加载这张图，联网后自动显示</span>
             ) : state === 'failed' ? (
@@ -156,7 +154,7 @@ function BoxFrame({ spec, blockId, access, title }: { spec: BoxSpec; blockId: st
           </div>
         ) : null}
       </div>
-      <figcaption {...nq}>
+      <figcaption {...NO_QUOTE}>
         {spec.caption ? <span className="box-caption">{spec.caption}</span> : null}
         <span className="box-note">由 Agent 生成，在隔离的窗口里运行</span>
       </figcaption>

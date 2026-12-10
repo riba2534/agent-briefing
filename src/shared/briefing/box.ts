@@ -5,7 +5,8 @@
  * 写错的不拒收：给警告（invalid_box、invalid_echarts），这一块按普通代码块显示。纯函数，浏览器和 Node 都能运行。
  */
 import type { Code } from 'mdast';
-import { charCount, forbiddenChar, type DocsAnchor, type IssueCollector } from './issues';
+import { blockFailer, shortText } from './block-fields';
+import { charCount, forbiddenChar, type IssueCollector } from './issues';
 import type { BoxKind, BoxSpec } from './types';
 
 /** 一页最多几个盒子（三种合计）。 */
@@ -46,14 +47,15 @@ export function parseBoxBlock(code: Code, kind: BoxKind, seen: number, issues: I
   const line = code.position?.start.line ?? 1;
   const lang = BOX_LANG[kind];
   const label = BOX_KIND_LABEL[kind];
-  const warn = (message: string, hint: string, opts: { field?: string; at?: number; code?: string; anchor?: DocsAnchor } = {}) =>
-    issues.warn(opts.code ?? 'invalid_box', `${message}，按普通代码块显示`, opts.anchor ?? lang, { line: opts.at ?? line, field: opts.field, hint });
+  const { fail } = blockFailer(issues, 'invalid_box', lang);
 
   if (seen >= BOX_MAX_PER_PAGE) {
-    warn(
+    // 上限写在 #html-box 一节，三种盒子都指向那里
+    blockFailer(issues, 'invalid_box', 'html-box').fail(
       `一页最多 ${BOX_MAX_PER_PAGE} 个盒子（html-box、mermaid、echarts 合计），第 ${line} 行的${label}是第 ${seen + 1} 个`,
+      line,
+      undefined,
       '把几张图合进一个盒子，或者换成 chart、flow、timeline、svg 这些不占盒子的图块，或者拆成几页',
-      { anchor: 'html-box' },
     );
     return null;
   }
@@ -69,10 +71,11 @@ export function parseBoxBlock(code: Code, kind: BoxKind, seen: number, issues: I
     }
     const n = /^\d+$/.test(m[1]!) ? Number(m[1]) : NaN;
     if (height !== null || !Number.isInteger(n) || n < BOX_HEIGHT_MIN || n > BOX_HEIGHT_MAX) {
-      warn(
-        height !== null ? `${label}写了两个 height` : `${label}的 height 写成了「${short(m[1]!)}」`,
+      fail(
+        height !== null ? `${label}写了两个 height` : `${label}的 height 写成了「${shortText(m[1]!)}」`,
+        line,
+        'height',
         `height 写成 ${BOX_HEIGHT_MIN}–${BOX_HEIGHT_MAX} 之间的整数（像素），例如 \`\`\`${lang} height=420；不写就跟着内容自动长高`,
-        { field: 'height' },
       );
       return null;
     }
@@ -82,25 +85,25 @@ export function parseBoxBlock(code: Code, kind: BoxKind, seen: number, issues: I
   if (caption !== null) {
     const bad = forbiddenChar(caption, false);
     if (bad !== null) {
-      warn(`${label}的图注含有不允许的字符 ${bad}`, `图注写在 \`\`\`${lang} 同一行的后面，只能是一行可见文字`, { field: 'caption' });
+      fail(`${label}的图注含有不允许的字符 ${bad}`, line, 'caption', `图注写在 \`\`\`${lang} 同一行的后面，只能是一行可见文字`);
       return null;
     }
     const n = charCount(caption);
     if (n > BOX_CAPTION_MAX) {
-      warn(`${label}的图注有 ${n} 个字，超过了 ${BOX_CAPTION_MAX} 字`, '图注只写一句话说明这张图；长的说明写进正文', { field: 'caption' });
+      fail(`${label}的图注有 ${n} 个字，超过了 ${BOX_CAPTION_MAX} 字`, line, 'caption', '图注只写一句话说明这张图；长的说明写进正文');
       return null;
     }
   }
 
   if (!code.value.trim()) {
-    warn(`第 ${line} 行的${label}是空的`, `在 \`\`\`${lang} 和结尾的 \`\`\` 之间写内容，写法见说明文档 #${lang}`);
+    fail(`第 ${line} 行的${label}是空的`, line, undefined, `在 \`\`\`${lang} 和结尾的 \`\`\` 之间写内容，写法见说明文档 #${lang}`);
     return null;
   }
 
   if (kind === 'echarts') {
     const problem = echartsProblem(code.value);
     if (problem) {
-      warn(problem.message, problem.hint, { code: 'invalid_echarts', at: problem.line === undefined ? line : line + problem.line });
+      blockFailer(issues, 'invalid_echarts', 'echarts').fail(problem.message, problem.line === undefined ? line : line + problem.line, undefined, problem.hint);
       return null;
     }
   }
@@ -128,9 +131,4 @@ function echartsProblem(text: string): { message: string; hint: string; line?: n
     return { message: 'ECharts 的 option 要是一个 JSON 对象（{ … }）', hint: '整块写成一个对象，例如 {"xAxis": {…}, "yAxis": {}, "series": [{…}]}' };
   }
   return null;
-}
-
-function short(s: string): string {
-  const chars = [...s.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')];
-  return chars.length > 20 ? `${chars.slice(0, 20).join('')}…` : chars.join('');
 }
