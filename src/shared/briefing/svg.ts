@@ -222,11 +222,74 @@ function isLocalRef(v: string): boolean {
   return t === '' || t.startsWith('#') || /^data:/i.test(t);
 }
 
-/** CSS（<style> 的内容、style 属性、fill="url(…)" 这类属性）里指向外部的东西；没有返回 null。 */
-function cssProblem(css: string): string | null {
-  if (/@import/i.test(css)) return '有 @import';
+/** 写地址的属性（链接、图片、表单提交）：只能指向图里（#…）或者内联的数据（data:）。 */
+const URL_ATTRS = new Set(['href', 'src', 'srcset', 'action', 'formaction', 'poster']);
+/** 能写 url() 的呈现属性：填充、描边、裁剪、遮罩、滤镜、箭头、光标。 */
+const URL_PRESENTATION_ATTRS = new Set(['fill', 'stroke', 'clip-path', 'mask', 'filter', 'marker', 'marker-start', 'marker-mid', 'marker-end', 'cursor']);
+/** 动画元素：from、to、by、values 会被赋给 attributeName 指的属性，按那个属性检查。 */
+const ANIMATION_ELEMENTS = new Set(['set', 'animate', 'animatecolor', 'animatetransform', 'animatemotion']);
+const ANIMATION_VALUES = ['from', 'to', 'by', 'values'];
+
+/** 事件属性：没有前缀、on 后面跟字母（onload、onclick）。xmlns:on、foo:onload 这类带前缀的不是。 */
+const isEventAttr = (attr: string) => /^on[a-z]/i.test(attr);
+
+/** 一个地址（javascript: 是脚本，别的不是 # 或 data: 开头的是外部引用）；没问题返回 null。 */
+function urlProblem(value: string): { message: string; hint: string } | null {
+  const compact = value.replace(/[\s\u0000-\u001f]+/g, '').toLowerCase();
+  if (compact.includes('javascript:') || compact.includes('vbscript:')) return { message: '里有 javascript: 地址', hint: SCRIPT_HINT };
+  if (!isLocalRef(value)) return { message: `指向外部的「${short(value.trim())}」`, hint: EXTERNAL_HINT };
+  return null;
+}
+
+/** srcset 是「地址 说明, 地址 说明」的列表：每一项的地址都要是图里的或内联的。 */
+function srcsetProblem(value: string): { message: string; hint: string } | null {
+  for (const item of value.split(/,\s+/)) {
+    const bad = urlProblem(item.trim().split(/\s+/)[0] ?? '');
+    if (bad) return bad;
+  }
+  return null;
+}
+
+/** CSS 转义还原成字符：\75rl( 就是 url(，@\69mport 就是 @import。 */
+function decodeCssEscapes(css: string): string {
+  return css.replace(/\\([0-9a-fA-F]{1,6})[ \t\n\r\f]?|\\([^\n\r\f0-9a-fA-F])/g, (_, hex: string | undefined, ch: string | undefined) => {
+    if (ch !== undefined) return ch;
+    const cp = parseInt(hex!, 16);
+    return cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : '\uFFFD';
+  });
+}
+
+/** 一段 CSS 里指向外部的东西（@import、不是图里也不是内联数据的 url() 和 image-set()）；没有返回 null。 */
+function cssRefProblem(css: string, withImport: boolean): string | null {
+  if (withImport && /@import/i.test(css)) return '有 @import';
   for (const m of css.matchAll(/url\(\s*(['"]?)([^'")]*)\1\s*\)?/gi)) {
     if (!isLocalRef(m[2]!)) return `的 url(${short(m[2]!.trim())}) 指向外部`;
+  }
+  for (const m of css.matchAll(/image-set\(([^)]*)\)/gi)) {
+    for (const q of m[1]!.matchAll(/(['"])(.*?)\1/g)) if (!isLocalRef(q[2]!)) return `的 image-set(${short(q[2]!)}) 指向外部`;
+  }
+  return null;
+}
+
+/**
+ * CSS（<style> 的全部内容、style 属性、fill="url(…)" 这类属性）里指向外部的东西；没有返回 null。
+ * 先把 CSS 转义还原再查。CSS 注释在真正的 CSS 里拆不开关键字（u/**\/rl( 不是 url(），不用去掉；
+ * 夹在 url( 和地址之间的注释会被当成地址的一部分，照样查得出来。withImport：只在 <style> 和 style 属性里查 @import。
+ */
+function cssProblem(css: string, withImport = true): string | null {
+  return cssRefProblem(decodeCssEscapes(css), withImport);
+}
+
+/** 属性上的脚本和外部引用；没问题返回 null。value 是还原过实体的值。只查事件属性、写地址的属性、style 和能写 url() 的呈现属性。 */
+function attrProblem(attr: string, value: string): { message: string; hint: string } | null {
+  if (attr === 'xmlns' || attr.startsWith('xmlns:')) return null;
+  if (isEventAttr(attr)) return { message: '是事件处理（on…），图片里不能写脚本', hint: SCRIPT_HINT };
+  const local = localName(attr);
+  if (local === 'srcset') return srcsetProblem(value);
+  if (URL_ATTRS.has(local)) return urlProblem(value);
+  if (local === 'style' || URL_PRESENTATION_ATTRS.has(local)) {
+    const css = cssProblem(value, local === 'style');
+    return css ? { message: css, hint: EXTERNAL_HINT } : null;
   }
   return null;
 }
@@ -244,7 +307,11 @@ function scanXml(text: string): Scan {
   let rootClosed = false;
   let i = 0;
   const fail = (message: string, hint: string, at?: number): Scan => ({ ok: false, message, hint, at });
-  const inStyle = () => stack.length > 0 && localName(stack[stack.length - 1]!.name) === 'style';
+  // 正在读的 <style>：它在栈里的位置（-1 表示不在 <style> 里）、开始标签的位置，以及攒下来的全部文字（含 CDATA，不含注释）。
+  // 注释能把 @import、url( 拆成几段，所以不逐段查，</style> 时拼起来一起查
+  let styleDepth = -1;
+  let styleAt = 0;
+  let styleText = '';
   /** name 的前缀在这里没有声明：返回前缀；声明过（或者没有前缀）返回 null。 */
   const undeclaredPrefix = (name: string, own: readonly string[]): string | null => {
     const c = name.indexOf(':');
@@ -269,8 +336,7 @@ function scanXml(text: string): Scan {
       } else {
         const bad = badEntity(text, i, textEnd);
         if (bad) return fail(bad.message, ESCAPE_HINT, bad.at);
-        const css = inStyle() ? cssProblem(decodeEntities(chunk)) : null;
-        if (css) return fail(`<style> 里${css}`, EXTERNAL_HINT, i);
+        if (styleDepth >= 0) styleText += decodeEntities(chunk);
       }
     }
     if (lt < 0) break;
@@ -288,8 +354,7 @@ function scanXml(text: string): Scan {
       if (stack.length === 0) return fail('</svg> 后面还有内容', '一块里只写一个 <svg> 元素', i);
       const end = text.indexOf(']]>', i + 9);
       if (end < 0) return fail('<![CDATA[ 没有用 ]]> 结束', '补上 ]]>', i);
-      const css = inStyle() ? cssProblem(text.slice(i + 9, end)) : null;
-      if (css) return fail(`<style> 里${css}`, EXTERNAL_HINT, i);
+      if (styleDepth >= 0) styleText += text.slice(i + 9, end);
       i = end + 3;
       continue;
     }
@@ -310,6 +375,11 @@ function scanXml(text: string): Scan {
         return fail(`</${short(name)}> 和第 ${lineAt(text, open.at)} 行的 <${short(open.name)}> 对不上`, `每个元素都要闭合：<${short(open.name)}> … </${short(open.name)}>，没有内容的写成 <${short(open.name)} … />`, i);
       }
       for (const p of open.decls) inScope.set(p, inScope.get(p)! - 1);
+      if (stack.length === styleDepth) {
+        styleDepth = -1;
+        const css = cssProblem(styleText);
+        if (css) return fail(`<style> 里${css}`, EXTERNAL_HINT, styleAt);
+      }
       i = SPACE_RE.lastIndex + 1;
       if (stack.length === 0) rootClosed = true;
       continue;
@@ -369,15 +439,20 @@ function scanXml(text: string): Scan {
         const p = undeclaredPrefix(attr, decls);
         if (p) return fail(`${where}用了没有声明的名字空间前缀 ${short(p)}:`, PREFIX_HINT, at);
       }
-      const local = localName(attr);
-      if (local.startsWith('on')) return fail(`${where}是事件处理（on…），图片里不能写脚本`, SCRIPT_HINT, at);
-      const value = decodeEntities(raw);
-      const compact = value.replace(/[\s\u0000-\u001f]+/g, '').toLowerCase();
-      if (compact.includes('javascript:') || compact.includes('vbscript:')) return fail(`${where}里有 javascript: 地址`, SCRIPT_HINT, at);
-      if ((local === 'href' || local === 'src') && !isLocalRef(value)) return fail(`${where}指向外部的「${short(value.trim())}」`, EXTERNAL_HINT, at);
-      if (!attr.startsWith('xmlns')) {
-        const css = cssProblem(value);
-        if (css) return fail(`${where}${css}`, EXTERNAL_HINT, at);
+      const problem = attrProblem(attr, decodeEntities(raw));
+      if (problem) return fail(`${where}${problem.message}`, problem.hint, at);
+    }
+    // 动画元素把 from、to、by、values 赋给 attributeName 指的属性：<set attributeName="href" to="https://…"/> 和直接写 href 一样
+    if (ANIMATION_ELEMENTS.has(localName(name))) {
+      const target = (attrs.get('attributeName') ?? '').trim();
+      for (const key of ANIMATION_VALUES) {
+        const raw = attrs.get(key);
+        if (raw === undefined || !target) continue;
+        const items = key === 'values' ? decodeEntities(raw).split(';') : [decodeEntities(raw)];
+        for (const item of items) {
+          const problem = attrProblem(target, item);
+          if (problem) return fail(`<${short(name)}> 把 ${short(target)} 改成的值${problem.message}`, problem.hint, attrAt.get(key));
+        }
       }
     }
     if (!rootAttrs) {
@@ -388,6 +463,11 @@ function scanXml(text: string): Scan {
       i = j + 2;
       if (stack.length === 0) rootClosed = true;
     } else {
+      if (styleDepth < 0 && localName(name) === 'style') {
+        styleDepth = stack.length;
+        styleAt = tagAt;
+        styleText = '';
+      }
       stack.push({ name, at: tagAt, decls });
       for (const p of decls) inScope.set(p, (inScope.get(p) ?? 0) + 1);
       i = j + 1;
