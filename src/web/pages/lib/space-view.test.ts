@@ -111,13 +111,14 @@ describe('typeTabs / reportsInView', () => {
     ]);
   });
 
-  it('有汇报、有待阅的汇报或者已经在筛类型时才算用到了汇报', () => {
+  it('有汇报、有待阅的汇报或者在筛汇报时才算用到了汇报；筛方案、事项、展示页不算', () => {
     const noReports = { typeCounts: { plan: 5, report: 0 } };
     expect(reportsInView(noReports, 'all', 0)).toBe(false);
     expect(reportsInView(noReports, 'all', undefined)).toBe(false);
     expect(reportsInView({ typeCounts: { plan: 5, report: 2 } }, 'all', 0)).toBe(true);
     expect(reportsInView(noReports, 'all', 1)).toBe(true);
-    expect(reportsInView(noReports, 'plan', 0)).toBe(true);
+    expect(reportsInView(noReports, 'report', 0)).toBe(true);
+    for (const type of ['plan', 'item', 'display'] as const) expect(reportsInView(noReports, type, 0), type).toBe(false);
     // 旧服务端：没有 typeCounts、没有 pendingReports
     expect(reportsInView({}, 'all', undefined)).toBe(false);
     expect(reportsInView(null, 'all', undefined)).toBe(false);
