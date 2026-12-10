@@ -182,6 +182,7 @@ describe('细项：按题提交', () => {
       { id: 'label', question: '备份文件名前缀？', required: false, minor: true },
     ]);
     expect(r.body.markdown).toContain('2. format 压缩格式？（细项：整页结论时用户没展开就按推荐办）');
+    expect(r.body.next).toMatch(/^这只是其中 1 题的决定，还有 1 题和 2 项细项用户没定，整页还没有结论。/);
     expect(r.body.next).toContain('其中 2 题是细项（minor 为 true）：整页结论时用户没展开的会标 by_recommendation 为 true，到那时照推荐办。');
 
     // 整页同意：细项没动的照推荐办

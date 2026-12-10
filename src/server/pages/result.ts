@@ -612,7 +612,7 @@ function buildPartialResult(
   let lead: string;
   let next: string;
   if (verdict === null) {
-    lead = `这只是其中 ${out.length} 题的决定，还有 ${undecided.length} 题用户没定，整页还没有结论。`;
+    lead = `这只是其中 ${out.length} 题的决定，还有 ${undecidedText(undecided)}用户没定，整页还没有结论。`;
     next = nextForPartial(result, page, version);
   } else {
     lead =
@@ -639,10 +639,11 @@ export function nextForPartial(
 ): string {
   const n = review.decisions.length;
   const m = review.undecided?.length ?? 0;
+  const undecided = review.undecided ?? [];
   const earlier = review.decided_earlier?.length ?? 0;
   const ref = pageRef(page);
   let next =
-    `这只是其中 ${n} 题的决定，还有 ${m} 题用户没定，整页还没有结论。` +
+    `这只是其中 ${n} 题的决定，还有 ${undecidedText(undecided)}用户没定，整页还没有结论。` +
     `现在照 decisions 里这 ${n} 题去做${earlier > 0 ? `（decided_earlier 里的 ${earlier} 题之前已经交过，这次不重复给）` : ''}；` +
     `undecided 里的 ${m} 题不要按推荐办，也不要当成用户跳过了，等用户决定。` +
     minorUndecidedNote(review.undecided ?? []) +
@@ -652,6 +653,14 @@ export function nextForPartial(
     `之后用 GET /api/v1/pages/${ref}/review?wait=50 取下一批或整页结论（批注和总评跟整页结论一起来）。` +
     '这一版之后还会再有可取的结果：轮询 GET /api/v1/pages?status=reviewed 时按 slug + version + batch 去重，只按 slug + version 会漏掉后面的批次和整页结论。';
   return next + staleNote(page, version);
+}
+
+/**
+ * 「还有 3 题」：还没决定的主要的题；有细项时另说几项（网页上的「还剩 N 题」也不数细项）。没有细项时就是 undecided 的题数（和以前一样）。
+ */
+function undecidedText(undecided: readonly ResultUndecided[]): string {
+  const k = undecided.filter((d) => d.minor).length;
+  return k > 0 ? `${undecided.length - k} 题和 ${k} 项细项` : `${undecided.length} 题`;
 }
 
 /** 还没决定的题里有细项时补一句：整页结论时用户没展开的按推荐办；没有细项时为空字符串。 */
