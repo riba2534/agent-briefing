@@ -7,7 +7,8 @@
  * 盒子和页面之间只有一种消息：盒子报自己的内容高度。这里只认来源是这个 iframe 的窗口、源是 "null" 的消息，
  * 高度夹在上下限之间、节流后再用，来回跳得太频繁就固定住（box-height.ts）；不往盒子里发任何消息。
  * 没写 height 时跟着内容长高（最高 BOX_AUTO_HEIGHT_MAX，再高在盒子里滚动），写了就固定那么高。
- * 加载中、加载失败（令牌过期、服务重启、断网）和离线时盖一层占位；失败时「重新加载」先重新取一次页面详情拿新令牌。
+ * 加载中、加载失败（令牌过期、服务重启、断网）和离线时盖一层占位。还没加载出来的盒子跟着页面详情换新地址；
+ * 失败时「重新加载」先用最新的地址，它就是失败的那个时才重新取页面详情（同一时间只取一次）；联网恢复时用最新的地址重试，不取详情。
  * 旧服务端不给地址时按普通代码块显示。
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -17,7 +18,7 @@ import type { PageDetailResponse } from '../../../shared/web-api';
 import { api } from '../../api';
 import { useOnline, useReconnect } from '../../ui/network';
 import { NO_QUOTE } from '../dom-text';
-import { boxMessageHeight, createHeightFollower, type FollowerClock } from './box-height';
+import { boxMessageHeight, createHeightFollower, followsNewUrl, retryPlan, type FollowerClock } from './box-height';
 
 /** iframe 的 sandbox：只许运行脚本。不能加 allow-same-origin（盒子就跑在本站的源里了）、allow-top-navigation、allow-popups、allow-forms。 */
 export const BOX_SANDBOX = 'allow-scripts';
@@ -49,12 +50,21 @@ export function BoxScope({ pageId, version, box, children }: { pageId: string; v
   const given = box?.urls ?? null;
   // 页面详情又给了新的地址（回到前台刷新）时用它；重新加载拿到的比它新时用重新加载的
   const urls = renewed && renewed.from === given ? renewed.urls : given;
+  // 同一时间只取一次：几个盒子一起失败、一起点「重新加载」时共用这一次请求。拿到的新地址经 urls 传下去，
+  // 还没加载出来的盒子都会跟着换（见 BoxFrame），所以一次就够
+  const inflight = useRef<Promise<Record<string, string> | null> | null>(null);
   const renew = useCallback(
     async (blockId: string) => {
-      const detail = await api<PageDetailResponse>('GET', `/api/web/pages/${encodeURIComponent(pageId)}?version=${version}`);
-      const next = detail.box?.urls ?? null;
-      if (next) setRenewed({ from: given, urls: next });
-      return next?.[blockId] ?? null;
+      inflight.current ??= api<PageDetailResponse>('GET', `/api/web/pages/${encodeURIComponent(pageId)}?version=${version}`)
+        .then((detail) => {
+          const next = detail.box?.urls ?? null;
+          if (next) setRenewed({ from: given, urls: next });
+          return next;
+        })
+        .finally(() => {
+          inflight.current = null;
+        });
+      return (await inflight.current)?.[blockId] ?? null;
     },
     [pageId, version, given],
   );
@@ -73,7 +83,7 @@ type FrameState = 'loading' | 'ready' | 'failed';
 
 function BoxFrame({ spec, blockId, url, renew, title }: { spec: BoxSpec; blockId: string; url: string; renew: BoxAccess['renew']; title: string }) {
   const online = useOnline();
-  // 地址在第一次显示时定下来：之后页面详情换了新令牌，已经加载的盒子不重新加载；只有「重新加载」换地址
+  // 正在用的地址。已经加载出来的盒子不跟着页面详情换（换了就要重新加载）；还没加载出来的跟着换，见下面的 effect
   const [src, setSrc] = useState(url);
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<FrameState>('loading');
@@ -112,18 +122,35 @@ function BoxFrame({ spec, blockId, url, renew, title }: { spec: BoxSpec; blockId
     }, READY_GRACE_MS);
   };
 
-  const retry = useCallback(async () => {
+  /** 用 next 这个地址重新加载（iframe 换一个新的）。 */
+  const reload = useCallback((next: string) => {
     heard.current = false;
     clearTimeout(timer.current);
     setState('loading');
-    const next = await renew(blockId).catch(() => null);
-    if (next) setSrc(next);
+    setSrc(next);
     setAttempt((n) => n + 1);
-  }, [renew, blockId]);
+  }, []);
 
-  // 断网时加载失败的，联网后自动再试一次
+  // 页面详情给了新地址（回到前台刷新、别的盒子重新加载取到了新令牌），这个盒子还没加载出来（懒加载还没轮到、或者失败了）：换成新的。
+  // 不然页面开久了、或者中间服务重启过，滚到它时还拿着旧令牌，只会 403
+  useEffect(() => {
+    if (followsNewUrl(heard.current, src, url)) reload(url);
+  }, [url, src, reload]);
+
+  // 「重新加载」：先用当前最新的地址；它就是刚才失败的那个时，才重新取一次页面详情拿新令牌（拿到的经上面的 effect 换上）
+  const retry = useCallback(async () => {
+    if (retryPlan(src, url) === 'latest') {
+      reload(url);
+      return;
+    }
+    setState('loading');
+    const next = await renew(blockId).catch(() => null);
+    if (!next || next === src) reload(src);
+  }, [src, url, renew, blockId, reload]);
+
+  // 断网时加载失败的，联网后用当前最新的地址再试一次；不每个盒子各取一次页面详情
   useReconnect(() => {
-    if (state === 'failed') void retry();
+    if (state === 'failed') reload(url);
   });
 
   // 离线、还没加载出来的不放 iframe（放了只会显示浏览器的错误页），联网后再放

@@ -440,6 +440,107 @@ test.describe('加载失败和离线', () => {
     expect(urls[1], '第二次用的是重新取到的地址').toMatch(/\?renewed=1$/);
   });
 
+  /** 两个盒子的页面。 */
+  const twoBoxes = (slug: string) =>
+    ['---', 'title: 两个盒子', 'summary: 新地址', 'type: report', `slug: ${slug}`, '---', '', '## 做了什么', '', '```html-box', '<p id="ok">第一个</p>', '```', '', '```html-box', '<p id="ok">第二个</p>', '```', ''].join('\n');
+
+  /**
+   * 模拟令牌失效：盒子地址不带 ?fresh=1 的一律 403；页面打开时那一次详情原样给，之后再取的详情（回到前台刷新、重新加载）
+   * 里盒子地址都加上 ?fresh=1（服务端不看查询参数，照样能取）。返回取详情的次数：refresh 是不带 version 的刷新，renew 是重新加载。
+   */
+  async function staleTokens(page: Page, pageId: string) {
+    const counts = { detail: 0, renew: 0, boxes: [] as string[] };
+    await page.route('**/api/box/**', (route) => {
+      counts.boxes.push(route.request().url());
+      if (!route.request().url().includes('fresh=1')) return route.fulfill({ status: 403, contentType: 'text/plain', body: 'expired' });
+      return route.continue();
+    });
+    await page.route(
+      (u) => u.pathname === `/api/web/pages/${pageId}`,
+      async (route) => {
+        const renew = new URL(route.request().url()).searchParams.has('version');
+        if (renew) counts.renew++;
+        if (counts.detail++ === 0) return route.continue();
+        const resp = await route.fetch();
+        const json = (await resp.json()) as { box: { urls: Record<string, string> } };
+        for (const k of Object.keys(json.box.urls)) json.box.urls[k] += '?fresh=1';
+        await route.fulfill({ response: resp, json });
+      },
+    );
+    return counts;
+  }
+
+  async function bothFailed(page: Page) {
+    for (const box of await page.locator('.doc figure.box').all()) {
+      await box.scrollIntoViewIfNeeded();
+      await expect(box).toHaveAttribute('data-box-state', 'failed', { timeout: 10_000 });
+    }
+  }
+
+  test('令牌失效后回到前台：还没加载出来的盒子跟着刷新拿到的新地址换，不用点「重新加载」', async ({ page, touch, space }) => {
+    const p = await space.publish(twoBoxes('box-follow'));
+    const counts = await staleTokens(page, p.id);
+    await openReview(page, touch, p.id);
+    await bothFailed(page);
+    // 回到前台：页面重新取一次详情（不带 version），盒子地址都换成了新的
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete (document as unknown as Record<string, unknown>).visibilityState;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    for (const box of await page.locator('.doc figure.box').all()) await expect(box).toHaveAttribute('data-box-state', 'ready', { timeout: 10_000 });
+    expect(counts.renew, '没有为盒子单独重取详情').toBe(0);
+    expect(counts.boxes.filter((u) => u.includes('fresh=1')), '两个盒子各用新地址取了一次').toHaveLength(2);
+  });
+
+  test('几个盒子都失败时，点其中一个的「重新加载」只取一次详情，别的盒子跟着换上新地址', async ({ page, touch, space }) => {
+    const p = await space.publish(twoBoxes('box-renew-once'));
+    const counts = await staleTokens(page, p.id);
+    await openReview(page, touch, p.id);
+    await bothFailed(page);
+    const first = page.locator('.doc figure.box').first();
+    await first.scrollIntoViewIfNeeded();
+    const retry = first.getByRole('button', { name: '重新加载' });
+    if (touch) await retry.tap();
+    else await retry.click();
+    for (const box of await page.locator('.doc figure.box').all()) await expect(box).toHaveAttribute('data-box-state', 'ready', { timeout: 10_000 });
+    expect(counts.renew, '重新加载只取了一次详情').toBe(1);
+    expect(counts.boxes.filter((u) => u.includes('fresh=1'))).toHaveLength(2);
+  });
+
+  test('断网时加载失败的盒子，联网后用当前的地址重试，不为每个盒子各取一次详情', async ({ page, context, touch, space }) => {
+    const p = await space.publish(twoBoxes('box-reconnect'));
+    let renews = 0;
+    await page.route(
+      (u) => u.pathname === `/api/web/pages/${p.id}` && u.searchParams.has('version'),
+      (route) => {
+        renews++;
+        return route.continue();
+      },
+    );
+    // 第一次取盒子时网络断了。Chromium 里 iframe 照样触发 load、盒子标成失败；Firefox 不触发 load，盒子停在加载中。
+    // 两种都是还没加载出来，联网后都要能自己好
+    let failing = true;
+    const aborted: string[] = [];
+    await page.route('**/api/box/**', (route) => {
+      if (!failing) return route.continue();
+      aborted.push(route.request().url());
+      return route.abort('internetdisconnected');
+    });
+    await openReview(page, touch, p.id);
+    for (const box of await page.locator('.doc figure.box').all()) await box.scrollIntoViewIfNeeded();
+    await expect.poll(() => aborted.length, { message: '两个盒子的请求都断了' }).toBe(2);
+    await page.waitForTimeout(2000);
+    for (const box of await page.locator('.doc figure.box').all()) await expect(box).not.toHaveAttribute('data-box-state', 'ready');
+    failing = false;
+    await context.setOffline(true);
+    for (const box of await page.locator('.doc figure.box').all()) await expect(box).toHaveAttribute('data-box-state', 'offline');
+    await context.setOffline(false);
+    for (const box of await page.locator('.doc figure.box').all()) await expect(box).toHaveAttribute('data-box-state', 'ready', { timeout: 20_000 });
+    expect(renews, '联网后没有为盒子重取详情').toBe(0);
+  });
+
   test('离线时还没加载出来的盒子显示占位，联网后自动显示', async ({ page, context, touch, space }) => {
     // 盒子的请求先挂着不回，模拟加载到一半断网
     let release!: () => void;

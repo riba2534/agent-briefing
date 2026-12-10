@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { BOX_AUTO_HEIGHT_MAX } from '../../../shared/briefing/box';
-import { BOX_AUTO_HEIGHT_MIN, boxMessageHeight, createHeightFollower, HEIGHT_THROTTLE_MS, JITTER_MAX_REVERSALS, JITTER_WINDOW_MS } from './box-height';
+import { BOX_AUTO_HEIGHT_MIN, boxMessageHeight, createHeightFollower, followsNewUrl, HEIGHT_THROTTLE_MS, JITTER_MAX_REVERSALS, JITTER_WINDOW_MS, retryPlan } from './box-height';
 
 /** 手动推进的时钟。 */
 function fakeClock() {
@@ -136,5 +136,18 @@ describe('createHeightFollower', () => {
     f.dispose();
     clock.advance(1000);
     expect(applied).toEqual([100]);
+  });
+});
+
+describe('新地址和重新加载', () => {
+  it('还没加载出来、地址变了才换；已经加载出来的不换', () => {
+    expect(followsNewUrl(false, '/api/box/old/b1', '/api/box/new/b1')).toBe(true);
+    expect(followsNewUrl(false, '/api/box/same/b1', '/api/box/same/b1')).toBe(false);
+    expect(followsNewUrl(true, '/api/box/old/b1', '/api/box/new/b1')).toBe(false);
+  });
+
+  it('重新加载：最新的地址和失败的不一样就直接用它，一样才去重新取页面详情', () => {
+    expect(retryPlan('/api/box/old/b1', '/api/box/new/b1')).toBe('latest');
+    expect(retryPlan('/api/box/same/b1', '/api/box/same/b1')).toBe('renew');
   });
 });

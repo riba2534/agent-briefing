@@ -1,5 +1,5 @@
 /**
- * 盒子报来的高度怎么用（Box.tsx）。盒子里的内容不可信：消息只认来自那个 iframe 窗口、源是 "null"（sandbox 的不透明源）的；
+ * 盒子报来的高度怎么用、拿到新地址时换不换（Box.tsx）。盒子里的内容不可信：消息只认来自那个 iframe 窗口、源是 "null"（sandbox 的不透明源）的；
  * 高度夹在上下限之间；改得太勤会让整页跟着反复重排，所以 150 毫秒内最多改一次，短时间里来回跳得太频繁就停止跟随、固定在当前高度。
  * 纯函数和可注入时钟，测试里不用浏览器。
  */
@@ -94,4 +94,17 @@ export function createHeightFollower(apply: (height: number) => void, clock: Fol
       timer = undefined;
     },
   };
+}
+
+/**
+ * 页面详情给了这个盒子一个新地址（新令牌）时要不要换：还没加载出来（没收到过盒子的消息）、地址确实变了才换。
+ * 已经加载出来的不换：换了就要重新加载一遍，盒子里的状态也没了。
+ */
+export function followsNewUrl(loaded: boolean, src: string, latest: string): boolean {
+  return !loaded && latest !== src;
+}
+
+/** 「重新加载」怎么做：当前最新的地址和失败的那个不一样，就直接用它（latest）；一样才去重新取页面详情（renew）。 */
+export function retryPlan(failedSrc: string, latest: string): 'latest' | 'renew' {
+  return latest !== failedSrc ? 'latest' : 'renew';
 }
