@@ -254,4 +254,23 @@ describe('空间页：看板', () => {
       ['事项', '2'],
     ]);
   });
+
+  it('只有方案和活页的空间：筛事项、展示、方案后叫法还是待批阅 / 已批阅，类型筛选还在、能点回全部', () => {
+    for (const type of ['item', 'display', 'plan'] as const) {
+      mocks.responses.clear();
+      setup(space(1, 0), {
+        [`/api/web/spaces/sp_1/pages?type=${type}`]: {
+          items: [item('pg_1', { type })],
+          counts: { all: 1, pending: type === 'plan' ? 1 : 0, reviewed: 0, collected: 0, archived: 0 },
+          typeCounts: { plan: 1, report: 0, item: 2, display: 1 },
+        },
+      });
+      const html = renderBoard(`/s/sp_1?type=${type}`);
+      expect(html, type).toMatch(/<span class="label">待批阅<\/span>/);
+      expect(html, type).not.toContain('待处理');
+      expect(segItems(html, '按状态筛选').map((t) => t[0]), type).toEqual(['全部', '待批阅', '已批阅', '已被取走']);
+      expect(segItems(html, '按类型筛选').find((t) => t[3])?.[2], type).toBe(`/s/sp_1?type=${type}`);
+      expect(segItems(html, '按类型筛选')[0]![2], type).toBe('/s/sp_1');
+    }
+  });
 });

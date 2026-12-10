@@ -486,7 +486,8 @@ function MainPane({
 
   const counts = list.data?.counts;
   // 有汇报或者有事项、展示页时显示类型筛选
-  const typeCounts = hasReports || liveInView(list.data ?? null, type) ? list.data?.typeCounts : undefined;
+  // 有汇报、有事项或展示页、或者地址里已经在筛类型（要能点回「全部」）时显示类型筛选
+  const typeCounts = hasReports || type !== 'all' || liveInView(list.data ?? null, type) ? list.data?.typeCounts : undefined;
   const viewWording = hasReports ? 'mixed' : 'plan';
   const tabWording = statusWording(type, hasReports);
 
