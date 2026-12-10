@@ -15,6 +15,7 @@ const KNOWN_FIELDS = [
   'reason',
   'allow_other',
   'required',
+  'minor',
   'min',
   'max',
   'placeholder',
@@ -148,7 +149,8 @@ export function parseDecision(
   }
 
   const allowOther = readBool(f.get('allow_other'), false, name, fail);
-  const required = readBool(f.get('required'), true, name, fail);
+  let required = readBool(f.get('required'), true, name, fail);
+  let minor = readBool(f.get('minor'), false, name, fail);
   if (type === 'text' && allowOther) ignored(name, 'allow_other', f.get('allow_other')!.line, '只对单选、多选题有效');
 
   // min / max
@@ -193,6 +195,27 @@ export function parseDecision(
     }
   }
 
+  // 细项：一律不是必答；单选、多选的细项不展开就按推荐办，没有推荐时按普通的可不答题处理
+  if (minor) {
+    const requiredEntry = f.get('required');
+    if (required && requiredEntry && !isEmptyValue(requiredEntry.value)) {
+      issues.warn('ignored_field', `${name} 是细项（minor: true），细项不用必答，required: true 已忽略`, 'decision', {
+        line: requiredEntry.line,
+        field: 'required',
+        hint: '细项收成一行、不展开就按推荐办，不要求作答；要机主一定作答的题去掉 minor',
+      });
+    }
+    required = false;
+    if (type !== 'text' && recommended.length === 0 && issues.errors.length === errorsBefore) {
+      issues.warn('ignored_field', `${name} 标了 minor: true 却没写 recommended，已按普通的可不答题处理`, 'decision', {
+        line: f.get('minor')!.line,
+        field: 'minor',
+        hint: '细项不展开就按推荐办，单选、多选的细项要写 recommended；没有合适的推荐就去掉 minor，让机主自己选',
+      });
+      minor = false;
+    }
+  }
+
   const reason = readOptionalText(f.get('reason'), name, fail);
   const placeholder = readOptionalText(f.get('placeholder'), name, fail);
 
@@ -206,6 +229,7 @@ export function parseDecision(
     reason,
     allowOther: type === 'text' ? false : allowOther,
     required,
+    minor,
     min,
     max,
     placeholder,

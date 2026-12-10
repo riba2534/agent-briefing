@@ -27,6 +27,19 @@ export function isDecisionAnswered(decision: Decision, answer: DecisionAnswer | 
   return !selected.includes(OTHER_OPTION_ID) || hasText(answer.other);
 }
 
+/** 细项（选择题写了 minor: true）：不要求作答，不展开就按推荐办。手写的 Decision 没有这个字段时不是细项。 */
+export function isMinor(decision: Pick<Decision, 'minor'>): boolean {
+  return decision.minor === true;
+}
+
+/**
+ * 细项没作答、也没写备注：按推荐办（单选、多选的细项一定有推荐）。填空题的细项没有推荐，不答就是不答，为 false。
+ * 机主作答过、或者只写了备注的细项和普通题一样，为 false。
+ */
+export function byRecommendation(decision: Decision, answer: DecisionAnswer | undefined): boolean {
+  return isMinor(decision) && decision.recommended.length > 0 && !canHandOver(decision, answer);
+}
+
 /** 合法的 carriedFrom（正整数）原样返回，其余（没写、null、0、小数、字符串）返回 null。 */
 export function validCarriedFrom(x: unknown): number | null {
   return typeof x === 'number' && Number.isInteger(x) && x > 0 ? x : null;

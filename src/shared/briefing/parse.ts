@@ -10,6 +10,7 @@ import { oversizeImageNote, validateInlineImages } from './images';
 import { IssueCollector, sortIssues } from './issues';
 import { extractAlert, extractDetails, markNestedAlerts, sanitizeBody } from './markdown';
 import { isMetricsCode, parseMetrics } from './metrics';
+import { checkWriting, PLAN_OUTLINE } from './writing';
 import {
   MAX_SOURCE_BYTES,
   type BriefingBlock,
@@ -20,10 +21,7 @@ import {
   type TocEntry,
 } from './types';
 
-/** 推荐的章节（方案 §2.2），缺了只给一条汇总警告。二级标题包含这些字即算有。 */
-export const RECOMMENDED_SECTIONS = ['背景', '做了什么', '方案', '需要你决定', '风险', '下一步'];
-
-/** 汇报推荐的章节，规则同上。 */
+/** 汇报推荐的章节，缺了只给一条汇总警告。二级标题包含这些字即算有。方案不再按章节提醒，见 writing.ts。 */
 export const REPORT_SECTIONS = ['做了什么', '结果', '下一步'];
 
 /** 原始 HTML 警告最多逐行列出这么多条，其余合并成一条。 */
@@ -119,19 +117,25 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
     }
   }
 
-  const sections = isReport ? REPORT_SECTIONS : RECOMMENDED_SECTIONS;
-  const sectionsAnchor = isReport ? 'report' : 'format';
-  if (blocks.length === 0) {
-    issues.warn('empty_body', '正文是空的', sectionsAnchor, {
-      hint: `在 front matter 后面用二级标题分节写正文，推荐顺序：${sections.join(' → ')}`,
-    });
-  } else {
-    const missing = sections.filter((name) => !toc.some((t) => t.text.includes(name)));
-    if (missing.length > 0) {
-      issues.warn('missing_section', `缺少推荐的章节：${missing.join('、')}`, sectionsAnchor, {
-        hint: `用二级标题分节，推荐顺序：${sections.map((s) => `## ${s}`).join(' → ')}`,
+  // 章节和篇幅的提醒只给方案和汇报（没写 front matter 的按方案）；别的类型（事项、展示页）不查
+  const pageType = frontMatter?.type ?? 'plan';
+  if (pageType === 'plan' || pageType === 'report') {
+    if (blocks.length === 0) {
+      issues.warn('empty_body', '正文是空的', isReport ? 'report' : 'writing', {
+        hint: isReport
+          ? `在 front matter 后面用二级标题分节写正文，推荐顺序：${REPORT_SECTIONS.join(' → ')}`
+          : `在 front matter 后面写正文，推荐顺序：${PLAN_OUTLINE}`,
       });
+    } else if (isReport) {
+      // 汇报还是提醒三节；方案不再因为缺章节报警告（那会把页面往长里推），改由篇幅提醒把它往短里推
+      const missing = REPORT_SECTIONS.filter((name) => !toc.some((t) => t.text.includes(name)));
+      if (missing.length > 0) {
+        issues.warn('missing_section', `缺少推荐的章节：${missing.join('、')}`, 'report', {
+          hint: `用二级标题分节，推荐顺序：${REPORT_SECTIONS.map((s) => `## ${s}`).join(' → ')}`,
+        });
+      }
     }
+    checkWriting(pageType, blocks, decisions, issues);
   }
 
   const errors = sortIssues(issues.errors);

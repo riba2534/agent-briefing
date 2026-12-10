@@ -125,8 +125,14 @@ export interface Decision {
   recommended: string[];
   reason: string | null;
   allowOther: boolean;
-  /** 默认 true。 */
+  /** 默认 true。细项（minor）一律为 false。 */
   required: boolean;
+  /**
+   * 细项（选择题里写 minor: true）：不要求作答，批阅页上默认收成一行，不展开就按推荐办。
+   * 单选、多选的细项一定有推荐（没写推荐的按普通的可不答题处理，这里为 false）；填空题的细项不展开就是不答。
+   * 解析器总是写上；手写的 Decision（旧数据、测试）没有这个字段时按 false。
+   */
+  minor?: boolean;
   /** 多选的数量下限 / 上限；没写为 null。 */
   min: number | null;
   max: number | null;
