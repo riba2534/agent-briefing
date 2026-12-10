@@ -137,6 +137,10 @@ describe('活页详情和事项条', () => {
     expect(planDetail.item).toMatchObject({ id: item.page.id, title: '数据库每日备份', state: 'needs_you', stage: { current: '出方案' } });
     const plain = await webGet<PageDetailResponse>(t, alice, `/api/web/pages/${done.page.id}?version=1`);
     expect(plain.item?.id).toBe(item.page.id);
+    expect(plain.item?.archived).toBe(false);
+    // 事项被机主归档后，事项条照样给出卡片，带 archived: true（界面写「已归档」）
+    await call(webRequest(t, alice.auth, 'POST', `/api/web/pages/${item.page.id}/archive`));
+    expect((await webGet<PageDetailResponse>(t, alice, `/api/web/pages/${waiting.page.id}`)).item).toMatchObject({ id: item.page.id, archived: true });
   });
 
   it('看旧版本：版本列表照常，卡片按当前版本', async () => {
@@ -172,5 +176,45 @@ describe('批阅接口对活页一律拒绝', () => {
     const space = (await webGet<{ space: SpaceDTO }>(t, alice, `/api/web/spaces/${alice.space.id}`)).space;
     expect(space.counts).toMatchObject({ pending: 0, reviewed: 0 });
     expect(t.deps.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM reviews')!.n).toBe(0);
+  });
+
+  it('批注的改、删、标为已解决也拒绝活页（回滚期间在上一版程序里写下的批注）：400 not_reviewable，批注不变', async () => {
+    const { t, alice } = await setup();
+    const item = await publish(t, alice.key.secret, itemMd('noted-item', 'working'));
+    await call(agentRequest(t, alice.key.secret, 'PUT', '/api/v1/pages/noted-item', itemMd('noted-item', 'waiting')));
+    const now = t.clock.now.toISOString();
+    const insert = (id: string, version: number) =>
+      t.deps.db.run(
+        `INSERT INTO annotations (id, page_id, version, anchor, kind, body, status, agent_reply, agent_reply_version, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'comment', '上一版程序里写的', 'open', NULL, NULL, ?, ?)`,
+        id,
+        item.page.id,
+        version,
+        JSON.stringify({ type: 'block', block: 'b1', section: null }),
+        now,
+        now,
+      );
+    insert('an_old', 1);
+    insert('an_cur', 2);
+    for (const [method, path, body] of [
+      ['PATCH', '/api/web/annotations/an_cur', { body: '改一下' }],
+      ['DELETE', '/api/web/annotations/an_cur', undefined],
+      ['POST', '/api/web/annotations/an_old/resolve', { resolved: true }],
+    ] as const) {
+      const r = await call(webRequest(t, alice.auth, method, path, body));
+      expect(r.status, `${method} ${path}`).toBe(400);
+      expect(r.body.error.code, `${method} ${path}`).toBe('not_reviewable');
+    }
+    expect(t.deps.db.all<{ id: string; body: string; status: string }>('SELECT id, body, status FROM annotations ORDER BY id')).toEqual([
+      { id: 'an_cur', body: '上一版程序里写的', status: 'open' },
+      { id: 'an_old', body: '上一版程序里写的', status: 'open' },
+    ]);
+  });
+
+  it('网页列表接口的非法 type：报错里写全四种类型', async () => {
+    const { t, alice } = await setup();
+    const r = await call(webRequest(t, alice.auth, 'GET', `/api/web/spaces/${alice.space.id}/pages?type=summary`));
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatchObject({ code: 'invalid_request', field: 'type', message: 'type 只能是 plan、report、item、display 之一' });
   });
 });

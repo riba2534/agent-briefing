@@ -108,7 +108,7 @@ export function webPageRoutes(deps: AppDeps): Hono<AppEnv> {
     }
     const type = c.req.query('type') || 'all';
     if (!isPageTypeFilter(type)) {
-      throw badRequest('invalid_request', 'type 只能是 plan 或 report', { field: 'type', hint: '不传为全部' });
+      throw badRequest('invalid_request', 'type 只能是 plan、report、item、display 之一', { field: 'type', hint: '不传为全部' });
     }
     return c.json<PageListResponse>(listPagesForWeb(db, space.id, folder, status, type));
   });

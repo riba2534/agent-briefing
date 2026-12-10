@@ -115,6 +115,7 @@ export function updateAnnotation(
     const annotation = freshRow(deps, stale);
     const page = getPage(deps.db, annotation.page_id)!;
     assertPageVersion(page, input.pageVersion);
+    assertReviewable(deps, page, page.current_version);
     const carry = assertRowEditable(deps, page, annotation);
     const body = input.body === undefined ? annotation.body : checkBody(input.body);
     const kind = input.kind ?? annotation.kind;
@@ -130,6 +131,7 @@ export function deleteAnnotation(deps: AppDeps, stale: AnnotationRow, pageVersio
     const annotation = freshRow(deps, stale);
     const page = getPage(deps.db, annotation.page_id)!;
     assertPageVersion(page, pageVersion);
+    assertReviewable(deps, page, page.current_version);
     assertRowEditable(deps, page, annotation);
     deps.db.run('DELETE FROM annotations WHERE id = ?', annotation.id);
   });
@@ -145,6 +147,7 @@ export function resolveAnnotation(deps: AppDeps, stale: AnnotationRow, resolved:
     const annotation = freshRow(deps, stale);
     const page = getPage(deps.db, annotation.page_id)!;
     assertPageVersion(page, pageVersion);
+    assertReviewable(deps, page, page.current_version);
     if (annotation.version >= page.current_version) {
       throw conflict('annotation_not_previous', '只有上一版（更早版本）的批注可以标为已解决', {
         hint: '当前版本的批注可以直接修改或删除',
