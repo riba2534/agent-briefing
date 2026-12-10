@@ -64,7 +64,8 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
   const errorText: Record<number, string> = {
     400:
       '请求或 Markdown 不合法（errors 一次列出全部问题），例如 invalid_front_matter、invalid_decision、decision_in_report（汇报里放了选择题）、invalid_request。' +
-      '关键数字块写错（invalid_metrics）、内联图片不合格（invalid_image）不拒收，只出现在成功响应的 warnings 里',
+      '关键数字块写错（invalid_metrics）、内联图片不合格（invalid_image）不拒收，只出现在成功响应的 warnings 里；' +
+      '篇幅提醒（long_page、long_lead、many_decisions、no_visual，见说明文档 #writing）同样只是警告',
     401: '缺少 key（missing_key）、key 无效（invalid_key）或已吊销（key_revoked）',
     404:
       '页面或版本不存在（page_not_found / version_not_found）；不属于这个 key 所在空间的页面也是 404。' +
@@ -427,6 +428,13 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
                 '没选也没填为 true，选了或填了为 false。整页结论管的题只写了备注也是 true（用 note 和没作答区分）；按题提交先交出来的题一律为 false。只写了备注的题不是没作答：先交的题和结论为 approve、revise 时按备注办，不要按推荐（说明文档 #review、#partial）',
             },
             batch: { type: 'integer', description: '只在这一版用户按题提交过时出现：这题是这一版的第几批交的（整页结论管的题是最后一批，等于 review.batch；小于它的是这次一起取到的先交的题）' },
+            minor: { type: 'boolean', enum: [true], description: '只在细项（题目写了 minor: true）上出现，普通题没有这个字段（说明文档 #decision）' },
+            by_recommendation: {
+              type: 'boolean',
+              description:
+                '只在细项上出现。true：用户没展开（没作答、也没写备注），结论是 approve、revise 时照推荐执行，不用再问（skipped 仍为 true，answer 为 null）；' +
+                'false：用户作答过、只写了备注，或者是没有推荐的填空题细项',
+            },
           },
         },
         ReviewAnnotation: {
@@ -467,8 +475,13 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
                 batch: batchProp,
                 undecided: {
                   type: 'array',
-                  description: '只在用户按题提交过时出现：还没决定的题，不要按推荐办，也不是用户跳过了；整页结论之后为空数组',
-                  items: { type: 'object', properties: { id: str(), question: str(), required: { type: 'boolean' } } },
+                  description:
+                    '只在用户按题提交过时出现：还没决定的题，不要按推荐办，也不是用户跳过了；整页结论之后为空数组。' +
+                    '细项多一个 minor: true，等整页结论：那时用户没展开的照推荐办（by_recommendation 为 true）',
+                  items: {
+                    type: 'object',
+                    properties: { id: str(), question: str(), required: { type: 'boolean' }, minor: { type: 'boolean', enum: [true], description: '只在细项上出现' } },
+                  },
                 },
                 decided_earlier: {
                   type: 'array',
