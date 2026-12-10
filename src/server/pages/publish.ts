@@ -10,6 +10,7 @@ import { ApiError, badRequest, conflict } from '../lib/errors';
 import { newId, sha256Hex } from '../lib/ids';
 import { normalizeFolderPath } from '../../shared/folder-path';
 import { parseBriefing } from '../../shared/briefing';
+import { isMinor } from '../../shared/briefing/answers';
 import { pageTypeOf } from '../../shared/briefing/front-matter';
 import {
   isLiveType,
@@ -36,6 +37,8 @@ export interface DecisionSummary {
   type: DecisionType;
   options: string[];
   recommended: string[];
+  /** 细项（题目写了 minor: true）。只在细项上出现，普通题的摘要和以前一样。 */
+  minor?: true;
 }
 
 /** 校验通过、准备写库的一次发布。 */
@@ -77,7 +80,7 @@ function frontMatterLine(source: string, key: string): number | undefined {
 }
 
 function summarizeDecision(d: Decision): DecisionSummary {
-  return { id: d.id, type: d.type, options: d.options.map((o) => o.id), recommended: [...d.recommended] };
+  return { id: d.id, type: d.type, options: d.options.map((o) => o.id), recommended: [...d.recommended], ...(isMinor(d) ? { minor: true as const } : {}) };
 }
 
 /** 解析并校验 Markdown，规范化 path 和 slug。不合法时抛 400。 */

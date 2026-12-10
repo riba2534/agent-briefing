@@ -358,6 +358,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             type: { type: 'string', enum: ['single', 'multi', 'text'] },
             options: { ...strArray, description: '选项 id；简写的选项自动编号 o1、o2……' },
             recommended: strArray,
+            minor: { type: 'boolean', enum: [true], description: '只在细项（题目写了 minor: true）上出现，普通题没有这个字段' },
           },
         },
         MeResponse: {

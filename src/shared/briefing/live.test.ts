@@ -95,6 +95,19 @@ describe('事项的字段', () => {
     expect(codes(parseBriefing(md(['title: t', 'summary: s'])).warnings)).toEqual(['empty_body']);
   });
 
+  it('活页不报篇幅提醒（long_page、no_visual 等）：同样很长、没有图的正文，方案、汇报会报', () => {
+    const body = Array.from({ length: 12 }, (_, i) => `## 第 ${i + 1} 节\n\n${'这一段写得很长，用来把正文撑到几千字。'.repeat(25)}`).join('\n\n');
+    const WRITING = ['long_page', 'long_lead', 'many_decisions', 'long_decision', 'no_visual'];
+    for (const fm of [['type: item', 'state: working'], ['type: display']]) {
+      const r = parseBriefing(md(['title: t', 'summary: s', ...fm], body));
+      expect(r.warnings.filter((w) => WRITING.includes(w.code)), fm[0]).toEqual([]);
+    }
+    for (const fm of [[], ['type: report']]) {
+      const codes = parseBriefing(md(['title: t', 'summary: s', ...fm], body)).warnings.map((w) => w.code);
+      expect(codes, fm[0] ?? 'plan').toEqual(expect.arrayContaining(['long_page', 'no_visual']));
+    }
+  });
+
   it('活页里写 recommendation、outcome、replies、item：警告 ignored_field，忽略', () => {
     const r = parseBriefing(
       md(['title: t', 'summary: s', 'type: item', 'state: working', 'recommendation: 选甲', 'outcome: done', 'replies:', '  - { annotation: an_1, reply: 好 }', 'item: other']),
