@@ -49,6 +49,8 @@ export interface DecisionCardProps {
   handed?: { record: HandedOverDTO; version: number } | null;
   /** 细项展开着、还没作答也没写备注时：「收起」（收回成一行，不改就按推荐办）。别的情况不传。 */
   onCollapse?: (decisionId: string) => void;
+  /** 要机主看一眼的细项：推荐和他上次见到的不一样、他以前答的没沿用上（见 shared/briefing/minor.ts）。没有时不传。 */
+  notice?: string | null;
 }
 
 export interface NextTarget {
@@ -70,6 +72,11 @@ export interface MinorRowProps {
   changes?: readonly DecisionChange[];
   /** 能作答时按钮写「改」（填空题写「填写」），只读时写「展开」。 */
   editable: boolean;
+  /**
+   * 「按推荐」在这一页上成不成立：能作答、提交的结论是同意或要求修改时成立；否决、不归我管、先放着时写「没展开（推荐：…）」，
+   * 和给 Agent 的说法一致。不传按成立。
+   */
+  applies?: boolean;
   /** viaKeyboard：用键盘（Enter/空格）触发的，展开后把焦点放进题目 */
   onOpen: (decisionId: string, viaKeyboard: boolean) => void;
 }
@@ -78,7 +85,7 @@ export interface MinorRowProps {
  * 正文里收起的细项：一行「细项：题干，按推荐：…」（填空题「不填就跳过」）和一个「改」。点开是完整的题目卡片。
  * id 和题目卡片相同（dec-<题目 id>），跳题、量位置照常找得到。
  */
-export function MinorRow({ decision: d, changes, editable, onOpen }: MinorRowProps) {
+export function MinorRow({ decision: d, changes, editable, applies = true, onOpen }: MinorRowProps) {
   const rec = d.recommended.length > 0 ? optionLabels(d, d.recommended) : null;
   const action = editable ? (d.type === 'text' ? '填写' : '改') : '展开';
   return (
@@ -88,14 +95,17 @@ export function MinorRow({ decision: d, changes, editable, onOpen }: MinorRowPro
         <span className="mini-q">{d.question}</span>
         {rec ? (
           <>
-            ，按推荐：
+            {applies ? '，按推荐：' : '，没展开（推荐：'}
             <span className="mini-rec">
               <IconSparkle />
               {rec}
             </span>
+            {applies ? null : '）'}
           </>
-        ) : (
+        ) : applies ? (
           '，不填就跳过'
+        ) : (
+          '，没展开'
         )}
       </span>
       {changes?.map((c) => (
@@ -140,7 +150,7 @@ function NextStep({ next, onNext, onGoSubmit }: Pick<DecisionCardProps, 'next' |
 }
 
 /** 选择题卡片：单选 / 多选 / 自由填写，推荐项、推荐理由、「其他」、备注。 */
-export function DecisionCard({ decision: d, index, answer, editable: canEdit, carry: carryIn, changes, need, onChange, next, onNext, onGoSubmit, handed = null, onCollapse }: DecisionCardProps) {
+export function DecisionCard({ decision: d, index, answer, editable: canEdit, carry: carryIn, changes, need, onChange, next, onNext, onGoSubmit, handed = null, onCollapse, notice = null }: DecisionCardProps) {
   const toast = useToast();
   // 已经交给 Agent 的题：锁住，不再标沿用
   const editable = canEdit && !handed;
@@ -227,6 +237,13 @@ export function DecisionCard({ decision: d, index, answer, editable: canEdit, ca
         <div className="gone-tip changed-tip">
           <StatusMark kind="needs" />
           {changedText(changed)}
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div className="gone-tip changed-tip minor-notice">
+          <StatusMark kind="needs" />
+          {notice}
         </div>
       ) : null}
 

@@ -23,7 +23,7 @@ import { isDecisionAnswered } from '../../shared/briefing';
 import { canHandOver, isMinor } from '../../shared/briefing/answers';
 import { effectivePageType } from '../../shared/briefing/front-matter';
 import { isAnnotatableBlock } from '../../shared/briefing/markdown';
-import { isQuickVerdict, QUICK_VERDICTS, type AnnotationAnchor, type AnnotationKind, type BriefingBlock, type DecisionAnswer, type PageType, type ParsedBriefing, type QuickVerdict, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
+import { isQuickVerdict, QUICK_VERDICTS, type AnnotationAnchor, type AnnotationKind, type BriefingBlock, type Decision, type DecisionAnswer, type PageType, type ParsedBriefing, type QuickVerdict, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
 import type {
   AnnotationDTO,
   AnnotationResponse,
@@ -88,7 +88,7 @@ import {
 } from './draft';
 import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR, openDetailsFor } from './markdown';
 import { autoNext, isTypingTarget, lastDecision, nextUnanswered, previousDecision, queueAnchorOf } from './navigation';
-import { collapsedMinors, decisionNumbers, minorRecapText } from './minor';
+import { attentionMinors, attentionText, collapsedMinors, decisionNumbers, minorNotices, minorRecapText, pendingMinorText } from './minor';
 import { findNextReview, within, type QueueData, type SubmittedPage } from './advance';
 import { AdvanceNotice, cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
 import { buildQuote, locateQuote } from './quote';
@@ -420,10 +420,14 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   /** 最近一次作答、聚焦或跳到的题：「下一题」「上一题」从这里算起（见 currentDecision）。 */
   const lastDecRef = useRef<string | null>(null);
 
+  const minorIds = useMemo(() => new Set(decisions.filter(isMinor).map((d) => d.id)), [decisions]);
+
   /** 用户改了一道题（answer 由 patchAnswer 得出，已经去掉沿用标记）。 */
   const onAnswer = useCallback(
     (decisionId: string, answer: DecisionAnswer | null) => {
       lastDecRef.current = decisionId;
+      // 改过的细项这一次会话里保持展开：清空输入、取消最后一个勾选时卡片不收起，正在编辑的输入框和焦点都还在
+      if (minorIds.has(decisionId)) setOpenedMinors((prev) => (prev.has(decisionId) ? prev : new Set(prev).add(decisionId)));
       const answers = { ...draftRef.current.answers };
       if (answer) answers[decisionId] = answer;
       else delete answers[decisionId];
@@ -435,7 +439,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         return next;
       });
     },
-    [commit],
+    [commit, minorIds],
   );
 
   /** 全部按推荐：改没答的题和推荐已改的沿用题（见 recommendedTargets），这一版亲手改过的不动。 */
@@ -1413,7 +1417,13 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   );
   const recChangedAny = decisions.some((d) => carry[d.id]?.recChanged);
   // 正文里收起的细项（没作答、没展开），不展开就按推荐办
-  const collapsed = useMemo(() => collapsedMinors(decisions, answers, openedMinors, handover, carry), [decisions, answers, openedMinors, handover, carry]);
+  // 要机主看一眼的细项（推荐和他上次见到的不一样、他以前答过而这一版没沿用上、沿用的答案推荐已改）：不收起，概要卡里列出来，确认框逐项列出
+  const notices = useMemo(() => minorNotices(decisions, answers, previousReview), [decisions, answers, previousReview]);
+  const attention = useMemo(() => attentionMinors(decisions, handover, carry, notices), [decisions, handover, carry, notices]);
+  const collapsed = useMemo(() => collapsedMinors(decisions, answers, openedMinors, handover, attention), [decisions, answers, openedMinors, handover, attention]);
+  // 细项的「按推荐办」在这一页上成不成立：能作答时、提交的结论是同意或要求修改时成立；否决、不归我管、先放着时只说没展开（和给 Agent 的说法一致）
+  const submittedVerdict = submitted ? verdictOf(review) : null;
+  const minorApplies = editable || submittedVerdict === 'approve' || submittedVerdict === 'revise';
   collapsedRef.current = collapsed;
   // 和上一版比改了什么（服务端算好的；第 1 版、旧服务端没有）：章节标题和目录旁的记号、题目卡片上的记号
   const versionDiff = data.versionDiff;
@@ -1449,13 +1459,19 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     return record ? { record, version } : null;
   };
 
+  /** 题目卡片上「要看一眼」的那句：推荐和他上次见到的不一样、他以前答的没沿用上（选项没了、题目改了的由沿用提示说，不重复）。 */
+  const noticeTip = (d: Decision): string | null => {
+    const c = carry[d.id];
+    return notices.has(d.id) && !c?.gone && !c?.changed ? attentionText(d, carry, notices) : null;
+  };
+
   const renderDecision = useCallback(
     (block: BriefingBlock) => {
       const d = decisions.find((x) => x.id === block.decisionId);
       if (!d) return null;
       if (collapsed.has(d.id)) {
         // 收起的细项：一行「细项：题干，按推荐：…」和「改」；和上一版比的变化照样标出来
-        return <MinorRow decision={d} changes={decisionTags(decChanges.get(d.id), null)} editable={editable && oneTap === null} onOpen={openMinor} />;
+        return <MinorRow decision={d} changes={decisionTags(decChanges.get(d.id), null)} editable={editable && oneTap === null} applies={minorApplies} onOpen={openMinor} />;
       }
       const n = editable ? nextUnanswered(decisions, answers, d.id, settled, collapsed) : null;
       const next: NextTarget | null = n ? { id: n.id, index: numbers.get(n.id) ?? null, question: n.question, required: n.required } : null;
@@ -1476,10 +1492,11 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
           onGoSubmit={onGoSubmit}
           handed={handedRecord(d.id)}
           onCollapse={collapsible ? collapseMinor : undefined}
+          notice={noticeTip(d)}
         />
       );
     },
-    [decisions, numbers, answers, editable, carry, decChanges, need, onAnswer, onCardNext, onGoSubmit, handover, version, settled, collapsed, openedMinors, oneTap, openMinor, collapseMinor],
+    [decisions, numbers, answers, editable, carry, decChanges, need, onAnswer, onCardNext, onGoSubmit, handover, version, settled, collapsed, openedMinors, oneTap, openMinor, collapseMinor, notices, minorApplies],
   );
 
   /** 跳到某一节的标题（目录、页首总括里的章节名）：滚到顶栏下面，焦点跟到标题上，键盘用户接着往下读，面板收起后焦点也不会丢。 */
@@ -1674,11 +1691,12 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
     const pct = required.total === 0 ? 100 : Math.round((required.answered / required.total) * 100);
     const hasOpen = nextUnanswered(decisions, answers, null, settled, collapsed) !== null;
     // 有推荐已改的沿用题时不给「都好了」的暗示：进度照算，但不画对勾、「同意并提交」不突出
-    const ready = required.total > 0 && required.answered === required.total && !recChangedAny;
+    // 有要看一眼、还没作答的细项时同样不给「都好了」的暗示
+    const ready = required.total > 0 && required.answered === required.total && !recChangedAny && notices.size === 0;
     bar = (
       <>
         <div className="progress">
-          <ProgressRing pct={pct} check={!recChangedAny} />
+          <ProgressRing pct={pct} check={!recChangedAny && notices.size === 0} />
           <div className="progress-text">
             必答 <b>{required.answered}</b>/<b>{required.total}</b>
             <span className="pt-anno">
@@ -1891,7 +1909,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   ) : null;
 
   // 确认框里的「细节」一行：几项细项没展开、按推荐办（没有这样的细项时不显示）
-  const minorRecap = confirm ? minorRecapText(decisions, answers, handover, confirm) : null;
+  const minorRecap = confirm ? minorRecapText(decisions, answers, handover, confirm, attention) : null;
 
   const floating = (
     <div className="review-page">
@@ -2166,6 +2184,9 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
               handover={handover}
               version={version}
               onOpenMinor={openMinor}
+              attention={attention}
+              notices={notices}
+              minorApplies={minorApplies}
               handoverAction={
                 // 一页两道题以上就一直摆着（答之前、全答完时按钮不能点）：答第一题时它才冒出来的话，正文会被往下推一截，
                 // 没有滚动锚定的 Safari 上正在答的题会跳走
@@ -2378,12 +2399,22 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
                 <VerdictChip verdict={confirm} />
               </dd>
             </div>
-            {decisions.map((d) =>
-              // 没作答、也没写备注的细项不逐个列，下面合成一行「细节」
-              handedOf(handover, d.id) || (isMinor(d) && !canHandOver(d, answers[d.id])) ? null : (
-                <RecapDecision key={d.id} decision={d} index={numbers.get(d.id) ?? null} answer={answers[d.id]} carry={carry[d.id] ?? null} />
-              ),
-            )}
+            {decisions.map((d) => {
+              if (handedOf(handover, d.id)) return null;
+              // 没作答、也没写备注的细项不逐个列，下面合成一行「细节」；要看一眼的照样逐项列出，写明将按哪一项办、为什么要看
+              const pending = isMinor(d) && !canHandOver(d, answers[d.id]);
+              if (pending && !attention.has(d.id)) return null;
+              return (
+                <RecapDecision
+                  key={d.id}
+                  decision={d}
+                  index={numbers.get(d.id) ?? null}
+                  answer={answers[d.id]}
+                  carry={carry[d.id] ?? null}
+                  pending={pending ? { text: pendingMinorText(d, confirm), why: attentionText(d, carry, notices) } : undefined}
+                />
+              );
+            })}
             {minorRecap ? (
               <div className="rc-row rc-minor">
                 <dt>细节</dt>

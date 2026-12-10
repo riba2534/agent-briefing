@@ -7,7 +7,7 @@ import type { PageRow, ReviewRow } from '../auth/rows';
 import { ApiError, badRequest, conflict } from '../lib/errors';
 import { newId } from '../lib/ids';
 import { unansweredRequired, validateAnswers } from '../../shared/briefing';
-import { canHandOver } from '../../shared/briefing/answers';
+import { canHandOver, isMinor } from '../../shared/briefing/answers';
 import { isLiveType, isQuickVerdict, PAGE_TYPE_NOUN, type Decision, type DecisionAnswer, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
 import type { ReviewDTO, ReviewMutationResponse } from '../../shared/web-api';
 import { decisionsOfVersion, handedOver, listBatches, toHandoverDTO, withHandedOver } from './batches';
@@ -249,6 +249,12 @@ export function handOver(
     checkAnswers(decisions, picked, false);
     if (decisions.every((d) => held.has(d.id) || Object.hasOwn(picked, d.id))) {
       throw badRequest('handover_all', '这样所有题都交了，请直接给整页结论', { hint: '点「同意并提交」或其他结论，整页结论只管还没交的题' });
+    }
+    // 和网页上的规则一样：交完至少还要剩一道主要的题。只剩细项时直接给整页结论（细项不改就按推荐办）；缓存的旧前端、直接调接口也走这条
+    if (decisions.filter((d) => !isMinor(d)).every((d) => held.has(d.id) || Object.hasOwn(picked, d.id))) {
+      throw badRequest('handover_all', '这样主要的题都交了，只剩细项，请直接给整页结论', {
+        hint: '点「同意并提交」或其他结论：没展开的细项按推荐办，整页结论只管还没交的题',
+      });
     }
 
     const now = deps.now().toISOString();

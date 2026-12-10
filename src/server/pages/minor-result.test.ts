@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { agentRequest, answer, call, EXAMPLE_MD, handOver, publish, RECOMMENDED_ANSWERS, setup, submit, webRequest, type Actor } from './test-fixtures';
 import type { TestContext } from '../test/helpers';
+import { undecidedCountText } from './result';
 
 const SLUG = 'minor-page';
 
@@ -201,5 +202,110 @@ describe('细项：按题提交', () => {
     expect(h.body.page.handover).toEqual({ done: 2, total: 3, batches: 1 });
     const r = await collect(t, alice);
     expect(byId(r.body.review.decisions, 'format')).toMatchObject({ answer: ['o2'], skipped: false, minor: true, by_recommendation: false, batch: 1 });
+  });
+});
+
+/** 把 MINOR_MD 里细项 format 的推荐、选项改掉，再加一个标记（让内容不同、成为新版本）。 */
+function minorVersion(opts: { formatOptions?: string; formatRec?: string; tag: string }): string {
+  let md = MINOR_MD.replace('options: [zstd, gzip]\nrecommended: zstd', `options: ${opts.formatOptions ?? '[zstd, gzip]'}\nrecommended: ${opts.formatRec ?? 'zstd'}`);
+  md = md.replace('要你定两件事：存哪、保留多久。', `要你定两件事：存哪、保留多久。（${opts.tag}）`);
+  return md;
+}
+
+async function put(t: TestContext, a: Actor, md: string) {
+  const r = await call(agentRequest(t, a.key.secret, 'PUT', `/api/v1/pages/${SLUG}`, md));
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+}
+
+function saveDraft(t: TestContext, a: Actor, pageId: string, version: number, answers: Record<string, unknown>) {
+  return call(webRequest(t, a.auth, 'PUT', `/api/web/pages/${pageId}/review/draft`, { version, answers, comment: '' }));
+}
+
+describe('细项：要机主看一眼的（推荐变了、他以前答过）', () => {
+  it('场景 A：第 1 版没展开（推荐 zstd）提交过，第 2 版改推荐、第 3 版只改错字：第 3 版没动就同意时带 minor_notice，摘要注明', async () => {
+    const { t, alice } = await setup();
+    const pageId = await minorPage(t, alice);
+    await submit(t, alice.auth, pageId, { version: 1, verdict: 'revise', answers: MAIN_ANSWERS, comment: '再想想' });
+    await collect(t, alice);
+    await put(t, alice, minorVersion({ formatRec: 'gzip', tag: 'v2' }));
+    await put(t, alice, minorVersion({ formatRec: 'gzip', tag: 'v3' }));
+    // 网页详情：上一版就是第 1 版（第 2 版没有批阅记录）
+    const detail = await call(webRequest(t, alice.auth, 'GET', `/api/web/pages/${pageId}`));
+    expect(detail.body.previousReview).toMatchObject({ version: 1, submitted: true });
+    expect(detail.body.previousReview).not.toHaveProperty('lastSubmitted');
+
+    await submit(t, alice.auth, pageId, { version: 3, verdict: 'approve', answers: MAIN_ANSWERS });
+    const r = await collect(t, alice);
+    expect(byId(r.body.review.decisions, 'format')).toMatchObject({
+      minor: true,
+      by_recommendation: true,
+      skipped: true,
+      minor_notice: { reason: 'recommendation_changed', version: 1, before: ['zstd'] },
+    });
+    expect(byId(r.body.review.decisions, 'label')).not.toHaveProperty('minor_notice');
+    expect(r.body.markdown).toContain('3. format 压缩格式？→ 细项，没展开：按推荐办（gzip）（推荐和用户在第 1 版见到的不同，当时是「zstd」，页面上提示过用户）');
+  });
+
+  it('场景 A：中间那一版只存了草稿，也和最近提交过的那一版比（网页详情带 lastSubmitted）', async () => {
+    const { t, alice } = await setup();
+    const pageId = await minorPage(t, alice);
+    await submit(t, alice.auth, pageId, { version: 1, verdict: 'revise', answers: MAIN_ANSWERS, comment: '再想想' });
+    await collect(t, alice);
+    await put(t, alice, minorVersion({ formatRec: 'gzip', tag: 'v2' }));
+    expect((await saveDraft(t, alice, pageId, 2, MAIN_ANSWERS)).status).toBe(200);
+    await put(t, alice, minorVersion({ formatRec: 'gzip', tag: 'v3' }));
+    const detail = await call(webRequest(t, alice.auth, 'GET', `/api/web/pages/${pageId}`));
+    expect(detail.body.previousReview).toMatchObject({ version: 2, submitted: false, lastSubmitted: { version: 1 } });
+    expect(detail.body.previousReview.lastSubmitted.decisions.format.recommended).toEqual(['o1']);
+
+    await submit(t, alice.auth, pageId, { version: 3, verdict: 'approve', answers: MAIN_ANSWERS });
+    const r = await collect(t, alice);
+    expect(byId(r.body.review.decisions, 'format').minor_notice).toEqual({ reason: 'recommendation_changed', version: 1, before: ['zstd'] });
+  });
+
+  it('场景 C：第 1 版亲手选了 zstd，第 2 版删了这个选项：没再作答就提交时带 minor_notice（previous_answer）；否决时摘要不说按推荐办', async () => {
+    const { t, alice } = await setup();
+    const pageId = await minorPage(t, alice);
+    await submit(t, alice.auth, pageId, { version: 1, verdict: 'revise', answers: { ...MAIN_ANSWERS, format: answer(['o1']) }, comment: '再想想' });
+    await collect(t, alice);
+    await put(t, alice, minorVersion({ formatOptions: '[gzip, xz]', formatRec: 'gzip', tag: 'v2' }));
+    await submit(t, alice.auth, pageId, { version: 2, verdict: 'reject', answers: MAIN_ANSWERS, comment: '不做了' });
+    const r = await collect(t, alice);
+    expect(byId(r.body.review.decisions, 'format')).toMatchObject({ by_recommendation: true, minor_notice: { reason: 'previous_answer', version: 1, before: ['zstd'] } });
+    expect(r.body.markdown).toContain('format 压缩格式？→ 细项，没展开：推荐的是「gzip」（用户第 1 版选的「zstd」这一版没沿用上，这次没再作答，页面上提示过用户）');
+  });
+
+  it('推荐没变、以前也没答过：没有 minor_notice（不展开就按推荐办）', async () => {
+    const { t, alice } = await setup();
+    const pageId = await minorPage(t, alice);
+    await submit(t, alice.auth, pageId, { version: 1, verdict: 'revise', answers: MAIN_ANSWERS, comment: '再想想' });
+    await collect(t, alice);
+    await put(t, alice, minorVersion({ tag: 'v2' }));
+    await submit(t, alice.auth, pageId, { version: 2, verdict: 'approve', answers: MAIN_ANSWERS });
+    const r = await collect(t, alice);
+    for (const id of ['format', 'label']) expect(byId(r.body.review.decisions, id)).not.toHaveProperty('minor_notice');
+  });
+});
+
+describe('细项：按题提交只剩细项', () => {
+  it('主要的题全交、只剩细项：400 handover_all，说清直接给整页结论', async () => {
+    const { t, alice } = await setup();
+    const pageId = await minorPage(t, alice);
+    const h = await handOver(t, alice.auth, pageId, { version: 1, ids: ['storage', 'retention'], answers: MAIN_ANSWERS });
+    expect(h.status).toBe(400);
+    expect(h.body.error).toMatchObject({ code: 'handover_all', message: '这样主要的题都交了，只剩细项，请直接给整页结论' });
+    // 交一道还剩一道主要的题：照常能交
+    expect((await handOver(t, alice.auth, pageId, { version: 1, ids: ['storage'], answers: MAIN_ANSWERS })).status).toBe(200);
+  });
+
+  it('题数说法：只剩细项时不写「0 题」；查状态的 next 也分开说', async () => {
+    expect(undecidedCountText(0, 2)).toBe('2 项细项');
+    expect(undecidedCountText(1, 2)).toBe('1 题和 2 项细项');
+    expect(undecidedCountText(3, 0)).toBe('3 题');
+    const { t, alice } = await setup();
+    const pageId = await minorPage(t, alice);
+    await handOver(t, alice.auth, pageId, { version: 1, ids: ['storage'], answers: MAIN_ANSWERS });
+    const s = await call(agentRequest(t, alice.key.secret, 'GET', `/api/v1/pages/${SLUG}`));
+    expect(s.body.next).toContain('用户按题提交了其中 1 题，还有 1 题和 2 项细项没定，整页还没有结论');
   });
 });

@@ -4,9 +4,12 @@
  * - 概要卡只列主要的题，「另有 N 项细节」展开后每一项点了都在正文里展开，落在顶栏和提交栏之间；
  * - 点「改」展开后落点同样在顶栏和提交栏之间；改成和推荐不一样的标出来、不能再收起；没改的能收起，焦点回到「改」；
  * - 进度、「下一题」、J / K 只算主要的题；「全部按推荐」不给细项存答案；确认框写明几项细节按推荐办，整个在视口里；
- *   Agent 取到的细项标 by_recommendation，摘要写「细项，没展开：按推荐办」。
+ *   Agent 取到的细项标 by_recommendation，摘要写「细项，没展开：按推荐办」；
+ * - 推荐和机主上次见到的不一样（中间隔着只改错字的版本）、他上一版选的选项没了：不收起、概要卡主清单里标原因、
+ *   确认框逐项写将按哪一项办，Agent 取到 minor_notice；
+ * - 刷新后清空作答过的细项：卡片不收起，焦点还在输入框里。
  */
-import { BASE_URL, fixture, type SpaceRef } from './support/api';
+import { BASE_URL, fixture, web, type Session, type SpaceRef } from './support/api';
 import { animationsDone, expect, openReview, press, pressAt, test, waitLanded, type Page } from './support/test';
 
 // 提交后留在本页出「批完了」：和「这个人有哪些页面」有关，用自己注册的账号
@@ -204,4 +207,145 @@ test('进度、「下一题」、J / K 只算主要的题；「全部按推荐�
   expect(byId.extra).toMatchObject({ minor: true, by_recommendation: false, skipped: true });
   expect(r.markdown).toContain('compress 备份文件用哪种压缩？→ 细项，没展开：按推荐办（zstd）');
   expect(r.next).toContain('细项里 by_recommendation 为 true 的（用户没展开）照推荐执行，不用再问');
+});
+
+/** 一份小方案：一道必答的主要的题 storage、一道单选细项 format（选项和推荐可换）、一道填空细项 label。tag 让内容不同、成为新版本。 */
+function smallPlan(slug: string, opts: { formatOptions?: string; formatRec?: string; tag?: string } = {}): string {
+  return [
+    '---',
+    'title: 细项要看一眼',
+    'summary: 要你定存在哪。',
+    `slug: ${slug}`,
+    '---',
+    '',
+    `要你定存在哪。${opts.tag ?? ''}`,
+    '',
+    '```decision',
+    'id: storage',
+    'question: 存到哪里？',
+    'type: single',
+    'options: [对象存储, 家里的 NAS]',
+    'recommended: 对象存储',
+    '```',
+    '',
+    '```decision',
+    'id: format',
+    'question: 压缩格式？',
+    'type: single',
+    `options: ${opts.formatOptions ?? '[zstd, gzip]'}`,
+    `recommended: ${opts.formatRec ?? 'zstd'}`,
+    'minor: true',
+    '```',
+    '',
+    '```decision',
+    'id: label',
+    'question: 文件名前缀？',
+    'type: text',
+    'minor: true',
+    '```',
+    '',
+  ].join('\n');
+}
+
+const ANS = (selected: string[], text: string | null = null) => ({ selected, other: null, text, note: null });
+
+/** 打开第 v 版之前，用网页接口把第 1 版按 answers 提交成「要求修改」（Agent 随后发了新版本）。 */
+async function reviseV1(account: Session, pageId: string, answers: Record<string, unknown>) {
+  await web('POST', `/pages/${pageId}/review/submit`, { version: 1, verdict: 'revise', answers, comment: '再想想' }, account);
+}
+
+async function collect(space: SpaceRef, slug: string) {
+  const res = await fetch(`${BASE_URL}/api/v1/pages/${slug}/review`, { headers: { authorization: `Bearer ${space.key}` } });
+  expect(res.status).toBe(200);
+  return (await res.json()) as { review: { decisions: Record<string, unknown>[] }; markdown: string };
+}
+
+/** 同意并提交，确认框里 format 那一行（文字），确认后等「批完了」。 */
+async function approveAndReadFormatRow(page: Page, touch: boolean): Promise<string> {
+  await press(touch, page.locator('.dock .btn.primary', { hasText: '同意并提交' }));
+  const dialog = page.getByRole('dialog');
+  await dialog.waitFor();
+  await animationsDone(page, '[role=dialog]');
+  const row = (await dialog.locator('.rc-row').filter({ hasText: '压缩格式？' }).textContent()) ?? '';
+  const fits = await dialog.evaluate((d) => {
+    const r = d.getBoundingClientRect();
+    return r.left >= -0.5 && r.top >= -0.5 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5;
+  });
+  expect(fits, '确认框整个在视口里').toBe(true);
+  await press(touch, dialog.getByRole('button', { name: '确认提交' }));
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.r-banners .next-up')).toBeVisible();
+  return row.replace(/\s+/g, ' ');
+}
+
+test('场景 A：第 1 版没展开的细项，第 2 版改了推荐、第 3 版只改错字：第 3 版上不收起、标明推荐从什么改成什么，确认框写将按哪一项办，Agent 取到 minor_notice', async ({ page, touch, space, account }) => {
+  const slug = 'look-a';
+  const p = await space.publish(smallPlan(slug));
+  await reviseV1(account, p.id, { storage: ANS(['o1']) });
+  await space.update(slug, smallPlan(slug, { formatRec: 'gzip', tag: '（第 2 版）' }));
+  const v3 = await space.update(slug, smallPlan(slug, { formatRec: 'gzip', tag: '（第 3 版，改了错字）' }));
+  expect(v3.version).toBe(3);
+  await openReview(page, touch, p.id);
+
+  const card = page.locator('#dec-format');
+  await expect(card).toHaveClass(/\bdec minor\b/);
+  await expect(card.locator('.minor-notice')).toHaveText('推荐和第 1 版不同：当时是「zstd」，现在是「gzip」');
+  const row = page.locator('.overview .todo-list').first().locator('.todo', { hasText: '压缩格式？' });
+  await expect(row).toContainText('推荐和第 1 版不同');
+  // 主要的题答了以后，「下一题」去这道细项（不跳过），落在顶栏和提交栏之间
+  await press(touch, page.locator('#dec-storage label.opt').filter({ hasText: '对象存储' }));
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await page.evaluate(() => window.__ab.frame());
+  await pressAt(page, touch, page.locator('.dock .next-btn'));
+  const s = await waitLanded(page, () => cardState(page, 'format'));
+  expect(s.ok, describeCard(s)).toBe(true);
+
+  const recap = await approveAndReadFormatRow(page, touch);
+  expect(recap).toContain('没改，按推荐办：gzip');
+  expect(recap).toContain('推荐和第 1 版不同：当时是「zstd」，现在是「gzip」');
+  const r = await collect(space, slug);
+  const format = r.review.decisions.find((d) => d.id === 'format');
+  expect(format).toMatchObject({ by_recommendation: true, minor_notice: { reason: 'recommendation_changed', version: 1, before: ['zstd'] } });
+  expect(r.markdown).toContain('页面上提示过用户');
+});
+
+test('场景 C：第 1 版亲手选的选项第 2 版没了：不收起、概要卡主清单写已经没有了，确认框不算进「没展开，按推荐办」而是逐项列出，Agent 取到 minor_notice', async ({ page, touch, space, account }) => {
+  const slug = 'look-c';
+  const p = await space.publish(smallPlan(slug));
+  await reviseV1(account, p.id, { storage: ANS(['o1']), format: ANS(['o1']) });
+  await space.update(slug, smallPlan(slug, { formatOptions: '[gzip, xz]', formatRec: 'gzip', tag: '（第 2 版）' }));
+  await openReview(page, touch, p.id);
+
+  await expect(page.locator('#dec-format')).toHaveClass(/\bdec minor\b/);
+  const row = page.locator('.overview .todo-list').first().locator('.todo', { hasText: '压缩格式？' });
+  // 简写的选项按位置编号：第 2 版的 o1 是 gzip，和第 1 版选的 zstd 对不上，答案没沿用
+  await expect(row).toContainText('上一版选的是「zstd」');
+  await press(touch, page.locator('#dec-storage label.opt').filter({ hasText: '对象存储' }));
+
+  const recap = await approveAndReadFormatRow(page, touch);
+  expect(recap).toContain('没改，按推荐办：gzip');
+  expect(recap).toContain('上一版选的是「zstd」');
+  const r = await collect(space, slug);
+  expect(r.review.decisions.find((d) => d.id === 'format')).toMatchObject({ by_recommendation: true, minor_notice: { reason: 'previous_answer', version: 1, before: ['zstd'] } });
+});
+
+test('刷新后清空作答过的填空细项：卡片不收起，焦点还在输入框里，接着能打字', async ({ page, touch, space, account }) => {
+  const p = await space.publish(smallPlan('look-edit'));
+  await web('PUT', `/pages/${p.id}/review/draft`, { version: 1, answers: { label: ANS([], '主机名') }, comment: '' }, account);
+  await openReview(page, touch, p.id);
+  const card = page.locator('#dec-label');
+  await expect(card).toHaveClass(/\bdec minor\b/);
+  const input = card.locator('textarea').first();
+  await expect(input).toHaveValue('主机名');
+  await input.evaluate(async (e) => {
+    e.scrollIntoView({ block: 'center', behavior: 'instant' });
+    await window.__ab.settle();
+  });
+  await pressAt(page, touch, input);
+  await expect(input).toBeFocused();
+  await input.fill('');
+  await expect(card).toHaveClass(/\bdec minor\b/);
+  await expect(input).toBeFocused();
+  await page.keyboard.type('日期');
+  await expect(input).toHaveValue('日期');
 });

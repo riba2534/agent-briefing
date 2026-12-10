@@ -18,7 +18,8 @@ import { boardForAgent } from '../pages/live';
 import { agentNotes, notesField, notesListNext, readNoteInput, writeNote } from '../pages/notes';
 import { versionType } from '../pages/page-type';
 import { createPage, preparePublish, publishVersion } from '../pages/publish';
-import { agentVerdict, tryCollect } from '../pages/result';
+import { agentVerdict, tryCollect, undecidedCountText } from '../pages/result';
+import { isMinor } from '../../shared/briefing/answers';
 import { decisionsOfVersion, handedOver, latestBatchNo, listBatches } from '../pages/batches';
 import { reviewVerdict } from '../pages/verdict';
 import { MAX_WAIT_SECONDS, ReviewWaiters } from '../pages/wait';
@@ -63,6 +64,8 @@ interface PartialProgress {
   open: boolean;
   decided: number;
   undecided: number;
+  /** 「3 题」「2 题和 1 项细项」：没定的主要的题和细项分开说（见 undecidedCountText）。 */
+  undecidedText: string;
   batch: number;
 }
 
@@ -71,12 +74,16 @@ function partialState(db: Db, page: PageRow, review: ReviewRow | undefined) {
   const batches = listBatches(db, page.id, page.current_version);
   if (batches.length === 0) return null;
   const held = handedOver(db, page.id, page.current_version);
-  const decisions = [...decisionsOfVersion(db, page.id, page.current_version).keys()];
+  const all = [...decisionsOfVersion(db, page.id, page.current_version).values()];
+  const decisions = all.map((d) => d.id);
   const final = review?.state === 'submitted';
+  const open = final ? [] : all.filter((d) => !held.has(d.id));
+  const minors = open.filter(isMinor).length;
   return {
     batches,
     decided: decisions.filter((id) => held.has(id)),
-    undecided: final ? [] : decisions.filter((id) => !held.has(id)),
+    undecided: open.map((d) => d.id),
+    undecidedText: undecidedCountText(open.length - minors, minors),
     batch: latestBatchNo(db, page.id, page.current_version, review)!,
     open: batches.some((b) => b.collected_at === null),
     final,
@@ -117,7 +124,7 @@ function pageStatusNext(page: PageRow, review: ReviewRow | undefined, type: Page
   }
   // 按题提交、整页还没有结论：先说清只交了一部分
   if (partial && page.status === 'pending') {
-    const head = `用户按题提交了其中 ${partial.decided} 题，还有 ${partial.undecided} 题没定，整页还没有结论（结论 partial）。`;
+    const head = `用户按题提交了其中 ${partial.decided} 题，还有 ${partial.undecidedText}没定，整页还没有结论（结论 partial）。`;
     return partial.open
       ? `${head}第 ${partial.batch} 批还没取走：用 GET /api/v1/pages/${ref}/review 取，照取到的那几题去做，其余的继续等。`
       : `${head}交了的都已经取走：照它们去做；其余的继续等，用 GET /api/v1/pages/${ref}/review?wait=50 等下一批或整页结论。`;
@@ -261,7 +268,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
         page,
         review,
         type,
-        partial ? { open: partial.open, decided: partial.decided.length, undecided: partial.undecided.length, batch: partial.batch } : null,
+        partial ? { open: partial.open, decided: partial.decided.length, undecided: partial.undecided.length, undecidedText: partial.undecidedText, batch: partial.batch } : null,
       ),
     });
   });
@@ -324,7 +331,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
       const partial = partialState(db, fresh, getReview(db, fresh.id, fresh.current_version));
       if (!partial || partial.final || partial.open) return null;
       return (
-        `用户按题提交了其中 ${partial.decided.length} 题（${partial.batch === 1 ? '第 1 批' : `第 1–${partial.batch} 批`}，你都已经取走了），还有 ${partial.undecided.length} 题没定，整页还没有结论。` +
+        `用户按题提交了其中 ${partial.decided.length} 题（${partial.batch === 1 ? '第 1 批' : `第 1–${partial.batch} 批`}，你都已经取走了），还有 ${partial.undecidedText}没定，整页还没有结论。` +
         `照已经取走的那几题去做；其余的继续等：可以再调用一次 GET /api/v1/pages/${ref}/review?wait=50（wait 最多 50），或者先做别的事，过一会儿再来取。不要高频轮询。`
       );
     };
