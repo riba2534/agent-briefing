@@ -90,10 +90,21 @@ export function createDeps(input: { db: Db; config: Config; now?: () => Date; bo
   };
 }
 
-/** 请求的主机（含非默认端口，小写），来自 Host 头。 */
-function requestHost(c: Context<AppEnv>): string {
+/**
+ * 主机名的规范写法：小写，去掉结尾的点（box.example.net. 和 box.example.net 是同一个主机），IPv6 带方括号、按 URL 的规则写成最短形式。
+ * 不看端口：服务跑在明文 HTTP 上（反向代理终结 TLS），Host 里原样转发来的 :443 在 http:// 的 URL 里不会被当成默认端口去掉。
+ */
+export function normalizeHostname(hostname: string): string {
+  // 逐个去掉结尾的点（不用 /\.+$/：中间有一长串点时它要来回扫）
+  let end = hostname.length;
+  while (end > 0 && hostname[end - 1] === '.') end--;
+  return hostname.slice(0, end).toLowerCase();
+}
+
+/** 请求的主机名（规范写法），来自 Host 头；解析不了返回空串。 */
+function requestHostname(c: Context<AppEnv>): string {
   try {
-    return new URL(c.req.url).host.toLowerCase();
+    return normalizeHostname(new URL(c.req.url).hostname);
   } catch {
     return '';
   }
@@ -149,13 +160,14 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   });
 
   // 设了 BOX_ORIGIN：盒子的源上只有盒子和内置库（GET、HEAD），别的一律 404，那里登录不了、也调不了接口；
-  // 本站的源上不再给盒子，盒子只从盒子的源出。按 Host 分（反向代理要原样转发 Host）
+  // 本站的源上不再给盒子，盒子只从盒子的源出。按 Host 的主机名分（反向代理要原样转发 Host）：
+  // BOX_ORIGIN 的主机名不能和本站相同（config.ts），所以这个主机名上不论哪个端口（:443、:8443……）都只给盒子
   if (deps.config.boxOrigin) {
-    const boxHost = new URL(deps.config.boxOrigin).host;
+    const boxHostname = normalizeHostname(new URL(deps.config.boxOrigin).hostname);
     app.use('*', async (c, next) => {
       const p = c.req.path;
       const isBox = p.startsWith(BOX_PATH_PREFIX);
-      if (requestHost(c) === boxHost) {
+      if (requestHostname(c) === boxHostname) {
         const allowed = (c.req.method === 'GET' || c.req.method === 'HEAD') && (isBox || p.startsWith(BOX_LIB_PREFIX));
         if (!allowed) return c.text('Not Found', 404);
       } else if (isBox) {

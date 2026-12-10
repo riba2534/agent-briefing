@@ -3,11 +3,14 @@
  * 三种块的文档。浏览器里的隔离（不透明源、读不到 cookie、发不出请求、跳不出去）由 e2e/box.spec.ts 证明。
  */
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { PageDetailResponse } from '../../shared/web-api';
-import { CONTENT_SECURITY_POLICY } from '../app';
+import { serve } from '@hono/node-server';
+import { CONTENT_SECURITY_POLICY, normalizeHostname } from '../app';
 import { boxDocument, fullDocumentStart, scriptJson, WEBRTC_GLOBALS } from '../box/document';
 import { loadBoxLibs } from '../box/libs';
 import { BOX_TOKEN_TTL_MS, issueBoxToken, redactBoxToken, verifyBoxToken } from '../box/token';
@@ -393,13 +396,92 @@ describe('响应头按路径区分', () => {
 describe('设了 BOX_ORIGIN', () => {
   const BOX = 'https://box.example.net';
 
-  it('页面的 frame-src 换成那一个源，盒子 CSP 里的内置库地址也用它，嵌入方仍是本站', async () => {
+  it('页面的 frame-src 换成那一个源，盒子 CSP 里的内置库地址也用它，嵌入方只有本站（不加 \'self\'，那时它是盒子源自己）', async () => {
     const { t, url } = await setupBoxes({ boxOrigin: BOX });
     const page = (await t.app.request(`${SITE}/`)).headers.get('content-security-policy')!;
     expect(page).toBe(CONTENT_SECURITY_POLICY.replace("frame-src 'self'", `frame-src ${BOX}`));
     const res = await get(t, url('b2'));
     expect(res.status).toBe(200);
-    expect(res.headers.get('content-security-policy')).toBe(BOX_CSP.replace(`script-src 'unsafe-inline' ${SITE}/box-lib/`, `script-src 'unsafe-inline' ${BOX}/box-lib/`));
+    expect(res.headers.get('content-security-policy')).toBe(
+      BOX_CSP.replace(`script-src 'unsafe-inline' ${SITE}/box-lib/`, `script-src 'unsafe-inline' ${BOX}/box-lib/`).replace(`frame-ancestors 'self' ${SITE}`, `frame-ancestors ${SITE}`),
+    );
+  });
+
+  /**
+   * 生产上服务跑在明文 HTTP 上，TLS 由反向代理终结，Host 头原样转发（可能带 :443、结尾的点、大写）。
+   * 起一个真的 HTTP 服务，按原样的 Host 头发请求：盒子源的主机名上不论写法和端口都只给盒子。
+   */
+  async function rawServer(t: TestContext) {
+    const server = serve({ fetch: t.app.fetch, port: 0, hostname: '127.0.0.1' });
+    await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    const request = (host: string, path: string, method = 'GET', headers: Record<string, string> = {}) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port, path, method, headers: { host, ...headers } }, (res) => {
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', (d) => (body += d));
+          res.on('end', () => resolve({ status: res.statusCode!, body }));
+        });
+        req.on('error', reject);
+        req.end(method === 'POST' ? '{}' : undefined);
+      });
+    return { request, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+  }
+
+  it('明文 HTTP 后端：Host 带 :443、结尾的点、大写、别的端口都按盒子源的主机名分；不相干的 Host 当本站', async () => {
+    const dir = webDist();
+    const { t, url } = await setupBoxes({ boxOrigin: BOX, webDistDir: dir });
+    const srv = await rawServer(t);
+    try {
+      const boxPath = new URL(url('b2')).pathname;
+      const iframe = { 'sec-fetch-dest': 'iframe' };
+      for (const host of ['box.example.net', 'box.example.net:443', 'BOX.EXAMPLE.NET:443', 'box.example.net.', 'box.example.net.:443', 'box.example.net:8443', 'box.example.net:80']) {
+        expect((await srv.request(host, boxPath, 'GET', iframe)).status, `${host} 盒子`).toBe(200);
+        for (const p of ['/', '/healthz', '/sw.js', '/api/web/session', '/api/v1/me']) {
+          const res = await srv.request(host, p);
+          expect(res.status, `${host}${p}`).toBe(404);
+          expect(res.body, `${host}${p}`).not.toContain('入口');
+        }
+        expect((await srv.request(host, '/api/web/login', 'POST', { 'content-type': 'application/json' })).status, `${host} 登录`).toBe(404);
+      }
+      // 本站的主机、不相干的主机（直接用 IP 访问等）：照常是网站，盒子 404
+      for (const host of ['briefing.example.com', 'briefing.example.com:443', 'other.example', '127.0.0.1:8080']) {
+        expect((await srv.request(host, '/')).body, host).toContain('入口');
+        const res = await srv.request(host, boxPath, 'GET', iframe);
+        expect(res.status, `${host} 盒子`).toBe(404);
+        expect(res.body, host).toContain('not_found');
+      }
+    } finally {
+      await srv.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('明文 HTTP 后端：IPv6 的盒子源，Host 写 [::1]:443 也只给盒子', async () => {
+    const dir = webDist();
+    const { t, url } = await setupBoxes({ boxOrigin: 'https://[::1]', webDistDir: dir });
+    const srv = await rawServer(t);
+    try {
+      const boxPath = new URL(url('b2')).pathname;
+      for (const host of ['[::1]', '[::1]:443', '[::1]:8443']) {
+        expect((await srv.request(host, boxPath, 'GET', { 'sec-fetch-dest': 'iframe' })).status, host).toBe(200);
+        expect((await srv.request(host, '/healthz')).status, `${host}/healthz`).toBe(404);
+        expect((await srv.request(host, '/')).status, `${host}/`).toBe(404);
+      }
+    } finally {
+      await srv.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('主机名的规范写法：小写、去掉结尾的点，一长串点也很快', () => {
+    expect(normalizeHostname('Box.Example.NET.')).toBe('box.example.net');
+    expect(normalizeHostname('box.example.net...')).toBe('box.example.net');
+    expect(normalizeHostname('[::1]')).toBe('[::1]');
+    const t0 = performance.now();
+    normalizeHostname(`a${'.'.repeat(100_000)}b`);
+    expect(performance.now() - t0).toBeLessThan(50);
   });
 
   it('盒子的源上只有 GET、HEAD 的 /api/box/* 和 /box-lib/*，别的一律 404；本站的源上不再给盒子', async () => {

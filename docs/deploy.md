@@ -264,7 +264,7 @@ ssh ubuntu@server.example.com \
 
 | 路径 | 说明 |
 |---|---|
-| `/api/box/*` | `Cache-Control: no-store`；自己的 CSP（`sandbox allow-scripts`、`default-src 'none'`、`frame-ancestors` 只有本站和盒子地址自己的源），不带 `X-Frame-Options`；请求头 `Sec-Fetch-Dest` 不是 `iframe` 时 403 |
+| `/api/box/*` | `Cache-Control: no-store`；自己的 CSP（`sandbox allow-scripts`、`default-src 'none'`、`frame-ancestors` 只有本站：`PUBLIC_URL` 的源，没设 `BOX_ORIGIN` 时再加 `'self'`），不带 `X-Frame-Options`；请求头 `Sec-Fetch-Dest` 不是 `iframe` 时 403 |
 | `/box-lib/*` | 带哈希的文件 `public, max-age=31536000, immutable`（升级库之后文件名跟着变），固定地址和清单 `public, max-age=86400`；都带 `Cross-Origin-Resource-Policy: cross-origin`（盒子是不透明源，加载它们算跨源）；文件不存在时 404 |
 
 反向代理不要改写这几个头，也不要给 `/api/box/*` 加缓存。盒子响应还带 `X-DNS-Prefetch-Control: off`。
@@ -280,8 +280,8 @@ BOX_ORIGIN=https://box.example.net
 ```
 
 - 只写协议和域名（可以带端口），不能带路径，写错时应用启动失败（部署脚本会自动回滚）。
-- 设了以后，页面从这个源加载盒子和 `/box-lib/`，页面 CSP 的 `frame-src` 只放行它，盒子 CSP 里的内置库地址也换成它；`frame-ancestors` 仍是 `PUBLIC_URL` 的源。
-- 应用按请求的 `Host` 分：盒子源的主机上只有 `GET`、`HEAD` 的 `/api/box/*` 和 `/box-lib/*`，别的（入口页、登录、所有接口、`/healthz`）一律 404，在那里打不开网站、也登录不了；本站的主机上不再给 `/api/box/*`，盒子只从盒子源出。反向代理要原样转发 `Host`（Caddy 默认如此；nginx 加 `proxy_set_header Host $host;`），不然盒子会全部 404。
+- 设了以后，页面从这个源加载盒子和 `/box-lib/`，页面 CSP 的 `frame-src` 只放行它，盒子 CSP 里的内置库地址也换成它；`frame-ancestors` 只写 `PUBLIC_URL` 的源（不再加 `'self'`：那时它指的是盒子源自己）。
+- 应用按请求 `Host` 里的主机名分（转成小写、去掉结尾的点，不看端口）：盒子源的主机名上不论哪个端口都只有 `GET`、`HEAD` 的 `/api/box/*` 和 `/box-lib/*`，别的（入口页、登录、所有接口、`/healthz`）一律 404，在那里打不开网站、也登录不了；本站的主机上不再给 `/api/box/*`，盒子只从盒子源出。反向代理要原样转发 `Host`（Caddy 默认如此；nginx 加 `proxy_set_header Host $host;`），不然盒子会全部 404。
 - 本站是 https 时它也必须是 https；主机名只能有字母、数字、连字符和点；不能和 `PUBLIC_URL` 的主机相同，也不能是它的子域名或上级域名（例如本站是 `briefing.example.com`，`box.briefing.example.com` 和 `example.com` 都不行）。不合格时应用启动失败。
 - 改了 `BOX_ORIGIN` 要重新部署（重启容器）才生效；回滚时环境文件不变，上一版程序不认识这个变量，忽略它。
 - 去掉它：删掉这一行重新部署，盒子回到同源。

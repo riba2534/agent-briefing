@@ -4,7 +4,8 @@
  * 1. 页面用 <iframe sandbox="allow-scripts"> 加载（web/review/blocks/Box.tsx），没有 allow-same-origin；
  * 2. 响应自己的 CSP 带 sandbox allow-scripts：直接打开这个地址，文档也是不透明源；
  * 3. 请求头 Sec-Fetch-Dest 存在且不是 iframe 时返回 403，不给 HTML（routes/box.ts）。
- * CSP 以 default-src 'none' 起步，盒子里不能联网、不能提交表单、不能嵌套框架、不能起 Worker，只有本站（PUBLIC_URL 的源和 'self'）能嵌入它。
+ * CSP 以 default-src 'none' 起步，盒子里不能联网、不能提交表单、不能嵌套框架、不能起 Worker，只有本站能嵌入它
+ * （PUBLIC_URL 的源；没设 BOX_ORIGIN 时再加 'self'）。
  * 跳到外站由父页面 CSP 的 frame-src 挡住（浏览器按父页面的 frame-src 检查子框架的每次导航）。
  *
  * 盒子和页面之间只有一种消息：盒子用 postMessage 报自己的内容高度（BOX_MESSAGE_TYPE）。页面不往盒子里发带数据的消息。
@@ -42,8 +43,9 @@ export function boxContentSecurityPolicy(config: Pick<Config, 'publicUrl' | 'box
     "worker-src 'none'",
     // 不认识这条指令的浏览器会忽略它（WebRTC 另外在文档开头的脚本里去掉，见 NO_WEBRTC_SCRIPT）
     "webrtc 'block'",
-    // 写明的本站源之外再加 'self'：开发时、或者用 127.0.0.1 和 localhost 混着访问时，页面的源和 PUBLIC_URL 不一样
-    `frame-ancestors 'self' ${siteOrigin(config)}`,
+    // 没设 BOX_ORIGIN 时盒子和页面同源，写明的本站源之外再加 'self'：开发时、或者用 127.0.0.1 和 localhost 混着访问时，
+    // 页面的源和 PUBLIC_URL 不一样。设了 BOX_ORIGIN 时 'self' 指的是盒子源自己，没有意义，不加
+    `frame-ancestors ${config.boxOrigin ? '' : "'self' "}${siteOrigin(config)}`,
   ].join('; ');
 }
 
