@@ -183,6 +183,30 @@ test.describe('隔离', () => {
   });
 });
 
+test.describe('内置库', () => {
+  test.beforeEach(({ size }) => test.skip(size !== 'desktop' && size !== 'phone', '和尺寸无关，只在电脑和手机上跑'));
+
+  test('html-box 里用给 Agent 的固定地址 /box-lib/echarts.min.js 加载内置库，照常画图', async ({ page, touch, space }) => {
+    const body = [
+      '<div id="c" style="height:200px"></div>',
+      '<script src="/box-lib/echarts.min.js"></script>',
+      '<script>',
+      "  const chart = echarts.init(document.getElementById('c'), null, { renderer: 'svg' });",
+      "  chart.setOption({ xAxis: { data: ['一', '二'] }, yAxis: {}, series: [{ type: 'bar', data: [3, 5] }] });",
+      "  document.body.dataset.lib = typeof echarts.init;",
+      '</script>',
+    ].join('\n');
+    const md = ['---', 'title: 内置库', 'summary: 固定地址', 'type: report', 'slug: box-lib-fixed', '---', '', '## 做了什么', '', '```html-box', body, '```', ''].join('\n');
+    const p = await space.publish(md);
+    await openReview(page, touch, p.id);
+    const box = page.locator('.doc figure.box').first();
+    await boxReady(box);
+    const frame = await frameOf(box);
+    await expect(frame.locator('body')).toHaveAttribute('data-lib', 'function');
+    await expect(frame.locator('#c svg path').first()).toBeAttached();
+  });
+});
+
 test.describe('Service Worker', () => {
   test.beforeEach(({ size }) => test.skip(size !== 'desktop' && size !== 'phone', '和尺寸无关，只在电脑和手机上跑'));
 

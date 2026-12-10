@@ -29,7 +29,9 @@ function webDist({ withSw = true, withManifest = true } = {}): string {
   write('icons/icon-192.png', 'png');
   write('splash/iphone-15-portrait.png', 'png');
   write('screenshots/narrow-1.png', 'png');
-  write('box-lib/echarts.min.js', 'var echarts={};');
+  // 盒子的内置库：带内容哈希的文件和清单（构建时写的）；mermaid 的清单项指向一个不存在的文件
+  write('box-lib/echarts.0123456789ab.min.js', 'var echarts={};');
+  write('box-lib/manifest.json', '{"echarts.min.js":"echarts.0123456789ab.min.js","mermaid.min.js":"mermaid.ba9876543210.min.js"}');
   if (withManifest) write('manifest.webmanifest', '{"name":"Agent Briefing"}');
   if (withSw) write('sw.js', SW);
   return dir;
@@ -143,18 +145,34 @@ describe('静态文件', () => {
     }
   });
 
-  it('盒子的内置库 /box-lib/：脚本、缓存一天、CORP 是 cross-origin（盒子是不透明源）；找不到时 404，不回退成入口 HTML', async () => {
+  it('盒子的内置库 /box-lib/：带哈希的文件缓存一年，固定地址返回同样的内容、缓存一天；CORP 是 cross-origin（盒子是不透明源）；找不到时 404，不回退成入口 HTML', async () => {
     const dir = webDist();
-    const lib = await request(dir, '/box-lib/echarts.min.js');
-    expect(lib.status).toBe(200);
-    expect(lib.headers.get('content-type')).toMatch(/^text\/javascript/);
-    expect(lib.headers.get('cache-control')).toBe('public, max-age=86400');
-    expect(lib.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
-    expect(await lib.text()).toBe('var echarts={};');
-    const missing = await request(dir, '/box-lib/mermaid.min.js');
-    expect(missing.status).toBe(404);
-    expect(missing.headers.get('content-type')).not.toMatch(/text\/html/);
-    expect(missing.headers.get('cache-control')).toBe('no-store');
+    const hashed = await request(dir, '/box-lib/echarts.0123456789ab.min.js');
+    expect(hashed.status).toBe(200);
+    expect(hashed.headers.get('content-type')).toMatch(/^text\/javascript/);
+    expect(hashed.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(hashed.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+    expect(await hashed.text()).toBe('var echarts={};');
+    const fixed = await request(dir, '/box-lib/echarts.min.js');
+    expect(fixed.status).toBe(200);
+    expect(fixed.headers.get('content-type')).toMatch(/^text\/javascript/);
+    expect(fixed.headers.get('cache-control')).toBe('public, max-age=86400');
+    expect(fixed.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+    expect(await fixed.text()).toBe('var echarts={};');
+    for (const p of ['/box-lib/mermaid.min.js', '/box-lib/mermaid.ba9876543210.min.js', '/box-lib/other.js']) {
+      const missing = await request(dir, p);
+      expect(missing.status, p).toBe(404);
+      expect(missing.headers.get('content-type'), p).not.toMatch(/text\/html/);
+      expect(missing.headers.get('cache-control'), p).toBe('no-store');
+    }
+    // 更早的构建（没有清单、文件名不带哈希）：固定地址照旧，缓存一天
+    const old = webDist();
+    fs.rmSync(path.join(old, 'box-lib'), { recursive: true });
+    fs.mkdirSync(path.join(old, 'box-lib'));
+    fs.writeFileSync(path.join(old, 'box-lib/echarts.min.js'), 'var old={};');
+    const legacy = await request(old, '/box-lib/echarts.min.js');
+    expect(legacy.headers.get('cache-control')).toBe('public, max-age=86400');
+    expect(await legacy.text()).toBe('var old={};');
     // 别的静态文件照旧是 same-origin
     expect((await request(dir, '/favicon.svg')).headers.get('cross-origin-resource-policy')).toBe('same-origin');
     expect((await request(dir, '/assets/index-abc123.js')).headers.get('cross-origin-resource-policy')).toBe('same-origin');

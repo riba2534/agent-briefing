@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeBuildId, injectBuildMeta, precacheList } from '../../../scripts/vite-pwa.mjs';
+import { boxLibFiles, hashedLibName } from '../../../scripts/vite-box-lib.mjs';
 import { isRollbackResponse, readBuildMeta, shellCacheName } from './shell';
 
 describe('构建号', () => {
@@ -34,6 +35,23 @@ describe('预缓存清单', () => {
 
   it('public 里没有 favicon 时不放进清单（预缓存取不到会让安装失败）', () => {
     expect(precacheList(['assets/a.js'], [])).toEqual(['/', '/assets/a.js']);
+  });
+});
+
+describe('盒子的内置库', () => {
+  it('文件名带内容哈希（sha256 前 12 位）：内容变了名字就变；不在 assets/ 下，不进预缓存', () => {
+    const a = hashedLibName('mermaid.min.js', 'var m=1;');
+    expect(a).toMatch(/^mermaid\.[0-9a-f]{12}\.min\.js$/);
+    expect(hashedLibName('mermaid.min.js', 'var m=1;')).toBe(a);
+    expect(hashedLibName('mermaid.min.js', 'var m=2;')).not.toBe(a);
+    expect(precacheList(['index.html', 'assets/a.js', `box-lib/${a}`, 'box-lib/manifest.json'], [])).toEqual(['/', '/assets/a.js']);
+  });
+
+  it('源文件在 node_modules 里：echarts、mermaid 的单文件发行版', () => {
+    expect(boxLibFiles('/nm/')).toEqual([
+      { file: 'echarts.min.js', path: '/nm/echarts/dist/echarts.min.js' },
+      { file: 'mermaid.min.js', path: '/nm/mermaid/dist/mermaid.min.js' },
+    ]);
   });
 });
 

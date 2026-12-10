@@ -2,10 +2,14 @@
  * 盒子（```html-box、```mermaid、```echarts）的服务端：页面详情给的令牌、GET /api/box/<令牌>/<块 id> 的鉴权和响应头、
  * 三种块的文档。浏览器里的隔离（不透明源、读不到 cookie、发不出请求、跳不出去）由 e2e/box.spec.ts 证明。
  */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PageDetailResponse } from '../../shared/web-api';
 import { CONTENT_SECURITY_POLICY } from '../app';
 import { boxDocument, scriptJson } from '../box/document';
+import { loadBoxLibs } from '../box/libs';
 import { BOX_TOKEN_TTL_MS, issueBoxToken, verifyBoxToken } from '../box/token';
 import { createApp, createDeps } from '../app';
 import { agentRequest, call, makeActor, publish, type Actor } from '../pages/test-fixtures';
@@ -221,6 +225,24 @@ describe('三种盒子的文档', () => {
     const json = /<script type="application\/json" id="ab-opt">([\s\S]*?)<\/script>/.exec(html)![1]!;
     expect(JSON.parse(json)).toEqual({ xAxis: { data: ['一', '二'] }, yAxis: {}, series: [{ type: 'bar', data: [1, 2] }] });
     expect(boxDocument({ kind: 'echarts', content: '{}', height: 500, parentOrigin: SITE })).toContain('.ab-c{width:100%;height:500px}');
+  });
+
+  it('有内置库清单时，Mermaid、ECharts 的模板用带内容哈希的地址（缓存一年）；清单里不像文件名的值不用', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ab-box-libs-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'box-lib'));
+      const manifest = (m: object) => fs.writeFileSync(path.join(dir, 'box-lib/manifest.json'), JSON.stringify(m));
+      manifest({ 'echarts.min.js': 'echarts.0123456789ab.min.js', 'mermaid.min.js': 'mermaid.ba9876543210.min.js' });
+      expect(loadBoxLibs(dir)).toEqual({ 'echarts.min.js': 'echarts.0123456789ab.min.js', 'mermaid.min.js': 'mermaid.ba9876543210.min.js' });
+      const { t, base } = await setupBoxes({ webDistDir: dir });
+      expect(await (await get(t, `${base}/b3`)).text()).toContain('<script src="/box-lib/mermaid.ba9876543210.min.js"></script>');
+      expect(await (await get(t, `${base}/b4`)).text()).toContain('<script src="/box-lib/echarts.0123456789ab.min.js"></script>');
+      manifest({ 'echarts.min.js': '../index.html', 'mermaid.min.js': 7 });
+      expect(loadBoxLibs(dir)).toEqual({ 'echarts.min.js': 'echarts.min.js', 'mermaid.min.js': 'mermaid.min.js' });
+      expect(loadBoxLibs('/nonexistent')).toEqual({ 'echarts.min.js': 'echarts.min.js', 'mermaid.min.js': 'mermaid.min.js' });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('放进脚本的 JSON 转义了 < 和 U+2028、U+2029', () => {

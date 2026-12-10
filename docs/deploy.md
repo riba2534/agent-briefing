@@ -232,12 +232,12 @@ ssh ubuntu@server.example.com \
 
 页面里的盒子是一个 `<iframe sandbox="allow-scripts">`，加载 `GET /api/box/<令牌>/<块 id>` 返回的文档（隔离的三层保护见 [README 的安全设计](../README.md#安全设计)）。令牌用进程内的随机密钥签名，**重启或部署之后旧令牌全部失效**：开着的页面里还没加载的盒子会显示「重新加载」，点一下重新取令牌即可，不用做别的。
 
-盒子里用的 `/box-lib/echarts.min.js`、`/box-lib/mermaid.min.js` 是构建时从 `node_modules` 拷进 `dist/web/box-lib/` 的（约 6.6 MB），随 `dist/` 一起进镜像，运行时不需要 `node_modules`。
+盒子里用的 echarts、mermaid 是构建时从 `node_modules` 拷进 `dist/web/box-lib/` 的（约 6.6 MB），文件名带内容哈希（`echarts.<哈希>.min.js`），另有一份清单 `manifest.json`；随 `dist/` 一起进镜像，运行时不需要 `node_modules`。盒子模板用带哈希的地址；给 Agent 的固定地址 `/box-lib/echarts.min.js`、`/box-lib/mermaid.min.js` 返回同样的内容。
 
 | 路径 | 说明 |
 |---|---|
 | `/api/box/*` | `Cache-Control: no-store`；自己的 CSP（`sandbox allow-scripts`、`default-src 'none'`、`frame-ancestors` 只有本站），不带 `X-Frame-Options`；请求头 `Sec-Fetch-Dest` 不是 `iframe` 时 403 |
-| `/box-lib/*` | `public, max-age=86400`，`Cross-Origin-Resource-Policy: cross-origin`（盒子是不透明源，加载它们算跨源）；文件不存在时 404 |
+| `/box-lib/*` | 带哈希的文件 `public, max-age=31536000, immutable`（升级库之后文件名跟着变），固定地址和清单 `public, max-age=86400`；都带 `Cross-Origin-Resource-Policy: cross-origin`（盒子是不透明源，加载它们算跨源）；文件不存在时 404 |
 
 反向代理不要改写这几个头，也不要给 `/api/box/*` 加缓存。
 

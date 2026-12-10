@@ -22,6 +22,7 @@ import { agentApiRoutes } from './routes/agent-api';
 import { docsRoutes } from './routes/docs';
 import { boxRoutes } from './routes/box';
 import { boxContentSecurityPolicy } from './box/document';
+import { hashedBoxLibs, loadBoxLibs } from './box/libs';
 import { settleLivePages } from './pages/live';
 import { CACHE_PREFIX, MANIFEST_URL, SW_MARKER_HEADER, SW_MARKER_VALUE, SW_URL } from '../shared/pwa';
 import { BOX_LIB_PREFIX, BOX_PATH_PREFIX } from '../shared/box';
@@ -185,7 +186,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route('/api/web', web);
 
   // 盒子：只认令牌，不经过会话和 CSRF（iframe 的请求不带 CSRF 头）；要在下面 /api/* 的 JSON 404 之前
-  app.route(BOX_PATH_PREFIX.slice(0, -1), boxRoutes(deps));
+  const boxLibs = loadBoxLibs(deps.config.webDistDir);
+  app.route(BOX_PATH_PREFIX.slice(0, -1), boxRoutes(deps, boxLibs));
 
   app.all('/api/*', (c) => {
     const item = {
@@ -237,10 +239,17 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       c.header('Cache-Control', 'no-store');
       return c.text('Not Found', 404);
     });
-    // 盒子里用的内置库（构建时从 node_modules 拷来，文件名不带哈希）：缓存一天；找不到时同样不回退成入口 HTML
+    // 盒子里用的内置库（见 box/libs.ts）：带内容哈希的文件缓存一年；给 Agent 的固定地址返回同样的内容，缓存一天。
+    // 找不到时同样不回退成入口 HTML
+    const hashedLibs = hashedBoxLibs(boxLibs);
+    const libFiles = serveStatic({
+      root,
+      rewriteRequestPath: (p) => `${BOX_LIB_PREFIX}${boxLibs[p.slice(BOX_LIB_PREFIX.length)] ?? p.slice(BOX_LIB_PREFIX.length)}`,
+    });
     app.get(`${BOX_LIB_PREFIX}*`, (c, next) => {
-      c.header('Cache-Control', 'public, max-age=86400');
-      return staticFiles(c, next);
+      const immutable = hashedLibs.has(c.req.path.slice(BOX_LIB_PREFIX.length));
+      c.header('Cache-Control', immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=86400');
+      return libFiles(c, next);
     });
     app.get(`${BOX_LIB_PREFIX}*`, (c) => {
       c.header('Cache-Control', 'no-store');

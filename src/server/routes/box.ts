@@ -8,6 +8,7 @@ import type { AppDeps, AppEnv } from '../context';
 import { VersionCache } from '../lib/version-cache';
 import { getPage, getPageVersion } from '../pages/common';
 import { boxDocument, siteOrigin } from '../box/document';
+import type { BoxLibFiles } from '../box/libs';
 import { verifyBoxToken } from '../box/token';
 import { parseBriefing } from '../../shared/briefing';
 import type { BoxSpec } from '../../shared/briefing/types';
@@ -28,7 +29,8 @@ function boxesOf(deps: AppDeps, pageId: string, version: number): Map<string, { 
   return boxes;
 }
 
-export function boxRoutes(deps: AppDeps): Hono<AppEnv> {
+/** libs：内置库的实际文件名（带内容哈希，见 server/box/libs.ts），模板里的 <script src> 用它。 */
+export function boxRoutes(deps: AppDeps, libs: BoxLibFiles): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
   r.get('/:token/:block', (c) => {
     // 只给 iframe：直接在地址栏、新标签页打开（Sec-Fetch-Dest: document）拿不到 HTML。不带这个头的旧浏览器靠 CSP 的 sandbox 兜底
@@ -39,7 +41,7 @@ export function boxRoutes(deps: AppDeps): Hono<AppEnv> {
     // 页面已经不在了（空间被删）时不再给，哪怕缓存里还有
     const box = getPage(deps.db, claims.pageId) ? boxesOf(deps, claims.pageId, claims.version)?.get(c.req.param('block')) : undefined;
     if (!box) return c.text('没有这个盒子', 404);
-    const html = boxDocument({ kind: box.spec.kind, content: box.content, height: box.spec.height, parentOrigin: siteOrigin(deps.config) });
+    const html = boxDocument({ kind: box.spec.kind, libs, content: box.content, height: box.spec.height, parentOrigin: siteOrigin(deps.config) });
     return c.body(html, 200, { 'Content-Type': 'text/html; charset=utf-8' });
   });
   return r;

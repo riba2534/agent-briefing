@@ -13,6 +13,7 @@ import type { Config } from '../config';
 import { ECHARTS_DEFAULT_HEIGHT } from '../../shared/briefing/box';
 import type { BoxKind } from '../../shared/briefing/types';
 import { BOX_LIB_PREFIX, BOX_MESSAGE_TYPE } from '../../shared/box';
+import type { BoxLibFiles } from './libs';
 
 /** 本站的源（PUBLIC_URL 的协议 + 主机 + 端口）。 */
 export function siteOrigin(config: Pick<Config, 'publicUrl'>): string {
@@ -94,6 +95,8 @@ const FAIL_FN = `function fail(el,what,e){var p=document.createElement('pre');p.
 
 export interface BoxDocumentInput {
   kind: BoxKind;
+  /** 内置库的实际文件名（固定名 → 带哈希的文件名，见 libs.ts）；不传时用固定名。 */
+  libs?: BoxLibFiles;
   /** 围栏块的内容（code 节点的 value）。echarts 的已经校验过是 JSON 对象。 */
   content: string;
   /** 围栏后面写的 height=；没写为 null。 */
@@ -115,7 +118,7 @@ export function boxDocument(input: BoxDocumentInput): string {
     const body =
       '<div id="ab-m" class="ab-m"></div>' +
       `<script type="application/json" id="ab-src">${scriptJson(content)}</script>` +
-      `<script src="${BOX_LIB_PREFIX}mermaid.min.js"></script>` +
+      `<script src="${BOX_LIB_PREFIX}${input.libs?.['mermaid.min.js'] ?? 'mermaid.min.js'}"></script>` +
       `<script>(function(){${FAIL_FN}var el=document.getElementById('ab-m');var src=JSON.parse(document.getElementById('ab-src').textContent);
 if(!window.mermaid){fail(el,'没有加载到 Mermaid',new Error('/box-lib/mermaid.min.js'));return}
 var m=window.mermaid;m.initialize({startOnLoad:false,securityLevel:'strict',theme:'neutral',fontFamily:${scriptJson(FONT)}});
@@ -129,7 +132,7 @@ var stray=document.getElementById('dab-mermaid-svg');if(stray)stray.remove();fai
   const body =
     `<div id="ab-c" class="ab-c" role="img" aria-label="${escapeHtml('ECharts 图')}"></div>` +
     `<script type="application/json" id="ab-opt">${scriptJson(option)}</script>` +
-    `<script src="${BOX_LIB_PREFIX}echarts.min.js"></script>` +
+    `<script src="${BOX_LIB_PREFIX}${input.libs?.['echarts.min.js'] ?? 'echarts.min.js'}"></script>` +
     `<script>(function(){${FAIL_FN}var el=document.getElementById('ab-c');
 if(!window.echarts){fail(el,'没有加载到 ECharts',new Error('/box-lib/echarts.min.js'));return}
 try{var opt=JSON.parse(document.getElementById('ab-opt').textContent);var chart=window.echarts.init(el,null,{renderer:'svg'});
