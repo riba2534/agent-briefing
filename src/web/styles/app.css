@@ -119,6 +119,11 @@
 .sc-desc.is-empty{color:var(--ink-3)}
 .sc-stats{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:12px;color:var(--ink-3);font-size:var(--fs-xs)}
 .sc-stats b{color:var(--ink-2);font-weight:600}
+/* 事项：没完结的件数、其中等你的（琥珀点），点卡片进空间默认落在看板 */
+.sc-items{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px 0 0;color:var(--ink-2);font-size:var(--fs-xs)}
+.sc-items b{color:var(--ink);font-weight:600}
+.sc-items-hot{display:inline-flex;align-items:center;gap:6px;color:var(--amber-ink);font-weight:600}
+.sc-items-hot b{color:inherit}
 /* 有 Agent 新回复或新进展（机主还没看过）的页面数：统计下面一小行，强调色 + ✦ */
 .sc-notes{display:flex;align-items:center;gap:6px;margin:8px 0 0;color:var(--accent-ink);font-size:var(--fs-xs);font-weight:600}
 .sc-notes .svg-ico{flex:none;width:12px;height:12px;color:var(--accent)}

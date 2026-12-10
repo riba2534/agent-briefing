@@ -113,7 +113,9 @@ export class PageErrorBoundary extends Component<{ path: string; children: React
  * /apply                    申请邀请码（入口关闭时显示已关闭）
  * /apply/:token             申请人的专属查询链接：待处理 / 已通过（邀请码 + 去注册）/ 未通过
  * /                         空间列表
- * /s/:spaceId               空间：目录树 + 页面列表（?folder=fd_… | root，?status=pending|reviewed|collected|archived）
+ * /s/:spaceId               空间：目录树 + 页面列表（?folder=fd_… | root，?status=pending|reviewed|collected|archived）；
+ *                           空间里有事项、展示页时，从别处进来（不带参数）默认落在看板
+ * /s/:spaceId/board         空间的看板：事项和展示页
  * /s/:spaceId/settings      空间设置（?tab=overview|keys）
  * /p/:pageId                批阅视图（?v=版本号）
  * /next                     打开下一份待批阅（主屏幕图标长按菜单里的快捷方式）
@@ -133,6 +135,7 @@ export function App() {
           <Route path="/apply/:token" element={<ApplyStatusPage />} />
           <Route path="/" element={<RequireAuth><SpacesPage /></RequireAuth>} />
           <Route path="/s/:spaceId" element={<RequireAuth><SpacePage /></RequireAuth>} />
+          <Route path="/s/:spaceId/board" element={<RequireAuth><SpacePage /></RequireAuth>} />
           <Route path="/s/:spaceId/settings" element={<RequireAuth><SpaceSettingsPage /></RequireAuth>} />
           <Route path="/p/:pageId" element={<RequireAuth><ReviewPage /></RequireAuth>} />
           <Route path="/next" element={<RequireAuth><NextPendingPage /></RequireAuth>} />

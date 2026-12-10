@@ -134,9 +134,33 @@ export function SpaceCard({ space }: { space: SpaceDTO }) {
             <b>{c.keys}</b> 个 key
           </span>
         </div>
+        <SpaceItemsLine counts={c} />
         <SpaceNotesLine count={c.unseenNotes} />
       </div>
     </Link>
+  );
+}
+
+/**
+ * 空间卡片上的事项：「事项 3 件 · 等你 1 件」（没完结的事项，等你的用琥珀点）。没有事项（或旧服务端）时不显示。
+ * 卡片本身点了进空间，有事项、展示页时默认落在看板。
+ */
+export function SpaceItemsLine({ counts }: { counts: Pick<SpaceDTO['counts'], 'items' | 'itemsNeedYou'> }) {
+  const items = counts.items ?? 0;
+  if (items <= 0) return null;
+  const needsYou = counts.itemsNeedYou ?? 0;
+  return (
+    <p className="sc-items">
+      <span>
+        事项 <b>{items}</b> 件
+      </span>
+      {needsYou > 0 ? (
+        <span className="sc-items-hot">
+          <StatusMark kind="needs" />
+          等你 <b>{needsYou}</b> 件
+        </span>
+      ) : null}
+    </p>
   );
 }
 

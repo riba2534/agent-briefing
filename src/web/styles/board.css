@@ -1,0 +1,112 @@
+/*
+  看板（/s/:spaceId/board）、活页的阅读视图（/p/:pageId，事项和展示页）、批阅页的事项条。颜色只用 base.css 的设计变量。
+  琥珀色只表示「需要你处理」（等你、挂着待处理的页面）；截止临近、逾期只用文字颜色；Agent 新写的进展用强调色「新」。
+  看板版面：待处理提示条 › 展示页一行 › 事项四列（不够宽时自动折行，等你永远在最前）› 已完结（默认收起）。
+*/
+
+/* ---------- 看板 ---------- */
+.board{display:flex;flex-direction:column;gap:var(--s-6)}
+.bd-pending{align-items:center}
+.bd-h{display:flex;align-items:center;gap:8px;margin:0 0 var(--s-3);font-size:var(--fs-sm);font-weight:600;color:var(--ink-2);letter-spacing:.01em}
+.bd-h .n{color:var(--ink-3);font-size:var(--fs-xs);font-weight:560;font-variant-numeric:tabular-nums}
+.bd-h .n.hot{display:inline-flex;align-items:center;gap:5px;color:var(--amber-ink);font-weight:650}
+.bd-grid{display:grid;grid-template-columns:repeat(auto-fill, minmax(min(100%, 260px), 1fr));gap:var(--s-3)}
+/* 四列：每列至少 240，不够放就折到下一行；DOM 顺序就是等你、在做、等外部、先放着 */
+.bd-cols{display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 240px), 1fr));gap:var(--s-5) var(--s-4);align-items:start}
+.bd-col{display:flex;flex-direction:column;gap:var(--s-3);min-width:0;padding:var(--s-3);border-radius:var(--r-lg);background:var(--fill)}
+.bd-col .bd-h{margin:2px 4px 0}
+.bd-empty{margin:0;padding:var(--s-3) 6px var(--s-2);color:var(--ink-3);font-size:var(--fs-sm)}
+.bd-done{display:flex;flex-direction:column;gap:var(--s-3)}
+.bd-done-toggle{display:inline-flex;align-items:center;gap:8px;align-self:flex-start;min-height:36px;padding:0 14px 0 10px;border:0;border-radius:var(--r-pill);background:var(--fill);color:var(--ink-2);font:inherit;font-size:var(--fs-sm);font-weight:560;cursor:pointer;transition:background var(--t-fast) var(--ease)}
+.bd-done-toggle:hover{background:var(--fill-2);color:var(--ink)}
+.bd-done-toggle .n{color:var(--ink);font-weight:650;font-variant-numeric:tabular-nums}
+.bd-done-hint{margin-left:4px;color:var(--ink-3);font-weight:500}
+
+/* ---------- 卡片（看板上的事项、展示页）：白纸，整张可点（标题链接铺满卡片） ---------- */
+.lv-card{position:relative;display:flex;flex-direction:column;gap:8px;min-width:0;padding:14px 16px 12px;border-radius:var(--r-md);background:var(--paper);box-shadow:var(--shadow-paper);transition:box-shadow var(--t-mid) var(--ease)}
+.lv-card:hover{box-shadow:var(--shadow-raise)}
+.lv-card:has(.lv-open:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.lv-title{margin:0;font-size:var(--fs-md);font-weight:600;line-height:1.45;letter-spacing:var(--tracking-tight);overflow-wrap:anywhere}
+.lv-open{color:var(--ink);text-decoration:none}
+.lv-open:focus-visible{outline:none}
+.lv-open::after{content:"";position:absolute;inset:0;border-radius:inherit}
+.lv-summary{margin:0;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.65;overflow-wrap:anywhere;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.lv-next{margin:0;color:var(--ink);font-size:var(--fs-sm);line-height:1.6;overflow-wrap:anywhere;white-space:pre-line}
+.lv-k{margin-right:6px;color:var(--ink-3);font-size:var(--fs-xs);font-weight:600;letter-spacing:.02em}
+.lv-facts{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:var(--fs-xs);color:var(--ink-2)}
+.lv-facts:empty{display:none}
+.lv-due{font-weight:560}
+.lv-due.soon{color:var(--orange-ink)}
+.lv-due.over{color:var(--red-ink)}
+.lv-waited{color:var(--ink-2)}
+.lv-foot{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:2px;color:var(--ink-3);font-size:var(--fs-xs)}
+.lv-updated{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.lv-stale{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:var(--r-pill);box-shadow:inset 0 0 0 1px var(--edge-2);color:var(--ink-2);font-weight:560}
+.lv-stale .svg-ico{width:11px;height:11px}
+.lv-new{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:var(--r-pill);background:var(--accent-weak);color:var(--accent-ink);font-weight:600}
+/* 挂在事项下待处理的页面：自己的链接，叠在铺满卡片的标题链接上面 */
+.lv-pending{position:relative;z-index:1;display:flex;align-items:center;gap:8px;min-height:32px;padding:4px 10px;border-radius:var(--r-sm);background:var(--amber-weak);color:var(--amber-ink);font-size:var(--fs-xs);font-weight:600;text-decoration:none}
+.lv-pending:hover{color:var(--ink)}
+.lv-pending .mark{flex:none}
+.lv-pending-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 紧凑的阶段条：一排小格 + 「第 n/m 步 · 当前步名」 */
+.lv-stage{display:flex;flex-direction:column;gap:5px;min-width:0}
+.lv-steps{display:flex;gap:3px}
+.lv-step{flex:1 1 0;height:4px;border-radius:var(--r-pill);background:var(--edge-2)}
+.lv-step.done{background:var(--ink-3)}
+.lv-step.cur{background:var(--ink)}
+.lv-stage-text{color:var(--ink-2);font-size:var(--fs-xs);font-weight:560;overflow-wrap:anywhere}
+
+/* ---------- 活页的阅读视图：一栏，页头色板 › 正文 › 进展 › 相关页面 › 相关链接 ---------- */
+.review-page.live-page .review-wrap{grid-template-columns:minmax(0,1fr);max-width:920px}
+.live-page .r-head .lv-acts{flex:none;display:flex;align-items:center;margin-top:4px}
+.live-page .lv-banner{margin:0 0 var(--s-4);align-items:center}
+.lv-head{display:flex;flex-direction:column;gap:20px;margin:0 0 28px;padding:26px 30px 24px}
+.lv-head.is-display{gap:14px}
+.lv-sec{min-width:0}
+.lv-head-summary{margin:0;font-size:19px;line-height:1.6;font-weight:500;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;text-wrap:pretty}
+.lv-head .lv-stage{max-width:520px}
+.lv-head .lv-stage-text{font-size:var(--fs-sm)}
+.lv-head .lv-steps{gap:4px}
+.lv-head .lv-step{height:6px}
+.lv-head-next{display:flex;flex-direction:column;gap:6px;padding:14px 18px 15px;border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-paper)}
+.lv-head-next .lv-next{font-size:var(--fs-md)}
+.lv-head-next .lv-facts{font-size:var(--fs-sm)}
+.lv-changes{margin:0;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.6;white-space:pre-line;overflow-wrap:anywhere}
+.lv-after{display:flex;flex-direction:column;gap:var(--s-6);margin-top:var(--s-6)}
+.lv-after .agent-notes{margin:0}
+.lv-h{margin:0 0 var(--s-3);font-size:var(--fs-md);font-weight:600;color:var(--ink);letter-spacing:var(--tracking-tight)}
+.lv-none{margin:0;color:var(--ink-3);font-size:var(--fs-sm);line-height:1.7}
+.lv-rel-list{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.lv-rel{display:flex;align-items:flex-start;gap:12px;padding:10px 14px;border-radius:var(--r-md);color:var(--ink);text-decoration:none}
+.lv-rel-status{flex:none;min-width:84px;padding-top:2px}
+.lv-rel-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.lv-rel-title{display:flex;align-items:center;gap:8px;font-weight:600;font-size:var(--fs-base);overflow-wrap:anywhere}
+.lv-rel-sum{color:var(--ink-2);font-size:var(--fs-sm);line-height:1.55;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+
+/* ---------- 批阅页的事项条：概要卡上方一张白纸条 ---------- */
+.item-bar{display:flex;flex-direction:column;gap:6px;margin:0 0 var(--s-4);padding:12px 16px 13px;border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-paper)}
+.ib-top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0}
+.ib-k{color:var(--ink-3);font-size:var(--fs-xs);font-weight:600;letter-spacing:.02em}
+.ib-title{min-width:0;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.ib-stage{color:var(--ink-2);font-size:var(--fs-xs);font-weight:560}
+.ib-summary{margin:0;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.6;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ib-link{align-self:flex-start;color:var(--accent-ink);font-size:var(--fs-sm);font-weight:600}
+
+/* ---------- 窄屏 ---------- */
+@media (max-width:760px){
+  .board{gap:var(--s-5)}
+  .bd-pending{flex-wrap:wrap}
+  .bd-pending .acts{width:100%}
+  /* 窄屏的阶段只留一句「第 n/m 步 · 当前步名」 */
+  .lv-card .lv-steps{display:none}
+  .lv-head{padding:20px 18px 18px;gap:16px}
+  .lv-head-summary{font-size:17px}
+  .lv-rel{flex-direction:column;gap:4px}
+  .lv-rel-status{min-width:0}
+}
+
+/* 触屏：卡片里的链接、按钮至少 44px 高 */
+html[data-input="touch"] :is(.lv-pending,.bd-done-toggle){min-height:44px}
+html[data-input="touch"] .lv-card:active{transform:scale(.99)}

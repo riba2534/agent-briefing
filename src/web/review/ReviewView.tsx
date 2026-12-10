@@ -129,6 +129,8 @@ export interface ReviewViewProps {
    * 不显示整页加载。没传时只更新这个组件自己的状态，重建改用 onReload。
    */
   onFreshDetail?: (detail: PageDetailResponse, rebuild: boolean) => void;
+  /** 这份页面挂在某件事项上时，概要卡上方的事项条（见 src/web/live/ItemBar.tsx）。 */
+  itemBar?: ReactNode;
 }
 
 /** 提交后找下一份最多等多久；超过了就留在本页，给「下一份」的入口。 */
@@ -221,7 +223,7 @@ function blockPopContent(block: BriefingBlock): { preview: string; anchor: Annot
   return { preview: `整段：${blockSnippet(block)}`, anchor: { type: 'block', block: block.id, section: block.section } };
 }
 
-export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, advancedFrom = null, onAdvancedDismiss, onFreshDetail }: ReviewViewProps) {
+export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, advancedFrom = null, onAdvancedDismiss, onFreshDetail, itemBar }: ReviewViewProps) {
   const toast = useToast();
   const { publicUrl } = useSession();
   const pageId = data.page.id;
@@ -2112,6 +2114,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
             onShowAnnotations={() => showSidebarSection(annotations.some((a) => placedNotes.byAnnotation.has(a.id)) ? annoCardRef : prevCardRef)}
           />
 
+          {itemBar}
           {isReport ? (
             <ReportOverview
               frontMatter={parsed.frontMatter}
