@@ -27,11 +27,12 @@ export const PLAN_OUTLINE = '开头一两句话说要他定什么 → 一张图 
 
 /**
  * 一个顶层块里机主要读的字数：纯文本按码点数，连续空白算一个。
- * 不算：选择题和别的代码块、折叠块（> [!DETAILS]，默认收起）、图（visual.ts 认定的，图注一起不算）。
+ * 不算：选择题和别的代码块（metrics、svg、chart、flow、timeline 这些围栏图块也是代码块，整块不算）、折叠块（> [!DETAILS]，默认收起）。
+ * 段落、列表、表格里嵌了内联图片的，只不算图片自己的说明文字，其余的字照算。
  */
 export function readingChars(block: BriefingBlock): number {
-  if (block.decisionId || block.node.type === 'code' || block.details || isVisualBlock(block)) return 0;
-  return plainChars(toString(block.node));
+  if (block.decisionId || block.node.type === 'code' || block.details) return 0;
+  return plainChars(toString(block.node, { includeImageAlt: false }));
 }
 
 /** 码点数，连续空白算一个；null 为 0。 */
