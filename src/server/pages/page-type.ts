@@ -24,21 +24,32 @@ export function rememberPageType(db: Db, pageId: string, version: number, type: 
   pageTypeCache.set(db, pageId, version, type);
 }
 
-/** 某个页面第 version 版的类型；版本不存在按 plan，不缓存。 */
-export function versionType(db: Db, pageId: string, version: number): PageType {
-  const hit = pageTypeCache.get(db, pageId, version);
-  if (hit) return hit;
-  const head = db.get<{ head: string; decision_count: number }>(
+/** 某一版原文的开头 PAGE_TYPE_HEAD_CHARS 个字符（complete：这就是整份原文）和选择题数；版本不存在为 undefined。 */
+export function readVersionHead(db: Db, pageId: string, version: number): { head: string; complete: boolean; decisionCount: number } | undefined {
+  const row = db.get<{ head: string; decision_count: number }>(
     'SELECT substr(source_md, 1, ?) AS head, decision_count FROM page_versions WHERE page_id = ? AND version = ?',
     PAGE_TYPE_HEAD_CHARS + 1,
     pageId,
     version,
   );
+  return row && { head: row.head, complete: row.head.length <= PAGE_TYPE_HEAD_CHARS, decisionCount: row.decision_count };
+}
+
+/** 某一版的整份原文（开头读不全 front matter 时才读）；版本不存在为 undefined。 */
+export function readVersionSource(db: Db, pageId: string, version: number): string | undefined {
+  return db.get<{ source_md: string }>('SELECT source_md FROM page_versions WHERE page_id = ? AND version = ?', pageId, version)?.source_md;
+}
+
+/** 某个页面第 version 版的类型；版本不存在按 plan，不缓存。 */
+export function versionType(db: Db, pageId: string, version: number): PageType {
+  const hit = pageTypeCache.get(db, pageId, version);
+  if (hit) return hit;
+  const head = readVersionHead(db, pageId, version);
   if (!head) return 'plan';
-  let type = head.decision_count > 0 ? 'plan' : pageTypeOfHead(head.head, head.head.length <= PAGE_TYPE_HEAD_CHARS);
+  let type = head.decisionCount > 0 ? 'plan' : pageTypeOfHead(head.head, head.complete);
   if (type === null) {
-    const full = db.get<{ source_md: string }>('SELECT source_md FROM page_versions WHERE page_id = ? AND version = ?', pageId, version);
-    type = full ? pageTypeOf(full.source_md) : 'plan';
+    const full = readVersionSource(db, pageId, version);
+    type = full !== undefined ? pageTypeOf(full) : 'plan';
   }
   rememberPageType(db, pageId, version, type);
   return type;
@@ -58,7 +69,7 @@ export function currentPageType(db: Db, page: { id: string; current_version: num
   return versionType(db, page.id, page.current_version);
 }
 
-/** Agent API 的 page 对象、列表项：只有汇报才多一个 type 字段，方案的响应和以前逐字相同。 */
-export function reportTypeField(type: PageType): { type?: 'report' } {
-  return type === 'report' ? { type: 'report' } : {};
+/** Agent API 的 page 对象、列表项：方案不带 type 字段（响应和以前逐字相同），汇报、事项、展示页带。 */
+export function typeField(type: PageType): { type?: Exclude<PageType, 'plan'> } {
+  return type === 'plan' ? {} : { type };
 }

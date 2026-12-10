@@ -116,12 +116,13 @@ function SpaceView({ spaceId }: { spaceId: string }) {
   const sideRef = useRef<HTMLElement>(null);
   // 回到前台、恢复联网时重新取这一屏：空间（侧栏的数字）、目录树（目录旁的数字）、列表（含状态标签上的数字）。
   // 旧数据留到新数据回来，展开的目录、打开的抽屉和弹窗都不变。侧栏的目录树没加载出来（断网）时也靠它在联网后再拉一次
-  useForegroundRefresh(() => {
+  const reloadAll = () => {
     space.reload();
     tree.reload();
     if (onBoard) board.reload();
     else list.reload();
-  });
+  };
+  useForegroundRefresh(reloadAll);
 
   const activeFolderId = scope.kind === 'folder' ? scope.id : null;
   const folders = tree.data?.folders ?? null;
@@ -176,12 +177,6 @@ function SpaceView({ spaceId }: { spaceId: string }) {
 
   if (!spaceData) return <SpaceNotReady error={space.error} onRetry={space.reload} />;
 
-  const reloadAll = () => {
-    space.reload();
-    tree.reload();
-    if (onBoard) board.reload();
-    else list.reload();
-  };
   const reloadStructure = () => {
     space.reload();
     tree.reload();

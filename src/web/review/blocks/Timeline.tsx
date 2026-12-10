@@ -4,10 +4,8 @@
  * 记号和读屏用的状态文字不算进引文。
  */
 import type { TimelineItem } from '../../../shared/briefing/types';
-import { NO_QUOTE_ATTR } from '../dom-text';
+import { NO_QUOTE as nq } from '../dom-text';
 import { NODE_STATE_LABEL, StateMark } from './Flow';
-
-const nq = { [NO_QUOTE_ATTR]: '' };
 
 export function Timeline({ items }: { items: TimelineItem[] }) {
   return (

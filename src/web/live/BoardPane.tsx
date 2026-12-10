@@ -20,7 +20,7 @@ import { DueLine, StageMini, StateLabel, UnseenNotes, UpdatedLine } from './part
 import '../styles/board.css';
 
 /** 已完结展开后最多列出几件（最近更新的在前）。 */
-export const DONE_SHOWN = 20;
+const DONE_SHOWN = 20;
 
 /** 各列没有卡片时的一句话。 */
 const COLUMN_EMPTY: Record<BoardColumn, string> = {
@@ -44,7 +44,7 @@ function PendingLink({ card }: { card: LiveCardDTO }) {
 }
 
 /** 事项卡。waited 为 true 时（等你一列）显示已经等了多久。 */
-export function ItemCard({ card, waited = false, now }: { card: LiveCardDTO; waited?: boolean; now?: Date }) {
+function ItemCard({ card, waited = false, now }: { card: LiveCardDTO; waited?: boolean; now?: Date }) {
   const since = waited && card.stateSince ? Date.parse(card.stateSince) : NaN;
   return (
     <article className={`lv-card${card.state === 'needs_you' ? ' is-needs' : ''}`} data-card={card.id}>
@@ -77,7 +77,7 @@ export function ItemCard({ card, waited = false, now }: { card: LiveCardDTO; wai
 }
 
 /** 展示页卡：标题、摘要、多久前更新、可能过时。 */
-export function DisplayCard({ card, now }: { card: LiveCardDTO; now?: Date }) {
+function DisplayCard({ card, now }: { card: LiveCardDTO; now?: Date }) {
   return (
     <article className="lv-card lv-display" data-card={card.id}>
       <h3 className="lv-title">

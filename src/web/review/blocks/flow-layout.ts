@@ -11,7 +11,7 @@
 import type { FlowEdge, FlowNode, FlowSpec } from '../../../shared/briefing/types';
 import { textWidth, wrapText } from './measure';
 
-export const LABEL_FS = 13;
+const LABEL_FS = 13;
 export const NOTE_FS = 12;
 const LABEL_LH = 18;
 const NOTE_LH = 16;
@@ -19,7 +19,7 @@ const PAD_X = 12;
 const PAD_Y = 10;
 /** 状态记号占的宽度（记号 + 间隔）。 */
 export const MARK_W = 15;
-export const ARROW = 7;
+const ARROW = 7;
 /** right 方向每个节点至少这么宽，不够就改成 down。 */
 const MIN_RIGHT_W = 100;
 const MAX_RIGHT_W = 168;

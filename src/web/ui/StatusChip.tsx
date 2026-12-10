@@ -103,8 +103,10 @@ export function VerdictChip({ verdict, type }: { verdict: Verdict; type?: PageTy
   );
 }
 
-/** 页面类型记号：汇报显示「汇报」小标签，方案不显示（现有页面的样子不变）。 */
+const TYPE_TAG: Partial<Record<PageType, string>> = { report: '汇报', item: '事项', display: '展示' };
+
+/** 页面类型记号：汇报「汇报」、事项「事项」、展示页「展示」小标签；方案不显示（现有页面的样子不变）。 */
 export function TypeTag({ type }: { type?: PageType }) {
-  if (type !== 'report') return null;
-  return <span className="chip type-tag">汇报</span>;
+  const label = type ? TYPE_TAG[type] : undefined;
+  return label ? <span className="chip type-tag">{label}</span> : null;
 }

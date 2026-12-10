@@ -8,7 +8,7 @@ import { ApiError, badRequest, conflict } from '../lib/errors';
 import { newId } from '../lib/ids';
 import { unansweredRequired, validateAnswers } from '../../shared/briefing';
 import { canHandOver } from '../../shared/briefing/answers';
-import { isLiveType, isQuickVerdict, type Decision, type DecisionAnswer, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
+import { isLiveType, isQuickVerdict, PAGE_TYPE_NOUN, type Decision, type DecisionAnswer, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
 import type { ReviewDTO, ReviewMutationResponse } from '../../shared/web-api';
 import { decisionsOfVersion, handedOver, listBatches, toHandoverDTO, withHandedOver } from './batches';
 import { moveCarriedAnnotations } from './carry';
@@ -36,8 +36,7 @@ export function assertCurrentVersion(page: PageRow, version: number): void {
 export function assertReviewable(deps: AppDeps, page: PageRow, version: number): void {
   const type = versionType(deps.db, page.id, version);
   if (!isLiveType(type)) return;
-  const noun = type === 'item' ? '事项' : '展示页';
-  throw badRequest('not_reviewable', `这是${noun}，不用批阅，也不能写批注`, {
+  throw badRequest('not_reviewable', `这是${PAGE_TYPE_NOUN[type]}，不用批阅，也不能写批注`, {
     hint: '刷新页面；需要你拍板的事 Agent 会另发方案，挂在这件事下面',
   });
 }

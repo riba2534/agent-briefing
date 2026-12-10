@@ -8,7 +8,7 @@ import { ApiError, badRequest, notFound } from '../lib/errors';
 import { RateLimiter } from '../lib/rate-limit';
 import { normalizeFolderPath } from '../../shared/folder-path';
 import { isPageTypeFilter } from '../../shared/web-api';
-import { isLiveType, type LivePageType, type PageType } from '../../shared/briefing/types';
+import { isLiveType, PAGE_TYPE_NOUN, type LivePageType, type PageType } from '../../shared/briefing/types';
 import { readPublishInput } from '../pages/body';
 import { archivePage, assertKeyActive, reportCollectHint, getPageVersion, getReview, pageRef, pageSummary, parsePositiveInt } from '../pages/common';
 import { guideUrl } from '../context';
@@ -86,7 +86,7 @@ function partialState(db: Db, page: PageRow, review: ReviewRow | undefined) {
 /** 活页（事项、展示页）的状态说明：没有批阅结果，有变化就用同一个 slug 原地更新。 */
 function liveStatusNext(page: PageRow, type: LivePageType): string {
   const ref = pageRef(page);
-  const noun = type === 'item' ? '事项' : '展示页';
+  const noun = PAGE_TYPE_NOUN[type];
   if (page.archived_at) return `这个${noun}已经被用户归档了：不要再更新它（PUT 会返回 409 page_archived）。确实还要继续时先问用户，请他在网站上恢复。`;
   return `这是${noun}，显示在空间的看板上，没有批阅结果，不用等。有变化时用 PUT /api/v1/pages/${ref} 原地更新；只是有进展用 POST /api/v1/pages/${ref}/notes。`;
 }
@@ -307,7 +307,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
       return c.json({ status: 'live', version, review: null, waited_seconds: 0, next: liveStatusNext(page, versionKind) });
     }
     // 按请求的这一版的类型说话：汇报不用等，也不要挂着 wait
-    const report = versionType(db, page.id, version) === 'report';
+    const report = versionKind === 'report';
 
     /** 请求的不是最新版本：这一版不会再有结果，按最新版本的类型说接下来怎么取。 */
     const staleNext = (fresh: PageRow): string => {

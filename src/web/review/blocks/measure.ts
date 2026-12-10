@@ -93,6 +93,11 @@ export function formatValue(v: number): string {
   return fmt(3).format(v);
 }
 
+/** 占比（0–1）写成百分数，最多 1 位小数。 */
+export function formatPercent(r: number): string {
+  return `${fmt(1).format(r * 100)}%`;
+}
+
 /** 带单位：% 和中文单位紧贴数字，英文单位隔一个空格。 */
 export function withUnit(text: string, unit: string | null): string {
   if (!unit) return text;
@@ -144,9 +149,4 @@ export function useWidth<T extends HTMLElement>(fallback: number): [RefObject<T 
     return () => ro.disconnect();
   }, []);
   return [ref, width];
-}
-
-/** 系统设了「减少动态效果」。 */
-export function prefersReducedMotion(): boolean {
-  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }

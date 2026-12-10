@@ -10,23 +10,25 @@ import { ApiError, badRequest, conflict } from '../lib/errors';
 import { newId, sha256Hex } from '../lib/ids';
 import { normalizeFolderPath } from '../../shared/folder-path';
 import { parseBriefing } from '../../shared/briefing';
+import { isMinor } from '../../shared/briefing/answers';
 import { pageTypeOf } from '../../shared/briefing/front-matter';
 import {
   isLiveType,
+  PAGE_TYPE_NOUN,
   SLUG_RE,
   type AnnotationReply,
   type BriefingIssue,
   type CommentReply,
   type Decision,
   type DecisionType,
+  type LivePageType,
   type PageType,
 } from '../../shared/briefing/types';
 import type { PublishInput } from './body';
 import { latestBatchNo } from './batches';
 import { getPage, getPageVersion, getReview, pageRef, pageSummary, pageUrl, reportCollectHint } from './common';
-import { findItem } from './live';
 import { applyCommentReplies } from './notes';
-import { rememberPageType, reportTypeField, versionType } from './page-type';
+import { currentPageType, rememberPageType, typeField, versionType } from './page-type';
 import { agentVerdict } from './result';
 import { reviewVerdict } from './verdict';
 import { guideUrl } from '../context';
@@ -36,6 +38,8 @@ export interface DecisionSummary {
   type: DecisionType;
   options: string[];
   recommended: string[];
+  /** 细项（题目写了 minor: true）。只在细项上出现，普通题的摘要和以前一样。 */
+  minor?: true;
 }
 
 /** 校验通过、准备写库的一次发布。 */
@@ -77,7 +81,7 @@ function frontMatterLine(source: string, key: string): number | undefined {
 }
 
 function summarizeDecision(d: Decision): DecisionSummary {
-  return { id: d.id, type: d.type, options: d.options.map((o) => o.id), recommended: [...d.recommended] };
+  return { id: d.id, type: d.type, options: d.options.map((o) => o.id), recommended: [...d.recommended], ...(isMinor(d) ? { minor: true as const } : {}) };
 }
 
 /** 解析并校验 Markdown，规范化 path 和 slug。不合法时抛 400。 */
@@ -184,8 +188,9 @@ function waitHint(page: Pick<PageRow, 'id' | 'slug'>): string {
 
 /** 方案、汇报用 item 挂的事项在这个空间里找不到（或那个页面不是事项）时的警告；照常发布。 */
 function itemWarnings(deps: AppDeps, spaceId: string, prep: Pick<PreparedPublish, 'item' | 'source'>): BriefingIssue[] {
-  if (!prep.item || findItem(deps.db, spaceId, prep.item)) return [];
-  const other = deps.db.get<PageRow>('SELECT * FROM pages WHERE space_id = ? AND slug = ?', spaceId, prep.item);
+  if (!prep.item) return [];
+  const other = findBySlug(deps.db, spaceId, prep.item);
+  if (other && currentPageType(deps.db, other) === 'item') return [];
   return [
     {
       code: 'item_not_found',
@@ -203,7 +208,7 @@ function itemWarnings(deps: AppDeps, spaceId: string, prep: Pick<PreparedPublish
 /** 新建活页没有 slug：之后不能用 slug 原地更新，再 POST 一次会多出一张卡片。 */
 function liveSlugWarnings(deps: AppDeps, prep: Pick<PreparedPublish, 'type' | 'slug'>): BriefingIssue[] {
   if (!isLiveType(prep.type) || prep.slug) return [];
-  const noun = prep.type === 'item' ? '事项' : '展示页';
+  const noun = PAGE_TYPE_NOUN[prep.type];
   return [
     {
       code: 'missing_slug',
@@ -216,12 +221,11 @@ function liveSlugWarnings(deps: AppDeps, prep: Pick<PreparedPublish, 'type' | 's
 }
 
 /** 活页发布后告诉 Agent 接下来怎么做：不用等结果，有变化就用同一个 slug 原地更新。 */
-function liveNext(type: 'item' | 'display', page: Pick<PageRow, 'id' | 'slug'>, lead: string): string {
+function liveNext(type: LivePageType, page: Pick<PageRow, 'id' | 'slug'>, lead: string): string {
   const ref = pageRef(page);
-  const noun = type === 'item' ? '事项' : '展示页';
   return type === 'item'
     ? `${lead}这是一件事项，显示在空间的看板上，不用批阅、不用等结果。事情有变化时用 PUT /api/v1/pages/${ref} 原地更新（改 state、stage、next、summary 或正文）；只是有进展用 POST /api/v1/pages/${ref}/notes；需要用户拍板时另发一份方案，用 item: ${page.slug ?? '<这件事项的 slug>'} 挂到这件事上。`
-    : `${lead}这是一个${noun}，显示在空间的看板上，不用批阅、不用等结果。到了下一次刷新时用 PUT /api/v1/pages/${ref} 原地更新，内容没变不会产生新版本。`;
+    : `${lead}这是一个展示页，显示在空间的看板上，不用批阅、不用等结果。到了下一次刷新时用 PUT /api/v1/pages/${ref} 原地更新，内容没变不会产生新版本。`;
 }
 
 /**
@@ -325,7 +329,7 @@ export function createPage(
       body: {
         dry_run: true,
         valid: true,
-        page: { title: prep.title, ...(isLiveType(prep.type) ? { type: prep.type } : reportTypeField(prep.type)), slug: prep.slug, path: preview.path, version: 1 },
+        page: { title: prep.title, ...typeField(prep.type), slug: prep.slug, path: preview.path, version: 1 },
         created_folders: preview.created,
         decisions: prep.decisions,
         warnings: [...prep.warnings, ...liveSlugWarnings(deps, prep), ...itemWarnings(deps, spaceId, prep), ...replyWarnings],
@@ -451,8 +455,7 @@ function openAnnotationCount(db: Db, pageId: string, beforeVersion: number): num
 /** 方案、汇报和活页之间不能互换（事项和展示页之间可以）：页面在看板上和在批阅队列里是两回事。 */
 function assertSameKind(deps: AppDeps, page: PageRow, from: PageType, to: PageType): void {
   if (isLiveType(from) === isLiveType(to)) return;
-  const noun = (t: PageType) => (t === 'item' ? '事项' : t === 'display' ? '展示页' : t === 'report' ? '汇报' : '方案');
-  throw badRequest('type_change', `页面 ${pageRef(page)} 现在是${noun(from)}，不能改成${noun(to)}`, {
+  throw badRequest('type_change', `页面 ${pageRef(page)} 现在是${PAGE_TYPE_NOUN[from]}，不能改成${PAGE_TYPE_NOUN[to]}`, {
     field: 'type',
     hint: isLiveType(from)
       ? `事项、展示页不用批阅。需要用户拍板或要汇报时另发一份新页面（换一个 slug），在 front matter 里写 item: ${page.slug ?? '<事项的 slug>'} 挂到这件事上`
@@ -476,7 +479,7 @@ export function publishVersion(
     assertSameKind(deps, page, versionType(db, page.id, page.current_version), prep.type);
     // 机主归档了活页就是「别再更新了」：不自动恢复（方案、汇报照旧在发布新版本时自动取消归档）
     if (live && page.archived_at !== null) {
-      const noun = prep.type === 'item' ? '事项' : '展示页';
+      const noun = PAGE_TYPE_NOUN[prep.type];
       throw conflict('page_archived', `这个${noun}已经被用户归档了，不能再更新`, {
         hint: `归档表示用户不需要再看它了：停止更新这个${noun}。确实还要继续时先问用户，请他在网站上恢复后再 PUT`,
         docs: guideUrl(deps, prep.type),
@@ -557,7 +560,7 @@ export function publishVersion(
             id: page.id,
             slug,
             title: prep.title,
-            ...(live ? { type: prep.type } : reportTypeField(prep.type)),
+            ...typeField(prep.type),
             path: currentPath,
             version,
             url: pageUrl(deps, page.id),

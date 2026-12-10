@@ -1,3 +1,4 @@
+import { PAGE_TYPE_NOUN } from '../../../shared/briefing/types';
 import { isPageTypeFilter, type PageListResponse, type PageStatusDTO, type PageTypeFilter, type SpaceDTO } from '../../../shared/web-api';
 
 /** 空间名称和说明的长度上限（与接口一致）。 */
@@ -170,7 +171,7 @@ export function viewTitle(status: StatusFilter, wording: StatusWording = 'plan')
   }
 }
 
-const TYPE_NOUN: Record<PageTypeFilter, string> = { all: '页面', plan: '方案', report: '汇报', item: '事项', display: '展示页' };
+const TYPE_NOUN: Record<PageTypeFilter, string> = { all: '页面', ...PAGE_TYPE_NOUN };
 
 /** 列表为空时的说明。筛了类型时说「方案」「汇报」「事项」「展示页」，否则说「页面」。 */
 export function emptyListText(status: StatusFilter, type: PageTypeFilter = 'all', wording: StatusWording = 'plan'): string {

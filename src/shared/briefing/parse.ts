@@ -19,6 +19,7 @@ import { checkWriting, PLAN_OUTLINE } from './writing';
 import {
   isLiveType,
   MAX_SOURCE_BYTES,
+  PAGE_TYPE_NOUN,
   type BriefingBlock,
   type Decision,
   type FrontMatter,
@@ -144,7 +145,7 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
   // 活页（事项、展示页）没有批阅：不能放选择题，也不按方案、汇报的章节给警告（事项的正文可以为空）
   const liveType = isLiveType(frontMatter?.type) ? frontMatter.type : null;
   if (liveType) {
-    const noun = liveType === 'item' ? '事项' : '展示页';
+    const noun = PAGE_TYPE_NOUN[liveType];
     for (const d of decisions) {
       issues.error('decision_in_live', `${noun}里不能放选择题（${d.id}）：${noun}没有批阅，不会有人作答`, liveType, {
         line: d.line,
@@ -152,8 +153,6 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
         hint: '需要用户拍板的事另发一份方案（不写 type），在它的 front matter 里写 item: <事项的 slug> 挂到这件事上；这里把题目改写成正文',
       });
     }
-    const errors = sortIssues(issues.errors);
-    return { ok: errors.length === 0, frontMatter, blocks, decisions, toc, errors, warnings: sortIssues(issues.warnings) };
   }
 
   // 章节和篇幅的提醒只给方案和汇报（没写 front matter 的按方案）；别的类型（事项、展示页）不查

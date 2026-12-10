@@ -7,7 +7,7 @@ import type { Db } from '../db/db';
 import { VersionCache } from '../lib/version-cache';
 import { frontMatterInHead, frontMatterOf } from '../../shared/briefing/front-matter';
 import type { ItemState, RefreshSpec, StageInfo } from '../../shared/briefing/types';
-import { PAGE_TYPE_CACHE_MAX, PAGE_TYPE_HEAD_CHARS, versionType } from './page-type';
+import { PAGE_TYPE_CACHE_MAX, readVersionHead, readVersionSource, versionType } from './page-type';
 
 /** 某一版 front matter 里看板要用的字段。 */
 export interface VersionFields {
@@ -22,8 +22,8 @@ export interface VersionFields {
 
 const EMPTY_FIELDS: VersionFields = { state: null, stage: null, next: null, due: null, refresh: null, item: null };
 
-/** 每一版的卡片字段（测试里用 clear、size 看缓存）。 */
-export const versionFieldsCache = new VersionCache<VersionFields>(PAGE_TYPE_CACHE_MAX);
+/** 每一版的卡片字段。 */
+const versionFieldsCache = new VersionCache<VersionFields>(PAGE_TYPE_CACHE_MAX);
 
 /** 每一版的 stateSince（往回找连续同一 state 的最早那一版的发布时间）：同一版永远不变。 */
 const stateSinceCache = new VersionCache<string>(PAGE_TYPE_CACHE_MAX);
@@ -32,20 +32,13 @@ const stateSinceCache = new VersionCache<string>(PAGE_TYPE_CACHE_MAX);
 export function versionFields(db: Db, pageId: string, version: number): VersionFields {
   const hit = versionFieldsCache.get(db, pageId, version);
   if (hit) return hit;
-  const head = db.get<{ head: string }>(
-    'SELECT substr(source_md, 1, ?) AS head FROM page_versions WHERE page_id = ? AND version = ?',
-    PAGE_TYPE_HEAD_CHARS + 1,
-    pageId,
-    version,
-  );
+  const head = readVersionHead(db, pageId, version);
   if (!head) return EMPTY_FIELDS;
-  let source = head.head;
-  if (!frontMatterInHead(source, source.length <= PAGE_TYPE_HEAD_CHARS)) {
-    source = db.get<{ source_md: string }>('SELECT source_md FROM page_versions WHERE page_id = ? AND version = ?', pageId, version)?.source_md ?? '';
-  }
+  const source = frontMatterInHead(head.head, head.complete) ? head.head : (readVersionSource(db, pageId, version) ?? '');
   const fm = frontMatterOf(source);
+  // 解析出来的字符串是原文的切片，直接存会让缓存一直占着整段原文（最多 1 MiB）；存一份扁平的拷贝
   const fields: VersionFields = fm
-    ? { state: fm.state, stage: fm.stage, next: fm.next, due: fm.due, refresh: fm.refresh, item: fm.item }
+    ? (JSON.parse(JSON.stringify({ state: fm.state, stage: fm.stage, next: fm.next, due: fm.due, refresh: fm.refresh, item: fm.item })) as VersionFields)
     : EMPTY_FIELDS;
   versionFieldsCache.set(db, pageId, version, fields);
   return fields;

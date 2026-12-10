@@ -4,24 +4,25 @@
  * 下面依次是正文（和批阅页同一套渲染 BriefingDocument）、Agent 的进展（新的在上）、挂在这件事下的方案和汇报、相关链接。
  * 能看历史版本；机主能移动、归档、恢复（页面列表同一个菜单）。
  */
-import { Fragment, useCallback, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link } from 'react-router';
 import type { ParsedBriefing } from '../../shared/briefing/types';
 import type { FolderTreeResponse, PageDetailResponse, PageResponse, RelatedPageDTO } from '../../shared/web-api';
 import { api, errorMessage } from '../api';
 import { MoveDialog } from '../components/dialogs';
+import { PageCrumbs } from '../components/Crumbs';
 import { PageActionsMenu } from '../components/PageActions';
-import { pageHref, spaceHref } from '../pages/lib/space-view';
+import { pageHref } from '../pages/lib/space-view';
 import { AgentNotesCard, useNotesSeen } from '../review/AgentNotes';
 import { BriefingDocument } from '../review/markdown';
-import { needsDestinationLabel } from '../review/links';
-import { SafeAnchor, webLinkItems } from '../review/note-text';
+import { webLinkItems } from '../review/note-text';
+import { RelatedLinkList } from '../review/Overview';
 import { durationText } from '../../shared/live';
 import { formatDateTime } from '../ui/format';
 import { useForegroundRefresh } from '../ui/foreground';
-import { MarkLabel, StatusChip, StatusMark, VerdictChip } from '../ui/StatusChip';
+import { MarkLabel, StatusChip, StatusMark, TypeTag, VerdictChip } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
-import { DueLine, LiveTag, StageMini, StateLabel, UpdatedLine } from './parts';
+import { DueLine, StageMini, StateLabel, UpdatedLine } from './parts';
 import '../styles/board.css';
 
 export interface LiveViewProps {
@@ -46,7 +47,7 @@ function RelatedRow({ page }: { page: RelatedPageDTO }) {
         </span>
         <span className="lv-rel-main">
           <span className="lv-rel-title">
-            {page.type === 'report' ? <span className="chip type-tag">汇报</span> : null}
+            <TypeTag type={page.type} />
             {page.title || '（无标题）'}
           </span>
           {page.summary ? <span className="lv-rel-sum">{page.summary}</span> : null}
@@ -111,22 +112,12 @@ export function LiveView({ data, parsed, onGoVersion, onFreshDetail }: LiveViewP
         <div className="review-main">
           <header className="r-header">
             <div className="r-top">
-              <nav className="crumbs" aria-label="所在位置">
-                <Link to={spaceHref(space.id, { kind: 'all' })}>{space.name}</Link>
-                {data.page.breadcrumbs.map((b) => (
-                  <Fragment key={b.id}>
-                    <span className="sep" aria-hidden="true">
-                      /
-                    </span>
-                    <Link to={spaceHref(space.id, { kind: 'folder', id: b.id })}>{b.name}</Link>
-                  </Fragment>
-                ))}
-              </nav>
+              <PageCrumbs space={space} breadcrumbs={data.page.breadcrumbs} />
             </div>
             <div className="r-head">
               <h1 tabIndex={-1}>{title}</h1>
               <div className="r-status">
-                <LiveTag type={card.type} />
+                <TypeTag type={card.type} />
                 {archived ? (
                   <StatusChip status="archived" />
                 ) : item && card.state ? (
@@ -264,16 +255,7 @@ export function LiveView({ data, parsed, onGoVersion, onFreshDetail }: LiveViewP
             {links.length > 0 ? (
               <section className="lv-related" aria-label="相关链接">
                 <h2 className="lv-h">相关链接</h2>
-                <ul className="rp-links">
-                  {links.map(({ key, link, text }) => (
-                    <li key={key}>
-                      <SafeAnchor link={link} origin={origin} className="rp-link glass-row">
-                        <span className="rp-link-text">{text}</span>
-                        {needsDestinationLabel(text, link) ? <span className="link-domain">（{link.display}）</span> : null}
-                      </SafeAnchor>
-                    </li>
-                  ))}
-                </ul>
+                <RelatedLinkList items={links} origin={origin} />
               </section>
             ) : null}
           </div>

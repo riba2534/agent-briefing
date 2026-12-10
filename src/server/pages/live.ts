@@ -8,13 +8,14 @@
  */
 import type { AppDeps } from '../context';
 import type { Db } from '../db/db';
-import type { PageRow } from '../auth/rows';
+import type { PageRow, ReviewRow } from '../auth/rows';
 import { isLiveType, type LivePageType, type PageType } from '../../shared/briefing/types';
-import { isStale } from '../../shared/live';
+import { isStale, recentOrder } from '../../shared/live';
 import type { BoardResponse, LiveCardDTO, LiveDetailDTO, PageNotesSummaryDTO, RelatedPageDTO } from '../../shared/web-api';
 import { effectiveStatus, pageUrl } from './common';
+import { PAGE_LIST_SELECT, type PageListRow } from './dto';
 import { noteSummaries } from './notes';
-import { currentPageType } from './page-type';
+import { currentPageType, typeField } from './page-type';
 import { reviewVerdict } from './verdict';
 import { stateSinceOf, versionFields } from './version-fields';
 
@@ -32,43 +33,39 @@ function latestProgress(db: Db, pageIds: string[]): Map<string, string> {
   return out;
 }
 
-/** 卡片要的页面行：页面本身加上所在目录、当前版本的发布时间。 */
-export interface LiveRow extends PageRow {
-  folder_path: string | null;
-  published_at: string;
-}
-
-const LIVE_ROW_SELECT = `
-SELECT p.*, f.path AS folder_path, v.created_at AS published_at
-FROM pages p
-LEFT JOIN folders f ON f.id = p.folder_id
-JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version`;
-
 /** 待处理队列里的一份（未归档、pending），最早来的在前；item 是它挂的事项 slug。 */
 interface QueuedPage {
   id: string;
+  slug: string | null;
   title: string;
   type: 'plan' | 'report';
   item: string | null;
 }
 
-/** 空间的待处理队列（和网页的待处理列表同一个顺序：发布当前版本的时间从早到晚）。 */
-function pendingQueue(db: Db, spaceId: string): QueuedPage[] {
-  const rows = db.all<{ id: string; title: string; current_version: number }>(
-    `SELECT p.id, p.title, p.current_version FROM pages p
-     JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
-     WHERE p.space_id = ? AND p.archived_at IS NULL AND p.status = 'pending'
-     ORDER BY v.created_at ASC, p.id ASC`,
+/**
+ * 空间的待处理队列（和网页的待处理列表同一个顺序：发布当前版本的时间从早到晚）；给了 item 时只要挂在这件事项下的。
+ * 先只扫 pages 表按类型和 item 挑，再只对挑出来的连 page_versions 排序：发布时间排在原文后面，读它要沿着溢出页读。
+ */
+function pendingQueue(db: Db, spaceId: string, item?: string): QueuedPage[] {
+  const picked = new Map<string, QueuedPage>();
+  for (const r of db.all<{ id: string; slug: string | null; title: string; current_version: number }>(
+    `SELECT p.id, p.slug, p.title, p.current_version FROM pages p WHERE p.space_id = ? AND p.archived_at IS NULL AND p.status = 'pending'`,
     spaceId,
-  );
-  const out: QueuedPage[] = [];
-  for (const r of rows) {
+  )) {
     const type = currentPageType(db, r);
     // 启动时已经把活页放回 collected（见 settleLivePages）；万一还有，不算进队列
     if (isLiveType(type)) continue;
-    out.push({ id: r.id, title: r.title, type, item: versionFields(db, r.id, r.current_version).item });
+    const of = versionFields(db, r.id, r.current_version).item;
+    if (item === undefined || of === item) picked.set(r.id, { id: r.id, slug: r.slug, title: r.title, type, item: of });
   }
-  return out;
+  if (picked.size === 0) return [];
+  return db
+    .all<{ id: string }>(
+      `SELECT p.id FROM pages p JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
+       WHERE p.id IN (SELECT value FROM json_each(?)) ORDER BY v.created_at ASC, p.id ASC`,
+      JSON.stringify([...picked.keys()]),
+    )
+    .map((r) => picked.get(r.id)!);
 }
 
 /** 按事项 slug 归组的待处理页面。 */
@@ -90,7 +87,7 @@ interface CardContext {
   pending: Map<string, LiveCardDTO['pending']>;
 }
 
-function toCard(db: Db, row: LiveRow, type: LivePageType, ctx: CardContext): LiveCardDTO {
+function toCard(db: Db, row: PageListRow, type: LivePageType, ctx: CardContext): LiveCardDTO {
   const f = versionFields(db, row.id, row.current_version);
   const item = type === 'item';
   const progress = ctx.progress.get(row.id);
@@ -120,7 +117,7 @@ function toCard(db: Db, row: LiveRow, type: LivePageType, ctx: CardContext): Liv
 }
 
 /** 一批活页行 → 卡片（一次查好进展时间和回复进展摘要）。queue 是同一空间的待处理队列。 */
-function cardsOf(deps: AppDeps, rows: { row: LiveRow; type: LivePageType }[], queue: QueuedPage[]): LiveCardDTO[] {
+function cardsOf(deps: AppDeps, rows: { row: PageListRow; type: LivePageType }[], queue: QueuedPage[]): LiveCardDTO[] {
   const ids = rows.map((r) => r.row.id);
   const ctx: CardContext = {
     now: deps.now(),
@@ -131,27 +128,28 @@ function cardsOf(deps: AppDeps, rows: { row: LiveRow; type: LivePageType }[], qu
   return rows.map(({ row, type }) => toCard(deps.db, row, type, ctx));
 }
 
-/** 最近更新从新到旧。 */
-function byLastUpdate(a: LiveCardDTO, b: LiveCardDTO): number {
-  return a.lastUpdate === b.lastUpdate ? (a.id < b.id ? 1 : -1) : a.lastUpdate < b.lastUpdate ? 1 : -1;
-}
-
 /** 按 id 取卡片要的完整行（连 page_versions 取发布时间，要沿着原文的溢出页读：只对挑出来的页面做）。 */
-function liveRowsByIds(db: Db, ids: string[]): Map<string, LiveRow> {
-  const rows = ids.length === 0 ? [] : db.all<LiveRow>(`${LIVE_ROW_SELECT} WHERE p.id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids));
+function liveRowsByIds(db: Db, ids: string[]): Map<string, PageListRow> {
+  const rows = ids.length === 0 ? [] : db.all<PageListRow>(`${PAGE_LIST_SELECT} WHERE p.id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids));
   return new Map(rows.map((r) => [r.id, r]));
 }
 
-/** 空间里未归档的活页（活页的 status 存 collected，只在这些行里找）。先只扫 pages 表按类型挑，再取完整行。 */
-function liveRowsOfSpace(db: Db, spaceId: string): { row: LiveRow; type: LivePageType }[] {
-  const picked: { id: string; type: LivePageType }[] = [];
-  for (const r of db.all<{ id: string; current_version: number }>(
-    `SELECT p.id, p.current_version FROM pages p WHERE p.space_id = ? AND p.archived_at IS NULL AND p.status = 'collected'`,
-    spaceId,
+/** 范围内（where 限定，条件里只有一个参数）未归档的活页：活页的 status 存 collected，只在这些行里找，只扫 pages 表。 */
+function scanLive(db: Db, where: string, param: string): { space_id: string; id: string; current_version: number; type: LivePageType }[] {
+  const out: { space_id: string; id: string; current_version: number; type: LivePageType }[] = [];
+  for (const r of db.all<{ space_id: string; id: string; current_version: number }>(
+    `SELECT p.space_id, p.id, p.current_version FROM pages p WHERE ${where} AND p.archived_at IS NULL AND p.status = 'collected'`,
+    param,
   )) {
     const type = currentPageType(db, r);
-    if (isLiveType(type)) picked.push({ id: r.id, type });
+    if (isLiveType(type)) out.push({ ...r, type });
   }
+  return out;
+}
+
+/** 空间里未归档的活页：先只扫 pages 表按类型挑，再取完整行。 */
+function liveRowsOfSpace(db: Db, spaceId: string): { row: PageListRow; type: LivePageType }[] {
+  const picked = scanLive(db, 'p.space_id = ?', spaceId);
   const rows = liveRowsByIds(db, picked.map((p) => p.id));
   return picked.flatMap(({ id, type }) => {
     const row = rows.get(id);
@@ -159,15 +157,21 @@ function liveRowsOfSpace(db: Db, spaceId: string): { row: LiveRow; type: LivePag
   });
 }
 
-/** 网页看板（GET /api/web/spaces/:spaceId/board）。 */
-export function boardForWeb(deps: AppDeps, spaceId: string): BoardResponse {
+/** 看板和算它用的待处理队列。 */
+function boardOf(deps: AppDeps, spaceId: string): { board: BoardResponse; queue: QueuedPage[] } {
   const queue = pendingQueue(deps.db, spaceId);
-  const cards = cardsOf(deps, liveRowsOfSpace(deps.db, spaceId), queue).sort(byLastUpdate);
-  return {
+  const cards = cardsOf(deps, liveRowsOfSpace(deps.db, spaceId), queue).sort(recentOrder);
+  const board = {
     displays: cards.filter((c) => c.type === 'display'),
     items: cards.filter((c) => c.type === 'item'),
     pending: { count: queue.length, reports: queue.filter((q) => q.type === 'report').length, first: queue[0]?.id ?? null },
   };
+  return { board, queue };
+}
+
+/** 网页看板（GET /api/web/spaces/:spaceId/board）。 */
+export function boardForWeb(deps: AppDeps, spaceId: string): BoardResponse {
+  return boardOf(deps, spaceId).board;
 }
 
 /** 一张卡片给 Agent 看的样子（snake_case，同 Agent API 的其他字段）。 */
@@ -197,7 +201,7 @@ function agentCard(deps: AppDeps, card: LiveCardDTO, slugs: Map<string, string |
       id: p.id,
       slug: slugs.get(p.id) ?? null,
       title: p.title,
-      ...(p.type === 'report' ? { type: 'report' as const } : {}),
+      ...typeField(p.type),
       url: pageUrl(deps, p.id),
     })),
   };
@@ -205,12 +209,8 @@ function agentCard(deps: AppDeps, card: LiveCardDTO, slugs: Map<string, string |
 
 /** Agent 的看板（GET /api/v1/board）：事项（含已完结）按最近更新从新到旧，展示页同样。 */
 export function boardForAgent(deps: AppDeps, spaceId: string) {
-  const board = boardForWeb(deps, spaceId);
-  const pendingIds = board.items.flatMap((c) => c.pending.map((p) => p.id));
-  const slugs = new Map<string, string | null>();
-  for (const r of deps.db.all<{ id: string; slug: string | null }>('SELECT id, slug FROM pages WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(pendingIds))) {
-    slugs.set(r.id, r.slug);
-  }
+  const { board, queue } = boardOf(deps, spaceId);
+  const slugs = new Map(queue.map((q) => [q.id, q.slug]));
   const items = board.items.map((c) => agentCard(deps, c, slugs));
   const displays = board.displays.map((c) => agentCard(deps, c, slugs));
   const needsYou = board.items.filter((c) => c.state === 'needs_you').length;
@@ -232,10 +232,10 @@ export function boardForAgent(deps: AppDeps, spaceId: string) {
 }
 
 /** 一个活页的卡片（活页详情、Agent API 的 page 对象用）。 */
-export function liveCardOf(deps: AppDeps, page: PageRow, type: LivePageType): LiveCardDTO {
-  const row = deps.db.get<LiveRow>(`${LIVE_ROW_SELECT} WHERE p.id = ?`, page.id);
+function liveCardOf(deps: AppDeps, page: PageRow, type: LivePageType): LiveCardDTO {
+  const row = deps.db.get<PageListRow>(`${PAGE_LIST_SELECT} WHERE p.id = ?`, page.id);
   if (!row) throw new Error(`页面 ${page.id} 不存在`);
-  return cardsOf(deps, [{ row, type }], type === 'item' && row.slug ? pendingQueue(deps.db, row.space_id) : [])[0]!;
+  return cardsOf(deps, [{ row, type }], type === 'item' && row.slug ? pendingQueue(deps.db, row.space_id, row.slug) : [])[0]!;
 }
 
 /** 挂在某件事项（slug）下的方案和汇报（当前版本的 item 是这个 slug），不含已归档；待处理的在前（最早来的在前），其余最新发布的在前。 */
@@ -245,16 +245,23 @@ function relatedPages(db: Db, spaceId: string, slug: string): RelatedPageDTO[] {
     const type = currentPageType(db, r);
     if (!isLiveType(type) && versionFields(db, r.id, r.current_version).item === slug) picked.push({ id: r.id, type });
   }
-  const rows = liveRowsByIds(db, picked.map((p) => p.id));
+  const ids = picked.map((p) => p.id);
+  const rows = liveRowsByIds(db, ids);
+  // 当前版本已提交的批阅（一次查好，不逐个页面查）
+  const submitted = new Map(
+    db
+      .all<Pick<ReviewRow, 'page_id' | 'verdict' | 'answers'>>(
+        `SELECT r.page_id, r.verdict, r.answers FROM reviews r JOIN pages p ON p.id = r.page_id AND r.version = p.current_version
+         WHERE r.state = 'submitted' AND p.id IN (SELECT value FROM json_each(?))`,
+        JSON.stringify(ids),
+      )
+      .map((r) => [r.page_id, r]),
+  );
   const out: RelatedPageDTO[] = [];
   for (const { id, type } of picked) {
     const row = rows.get(id);
     if (!row) continue;
-    const review = db.get<Parameters<typeof reviewVerdict>[0] & { state: string }>(
-      'SELECT * FROM reviews WHERE page_id = ? AND version = ?',
-      row.id,
-      row.current_version,
-    );
+    const review = submitted.get(row.id);
     out.push({
       id: row.id,
       title: row.title,
@@ -263,7 +270,7 @@ function relatedPages(db: Db, spaceId: string, slug: string): RelatedPageDTO[] {
       status: effectiveStatus(row),
       version: row.current_version,
       publishedAt: row.published_at,
-      verdict: review?.state === 'submitted' ? reviewVerdict(review) : null,
+      verdict: review ? reviewVerdict(review) : null,
     });
   }
   const pendingFirst = (p: RelatedPageDTO) => (p.status === 'pending' ? 0 : 1);
@@ -284,7 +291,7 @@ export function liveDetailOf(deps: AppDeps, page: PageRow, type: LivePageType): 
 }
 
 /** 同一空间里 slug 为 slug 的事项（当前版本是 item）；没有或不是事项时为 null。 */
-export function findItem(db: Db, spaceId: string, slug: string): PageRow | null {
+function findItem(db: Db, spaceId: string, slug: string): PageRow | null {
   const page = db.get<PageRow>('SELECT * FROM pages WHERE space_id = ? AND slug = ?', spaceId, slug);
   return page && currentPageType(db, page) === 'item' ? page : null;
 }
@@ -297,18 +304,20 @@ export function itemCardFor(deps: AppDeps, page: PageRow, version: number, type:
   return item ? liveCardOf(deps, item, 'item') : null;
 }
 
-/** 一批空间里未归档的活页数、没完结的事项数、其中等你的数（空间卡片、默认落点）。where 限定空间范围（条件里只有一个参数）。 */
-export function liveCounts(db: Db, where: string, param: string): Map<string, { live: number; items: number; needsYou: number }> {
-  const out = new Map<string, { live: number; items: number; needsYou: number }>();
-  for (const r of db.all<{ space_id: string; id: string; current_version: number }>(
-    `SELECT p.space_id, p.id, p.current_version FROM pages p WHERE ${where} AND p.archived_at IS NULL AND p.status = 'collected'`,
-    param,
-  )) {
-    const type = currentPageType(db, r);
-    if (!isLiveType(type)) continue;
+/** 一个空间里未归档的活页数、没完结的事项数、其中等你的数。 */
+export interface LiveCounts {
+  live: number;
+  items: number;
+  needsYou: number;
+}
+
+/** 一批空间的 LiveCounts（空间卡片、默认落点）。where 限定空间范围（条件里只有一个参数）。 */
+export function liveCounts(db: Db, where: string, param: string): Map<string, LiveCounts> {
+  const out = new Map<string, LiveCounts>();
+  for (const r of scanLive(db, where, param)) {
     const c = out.get(r.space_id) ?? { live: 0, items: 0, needsYou: 0 };
     c.live++;
-    if (type === 'item') {
+    if (r.type === 'item') {
       const state = versionFields(db, r.id, r.current_version).state;
       if (state !== 'done') c.items++;
       if (state === 'needs_you') c.needsYou++;

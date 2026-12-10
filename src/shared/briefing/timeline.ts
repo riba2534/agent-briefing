@@ -3,11 +3,11 @@
  * （src/web/review/blocks/Timeline.tsx）。写错只给 invalid_timeline 警告，这一块按普通代码块显示。
  */
 import type { Code } from 'mdast';
-import { blockFailer, readEnum, readText, warnUnknownFields } from './block-fields';
+import { openYamlBlock, readEnum, readText, warnUnknownFields } from './block-fields';
 import { FLOW_NODE_STATES } from './flow';
 import type { IssueCollector } from './issues';
 import type { TimelineItem } from './types';
-import { entriesOf, parseYaml } from './yaml';
+import { entriesOf } from './yaml';
 
 export const TIMELINE_MAX_ITEMS = 40;
 export const TIMELINE_TIME_MAX = 24;
@@ -32,16 +32,11 @@ export function isTimelineCode(node: Code): boolean {
 
 /** 解析一个顶层的 ```timeline 块；写错时给警告、返回 null。 */
 export function parseTimeline(code: Code, issues: IssueCollector): TimelineItem[] | null {
-  const fenceLine = code.position?.start.line ?? 1;
-  const { fail, failed } = blockFailer(issues, 'invalid_timeline', 'timeline');
-  const parsed = parseYaml(code.value, fenceLine + 1);
-  if (!parsed.ok) {
-    fail(`时间线的 YAML 写法有误：${parsed.message}`, parsed.line, undefined, `值里有「: 」「#」时用引号包起来。${SHAPE_HINT}`);
-    return null;
-  }
-  const root = parsed.root;
-  if (root === null || root.kind !== 'seq' || root.items.length === 0) {
-    fail(root === null || root.kind === 'seq' ? `第 ${fenceLine} 行的时间线是空的` : '时间线要写成列表，每项以「- 」开头', root?.line ?? fenceLine, undefined, SHAPE_HINT);
+  const block = openYamlBlock(code, issues, 'invalid_timeline', 'timeline', '时间线', SHAPE_HINT);
+  if (!block) return null;
+  const { root, fenceLine, fail, failed } = block;
+  if (root.kind !== 'seq' || root.items.length === 0) {
+    fail(root.kind === 'seq' ? `第 ${fenceLine} 行的时间线是空的` : '时间线要写成列表，每项以「- 」开头', root.line, undefined, SHAPE_HINT);
     return null;
   }
   if (root.items.length > TIMELINE_MAX_ITEMS) {

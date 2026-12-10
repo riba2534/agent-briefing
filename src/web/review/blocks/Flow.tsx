@@ -4,15 +4,14 @@
  * 系统设了减少动态效果时不动）。整块不参与选字批注（data-nq），读屏软件读隐藏的文字说明。
  */
 import { useMemo, type ReactNode } from 'react';
+import { FLOW_EDGE_STATES, FLOW_NODE_STATES } from '../../../shared/briefing/flow';
 import type { FlowEdgeState, FlowNodeState, FlowSpec } from '../../../shared/briefing/types';
-import { NO_QUOTE_ATTR } from '../dom-text';
+import { NO_QUOTE as nq } from '../dom-text';
 import { layoutFlow, MARK_W, NOTE_FS } from './flow-layout';
 import { textWidth, useWidth } from './measure';
 
-const nq = { [NO_QUOTE_ATTR]: '' };
-
 export const NODE_STATE_LABEL: Record<FlowNodeState, string> = { done: '完成', current: '进行中', todo: '未开始', problem: '有问题' };
-export const EDGE_STATE_LABEL: Record<FlowEdgeState, string> = { active: '流动中', idle: '空闲', broken: '中断' };
+const EDGE_STATE_LABEL: Record<FlowEdgeState, string> = { active: '流动中', idle: '空闲', broken: '中断' };
 
 export function Flow({ spec }: { spec: FlowSpec }) {
   const [ref, width] = useWidth<HTMLDivElement>(640);
@@ -20,8 +19,8 @@ export function Flow({ spec }: { spec: FlowSpec }) {
   const pad = 2;
   const W = Math.ceil(layout.width) + pad * 2;
   const H = Math.ceil(layout.height) + pad * 2;
-  const nodeStates = (['done', 'current', 'todo', 'problem'] as const).filter((s) => spec.nodes.some((n) => n.state === s));
-  const edgeStates = (['active', 'idle', 'broken'] as const).filter((s) => spec.edges.some((e) => e.state === s));
+  const nodeStates = FLOW_NODE_STATES.filter((s) => spec.nodes.some((n) => n.state === s));
+  const edgeStates = FLOW_EDGE_STATES.filter((s) => spec.edges.some((e) => e.state === s));
   const byId = new Map(spec.nodes.map((n) => [n.id, n]));
   return (
     <figure className={`viz flow is-${layout.dir}${spec.animate ? ' is-animated' : ''}`} data-dir={layout.dir} {...nq}>
