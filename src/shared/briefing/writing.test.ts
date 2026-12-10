@@ -30,6 +30,9 @@ function decision(id: string, extra = ''): string {
   return `\`\`\`decision\nid: ${id}\nquestion: ${id} 选哪个？\ntype: single\noptions: [甲, 乙]\nrecommended: 甲\n${extra}\`\`\`\n`;
 }
 
+/** 1×1 的 PNG（校验能通过的内联图片）。 */
+const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
 /** 一张写对了的关键数字（visual.ts 认定的图）。 */
 const METRICS = '```metrics\n- { label: 耗时, value: 3 秒 }\n```\n';
 
@@ -45,6 +48,18 @@ describe('readingChars：机主要读的字数', () => {
     );
     expect(r.errors).toEqual([]);
     expect(r.blocks.map(readingChars)).toEqual([10, 0, 0, 0, 0, 0]);
+  });
+
+  it('段落、列表里嵌了内联图片：只不算图片自己的说明，其余的字照算；只有一张图的段落算 0', () => {
+    const img = (alt: string) => `![${alt}](data:image/png;base64,${PNG_1PX})`;
+    const r = parse(`${FM}${text(10)}${img('图注十个字图注十个字')}${text(5)}\n\n- ${text(30)} ${img('图标')}\n- ${text(20)}\n\n${img('只有一张图')}\n`);
+    expect(r.errors).toEqual([]);
+    expect(r.blocks.map(readingChars)).toEqual([15, 51, 0]);
+  });
+
+  it('一个很长的列表里嵌了一张小图标：照样报 long_page；有了这张图不报 no_visual', () => {
+    const r = parse(`${FM}- ${text(PLAN_BODY_MAX + 100)} ![图标](data:image/png;base64,${PNG_1PX})\n`);
+    expect(codes(r)).toEqual(['long_page']);
   });
 
   it('写错的关键数字按普通代码块，也不算字', () => {

@@ -6,15 +6,16 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import type { ChartSpec } from '../../../shared/briefing/types';
 import { NO_QUOTE as nq } from '../dom-text';
-import { arcPath, barPath, labelEvery, niceTicks, stackTotal, valueDomain } from './chart-layout';
+import { arcPath, barPath, labelEvery, niceTicks, stackTotal, unitPos, valueDomain } from './chart-layout';
 import { formatCompact, formatPercent, formatValue, textWidth, tickFormatter, truncate, useWidth, withUnit } from './measure';
 
 /** 坐标轴、图例、提示框的字号。 */
 const FS = 12;
 const KIND: Record<ChartSpec['type'], string> = { bar: '柱状图', line: '折线图', area: '面积图', pie: '饼图', donut: '环形图' };
 
-export function Chart({ spec }: { spec: ChartSpec }) {
-  const [ref, width] = useWidth<HTMLDivElement>(640);
+/** initialWidth：量到容器宽度之前（第一次渲染、服务端渲染）按多宽排版。 */
+export function Chart({ spec, initialWidth = 640 }: { spec: ChartSpec; initialWidth?: number }) {
+  const [ref, width] = useWidth<HTMLDivElement>(initialWidth);
   const pie = spec.type === 'pie' || spec.type === 'donut';
   return (
     <figure className={`viz chart chart-${spec.type}`} {...nq}>
@@ -45,7 +46,8 @@ function Legend({ spec }: { spec: ChartSpec }) {
 
 /** 给读屏软件的文字说明：图的类型和标题，然后每个类别一行数值。 */
 function ChartText({ spec }: { spec: ChartSpec }) {
-  const total = spec.series[0]!.values.reduce((a, b) => a + b, 0);
+  const sum = spec.series[0]!.values.reduce((a, b) => a + b, 0);
+  const total = Number.isFinite(sum) && sum > 0 ? sum : 1;
   const pie = spec.type === 'pie' || spec.type === 'donut';
   const multi = spec.series.length > 1;
   return (
@@ -202,15 +204,18 @@ function verticalGeometry(spec: ChartSpec, width: number): Geometry {
   const [lo, hi] = valueDomain(spec);
   const ticks = niceTicks(lo, hi, width < 480 ? 4 : 5);
   const fmtTick = tickFormatter(ticks.step, Math.max(Math.abs(ticks.min), Math.abs(ticks.max)));
-  const left = Math.ceil(Math.max(...ticks.values.map((v) => textWidth(fmtTick(v), FS)))) + 10;
+  const W = Math.max(width, 160);
+  // 刻度文字最多占宽度的 45%，再长的截断（数值范围有上限，正常到不了）
+  const tickMax = Math.round(W * 0.45) - 10;
+  const tickW = Math.min(tickMax, Math.max(0, ...ticks.values.map((v) => textWidth(fmtTick(v), FS))));
+  const left = Math.ceil(tickW) + 10;
   // 「单位：…」一行（基线在 15，Firefox 量文字框按字体的上伸部算，离顶边要留够）
   const top = (spec.unit ? 26 : 8) + (isBar ? 12 : 4);
-  const W = Math.max(width, 160);
   const plot = { x: left, y: top, w: Math.max(40, W - left - 8), h: plotH };
   const H = top + plotH + 26;
   const step = plot.w / n;
   const cx = (i: number) => plot.x + step * (i + 0.5);
-  const y = (v: number) => plot.y + (plot.h * (ticks.max - v)) / (ticks.max - ticks.min);
+  const y = (v: number) => plot.y + plot.h * (1 - unitPos(v, ticks.min, ticks.max));
   const y0 = y(Math.min(Math.max(0, ticks.min), ticks.max));
 
   const grid = (
@@ -219,14 +224,14 @@ function verticalGeometry(spec: ChartSpec, width: number): Geometry {
         <g key={v}>
           <line className={v === 0 ? 'viz-zero' : 'viz-grid'} x1={plot.x} x2={plot.x + plot.w} y1={y(v)} y2={y(v)} />
           <text className="viz-axis-text" x={plot.x - 8} y={y(v) + 4} textAnchor="end">
-            {fmtTick(v)}
+            {truncate(fmtTick(v), tickMax, FS)}
           </text>
         </g>
       ))}
     </g>
   );
 
-  const widest = Math.max(...spec.categories.map((c) => textWidth(c, FS)));
+  const widest = Math.max(0, ...spec.categories.map((c) => textWidth(c, FS)));
   const { every, maxWidth } = labelEvery(step, widest);
   const xLabels = spec.categories.map((c, i) =>
     i % every === 0 ? (
@@ -337,14 +342,14 @@ function horizontalGeometry(spec: ChartSpec, width: number): Geometry {
   const [lo, hi] = valueDomain(spec);
   const ticks = niceTicks(lo, hi, W < 480 ? 3 : 5);
   const fmtTick = tickFormatter(ticks.step, Math.max(Math.abs(ticks.min), Math.abs(ticks.max)));
-  const catW = Math.min(Math.max(...spec.categories.map((c) => textWidth(c, FS))), W * 0.36);
+  const catW = Math.min(Math.max(0, ...spec.categories.map((c) => textWidth(c, FS))), W * 0.36);
   const left = Math.ceil(catW) + 12;
   const segs = segments(spec);
   const items = spec.stacked
     ? spec.categories.map((_, i) => ({ i, j: -1, v: stackTotal(spec, i) }))
     : spec.series.flatMap((s, j) => s.values.map((v, i) => ({ i, j, v })));
   const showValues = single || thick >= 11;
-  const valueW = showValues ? Math.max(...items.map((it) => textWidth(formatCompact(it.v), FS))) : 0;
+  const valueW = showValues ? Math.min(W * 0.25, Math.max(0, ...items.map((it) => textWidth(formatCompact(it.v), FS)))) : 0;
   const top = spec.unit ? 26 : 6;
   const plot = { x: left, y: top, w: Math.max(40, W - left - 10 - (showValues ? valueW + 6 : 0)), h: n * rowH };
   // 有负数时左边也要留出数值标注的位置
@@ -353,18 +358,24 @@ function horizontalGeometry(spec: ChartSpec, width: number): Geometry {
     plot.w = Math.max(40, plot.w - valueW - 6);
   }
   const H = top + plot.h + 24;
-  const x = (v: number) => plot.x + (plot.w * (v - ticks.min)) / (ticks.max - ticks.min);
+  const x = (v: number) => plot.x + plot.w * unitPos(v, ticks.min, ticks.max);
+  // 底下的刻度文字放不下时隔几个显示一个
+  const tickTexts = ticks.values.map((v) => truncate(fmtTick(v), plot.w / 2, FS));
+  const tickGap = plot.w / Math.max(1, ticks.values.length - 1);
+  const tickEvery = Math.max(1, Math.ceil((Math.max(0, ...tickTexts.map((t) => textWidth(t, FS))) + 8) / tickGap));
   const cy = (i: number) => plot.y + rowH * (i + 0.5);
   const barY = (i: number, j: number) => (single ? cy(i) - thick / 2 : cy(i) - (m * thick + (m - 1) * 2) / 2 + j * (thick + 2));
 
   const grid = (
     <g>
-      {ticks.values.map((v) => (
+      {ticks.values.map((v, k) => (
         <g key={v}>
           <line className={v === 0 ? 'viz-zero' : 'viz-grid'} x1={x(v)} x2={x(v)} y1={plot.y} y2={plot.y + plot.h} />
-          <text className="viz-axis-text" x={x(v)} y={plot.y + plot.h + 17} textAnchor="middle">
-            {fmtTick(v)}
-          </text>
+          {k % tickEvery === 0 ? (
+            <text className="viz-axis-text" x={x(v)} y={plot.y + plot.h + 17} textAnchor="middle">
+              {tickTexts[k]}
+            </text>
+          ) : null}
         </g>
       ))}
     </g>
@@ -425,7 +436,9 @@ function Pie({ spec, width }: { spec: ChartSpec; width: number }) {
   const root = useRef<HTMLDivElement | null>(null);
   useDismiss(root, active, setActive);
   const values = spec.series[0]!.values;
-  const total = values.reduce((a, b) => a + b, 0);
+  const sum = values.reduce((a, b) => a + b, 0);
+  // 解析器保证合计是正的有限数；兜一层，算不出时一块都不画，也不出 NaN
+  const total = Number.isFinite(sum) && sum > 0 ? sum : 1;
   const D = Math.min(Math.max(width, 120), width < 480 ? 200 : 220);
   const r = D / 2 - 2;
   const donut = spec.type === 'donut';

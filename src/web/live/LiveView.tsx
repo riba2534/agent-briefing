@@ -4,7 +4,7 @@
  * 下面依次是正文（和批阅页同一套渲染 BriefingDocument）、Agent 的进展（新的在上）、挂在这件事下的方案和汇报、相关链接。
  * 能看历史版本；机主能移动、归档、恢复（页面列表同一个菜单）。
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import type { ParsedBriefing } from '../../shared/briefing/types';
 import type { FolderTreeResponse, PageDetailResponse, PageResponse, RelatedPageDTO } from '../../shared/web-api';
@@ -23,6 +23,7 @@ import { useForegroundRefresh } from '../ui/foreground';
 import { MarkLabel, StatusChip, StatusMark, TypeTag, VerdictChip } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
 import { DueLine, StageMini, StateLabel, UpdatedLine } from './parts';
+import { LatestOnly, loadLatest } from './refetch';
 import '../styles/board.css';
 
 export interface LiveViewProps {
@@ -71,10 +72,16 @@ export function LiveView({ data, parsed, onGoVersion, onFreshDetail }: LiveViewP
   const [busy, setBusy] = useState(false);
   const [moveTree, setMoveTree] = useState<FolderTreeResponse | null>(null);
 
-  const refetch = useCallback(async () => {
+  // 卸载后（切到别的版本、别的页面）回来的响应丢掉；几次刷新同时在途时只认最后发出的那次（同 ReviewView 的 refreshDetail）
+  const [guard] = useState(() => new LatestOnly());
+  useEffect(() => {
+    guard.attach();
+    return () => guard.detach();
+  }, [guard]);
+  const refetch = useCallback(() => {
     const query = isCurrent ? '' : `?version=${version}`;
-    onFreshDetail(await api<PageDetailResponse>('GET', `/api/web/pages/${encodeURIComponent(pageId)}${query}`));
-  }, [isCurrent, version, pageId, onFreshDetail]);
+    return loadLatest(guard, () => api<PageDetailResponse>('GET', `/api/web/pages/${encodeURIComponent(pageId)}${query}`), onFreshDetail);
+  }, [guard, isCurrent, version, pageId, onFreshDetail]);
   // 回到前台、恢复联网时原地换上新详情（Agent 可能刚更新过）
   useForegroundRefresh(() => void refetch().catch(() => undefined));
 
@@ -102,8 +109,12 @@ export function LiveView({ data, parsed, onGoVersion, onFreshDetail }: LiveViewP
     }
   };
 
-  const item = card.type === 'item';
-  const waitedSince = item && card.state === 'needs_you' && card.stateSince ? Date.parse(card.stateSince) : NaN;
+  // 页头按正在看的这一版自己的类型和字段显示（事项和展示页之间可以互换，旧版本可能是另一种）；挂在下面的页面按当前版本
+  const viewType = fm?.type === 'item' || fm?.type === 'display' ? fm.type : card.type;
+  const item = viewType === 'item';
+  const state = isCurrent ? card.state : (fm?.state ?? null);
+  // 「已等多久」只对当前版本有意义
+  const waitedSince = isCurrent && item && card.state === 'needs_you' && card.stateSince ? Date.parse(card.stateSince) : NaN;
   const links = webLinkItems(fm?.links);
 
   return (
@@ -117,11 +128,11 @@ export function LiveView({ data, parsed, onGoVersion, onFreshDetail }: LiveViewP
             <div className="r-head">
               <h1 tabIndex={-1}>{title}</h1>
               <div className="r-status">
-                <TypeTag type={card.type} />
+                <TypeTag type={viewType} />
                 {archived ? (
                   <StatusChip status="archived" />
-                ) : item && card.state ? (
-                  <StateLabel state={card.state} />
+                ) : item && state ? (
+                  <StateLabel state={state} />
                 ) : (
                   <MarkLabel kind="halo">展示中</MarkLabel>
                 )}
@@ -212,7 +223,7 @@ export function LiveView({ data, parsed, onGoVersion, onFreshDetail }: LiveViewP
                 ) : null}
                 <div className="lv-facts">
                   {fm?.due ? <DueLine due={fm.due} state={fm.state} /> : null}
-                  {isCurrent && Number.isFinite(waitedSince) ? <span className="lv-waited">已等 {durationText(Date.now() - waitedSince)}</span> : null}
+                  {Number.isFinite(waitedSince) ? <span className="lv-waited">已等 {durationText(Date.now() - waitedSince)}</span> : null}
                 </div>
               </div>
             ) : null}
@@ -235,7 +246,7 @@ export function LiveView({ data, parsed, onGoVersion, onFreshDetail }: LiveViewP
           <div className="lv-after">
             <AgentNotesCard items={newestFirst} inList={{ count: 0, unseen: 0 }} fresh={fresh} origin={origin} onShowAnnotations={() => undefined} />
 
-            {item ? (
+            {card.type === 'item' ? (
               <section className="lv-related" aria-label="相关页面">
                 <h2 className="lv-h">挂在这件事下的方案和汇报</h2>
                 {related.length > 0 ? (

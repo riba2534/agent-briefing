@@ -179,6 +179,36 @@ describe('活页阅读视图', () => {
     expect(html).toContain('第 2 版（最新）');
   });
 
+  it('看旧版本：页头按那一版自己的类型和字段显示，没有 next、due 时不留空块，「已等多久」只在当前版本', () => {
+    const d = detail();
+    const oldItem = ['---', 'title: 数据库每日备份', 'type: item', 'slug: db-backup', 'summary: 第一版的现状', 'state: working', '---', '', '正文'].join('\n');
+    const oldDisplay = ['---', 'title: 数据库每日备份', 'type: display', 'slug: db-backup', 'summary: 当时还是展示页', '---', '', '正文'].join('\n');
+    const render = (source: string) =>
+      wrap(
+        <LiveView
+          data={{ ...d, version: { ...d.version, version: 1, source, isCurrent: false } }}
+          parsed={parseBriefing(source)}
+          onGoVersion={() => {}}
+          onFreshDetail={() => {}}
+        />,
+      );
+    // 当前版本是等你、等了 5 小时；第 1 版是 Agent 在做，没写 next、due
+    const item = render(oldItem);
+    expect(item).not.toContain('lv-head-next');
+    expect(item).not.toContain('已等');
+    const status = item.slice(item.indexOf('class="r-status"'), item.indexOf('class="lv-acts"'));
+    expect(status).toContain('Agent 在做');
+    expect(status).not.toContain('等你');
+    // 第 1 版是展示页：页头是展示页的样子，挂在下面的页面照旧按当前版本（事项）列出
+    const display = render(oldDisplay);
+    expect(display).toContain('type-tag">展示');
+    expect(display).toContain('lv-head plate-soft is-display');
+    expect(display).toContain('展示中');
+    expect(display).toContain('挂在这件事下的方案和汇报');
+    // 当前版本照常显示已等多久
+    expect(wrap(<LiveView data={d} parsed={parsed} onGoVersion={() => {}} onFreshDetail={() => {}} />)).toContain('class="lv-waited">已等');
+  });
+
   it('已归档：页头写已归档，给恢复；看旧版本：提示不是最新的', () => {
     const archived = wrap(<LiveView data={detail({ status: 'archived' })} parsed={parsed} onGoVersion={() => {}} onFreshDetail={() => {}} />);
     expect(archived).toContain('已归档');
@@ -197,6 +227,16 @@ describe('批阅页的事项条、空间卡片、页面列表', () => {
     expect(html).toContain('等你');
     expect(html).toContain('第 2/2 步 · b');
     expect(html).toContain('pg_item 的现状');
+    expect(html).toMatch(/href="\/p\/pg_item"[^>]*>看这件事的梳理/);
+  });
+
+  it('事项条：事项已归档时写「已归档」，不显示状态和阶段，现状写成归档前的', () => {
+    const html = wrap(<ItemBar card={card('pg_item', { title: '数据库每日备份', state: 'needs_you', stage: { steps: ['a', 'b'], current: 'b' }, archived: true })} />);
+    expect(html).toContain('item-bar is-archived');
+    expect(html).toContain('已归档');
+    expect(html).not.toContain('等你');
+    expect(html).not.toContain('第 2/2 步');
+    expect(html).toMatch(/归档前<\/span>pg_item 的现状/);
     expect(html).toMatch(/href="\/p\/pg_item"[^>]*>看这件事的梳理/);
   });
 

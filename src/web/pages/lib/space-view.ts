@@ -147,11 +147,12 @@ export function liveInView(list: Pick<PageListResponse, 'typeCounts'> | null, ty
 }
 
 /**
- * 这一屏有没有汇报的迹象：地址里已经在筛类型、空间里有待阅的汇报，或者这个范围里有汇报（接口的 typeCounts，旧服务端没有）。
+ * 这一屏有没有汇报的迹象：地址里在筛汇报、空间里有待阅的汇报，或者这个范围里有汇报（接口的 typeCounts，旧服务端没有）。
  * 有的话显示类型筛选（还要接口给了 typeCounts）、用两类都通顺的说法；只用方案的空间一律没有，列表和以前一样。
+ * 筛的是方案、事项、展示页时不算：只有方案和活页的空间，筛完叫法还是待批阅、已批阅（活页不进待处理 / 已处理）。
  */
 export function reportsInView(list: Pick<PageListResponse, 'typeCounts'> | null, type: PageTypeFilter, pendingReports: number | undefined): boolean {
-  if (type !== 'all' || (pendingReports ?? 0) > 0) return true;
+  if (type === 'report' || (pendingReports ?? 0) > 0) return true;
   return (list?.typeCounts?.report ?? 0) > 0;
 }
 

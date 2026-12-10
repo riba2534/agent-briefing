@@ -20,6 +20,7 @@ import { ReviewView } from './ReviewView';
 import { ItemBar } from '../live/ItemBar';
 import { LiveView } from '../live/LiveView';
 import { BoxScope } from './blocks/Box';
+import { detailMatchesRoute } from '../live/refetch';
 import '../styles/review.css';
 
 type LoadState =
@@ -126,7 +127,12 @@ export default function ReviewPage() {
       setAdvancedFrom(null);
     }
   }, []);
-  const freshLiveDetail = useCallback((detail: PageDetailResponse) => setState({ status: 'ready', data: detail }), []);
+  // 活页刷新回来时核对一次：请求在途时机主换了版本、跳到了别的页面，这份详情就不是地址栏上的了，丢掉
+  const routeRef = useRef({ pageId, v });
+  routeRef.current = { pageId, v };
+  const freshLiveDetail = useCallback((detail: PageDetailResponse) => {
+    if (detailMatchesRoute(detail, routeRef.current)) setState({ status: 'ready', data: detail });
+  }, []);
   const goVersion = useCallback(
     (version: number | null) => {
       navigate(pageHref(pageId, version));

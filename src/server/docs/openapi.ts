@@ -456,6 +456,17 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
                 '只在细项上出现。true：用户没展开（没作答、也没写备注），结论是 approve、revise 时照推荐执行，不用再问（skipped 仍为 true，answer 为 null）；' +
                 'false：用户作答过、只写了备注，或者是没有推荐的填空题细项',
             },
+            minor_notice: {
+              type: 'object',
+              description:
+                '只在没作答、但页面上提示过用户看一眼的细项上出现（说明文档 #decision）：recommendation_changed 推荐和他在第 version 版见到的不同（before 是当时的推荐项），' +
+                'previous_answer 他在第 version 版答过、这一版没沿用上（before 是当时选的、填的）。by_recommendation 照常，结论是 approve、revise 时照推荐执行',
+              properties: {
+                reason: { type: 'string', enum: ['recommendation_changed', 'previous_answer'] },
+                version: { type: 'integer' },
+                before: strArray,
+              },
+            },
           },
         },
         ReviewAnnotation: {

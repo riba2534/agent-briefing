@@ -193,3 +193,87 @@ describe('概要卡', () => {
     expect(decHtml(html, 'format')).toContain('<span class="num" aria-hidden="true">2</span>');
   });
 });
+
+/** 第 1 版的批阅（已提交）：format 当时的推荐和选项、各题答案。 */
+function prevReview(over: { formatRec?: string[]; formatOptions?: Record<string, string>; answers?: ReviewAnswers } = {}): PageDetailResponse['previousReview'] {
+  return {
+    version: 1,
+    answers: over.answers ?? { storage: ans(['o1']) },
+    comment: '',
+    submitted: true,
+    decisions: {
+      storage: { question: '存到哪里？', recommended: ['o1'], options: { o1: '对象存储', o2: '家里的 NAS' } },
+      format: { question: '压缩格式？', recommended: over.formatRec ?? ['o1'], options: over.formatOptions ?? { o1: 'zstd', o2: 'gzip' } },
+      retention: { question: '保留多久？', recommended: ['o2'], options: { o1: '7 天', o2: '30 天' } },
+      label: { question: '文件名前缀？', recommended: [], options: {} },
+    },
+  };
+}
+
+/** 概要卡主清单（「另有 N 项细节」之前）的 HTML。 */
+function mainList(html: string): string {
+  const ov = overview(html);
+  const start = ov.indexOf('<div class="todo-list">');
+  const end = ov.indexOf('<div class="ov-minor">');
+  return ov.slice(start, end < 0 ? undefined : end);
+}
+
+describe('要看一眼的细项', () => {
+  it('场景 A：推荐和上次见到的不一样、机主没表过态：不收起，卡片写明推荐从什么改成什么；概要卡列在主清单里标原因；「下一题」不跳过它', () => {
+    const html = render(detail({ previousReview: prevReview({ formatRec: ['o2'] }), review: review({ storage: ans(['o1']), retention: ans(['o2']) }) }));
+    const format = decHtml(html, 'format');
+    expect(format).toMatch(/^<div class="dec minor" id="dec-format">/);
+    expect(text(format)).toContain('推荐和第 1 版不同：当时是「gzip」，现在是「zstd」');
+    const list = mainList(html);
+    expect(list).toContain('压缩格式？');
+    expect(text(list)).toContain('推荐和第 1 版不同：当时是「gzip」，现在是「zstd」');
+    expect(list).toContain('<span class="opt-tag">（细项）</span>');
+    expect(overview(html)).toContain('另有 1 项细节，不改就按推荐办');
+    // 主要的题都答了，还剩要看一眼的细项：「下一题」还在，进度环不打勾
+    expect(html).toContain('class="btn sm fill next-btn"');
+    expect(html).not.toContain('ring-check');
+  });
+
+  it('场景 B：上一版亲手答过、这一版推荐变了：概要卡主清单里标「推荐已改为 …」，不藏在「另有 N 项细节」里', () => {
+    const html = render(detail({ previousReview: prevReview({ formatRec: ['o2'], answers: { storage: ans(['o1']), format: ans(['o2']) } }) }));
+    const list = mainList(html);
+    expect(text(list)).toContain('压缩格式？');
+    expect(text(list)).toContain('你选：gzip');
+    expect(text(list)).toContain('推荐已改为 zstd');
+    expect(decHtml(html, 'format')).toContain('推荐已改');
+  });
+
+  it('场景 C：上一版亲手选的选项这一版没了：不收起，概要卡主清单写上一版选的已经没有了', () => {
+    const html = render(
+      detail({ previousReview: prevReview({ formatOptions: { o1: 'zstd', o2: 'gzip', o9: 'lz4' }, answers: { storage: ans(['o1']), format: ans(['o9']) } }) }),
+    );
+    expect(decHtml(html, 'format')).toMatch(/^<div class="dec minor" id="dec-format">/);
+    expect(text(mainList(html))).toContain('第 1 版选的「lz4」这一版已经没有了，需要重新选');
+  });
+
+  it('推荐没变、以前也没答过：照常收起', () => {
+    const html = render(detail({ previousReview: prevReview() }));
+    expect(decHtml(html, 'format')).toMatch(/^<div class="dec-mini" id="dec-format">/);
+    expect(mainList(html)).not.toContain('压缩格式？');
+  });
+});
+
+describe('提交以后的只读页', () => {
+  const submittedWith = (verdict: 'approve' | 'reject', exactVerdict?: 'not_mine') =>
+    render(detail({ review: review({ storage: ans(['o1']) }, { state: 'submitted', verdict, exactVerdict, submittedAt: '2026-12-02T03:00:00Z' }) }));
+
+  it('否决、不归我管之后：收起的细项和概要卡不说按推荐办，只说没展开', () => {
+    for (const html of [submittedWith('reject'), submittedWith('reject', 'not_mine')]) {
+      expect(text(decHtml(html, 'format'))).toBe('细项：压缩格式？，没展开（推荐：zstd）展开');
+      expect(text(decHtml(html, 'label'))).toBe('细项：文件名前缀？，没展开展开');
+      expect(overview(html)).toMatch(/aria-expanded="false">.*另有 2 项细节<\/button>/);
+      expect(overview(html)).not.toContain('按推荐办');
+    }
+  });
+
+  it('同意之后照旧写按推荐', () => {
+    const html = submittedWith('approve');
+    expect(text(decHtml(html, 'format'))).toBe('细项：压缩格式？，按推荐：zstd展开');
+    expect(overview(html)).toContain('另有 2 项细节，不改就按推荐办');
+  });
+});

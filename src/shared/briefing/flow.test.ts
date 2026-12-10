@@ -2,6 +2,7 @@
  * ```flow 和 ```timeline 代码块：写法、默认值、上限；写错只给 invalid_flow / invalid_timeline 警告，按普通代码块显示。
  */
 import { describe, expect, it } from 'vitest';
+import { BLOCK_WARNINGS_MAX } from './block-fields';
 import { FLOW_MAX_EDGES, FLOW_MAX_NODES } from './flow';
 import { parseBriefing } from './parse';
 import { TIMELINE_MAX_ITEMS } from './timeline';
@@ -170,5 +171,29 @@ describe('```timeline', () => {
     const r = parse('timeline', '- { time: 1, title: x, owner: 张三 }');
     expect(last(r).timeline).toHaveLength(1);
     expect(blockWarnings(r).map((w) => [w.code, w.field, w.docs])).toEqual([['unknown_field', 'owner', `${DOCS}#timeline`]]);
+  });
+});
+
+describe('图块的警告条数有上限', () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => `z${i}: 1`).join(', ');
+
+  it('链路图节点、连线里成千个不认识的字段：最多列 20 条，另加一条「另有 N 处」', () => {
+    const r = parse('flow', `nodes:\n  - { id: a, ${many(2000)} }\n  - b\nedges:\n  - { from: a, to: b, ${many(2000)} }`);
+    const w = blockWarnings(r);
+    expect(w).toHaveLength(BLOCK_WARNINGS_MAX + 1);
+    expect(w.at(-1)!.message).toContain(`另有 ${4000 - BLOCK_WARNINGS_MAX} 处`);
+    expect(last(r).flow).toBeDefined();
+  });
+
+  it('时间线：项数超上限时先拦下（只记一条）；每项里成千个不认识的字段也有上限', () => {
+    const items = Array.from({ length: 3000 }, (_, i) => `- { time: ${i} }`).join('\n');
+    expect(parse('timeline', items).warnings.filter((w) => w.code === 'invalid_timeline')).toHaveLength(1);
+    const r = parse('timeline', `- { time: 1, title: x, ${many(3000)} }`);
+    expect(blockWarnings(r)).toHaveLength(BLOCK_WARNINGS_MAX + 1);
+  });
+
+  it('关键数字：项数超上限时先拦下，不逐项校验', () => {
+    const r = parse('metrics', Array.from({ length: 3000 }, (_, i) => `m${i}: ""`).join('\n'));
+    expect(r.warnings.filter((w) => w.code === 'invalid_metrics').map((w) => w.message)).toEqual([expect.stringContaining('最多 12 项，现在有 3000 项')]);
   });
 });
