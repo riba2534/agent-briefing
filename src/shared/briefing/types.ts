@@ -43,10 +43,43 @@ export interface CommentReply {
 export const NOTE_TEXT_MAX_CHARS = 1000;
 
 /**
- * 页面类型：plan 方案（默认，用户作答、给结论）；report 汇报（用户看完点「已阅」，可以写批注）。
- * 由 front matter 的 type 字段决定，按版本算：同一个页面的不同版本可以是不同类型。
+ * 页面类型：plan 方案（默认，用户作答、给结论）；report 汇报（用户看完点「已阅」，可以写批注）；
+ * item 事项、display 展示页（合称活页：Agent 用同一个 slug 原地更新，不进待处理 / 已处理队列）。
+ * 由 front matter 的 type 字段决定，按版本算：同一个页面的不同版本可以是不同类型（方案、汇报和活页之间不能互换，见服务端 publish.ts）。
  */
-export type PageType = 'plan' | 'report';
+export type PageType = 'plan' | 'report' | 'item' | 'display';
+
+/** 活页的两种类型。 */
+export type LivePageType = Extract<PageType, 'item' | 'display'>;
+
+export const LIVE_PAGE_TYPES: readonly LivePageType[] = ['item', 'display'];
+
+/** 是不是活页（事项、展示页）：不用批阅，没有结论，不进待处理 / 已处理队列。 */
+export function isLiveType(type: PageType | null | undefined): type is LivePageType {
+  return type === 'item' || type === 'display';
+}
+
+/** 事项的状态（看板按它分列）：等你 / Agent 在做 / 等外部 / 先放着 / 已完结。 */
+export type ItemState = 'needs_you' | 'working' | 'waiting' | 'on_hold' | 'done';
+
+export const ITEM_STATES: readonly ItemState[] = ['needs_you', 'working', 'waiting', 'on_hold', 'done'];
+
+export const ITEM_STATE_LABEL: Record<ItemState, string> = {
+  needs_you: '等你',
+  working: 'Agent 在做',
+  waiting: '等外部',
+  on_hold: '先放着',
+  done: '已完结',
+};
+
+/** 事项的 next（下一步是什么、等谁做）最多几个字。 */
+export const NEXT_MAX_CHARS = 120;
+
+/** front matter 的 refresh（预期多久更新一次）：原样的写法（30m、4h、1d）和换算成的分钟数（1 分钟到 30 天）。 */
+export interface RefreshSpec {
+  text: string;
+  minutes: number;
+}
 
 /** 汇报的结果状态：完成 / 部分完成 / 受阻 / 失败。 */
 export type ReportOutcome = 'done' | 'partial' | 'blocked' | 'failed';
@@ -91,13 +124,23 @@ export interface FrontMatter {
   commentReplies: CommentReply[];
   /** 汇报的结果状态；没写或是方案时为 null。 */
   outcome: ReportOutcome | null;
-  /** 汇报的相关链接；没写或是方案时为空数组。 */
+  /** 汇报和活页的相关链接；没写或是方案时为空数组。 */
   links: RelatedLink[];
   /**
    * 这一版改了什么：Agent 发新版本时写的一句话（可多行），显示在页首，和自动标出的改动放在一起。
    * 方案和汇报都能用；没写为 null。第 1 版写了也照样显示（没有上一版可比）。
    */
   changes: string | null;
+  /** 事项的状态（事项必填）；不是事项、没写或写错时为 null。 */
+  state: ItemState | null;
+  /** 事项的下一步：是什么、等谁做（最多 NEXT_MAX_CHARS 字）；不是事项或没写为 null。 */
+  next: string | null;
+  /** 事项的截止日期 YYYY-MM-DD；不是事项或没写为 null。 */
+  due: string | null;
+  /** 活页预期多久更新一次；不是活页或没写为 null。 */
+  refresh: RefreshSpec | null;
+  /** 方案、汇报挂在哪件事项上（事项的 slug）；活页或没写为 null。 */
+  item: string | null;
 }
 
 /** slug 规则：小写字母、数字、连字符，1–80 位，不能以连字符开头或结尾，不能以 pg_ 开头。 */

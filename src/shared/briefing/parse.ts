@@ -11,6 +11,7 @@ import { IssueCollector, sortIssues } from './issues';
 import { extractAlert, extractDetails, markNestedAlerts, sanitizeBody } from './markdown';
 import { isMetricsCode, parseMetrics } from './metrics';
 import {
+  isLiveType,
   MAX_SOURCE_BYTES,
   type BriefingBlock,
   type Decision,
@@ -117,6 +118,20 @@ export function parseBriefing(source: string, options: ParseOptions = {}): Parse
         hint: '需要用户拍板的事请发成方案：去掉 front matter 里的 type: report；只是汇报就把这道题改写成正文',
       });
     }
+  }
+  // 活页（事项、展示页）没有批阅：不能放选择题，也不按方案、汇报的章节给警告（事项的正文可以为空）
+  const liveType = isLiveType(frontMatter?.type) ? frontMatter.type : null;
+  if (liveType) {
+    const noun = liveType === 'item' ? '事项' : '展示页';
+    for (const d of decisions) {
+      issues.error('decision_in_live', `${noun}里不能放选择题（${d.id}）：${noun}没有批阅，不会有人作答`, liveType, {
+        line: d.line,
+        field: 'type',
+        hint: '需要用户拍板的事另发一份方案（不写 type），在它的 front matter 里写 item: <事项的 slug> 挂到这件事上；这里把题目改写成正文',
+      });
+    }
+    const errors = sortIssues(issues.errors);
+    return { ok: errors.length === 0, frontMatter, blocks, decisions, toc, errors, warnings: sortIssues(issues.warnings) };
   }
 
   const sections = isReport ? REPORT_SECTIONS : RECOMMENDED_SECTIONS;
