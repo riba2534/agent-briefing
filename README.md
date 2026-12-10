@@ -192,7 +192,7 @@ curl -sS -X POST "$BRIEFING_URL/api/v1/pages" -H "Authorization: Bearer $BRIEFIN
 }
 ```
 
-`warnings` 只是提醒，不影响建页面：页面写得太长（`long_page`）、第一道题之前铺垫太长（`long_lead`）、主要的题太多（`many_decisions`）、字多却没有一张图（`no_visual`）时会在这里提醒，写法见说明文档的「怎么写才看得懂」（`/agent-guide.md#writing`）。
+`warnings` 只是提醒，不影响建页面：页面写得太长（`long_page`）、第一道题之前铺垫太长（`long_lead`）、主要的题太多（`many_decisions`）、一道题写得太长（`long_decision`）、字多却没有一张图（`no_visual`）时会在这里提醒，写法见说明文档的「怎么写才看得懂」（`/agent-guide.md#writing`）。
 
 **打开链接批阅**：选「周末」，选中「测试已经在 Node 26 上跑通」写一条批注，填总评后点「同意并提交」。
 

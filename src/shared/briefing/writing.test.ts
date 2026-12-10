@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseBriefing } from './parse';
 import type { BriefingIssue, ParsedBriefing } from './types';
-import { LEAD_MAX, MAIN_DECISIONS_MAX, NO_VISUAL_AFTER, PLAN_BODY_MAX, readingChars, REPORT_BODY_MAX, writingStats } from './writing';
+import { DECISION_MAX, decisionChars, LEAD_MAX, MAIN_DECISIONS_MAX, NO_VISUAL_AFTER, PLAN_BODY_MAX, readingChars, REPORT_BODY_MAX, writingStats } from './writing';
 
 const DOCS = 'https://briefing.example.com/agent-guide.md';
 const FM = '---\ntitle: 标题\nsummary: 摘要\n---\n';
@@ -124,6 +124,39 @@ describe('many_decisions', () => {
 
   it('细项不算主要的题', () => {
     expect(codes(parse(many(MAIN_DECISIONS_MAX, 6)))).toEqual([]);
+  });
+});
+
+describe('long_decision', () => {
+  /** 题干 q 个字、两个选项（label 各 1 字，detail 各 d 个字）、理由 r 个字的单选题。 */
+  const sized = (id: string, q: number, d: number, r: number, extra = '') =>
+    `\`\`\`decision\nid: ${id}\nquestion: ${text(q)}\ntype: single\noptions:\n  - { id: a, label: 甲, detail: ${text(d)} }\n  - { id: b, label: 乙, detail: ${text(d)} }\nrecommended: a\nreason: ${text(r)}\n${extra}\`\`\`\n`;
+
+  it('decisionChars：题干 + 各选项的 label 和 detail + 理由，连续空白算一个，不算 placeholder', () => {
+    const r = parse(`${FM}${sized('a', 10, 20, 30)}\n\`\`\`decision\nid: t\nquestion: "问  题"\ntype: text\nplaceholder: ${text(50)}\n\`\`\`\n`);
+    expect(decisionChars(r.decisions[0]!)).toEqual({ total: 10 + 2 * (1 + 20) + 30, question: 10, options: 42, reason: 30 });
+    expect(decisionChars(r.decisions[1]!).total).toBe(3);
+  });
+
+  it(`一道主要的题超过 ${DECISION_MAX} 字：警告指向这道题，写明各部分多少字和上限，hint 说怎么改`, () => {
+    // 100 + 2×(1+59) + 81 = 301
+    const src = `${FM}${sized('ok', 100, 59, 80)}\n${sized('long', 100, 59, 81)}`;
+    const r = parse(src);
+    expect(codes(r)).toEqual(['long_decision']);
+    const w = find(r, 'long_decision')!;
+    expect(w.line).toBe(r.decisions[1]!.line);
+    expect(w.message).toBe(`选择题 long 有 301 字要读（题干 100、选项 120、理由 81），建议一道题不超过 ${DECISION_MAX} 字`);
+    expect(w.hint).toContain('题干一句话问清楚');
+    expect(w.hint).toContain('保持现状的那一项写不处理的后果');
+    expect(w.hint).toContain('> [!DETAILS]');
+    expect(w.docs).toBe(`${DOCS}#writing`);
+    expect(decisionChars(r.decisions[0]!).total).toBe(DECISION_MAX);
+  });
+
+  it('细项不查（收成一行，不展开就不读）；每道超长的主要的题各报一条', () => {
+    expect(codes(parse(`${FM}${sized('m', 200, 100, 100, 'minor: true\n')}`))).toEqual([]);
+    const r = parse(`${FM}${sized('a', 200, 100, 100)}\n${sized('b', 200, 100, 100)}`);
+    expect(r.warnings.map((w) => [w.code, w.line])).toEqual(r.decisions.map((d) => ['long_decision', d.line]));
   });
 });
 

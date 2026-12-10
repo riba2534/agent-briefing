@@ -65,7 +65,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
     400:
       '请求或 Markdown 不合法（errors 一次列出全部问题），例如 invalid_front_matter、invalid_decision、decision_in_report（汇报里放了选择题）、invalid_request。' +
       '关键数字块写错（invalid_metrics）、内联图片不合格（invalid_image）不拒收，只出现在成功响应的 warnings 里；' +
-      '篇幅提醒（long_page、long_lead、many_decisions、no_visual，见说明文档 #writing）同样只是警告',
+      '篇幅提醒（long_page、long_lead、many_decisions、long_decision、no_visual，见说明文档 #writing）同样只是警告',
     401: '缺少 key（missing_key）、key 无效（invalid_key）或已吊销（key_revoked）',
     404:
       '页面或版本不存在（page_not_found / version_not_found）；不属于这个 key 所在空间的页面也是 404。' +

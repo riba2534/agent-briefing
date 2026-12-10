@@ -8,7 +8,7 @@ export function llmsTxt(publicUrl: string): string {
 
 - [使用说明](${publicUrl}/agent-guide.md): 给 Agent 的完整说明，从这里开始
 - [汇报](${publicUrl}/agent-guide.md#report): 只需要用户知道、不需要他拍板的事发汇报（front matter 写 type: report）；不能有选择题，发完不用等，之后再取结果
-- [怎么写才看得懂](${publicUrl}/agent-guide.md#writing): 用户只做顶层决定：先说要他定什么、再放一张图、再出两三道主要的题；细节题标 minor: true（不展开就按推荐办）；背景写进事项页，不要为补一句话重发批阅页；篇幅提醒 long_page、long_lead、many_decisions、no_visual
+- [怎么写才看得懂](${publicUrl}/agent-guide.md#writing): 用户只做顶层决定：先说要他定什么、再放一张图、再出两三道主要的题；细节题标 minor: true（不展开就按推荐办）；背景写进事项页，不要为补一句话重发批阅页；篇幅提醒 long_page、long_lead、many_decisions、long_decision、no_visual
 - [Markdown 格式](${publicUrl}/agent-guide.md#format): front matter、10 种内容块、选择题；选择题的 minor（细项）见 #decision
 - [关键数字](${publicUrl}/agent-guide.md#metrics): \`\`\`metrics 代码块，显示成一排数字卡片
 - [折叠块](${publicUrl}/agent-guide.md#details): > [!DETAILS] 标题，长日志和过程细节默认收起
