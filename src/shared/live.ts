@@ -84,8 +84,8 @@ function needsYouOrder(a: SortableCard, b: SortableCard): number {
   return cmp(a.stateSince ?? a.lastUpdate, b.stateSince ?? b.lastUpdate) || cmp(a.id, b.id);
 }
 
-/** 其余各列和已完结：最近更新的在前。 */
-function recentOrder(a: SortableCard, b: SortableCard): number {
+/** 其余各列和已完结：最近更新的在前（服务端的看板也按它排）。 */
+export function recentOrder(a: SortableCard, b: SortableCard): number {
   return cmp(b.lastUpdate, a.lastUpdate) || cmp(b.id, a.id);
 }
 

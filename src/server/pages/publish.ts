@@ -21,14 +21,14 @@ import {
   type CommentReply,
   type Decision,
   type DecisionType,
+  type LivePageType,
   type PageType,
 } from '../../shared/briefing/types';
 import type { PublishInput } from './body';
 import { latestBatchNo } from './batches';
 import { getPage, getPageVersion, getReview, pageRef, pageSummary, pageUrl, reportCollectHint } from './common';
-import { findItem } from './live';
 import { applyCommentReplies } from './notes';
-import { rememberPageType, reportTypeField, versionType } from './page-type';
+import { currentPageType, rememberPageType, typeField, versionType } from './page-type';
 import { agentVerdict } from './result';
 import { reviewVerdict } from './verdict';
 import { guideUrl } from '../context';
@@ -188,8 +188,9 @@ function waitHint(page: Pick<PageRow, 'id' | 'slug'>): string {
 
 /** 方案、汇报用 item 挂的事项在这个空间里找不到（或那个页面不是事项）时的警告；照常发布。 */
 function itemWarnings(deps: AppDeps, spaceId: string, prep: Pick<PreparedPublish, 'item' | 'source'>): BriefingIssue[] {
-  if (!prep.item || findItem(deps.db, spaceId, prep.item)) return [];
-  const other = deps.db.get<PageRow>('SELECT * FROM pages WHERE space_id = ? AND slug = ?', spaceId, prep.item);
+  if (!prep.item) return [];
+  const other = findBySlug(deps.db, spaceId, prep.item);
+  if (other && currentPageType(deps.db, other) === 'item') return [];
   return [
     {
       code: 'item_not_found',
@@ -220,7 +221,7 @@ function liveSlugWarnings(deps: AppDeps, prep: Pick<PreparedPublish, 'type' | 's
 }
 
 /** 活页发布后告诉 Agent 接下来怎么做：不用等结果，有变化就用同一个 slug 原地更新。 */
-function liveNext(type: 'item' | 'display', page: Pick<PageRow, 'id' | 'slug'>, lead: string): string {
+function liveNext(type: LivePageType, page: Pick<PageRow, 'id' | 'slug'>, lead: string): string {
   const ref = pageRef(page);
   return type === 'item'
     ? `${lead}这是一件事项，显示在空间的看板上，不用批阅、不用等结果。事情有变化时用 PUT /api/v1/pages/${ref} 原地更新（改 state、stage、next、summary 或正文）；只是有进展用 POST /api/v1/pages/${ref}/notes；需要用户拍板时另发一份方案，用 item: ${page.slug ?? '<这件事项的 slug>'} 挂到这件事上。`
@@ -328,7 +329,7 @@ export function createPage(
       body: {
         dry_run: true,
         valid: true,
-        page: { title: prep.title, ...(isLiveType(prep.type) ? { type: prep.type } : reportTypeField(prep.type)), slug: prep.slug, path: preview.path, version: 1 },
+        page: { title: prep.title, ...typeField(prep.type), slug: prep.slug, path: preview.path, version: 1 },
         created_folders: preview.created,
         decisions: prep.decisions,
         warnings: [...prep.warnings, ...liveSlugWarnings(deps, prep), ...itemWarnings(deps, spaceId, prep), ...replyWarnings],
@@ -559,7 +560,7 @@ export function publishVersion(
             id: page.id,
             slug,
             title: prep.title,
-            ...(live ? { type: prep.type } : reportTypeField(prep.type)),
+            ...typeField(prep.type),
             path: currentPath,
             version,
             url: pageUrl(deps, page.id),

@@ -307,7 +307,7 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
       return c.json({ status: 'live', version, review: null, waited_seconds: 0, next: liveStatusNext(page, versionKind) });
     }
     // 按请求的这一版的类型说话：汇报不用等，也不要挂着 wait
-    const report = versionType(db, page.id, version) === 'report';
+    const report = versionKind === 'report';
 
     /** 请求的不是最新版本：这一版不会再有结果，按最新版本的类型说接下来怎么取。 */
     const staleNext = (fresh: PageRow): string => {

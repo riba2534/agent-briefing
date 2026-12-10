@@ -6,7 +6,7 @@ import type { ApiKeyRow, SpaceRow, UserRow } from '../auth/rows';
 import { badRequest, conflict } from '../lib/errors';
 import { newId } from '../lib/ids';
 import type { ApiKeyDTO, CreateApiKeyResponse, SpaceDTO } from '../../shared/web-api';
-import { liveCounts } from '../pages/live';
+import { liveCounts, type LiveCounts } from '../pages/live';
 import { currentPageType } from '../pages/page-type';
 import { toApiKeyDTO } from './dto';
 
@@ -47,8 +47,6 @@ function pendingReportCounts(db: Db, where: string, param: string): Map<string, 
   }
   return counts;
 }
-
-type LiveCounts = ReturnType<typeof liveCounts> extends Map<string, infer V> ? V : never;
 
 function toSpaceDTO(row: SpaceWithCounts, pendingReports: number, live: LiveCounts | undefined): SpaceDTO {
   return {

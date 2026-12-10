@@ -8,11 +8,10 @@ import { findFolderByPath } from '../folders';
 import { isLiveType, type PageType } from '../../shared/briefing/types';
 import type { PageListResponse, PageStatusDTO, PageTypeFilter } from '../../shared/web-api';
 import { PAGE_LIST_SELECT, toPageListItem, type PageListRow } from './dto';
-import { agentStatusOf, effectiveStatus, pageRef, pageUrl } from './common';
+import { agentStatusOf, effectiveStatus, itemCardFields, liveAgentStatus, pageRef, pageUrl } from './common';
 import { currentBatchStats, handoverSummaries } from './batches';
 import { noteSummaries } from './notes';
-import { versionFields } from './version-fields';
-import { currentPageType, reportTypeField } from './page-type';
+import { currentPageType, typeField } from './page-type';
 
 export const STATUS_FILTERS = ['all', 'pending', 'reviewed', 'collected', 'archived'] as const;
 export type StatusFilter = (typeof STATUS_FILTERS)[number];
@@ -240,33 +239,20 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
   const stats = currentBatchStats(db, page.map((r) => r.id));
   const items = page.map((r) => {
     const type = currentPageType(db, r);
-    if (isLiveType(type)) {
-      const f = versionFields(db, r.id, r.current_version);
-      return {
-        id: r.id,
-        slug: r.slug,
-        title: r.title,
-        type,
-        path: r.folder_path ?? '/',
-        status: r.archived_at ? 'archived' : 'live',
-        version: r.current_version,
-        updated_at: r.updated_at,
-        url: pageUrl(deps, r.id),
-        ...(type === 'item' ? { state: f.state, stage: f.stage, next: f.next, due: f.due } : {}),
-      };
-    }
-    const s = stats.get(r.id);
+    const live = isLiveType(type);
+    const s = live ? undefined : stats.get(r.id);
     return {
       id: r.id,
       slug: r.slug,
       title: r.title,
-      ...reportTypeField(type),
+      ...typeField(type),
       path: r.folder_path ?? '/',
-      status: agentStatusOf(effectiveStatus(r), (s?.open ?? 0) > 0),
+      status: live ? liveAgentStatus(r) : agentStatusOf(effectiveStatus(r), (s?.open ?? 0) > 0),
       version: r.current_version,
       ...(s ? { batch: s.count + (r.status === 'pending' ? 0 : 1) } : {}),
       updated_at: r.updated_at,
       url: pageUrl(deps, r.id),
+      ...(live ? itemCardFields(db, r, type) : {}),
     };
   });
   // 游标指向这一页最后返回的一条：按类型筛选时，中间跳过的不符合类型的行下一页也不会出现
