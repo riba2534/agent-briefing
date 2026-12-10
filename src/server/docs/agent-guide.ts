@@ -1137,7 +1137,8 @@ sequenceDiagram
 - 不能联网：\`fetch\`、XHR、WebSocket、外部脚本、外部图片和字体都会失败。要用的数据直接写进 HTML 或脚本里。
 - 读不到页面和用户的身份：盒子是一个来源不明的独立小窗口，读 \`document.cookie\` 会报错或是空的，访问 \`parent.document\` 会报错，localStorage 这类存储也用不了。
 - 不能弹窗、不能跳走：\`window.open\`、\`alert\`、改 \`top.location\`、提交表单、把盒子自己跳到别的网站都不起作用。
-- 不能用 \`eval\`、\`new Function\`，也不能给 \`setTimeout\` 传字符串。
+- 不能用 \`eval\`、\`new Function\`，也不能给 \`setTimeout\` 传字符串；\`RTCPeerConnection\` 这些 WebRTC 接口也去掉了。
+- **限制不完整的地方**：浏览器对 WebRTC 和 DNS 预解析的限制并不完整（网站已经尽量关掉），盒子自己的脚本仍有可能借它们把盒子里的内容送出去。所以不要把敏感内容和来自不可信输入的脚本（例如从群聊、网页、邮件里摘来的代码）放进同一个盒子：敏感数据用 #chart、#metrics 这些网站自己画的图块，或者放在一个只有你自己写的脚本的盒子里。每个盒子的地址只能取它自己，送出去也拿不到同一页别的盒子。
 
 **高度和样子**
 

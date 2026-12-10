@@ -239,7 +239,11 @@ ssh ubuntu@server.example.com \
 | `/api/box/*` | `Cache-Control: no-store`；自己的 CSP（`sandbox allow-scripts`、`default-src 'none'`、`frame-ancestors` 只有本站），不带 `X-Frame-Options`；请求头 `Sec-Fetch-Dest` 不是 `iframe` 时 403 |
 | `/box-lib/*` | 带哈希的文件 `public, max-age=31536000, immutable`（升级库之后文件名跟着变），固定地址和清单 `public, max-age=86400`；都带 `Cross-Origin-Resource-Policy: cross-origin`（盒子是不透明源，加载它们算跨源）；文件不存在时 404 |
 
-反向代理不要改写这几个头，也不要给 `/api/box/*` 加缓存。
+反向代理不要改写这几个头，也不要给 `/api/box/*` 加缓存。盒子响应还带 `X-DNS-Prefetch-Control: off`。
+
+盒子的地址里带着令牌（每个令牌只能取一个盒子，12 小时有效）。应用自己的错误日志会把令牌打码，但反向代理的访问日志会原样记下 `/api/box/<令牌>/<块 id>`：介意的话对 `/api/box/*` 关掉访问日志或打码（Caddy 用 `log_skip`，nginx 在对应的 `location` 里 `access_log off;`）。
+
+**同一个域名下，盒子里的死循环会卡住整个页面。** Safari、Firefox 把同一个网站的 iframe 和页面放在同一个线程里，盒子里写个 `while (true) {}` 整页都会没有响应（读不到也带不走数据）。这个风险接受了；设了 `BOX_ORIGIN` 之后盒子在另一个网站上，浏览器会把它放到单独的进程里，可以缓解。
 
 **BOX_ORIGIN（可选，默认不设）。** 不设时盒子和本站同源，靠上面三层保护。要让盒子跑在一个完全独立的网站上（再多一层：就算浏览器的沙箱出了漏洞，盒子也在另一个站点里），准备一个**另外注册的域名**（不要用本站的子域名），反向代理指到同一个应用，然后在环境文件里加：
 
@@ -247,9 +251,10 @@ ssh ubuntu@server.example.com \
 BOX_ORIGIN=https://box.example.net
 ```
 
-- 只写协议和域名（可以带端口），不能带路径，不能和 `PUBLIC_URL` 同源，写错时应用启动失败（部署脚本会自动回滚）。
+- 只写协议和域名（可以带端口），不能带路径，写错时应用启动失败（部署脚本会自动回滚）。
 - 设了以后，页面从这个源加载盒子和 `/box-lib/`，页面 CSP 的 `frame-src` 只放行它，盒子 CSP 里的内置库地址也换成它；`frame-ancestors` 仍是 `PUBLIC_URL` 的源。
-- 这个源上同样能打开整个网站，但登录 cookie 是 `__Host-` 前缀、只属于本站的域名，带不过去。
+- 应用按请求的 `Host` 分：盒子源的主机上只有 `GET`、`HEAD` 的 `/api/box/*` 和 `/box-lib/*`，别的（入口页、登录、所有接口、`/healthz`）一律 404，在那里打不开网站、也登录不了；本站的主机上不再给 `/api/box/*`，盒子只从盒子源出。反向代理要原样转发 `Host`（Caddy 默认如此；nginx 加 `proxy_set_header Host $host;`），不然盒子会全部 404。
+- 本站是 https 时它也必须是 https；主机名只能有字母、数字、连字符和点；不能和 `PUBLIC_URL` 的主机相同，也不能是它的子域名或上级域名（例如本站是 `briefing.example.com`，`box.briefing.example.com` 和 `example.com` 都不行）。不合格时应用启动失败。
 - 改了 `BOX_ORIGIN` 要重新部署（重启容器）才生效；回滚时环境文件不变，上一版程序不认识这个变量，忽略它。
 - 去掉它：删掉这一行重新部署，盒子回到同源。
 
