@@ -12,8 +12,8 @@ test.use({ ownAccount: true });
 
 const uniq = (testInfo: { project: { name: string }; testId: string }) => `${testInfo.project.name} ${testInfo.testId.slice(0, 6)}`;
 
-/** 一份短方案（两道必答单选题）。 */
-function planMd(slug: string, title: string): string {
+/** 一份短方案（两道必答单选题）；minor 时第一题后面夹一道细项（收成一行，不展开就按推荐办）。 */
+function planMd(slug: string, title: string, minor = false): string {
   return [
     '---',
     `title: ${title}`,
@@ -32,6 +32,7 @@ function planMd(slug: string, title: string): string {
     'recommended: 甲',
     '```',
     '',
+    ...(minor ? ['```decision', 'id: fmt', 'question: 用什么格式？', 'options: [表格, 列表]', 'recommended: 表格', 'minor: true', '```', ''] : []),
     '```decision',
     'id: when',
     'question: 什么时候做？',
@@ -46,13 +47,13 @@ interface Seeded {
   pages: { id: string; slug: string; title: string }[];
 }
 
-/** 按顺序发几份方案：先发的排在待处理前面。 */
-async function seed(account: Session, name: string, titles: string[]): Promise<Seeded> {
+/** 按顺序发几份方案：先发的排在待处理前面。minorFirst：第一份带一道细项。 */
+async function seed(account: Session, name: string, titles: string[], minorFirst = false): Promise<Seeded> {
   const space = await createSpace(name, account);
   const pages: Seeded['pages'] = [];
   for (const [i, title] of titles.entries()) {
     const slug = `v-${i}`;
-    const p = await space.publish(planMd(slug, title));
+    const p = await space.publish(planMd(slug, title, minorFirst && i === 0));
     pages.push({ id: p.id, slug, title });
     // 列表按发布时间排序，隔开一点保证顺序确定
     await new Promise((r) => setTimeout(r, 15));
@@ -90,11 +91,12 @@ async function fillComment(page: Page, touch: boolean, text: string) {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 }
 
-test('概要卡里点「不归我管，别跟了」：一下交出去、不弹确认框，进入下一份，提示写结论；Agent 取到 not_mine，next 说停止跟进并归档', async ({ page, touch, account }, testInfo) => {
-  const { space, pages } = await seed(account, `不归我管 ${uniq(testInfo)}`, ['第一份', '第二份']);
+test('概要卡里点「不归我管，别跟了」（页面带一道细项）：一下交出去、不弹确认框，进入下一份，提示写结论；Agent 取到 not_mine，next 说停止跟进并归档', async ({ page, touch, account }, testInfo) => {
+  const { space, pages } = await seed(account, `不归我管 ${uniq(testInfo)}`, ['第一份', '第二份'], true);
   const [a, b] = pages as [Seeded['pages'][number], Seeded['pages'][number]];
   await openReview(page, touch, a.id);
   expect(await qPos(page)).toContain('1/2');
+  await expect(page.locator('#dec-fmt.dec-mini')).toBeVisible();
 
   const quick = page.locator('.overview .ov-quick');
   await expect(quick).toBeVisible();
@@ -116,6 +118,9 @@ test('概要卡里点「不归我管，别跟了」：一下交出去、不弹�
   expect(r.next).toContain('停止跟进，不要再为它发新版本或新页面');
   expect(r.next).toContain(`POST /api/v1/pages/${a.slug}/archive`);
   expect(r.markdown).toContain('# 批阅结果：不归我管，别跟了（第 1 版）');
+  // 细项没展开：不归我管时只列出推荐，不说按推荐办
+  expect(r.markdown).toContain('fmt 用什么格式？→ 细项，没展开：推荐的是「表格」');
+  expect(r.next).not.toContain('细项');
 });
 
 test('提交栏「更多」里选「先放着」（写了总评）：两下点到，菜单在视口里；进入下一份；返回查看能撤回；再交一次 Agent 取到 on_hold 和总评', async ({ page, touch, account }, testInfo) => {
