@@ -23,6 +23,13 @@ export const CHART_TITLE_MAX = 60;
 export const CHART_UNIT_MAX = 10;
 export const CHART_NOTE_MAX = 120;
 export const CHART_LABEL_MAX = 24;
+/**
+ * 数值的范围：绝对值不超过 1e15（千万亿，还在双精度能精确表示整数的范围里），不是 0 时不小于 1e-9；
+ * 堆叠图每个类别的合计、饼图的合计也不超过 1e15。超出的数画不出有意义的坐标（溢出成 Infinity、舍成 0）。
+ */
+export const CHART_VALUE_MAX = 1e15;
+export const CHART_VALUE_MIN = 1e-9;
+const RANGE_HINT = '数值的绝对值要在 1e-9 到 1e15 之间（0 也可以）；太大的先换单位（例如按万、亿），太小的换成毫、微';
 
 const FIELDS = ['type', 'title', 'unit', 'note', 'stacked', 'horizontal', 'x', 'series', 'data'];
 const SERIES_FIELDS = ['name', 'data'];
@@ -52,12 +59,12 @@ export function isChartCode(node: Code): boolean {
 export function parseChart(code: Code, issues: IssueCollector): ChartSpec | null {
   const block = openYamlBlock(code, issues, 'invalid_chart', 'chart', '图表', SHAPE_HINT);
   if (!block) return null;
-  const { root, fenceLine, fail, failed } = block;
+  const { root, fenceLine, fail, failed, warn } = block;
   if (root.kind !== 'map') {
     fail('图表要写成「字段: 值」的形式', root.line, undefined, SHAPE_HINT);
     return null;
   }
-  warnUnknownFields(root, FIELDS, '图表', 'chart', issues);
+  warnUnknownFields(root, FIELDS, '图表', 'chart', warn);
   const f = entriesOf(root);
   const v = (k: string) => f.get(k)?.value;
   const lineOf = (k: string) => f.get(k)?.line ?? root.line;
@@ -73,7 +80,7 @@ export function parseChart(code: Code, issues: IssueCollector): ChartSpec | null
 
   // stacked、horizontal 只对部分类型有意义：写在别的类型上只提醒、照常画
   const ignore = (field: string, only: string) => {
-    issues.warn('ignored_field', `${field} 只用于 ${only}，${type} 图已忽略`, 'chart', { line: lineOf(field), field });
+    warn('ignored_field', `${field} 只用于 ${only}，${type} 图已忽略`, 'chart', { line: lineOf(field), field });
   };
   if (stacked && type !== 'bar' && type !== 'area') {
     ignore('stacked', 'bar 和 area');
@@ -84,33 +91,28 @@ export function parseChart(code: Code, issues: IssueCollector): ChartSpec | null
     horizontal = false;
   }
 
+  // 先按 YAML 里写了几项查上限，超了只记一条、不逐项读：误把上万行数据贴进来时不会逐条校验、记上万条警告
+  if (!countsWithinLimits(type, stacked ?? false, v('data'), v('x'), v('series'), lineOf, fenceLine, fail)) return null;
   const data = readData(v('data'), v('x'), v('series'), lineOf, fenceLine, fail);
   if (!data || failed()) return null;
   const { categories, series } = data;
   const isPie = type === 'pie' || type === 'donut';
   const count = categories.length;
 
-  if (series.length > CHART_MAX_SERIES) {
-    fail(`图表最多 ${CHART_MAX_SERIES} 个系列，现在有 ${series.length} 个`, lineOf('series'), 'series', '只留最重要的几个系列，其余合成「其他」或拆成几张图');
-    return null;
-  }
   if (isPie) {
-    if (series.length > 1) {
-      fail(`${type} 图只能有一个系列，现在有 ${series.length} 个`, lineOf('series'), 'series', '饼图写成 data: { 名称: 数值, … }；要比较几组数据用柱状图（type: bar）');
-      return null;
-    }
-    if (count > CHART_MAX_SLICES) {
-      fail(`${type} 图最多 ${CHART_MAX_SLICES} 块，现在有 ${count} 块`, data.lines[CHART_MAX_SLICES] ?? fenceLine, 'data', '把小的几块合成「其他」；类别很多时用横向柱状图（type: bar，horizontal: true）');
-      return null;
-    }
     const values = series[0]!.values;
     const neg = values.findIndex((x) => x < 0);
     if (neg >= 0) {
       fail(`${type} 图不能有负数（「${shortText(categories[neg]!)}」是 ${values[neg]}）`, data.lines[neg] ?? fenceLine, 'data', '有正有负的数据用柱状图（type: bar）');
       return null;
     }
-    if (values.reduce((a, b) => a + b, 0) <= 0) {
+    const total = values.reduce((a, b) => a + b, 0);
+    if (total <= 0) {
       fail(`${type} 图的数值加起来是 0，画不出来`, lineOf('data'), 'data', '至少有一项大于 0');
+      return null;
+    }
+    if (total > CHART_VALUE_MAX) {
+      fail(`${type} 图的数值加起来超过了 1e15`, lineOf('data'), 'data', RANGE_HINT);
       return null;
     }
     const seen = new Map<string, number>();
@@ -122,33 +124,77 @@ export function parseChart(code: Code, issues: IssueCollector): ChartSpec | null
       }
       seen.set(categories[i]!, i);
     }
-  } else {
-    const max = type === 'bar' ? CHART_MAX_BARS : CHART_MAX_POINTS;
-    if (count > max) {
-      const what = type === 'bar' ? '类别' : '点';
-      fail(`${type} 图最多 ${max} 个${what}，现在有 ${count} 个`, data.lines[max] ?? fenceLine, data.xField, type === 'bar' ? '只留最重要的几项，或者按周、按月汇总；很多个点的趋势用折线图（type: line）' : '按天、按周汇总后再画');
-      return null;
-    }
-    if (type === 'bar' && !stacked && series.length > 1 && count * series.length > CHART_MAX_GROUPED_BARS) {
-      fail(
-        `分组柱状图最多 ${CHART_MAX_GROUPED_BARS} 根柱子（类别数 × 系列数），现在是 ${count} × ${series.length}`,
-        lineOf('series'),
-        'series',
-        '减少类别或系列；看构成用 stacked: true；看趋势用折线图（type: line）',
-      );
-      return null;
-    }
-    if (stacked) {
-      for (const s of series) {
-        const neg = s.values.findIndex((x) => x < 0);
-        if (neg >= 0) {
-          fail(`堆叠图不能有负数（${s.name ? `「${shortText(s.name)}」` : ''}「${shortText(categories[neg]!)}」是 ${s.values[neg]}）`, lineOf('series'), 'stacked', '有负数时去掉 stacked: true，按分组显示');
-          return null;
-        }
+  } else if (stacked) {
+    for (const s of series) {
+      const neg = s.values.findIndex((x) => x < 0);
+      if (neg >= 0) {
+        fail(`堆叠图不能有负数（${s.name ? `「${shortText(s.name)}」` : ''}「${shortText(categories[neg]!)}」是 ${s.values[neg]}）`, lineOf('series'), 'stacked', '有负数时去掉 stacked: true，按分组显示');
+        return null;
       }
+    }
+    const over = categories.findIndex((_, i) => series.reduce((a, s) => a + s.values[i]!, 0) > CHART_VALUE_MAX);
+    if (over >= 0) {
+      fail(`堆叠图「${shortText(categories[over]!)}」这一项的合计超过了 1e15`, data.lines[over] ?? fenceLine, 'stacked', RANGE_HINT);
+      return null;
     }
   }
   return { type, title: title ?? null, unit: unit ?? null, note: note ?? null, stacked: stacked ?? false, horizontal: horizontal ?? false, categories, series };
+}
+
+/** YAML 里一个值是列表时有几项，不是列表为 null。 */
+const seqLength = (v: YValue | undefined): number | null => (v && v.kind === 'seq' ? v.items.length : null);
+
+/**
+ * 按 YAML 里写了几项查数量上限（系列数、类别数、点数、饼图块数、分组柱子总数），不读每一项的内容。
+ * 超了记一条警告、返回 false。data 和 x 都不是列表或 map 时由 readData 报写法问题。
+ */
+function countsWithinLimits(
+  type: ChartType,
+  stacked: boolean,
+  data: YValue | undefined,
+  x: YValue | undefined,
+  series: YValue | undefined,
+  lineOf: (k: string) => number,
+  fenceLine: number,
+  fail: BlockFail,
+): boolean {
+  const isPie = type === 'pie' || type === 'donut';
+  const fromData = data !== undefined && data.kind === 'map';
+  const itemLines = fromData ? data.entries.map((e) => e.line) : x?.kind === 'seq' ? x.items.map((i) => i.line) : [];
+  const count = itemLines.length;
+  const seriesCount = fromData ? 1 : (seqLength(series) ?? 0);
+  const at = (i: number) => itemLines[i] ?? fenceLine;
+  if (seriesCount > CHART_MAX_SERIES) {
+    fail(`图表最多 ${CHART_MAX_SERIES} 个系列，现在有 ${seriesCount} 个`, lineOf('series'), 'series', '只留最重要的几个系列，其余合成「其他」或拆成几张图');
+    return false;
+  }
+  if (isPie) {
+    if (seriesCount > 1) {
+      fail(`${type} 图只能有一个系列，现在有 ${seriesCount} 个`, lineOf('series'), 'series', '饼图写成 data: { 名称: 数值, … }；要比较几组数据用柱状图（type: bar）');
+      return false;
+    }
+    if (count > CHART_MAX_SLICES) {
+      fail(`${type} 图最多 ${CHART_MAX_SLICES} 块，现在有 ${count} 块`, at(CHART_MAX_SLICES), 'data', '把小的几块合成「其他」；类别很多时用横向柱状图（type: bar，horizontal: true）');
+      return false;
+    }
+    return true;
+  }
+  const max = type === 'bar' ? CHART_MAX_BARS : CHART_MAX_POINTS;
+  if (count > max) {
+    const what = type === 'bar' ? '类别' : '点';
+    fail(`${type} 图最多 ${max} 个${what}，现在有 ${count} 个`, at(max), fromData ? 'data' : 'x', type === 'bar' ? '只留最重要的几项，或者按周、按月汇总；很多个点的趋势用折线图（type: line）' : '按天、按周汇总后再画');
+    return false;
+  }
+  if (type === 'bar' && !stacked && seriesCount > 1 && count * seriesCount > CHART_MAX_GROUPED_BARS) {
+    fail(
+      `分组柱状图最多 ${CHART_MAX_GROUPED_BARS} 根柱子（类别数 × 系列数），现在是 ${count} × ${seriesCount}`,
+      lineOf('series'),
+      'series',
+      '减少类别或系列；看构成用 stacked: true；看趋势用折线图（type: line）',
+    );
+    return false;
+  }
+  return true;
 }
 
 interface ChartData {
@@ -156,8 +202,6 @@ interface ChartData {
   series: ChartSeries[];
   /** 每个类别所在行（指出第 N 项在哪）。 */
   lines: number[];
-  /** 类别写在哪个字段：data 或 x。 */
-  xField: string;
 }
 
 /** 读数据：单系列简写 data: { 名称: 数值 }，或者多系列 x + series。 */
@@ -198,7 +242,7 @@ function readData(
       }
       lines.push(e.line);
     }
-    return { categories, series: [{ name: '', values }], lines, xField: 'data' };
+    return { categories, series: [{ name: '', values }], lines };
   }
   if (!hasX || !hasSeries) {
     fail(hasX ? '图表写了 x，缺少 series' : hasSeries ? '图表写了 series，缺少 x' : '图表缺少数据', hasX ? lineOf('x') : hasSeries ? lineOf('series') : fenceLine, hasX ? 'series' : hasSeries ? 'x' : 'data', SHAPE_HINT);
@@ -253,12 +297,17 @@ function readData(
     });
     out.push({ name: name ?? '', values });
   });
-  return { categories, series: out, lines, xField: 'x' };
+  return { categories, series: out, lines };
 }
 
-/** 有限的数字（YAML 的数字，不是字符串）。 */
+/** 数字（YAML 的数字，不是字符串），绝对值在 CHART_VALUE_MIN 到 CHART_VALUE_MAX 之间或者是 0。 */
 function readNumber(value: YValue, what: string, field: string, fail: BlockFail): number | undefined {
-  if (value.kind === 'scalar' && typeof value.value === 'number' && Number.isFinite(value.value)) return value.value;
+  if (value.kind === 'scalar' && typeof value.value === 'number' && Number.isFinite(value.value)) {
+    const a = Math.abs(value.value);
+    if (a === 0 || (a >= CHART_VALUE_MIN && a <= CHART_VALUE_MAX)) return value.value;
+    fail(`${what}是 ${shortText(value.text)}，${a > CHART_VALUE_MAX ? '太大了' : '太小了'}`, value.line, field, RANGE_HINT);
+    return undefined;
+  }
   const shown = value.kind === 'scalar' ? (value.value === null ? '空的' : `「${shortText(value.text)}」`) : '一个列表或字段';
   fail(`${what}要是数字，现在是${shown}`, value.line, field, '只写数字（例如 12、-3.5、1e6），单位写在 unit 里，不要写 12% 或 "12"');
   return undefined;

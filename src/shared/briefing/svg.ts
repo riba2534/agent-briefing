@@ -3,7 +3,12 @@
  * 浏览器对当图片加载的 SVG 不执行脚本、不加载外部资源，SMIL 和 CSS 动画照常播放。
  *
  * 当图片加载的 SVG 必须是格式正确的 XML，有一处不对整张图就显示不出来，所以这里用字符串扫一遍（不引 XML 解析库）：
- * 标签配对、属性带引号、& 都是合法的实体、没有 DOCTYPE 和 ENTITY、名字空间前缀都声明过。纯函数，浏览器和 Node 都能运行。
+ * 标签配对、属性带引号、& 都是合法的实体（数字引用指向 XML 允许的字符）、没有 DOCTYPE 和 ENTITY、注释里没有 --、
+ * 名字空间前缀在用到的地方都声明过（按元素的作用域算）。
+ *
+ * 纵深防御：脚本（<script>、on… 事件属性、javascript: 地址）和指向外部的引用（href、src 不是 # 或 data: 开头的，
+ * CSS 里的 url(http…)、@import，处理指令）在 <img> 里本来就不执行、不加载，但留着会让图缺一块，
+ * 机主把图另存下来单独打开时也不安全，所以一律拒收。<foreignObject> 允许。纯函数，浏览器和 Node 都能运行。
  */
 import type { Code } from 'mdast';
 import { blockFailer } from './block-fields';
@@ -52,6 +57,11 @@ export function checkSvgSource(raw: string): SvgCheck {
     if (end < 0) return { ok: false, message: '开头的 <?xml …?> 声明没有写完', hint: '删掉这一行，直接以 <svg 开头', line: 1 };
     start = skipSpace(text, end + 2);
   }
+  const ctrl = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.exec(text);
+  if (ctrl) {
+    const code = `U+${ctrl[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+    return { ok: false, message: `SVG 里有 XML 不允许的控制字符 ${code}`, hint: '删掉它：XML 里除了制表符、换行、回车，别的控制字符都不能出现', line: lineAt(text, ctrl.index) };
+  }
   const dtd = /<!(DOCTYPE|ENTITY)/i.exec(text);
   if (dtd) {
     return {
@@ -80,14 +90,6 @@ export function checkSvgSource(raw: string): SvgCheck {
   if (ns !== undefined && ns !== SVG_NS) {
     return { ok: false, message: `根元素的 xmlns 写成了「${short(ns)}」`, hint: `写成 xmlns="${SVG_NS}"，或者干脆不写（网站会补上）`, line: offset + 1 };
   }
-  const missing = [...scan.undeclared].filter((p) => p !== 'xlink');
-  if (missing.length > 0) {
-    return {
-      ok: false,
-      message: `用了没有声明的名字空间前缀 ${missing.map((p) => `${p}:`).join('、')}`,
-      hint: '删掉编辑器专用的属性和元素（例如 inkscape:、sodipodi:），或者在根元素上用 xmlns:前缀="…" 声明',
-    };
-  }
 
   const size = sizeOf(attrs);
   if (typeof size === 'string') {
@@ -106,7 +108,7 @@ export function checkSvgSource(raw: string): SvgCheck {
   // 根元素补上 xmlns（当图片加载的 SVG 必须有）；用了 xlink: 却没声明时也补上
   let extra = '';
   if (ns === undefined) extra += ` xmlns="${SVG_NS}"`;
-  if (scan.undeclared.has('xlink')) extra += ` xmlns:xlink="${XLINK_NS}"`;
+  if (scan.needXlink) extra += ` xmlns:xlink="${XLINK_NS}"`;
   const source = extra ? `<svg${extra}${text.slice(4)}` : text;
   return { ok: true, source, width: size.width, height: size.height };
 }
@@ -170,12 +172,12 @@ function sizeOf(attrs: Map<string, string>): { width: number; height: number } |
   let vb: { width: number; height: number } | null = null;
   if (vbRaw !== undefined) {
     const m = VIEWBOX_RE.exec(vbRaw);
-    const vw = m ? Number(m[3]) : NaN;
-    const vh = m ? Number(m[4]) : NaN;
-    if (!(Number.isFinite(vw) && Number.isFinite(vh) && vw > 0 && vh > 0)) {
-      return `根元素的 viewBox="${short(vbRaw)}" 不对：要写 4 个数字「x y 宽 高」，宽和高大于 0`;
+    const [vx, vy, vw, vh] = m ? [m[1], m[2], m[3], m[4]].map(Number) : [NaN, NaN, NaN, NaN];
+    // 四个数都要是有限的（1e999 这种写法解出来是 Infinity，浏览器认不出这个 viewBox）
+    if (![vx, vy, vw, vh].every(Number.isFinite) || !(vw! > 0 && vh! > 0)) {
+      return `根元素的 viewBox="${short(vbRaw)}" 不对：要写 4 个数字「x y 宽 高」，都是正常大小的数，宽和高大于 0`;
     }
-    vb = { width: vw, height: vh };
+    vb = { width: vw!, height: vh! };
   }
   if (w !== null && h !== null) return { width: w, height: h };
   if (vb && w !== null) return { width: w, height: (w * vb.height) / vb.width };
@@ -187,29 +189,74 @@ function sizeOf(attrs: Map<string, string>): { width: number; height: number } |
 /* ---------------- XML 扫描 ---------------- */
 
 type Scan =
-  | { ok: true; rootAttrs: Map<string, string>; undeclared: Set<string> }
+  /** needXlink：用了 xlink: 却没有声明（网站在根元素上补上声明）。 */
+  | { ok: true; rootAttrs: Map<string, string>; needXlink: boolean }
   | { ok: false; message: string; hint: string; at?: number };
 
 const NAME_RE = /[A-Za-z_\u00C0-\uFFFF][\w.\-:\u00B7\u00C0-\uFFFF]*/y;
 const SPACE_RE = /[ \t\r\n]*/y;
-const ENTITY_RE = /&(?:#[0-9]{1,7}|#x[0-9a-fA-F]{1,6}|lt|gt|amp|quot|apos);/y;
+const ENTITY_RE = /&(?:#([0-9]{1,7})|#x([0-9a-fA-F]{1,6})|lt|gt|amp|quot|apos);/y;
 const ESCAPE_HINT = '文字和属性值里的 & 写成 &amp;，< 写成 &lt;；只能用 &lt; &gt; &amp; &quot; &apos; 和 &#数字; 这几种实体';
+const SCRIPT_HINT = '图片里的脚本不会执行，删掉它：动画用 SVG 自带的 <animate>、<animateMotion>，或者 <style> 里的 CSS @keyframes';
+const EXTERNAL_HINT = '当图片显示的 SVG 不加载外部资源，删掉它：外部图片换成 data: 地址内联，样式写进 <style>，字体用系统字体，引用图里的元素写 href="#id"';
+const PREFIX_HINT = '删掉编辑器专用的属性和元素（例如 inkscape:、sodipodi:），或者在用到它的元素或外层元素上用 xmlns:前缀="…" 声明';
+
+/** 不允许的元素：脚本，以及会嵌入别的文档的 HTML 元素（在 <foreignObject> 里）。 */
+const DENIED_ELEMENTS = new Set(['script', 'handler', 'iframe', 'frame', 'frameset', 'embed', 'object', 'applet', 'base']);
+
+/** 名字去掉名字空间前缀、转小写（svg:script → script）。 */
+const localName = (name: string) => name.slice(name.indexOf(':') + 1).toLowerCase();
+
+/** 属性值里的实体还原成字符（检查 javascript: 这类写法时用：&#106;avascript: 也算）。 */
+function decodeEntities(v: string): string {
+  return v.replace(/&(?:#([0-9]{1,7})|#x([0-9a-fA-F]{1,6})|(lt|gt|amp|quot|apos));/g, (_, dec: string, hex: string, named: string) => {
+    if (named) return { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }[named as 'lt']!;
+    const cp = dec ? Number(dec) : parseInt(hex, 16);
+    return cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+  });
+}
+
+/** 引用的是图里的东西或者内联的数据：空的、# 开头、data: 开头。 */
+function isLocalRef(v: string): boolean {
+  const t = v.trim();
+  return t === '' || t.startsWith('#') || /^data:/i.test(t);
+}
+
+/** CSS（<style> 的内容、style 属性、fill="url(…)" 这类属性）里指向外部的东西；没有返回 null。 */
+function cssProblem(css: string): string | null {
+  if (/@import/i.test(css)) return '有 @import';
+  for (const m of css.matchAll(/url\(\s*(['"]?)([^'")]*)\1\s*\)?/gi)) {
+    if (!isLocalRef(m[2]!)) return `的 url(${short(m[2]!.trim())}) 指向外部`;
+  }
+  return null;
+}
 
 /**
  * 从根元素开始扫一遍：元素、属性、文字、注释、CDATA、处理指令。只往前走，不回溯，256 KB 以内是线性时间。
  * 不检查元素和属性是不是 SVG 认识的（不认识的浏览器会忽略）。
+ * 名字空间前缀按作用域算：一个元素上的 xmlns:p 只管它自己和它里面的元素（inScope 记每个前缀现在被声明了几层）。
  */
 function scanXml(text: string): Scan {
-  const stack: { name: string; at: number }[] = [];
-  const declared = new Set<string>(['xml', 'xmlns']);
-  const used = new Map<string, number>();
+  const stack: { name: string; at: number; decls: string[] }[] = [];
+  const inScope = new Map<string, number>();
+  let needXlink = false;
   let rootAttrs: Map<string, string> | null = null;
   let rootClosed = false;
   let i = 0;
   const fail = (message: string, hint: string, at?: number): Scan => ({ ok: false, message, hint, at });
-  const usePrefix = (name: string, at: number) => {
+  const inStyle = () => stack.length > 0 && localName(stack[stack.length - 1]!.name) === 'style';
+  /** name 的前缀在这里没有声明：返回前缀；声明过（或者没有前缀）返回 null。 */
+  const undeclaredPrefix = (name: string, own: readonly string[]): string | null => {
     const c = name.indexOf(':');
-    if (c > 0 && !used.has(name.slice(0, c))) used.set(name.slice(0, c), at);
+    if (c <= 0) return null;
+    const p = name.slice(0, c);
+    if (p === 'xml' || p === 'xmlns' || own.includes(p) || (inScope.get(p) ?? 0) > 0) return null;
+    // xlink 没声明时网站在根元素上补上
+    if (p === 'xlink') {
+      needXlink = true;
+      return null;
+    }
+    return p;
   };
 
   while (i < text.length) {
@@ -221,7 +268,9 @@ function scanXml(text: string): Scan {
         if (chunk.trim()) return fail('</svg> 后面还有内容', '一块里只写一个 <svg> 元素，结尾的 </svg> 后面不要再写东西', i);
       } else {
         const bad = badEntity(text, i, textEnd);
-        if (bad >= 0) return fail(`有没有转义的 &：「${short(text.slice(bad, bad + 12))}」`, ESCAPE_HINT, bad);
+        if (bad) return fail(bad.message, ESCAPE_HINT, bad.at);
+        const css = inStyle() ? cssProblem(decodeEntities(chunk)) : null;
+        if (css) return fail(`<style> 里${css}`, EXTERNAL_HINT, i);
       }
     }
     if (lt < 0) break;
@@ -229,6 +278,9 @@ function scanXml(text: string): Scan {
     if (text.startsWith('<!--', i)) {
       const end = text.indexOf('-->', i + 4);
       if (end < 0) return fail('注释 <!-- 没有用 --> 结束', '补上 -->，或者删掉这段注释', i);
+      // XML 的注释里不能有 --，也不能以 - 结尾（<!-- a --->）
+      const body = text.slice(i + 4, end);
+      if (body.includes('--') || body.endsWith('-')) return fail('注释里有 --', '注释里不要写连续两个减号（例如 -- 或 --->），改成别的写法或者删掉这段注释', i);
       i = end + 3;
       continue;
     }
@@ -236,15 +288,13 @@ function scanXml(text: string): Scan {
       if (stack.length === 0) return fail('</svg> 后面还有内容', '一块里只写一个 <svg> 元素', i);
       const end = text.indexOf(']]>', i + 9);
       if (end < 0) return fail('<![CDATA[ 没有用 ]]> 结束', '补上 ]]>', i);
+      const css = inStyle() ? cssProblem(text.slice(i + 9, end)) : null;
+      if (css) return fail(`<style> 里${css}`, EXTERNAL_HINT, i);
       i = end + 3;
       continue;
     }
-    if (text.startsWith('<?', i)) {
-      const end = text.indexOf('?>', i + 2);
-      if (end < 0) return fail('<? 没有用 ?> 结束', '删掉这段 <? …', i);
-      i = end + 2;
-      continue;
-    }
+    // 开头的 <?xml …?> 声明已经去掉了；里面的处理指令（例如 <?xml-stylesheet href="…"?>）会引外部样式表
+    if (text.startsWith('<?', i)) return fail('SVG 里不能有 <?…?> 处理指令（例如 xml-stylesheet）', `${EXTERNAL_HINT}；开头的 <?xml …?> 声明可以留着`, i);
     if (text.startsWith('<!', i)) return fail('有不认识的 <! 写法', '删掉它；注释写成 <!-- … -->', i);
     if (text.startsWith('</', i)) {
       NAME_RE.lastIndex = i + 2;
@@ -259,6 +309,7 @@ function scanXml(text: string): Scan {
       if (open.name !== name) {
         return fail(`</${short(name)}> 和第 ${lineAt(text, open.at)} 行的 <${short(open.name)}> 对不上`, `每个元素都要闭合：<${short(open.name)}> … </${short(open.name)}>，没有内容的写成 <${short(open.name)} … />`, i);
       }
+      for (const p of open.decls) inScope.set(p, inScope.get(p)! - 1);
       i = SPACE_RE.lastIndex + 1;
       if (stack.length === 0) rootClosed = true;
       continue;
@@ -270,8 +321,11 @@ function scanXml(text: string): Scan {
     if (!m) return fail('有一个 < 后面不是元素名', ESCAPE_HINT, i);
     const name = m[0];
     const tagAt = i;
-    usePrefix(name, i);
+    if (DENIED_ELEMENTS.has(localName(name))) {
+      return fail(`SVG 里不能有 <${short(name)}>`, localName(name) === 'script' || localName(name) === 'handler' ? SCRIPT_HINT : EXTERNAL_HINT, tagAt);
+    }
     const attrs = new Map<string, string>();
+    const attrAt = new Map<string, number>();
     let j = NAME_RE.lastIndex;
     for (;;) {
       SPACE_RE.lastIndex = j;
@@ -298,12 +352,33 @@ function scanXml(text: string): Scan {
       const lt2 = text.indexOf('<', k + 1);
       if (lt2 >= 0 && lt2 < end) return fail(`<${short(name)}> 的属性 ${short(attr)} 的值里有 <`, ESCAPE_HINT, lt2);
       const bad = badEntity(text, k + 1, end);
-      if (bad >= 0) return fail(`<${short(name)}> 的属性 ${short(attr)} 的值里有没有转义的 &`, ESCAPE_HINT, bad);
+      if (bad) return fail(`<${short(name)}> 的属性 ${short(attr)} 的值里${bad.message}`, ESCAPE_HINT, bad.at);
       if (attrs.has(attr)) return fail(`<${short(name)}> 的属性 ${short(attr)} 写了两次`, '删掉一个', j);
       attrs.set(attr, text.slice(k + 1, end));
-      if (attr.startsWith('xmlns:')) declared.add(attr.slice(6));
-      else usePrefix(attr, j);
+      attrAt.set(attr, j);
       j = end + 1;
+    }
+    // 这个元素自己声明的前缀，它自己的名字和属性就能用
+    const decls = [...attrs.keys()].filter((a) => a.startsWith('xmlns:')).map((a) => a.slice(6));
+    const badPrefix = undeclaredPrefix(name, decls);
+    if (badPrefix) return fail(`<${short(name)}> 用了没有声明的名字空间前缀 ${short(badPrefix)}:`, PREFIX_HINT, tagAt);
+    for (const [attr, raw] of attrs) {
+      const at = attrAt.get(attr)!;
+      const where = `<${short(name)}> 的属性 ${short(attr)}`;
+      if (!attr.startsWith('xmlns')) {
+        const p = undeclaredPrefix(attr, decls);
+        if (p) return fail(`${where}用了没有声明的名字空间前缀 ${short(p)}:`, PREFIX_HINT, at);
+      }
+      const local = localName(attr);
+      if (local.startsWith('on')) return fail(`${where}是事件处理（on…），图片里不能写脚本`, SCRIPT_HINT, at);
+      const value = decodeEntities(raw);
+      const compact = value.replace(/[\s\u0000-\u001f]+/g, '').toLowerCase();
+      if (compact.includes('javascript:') || compact.includes('vbscript:')) return fail(`${where}里有 javascript: 地址`, SCRIPT_HINT, at);
+      if ((local === 'href' || local === 'src') && !isLocalRef(value)) return fail(`${where}指向外部的「${short(value.trim())}」`, EXTERNAL_HINT, at);
+      if (!attr.startsWith('xmlns')) {
+        const css = cssProblem(value);
+        if (css) return fail(`${where}${css}`, EXTERNAL_HINT, at);
+      }
     }
     if (!rootAttrs) {
       if (name !== 'svg') return fail(`根元素是 <${short(name)}>，要是 <svg>`, `整块写成一个 <svg> 元素`, tagAt);
@@ -313,24 +388,34 @@ function scanXml(text: string): Scan {
       i = j + 2;
       if (stack.length === 0) rootClosed = true;
     } else {
-      stack.push({ name, at: tagAt });
+      stack.push({ name, at: tagAt, decls });
+      for (const p of decls) inScope.set(p, (inScope.get(p) ?? 0) + 1);
       i = j + 1;
     }
   }
   const open = stack.at(-1);
   if (open) return fail(`第 ${lineAt(text, open.at)} 行的 <${short(open.name)}> 没有闭合`, `补上 </${short(open.name)}>；没有内容的元素写成 <${short(open.name)} … />；整块要以 </svg> 结束`, open.at);
   if (!rootAttrs) return fail('没有 <svg> 元素', `整块写成一个 <svg> 元素`);
-  const undeclared = new Set([...used.keys()].filter((p) => !declared.has(p)));
-  return { ok: true, rootAttrs, undeclared };
+  return { ok: true, rootAttrs, needXlink };
 }
 
-/** [from, to) 里第一个不合法的 &（不是那几种实体）的位置；都合法返回 -1。 */
-function badEntity(text: string, from: number, to: number): number {
+/** XML 1.0 允许的字符（数字引用 &#…; 只能指向它们）。 */
+function isXmlChar(cp: number): boolean {
+  return cp === 0x9 || cp === 0xa || cp === 0xd || (cp >= 0x20 && cp <= 0xd7ff) || (cp >= 0xe000 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0x10ffff);
+}
+
+/** [from, to) 里第一处不合法的 &：不是那几种实体，或者数字引用指向 XML 不允许的字符（&#0;）。都合法返回 null。 */
+function badEntity(text: string, from: number, to: number): { at: number; message: string } | null {
   for (let a = text.indexOf('&', from); a >= 0 && a < to; a = text.indexOf('&', a + 1)) {
     ENTITY_RE.lastIndex = a;
-    if (!ENTITY_RE.exec(text) || ENTITY_RE.lastIndex > to) return a;
+    const m = ENTITY_RE.exec(text);
+    if (!m || ENTITY_RE.lastIndex > to) return { at: a, message: `有没有转义的 &：「${short(text.slice(a, a + 12))}」` };
+    if (m[1] !== undefined || m[2] !== undefined) {
+      const cp = m[1] !== undefined ? Number(m[1]) : parseInt(m[2]!, 16);
+      if (!isXmlChar(cp)) return { at: a, message: `有 XML 不允许的字符引用「${short(m[0])}」` };
+    }
   }
-  return -1;
+  return null;
 }
 
 function skipSpace(text: string, i: number): number {

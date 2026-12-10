@@ -2,6 +2,7 @@
  * ```chart 代码块：两种数据写法、五种类型、各种上限；写错只给 invalid_chart 警告，按普通代码块显示。
  */
 import { describe, expect, it } from 'vitest';
+import { BLOCK_WARNINGS_MAX, YAML_BLOCK_MAX_BYTES } from './block-fields';
 import { CHART_MAX_BARS, CHART_MAX_GROUPED_BARS, CHART_MAX_POINTS, CHART_MAX_SERIES, CHART_MAX_SLICES } from './chart';
 import { parseBriefing } from './parse';
 import type { BriefingBlock, BriefingIssue, ChartSpec, ParsedBriefing } from './types';
@@ -153,5 +154,68 @@ describe('```chart：不合格的给 invalid_chart 警告', () => {
     expect(bad('stacked: true\nx: [a]\nseries:\n  - { name: s, data: [-1] }').message).toContain('堆叠图不能有负数');
     expect(bad(`title: ${'长'.repeat(61)}\ndata: { a: 1 }`)).toMatchObject({ field: 'title' });
     expect(bad(`data: { ${'名'.repeat(25)}: 1 }`).message).toContain('超过了 24 字');
+  });
+});
+
+describe('```chart：数值范围', () => {
+  it('绝对值超过 1e15、不是 0 却小于 1e-9 的数不收（说清范围）；边界上的数能画', () => {
+    for (const n of ['1e308', '-1e308', '1.0000001e15', '5e-324', '1e-10', '-2e-10']) {
+      const w = bad(`data: { a: ${n}, b: 1 }`);
+      expect(w.message, n).toMatch(/太大了|太小了/);
+      expect(w.hint).toContain('1e-9 到 1e15');
+    }
+    expect(chartOf('data: { a: 1e15, b: -1e15, c: 1e-9, d: 0 }').series[0]!.values).toEqual([1e15, -1e15, 1e-9, 0]);
+  });
+
+  it('毫秒时间戳这种 13 位整数能收', () => {
+    expect(chartOf('type: line\nx: [a, b]\nseries:\n  - { data: [1700000000001, 1700000000002] }').series[0]!.values).toEqual([1700000000001, 1700000000002]);
+  });
+
+  it('堆叠图每一项的合计、饼图的合计也不超过 1e15', () => {
+    expect(bad('stacked: true\nx: [a, b]\nseries:\n  - { name: s, data: [1e15, 1] }\n  - { name: t, data: [1e15, 1] }').message).toContain('合计超过了 1e15');
+    expect(bad('type: donut\ndata: { a: 1e15, b: 1e15 }').message).toContain('加起来超过了 1e15');
+    // 不堆叠时每个数各自在范围里就行
+    expect(chartOf('x: [a]\nseries:\n  - { name: s, data: [1e15] }\n  - { name: t, data: [1e15] }').series).toHaveLength(2);
+  });
+});
+
+describe('```chart：误贴进上万行数据', () => {
+  const blockWarnings = (r: ParsedBriefing) => r.warnings.filter((w) => !PAGE_LEVEL.includes(w.code));
+
+  it('两万条写错的数据：先看大小，只记一条，很快返回', () => {
+    const rows = Array.from({ length: 20000 }, (_, i) => `  k${i}: "bad${i}"`).join('\n');
+    const t0 = performance.now();
+    const r = parse(`data:\n${rows}`);
+    const ms = performance.now() - t0;
+    expect(last(r).chart).toBeUndefined();
+    expect(blockWarnings(r)).toHaveLength(1);
+    expect(blockWarnings(r)[0]!.message).toContain(`超过了 ${YAML_BLOCK_MAX_BYTES / 1024} KB`);
+    expect(ms, '解析耗时（毫秒）').toBeLessThan(800);
+  });
+
+  it('不到 64 KB 但项数超上限：先查项数，只记一条，不逐项校验', () => {
+    const cases = [
+      `data: {${Array.from({ length: 5000 }, (_, i) => `a${i}: x`).join(', ')}}`,
+      `x: [${Array.from({ length: 5000 }, (_, i) => `c${i}`).join(', ')}]\nseries:\n  - { data: [x] }`,
+      `type: pie\ndata: {${Array.from({ length: 3000 }, (_, i) => `a${i}: -1`).join(', ')}}`,
+      `x: [a]\nseries:\n${Array.from({ length: 2000 }, () => '  - { name: "", data: [x] }').join('\n')}`,
+    ];
+    for (const md of cases) {
+      const r = parse(md);
+      expect(r.warnings.filter((w) => w.code === 'invalid_chart').map((w) => w.message), md.slice(0, 30)).toEqual([expect.stringMatching(/最多/)]);
+    }
+  });
+
+  it('一块里的警告最多逐条列 20 条，其余合成一条「另有 N 处」', () => {
+    const unknown = Array.from({ length: 3000 }, (_, i) => `u${i}: 1`).join('\n');
+    const r = parse(`${unknown}\ndata: { a: 1 }`);
+    const w = blockWarnings(r);
+    expect(w).toHaveLength(BLOCK_WARNINGS_MAX + 1);
+    expect(w.at(-1)!.message).toBe(`这一块另有 ${3000 - BLOCK_WARNINGS_MAX} 处问题没有逐条列出（每块最多列 ${BLOCK_WARNINGS_MAX} 条）`);
+    // 不认识的字段只是提醒，图照常画
+    expect(last(r).chart).toBeDefined();
+    // 两个块各算各的
+    const two = parseBriefing(`${FM}\`\`\`chart\n${unknown}\ndata: { a: 1 }\n\`\`\`\n\n\`\`\`chart\n${unknown}\ndata: { a: 1 }\n\`\`\`\n`);
+    expect(blockWarnings(two)).toHaveLength(2 * (BLOCK_WARNINGS_MAX + 1));
   });
 });

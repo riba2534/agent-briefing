@@ -49,12 +49,12 @@ export function isFlowCode(node: Code): boolean {
 export function parseFlow(code: Code, issues: IssueCollector): FlowSpec | null {
   const block = openYamlBlock(code, issues, 'invalid_flow', 'flow', '链路图', SHAPE_HINT);
   if (!block) return null;
-  const { root, fail, failed } = block;
+  const { root, fail, failed, warn } = block;
   if (root.kind !== 'map') {
     fail('链路图要写成「字段: 值」的形式，至少有 nodes', root.line, undefined, SHAPE_HINT);
     return null;
   }
-  warnUnknownFields(root, FIELDS, '链路图', 'flow', issues);
+  warnUnknownFields(root, FIELDS, '链路图', 'flow', warn);
   const f = entriesOf(root);
   const title = readText(f.get('title')?.value, '链路图的 title', 'title', FLOW_TITLE_MAX, fail);
   const direction = readEnum(f.get('direction')?.value, ['right', 'down'] as const, '链路图的 direction', 'direction', fail);
@@ -89,7 +89,7 @@ export function parseFlow(code: Code, issues: IssueCollector): FlowSpec | null {
       fail(`${nth}要写成名称，或者 { id, label, note, state }`, item.line, 'nodes', SHAPE_HINT);
       return;
     }
-    warnUnknownFields(item, NODE_FIELDS, nth, 'flow', issues);
+    warnUnknownFields(item, NODE_FIELDS, nth, 'flow', warn);
     const nf = entriesOf(item);
     const id = readText(nf.get('id')?.value, `${nth}的 id`, 'id', FLOW_ID_MAX, fail);
     if (id === null) fail(`${nth}缺少 id`, item.line, 'id', '每个节点写一个 id，edges 的 from、to 用它');
@@ -129,7 +129,7 @@ export function parseFlow(code: Code, issues: IssueCollector): FlowSpec | null {
         fail(`${nth}要写成 { from, to, label, state }`, item.line, 'edges', SHAPE_HINT);
         return;
       }
-      warnUnknownFields(item, EDGE_FIELDS, nth, 'flow', issues);
+      warnUnknownFields(item, EDGE_FIELDS, nth, 'flow', warn);
       const ef = entriesOf(item);
       const end = (field: 'from' | 'to') => {
         const id = readText(ef.get(field)?.value, `${nth}的 ${field}`, field, FLOW_ID_MAX, fail);

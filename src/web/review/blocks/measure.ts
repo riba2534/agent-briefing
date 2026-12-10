@@ -3,6 +3,7 @@
  * 数字的格式，以及量容器宽度的 hook。估算偏宽一点：宁可多留空，不让文字压线。
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { stepDecimals } from './chart-layout';
 
 /** 一个字符大约占几个字号宽。中日韩文字和全角符号 1 个字号，ASCII 按字形粗分几档。 */
 function charWidth(code: number): number {
@@ -113,14 +114,13 @@ export function formatCompact(v: number): string {
 }
 
 /**
- * 刻度的写法：按刻度间隔定小数位，整组刻度用同一个量级（一万以上用「万」，一亿以上用「亿」）。
+ * 刻度的写法：整组刻度用同一个量级，小数位数取刻度间隔的小数位（0.25 是两位）。
+ * 一万、一亿以上用「万」「亿」，但只在间隔够大（换算后最多两位小数）时用：
+ * 毫秒时间戳这种数很大、间隔很小的，写成完整的数字才分得开。
  */
 export function tickFormatter(step: number, maxAbs: number): (v: number) => string {
-  const [div, suffix] = maxAbs >= 1e8 ? [1e8, '亿'] : maxAbs >= 1e4 ? [1e4, '万'] : [1, ''];
-  // 小数位数取刻度间隔本身的小数位（0.25 是两位），刻度都是间隔的整数倍
-  const s = String(Number((step / div).toPrecision(12)));
-  const dot = s.indexOf('.');
-  const digits = s.includes('e') ? 6 : dot < 0 ? 0 : Math.min(6, s.length - dot - 1);
+  const [div, suffix] = maxAbs >= 1e8 && step >= 1e6 ? [1e8, '亿'] : maxAbs >= 1e4 && step >= 100 ? [1e4, '万'] : [1, ''];
+  const digits = Number.isFinite(step) && step > 0 ? stepDecimals(step / div) : 0;
   return (v) => (v === 0 ? '0' : `${fmt(digits).format(v / div)}${suffix}`);
 }
 

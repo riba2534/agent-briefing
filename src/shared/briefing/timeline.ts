@@ -34,7 +34,7 @@ export function isTimelineCode(node: Code): boolean {
 export function parseTimeline(code: Code, issues: IssueCollector): TimelineItem[] | null {
   const block = openYamlBlock(code, issues, 'invalid_timeline', 'timeline', '时间线', SHAPE_HINT);
   if (!block) return null;
-  const { root, fenceLine, fail, failed } = block;
+  const { root, fenceLine, fail, failed, warn } = block;
   if (root.kind !== 'seq' || root.items.length === 0) {
     fail(root.kind === 'seq' ? `第 ${fenceLine} 行的时间线是空的` : '时间线要写成列表，每项以「- 」开头', root.line, undefined, SHAPE_HINT);
     return null;
@@ -50,7 +50,7 @@ export function parseTimeline(code: Code, issues: IssueCollector): TimelineItem[
       fail(`${nth}要写成 { time, title, detail, state }`, item.line, undefined, SHAPE_HINT);
       return;
     }
-    warnUnknownFields(item, ITEM_FIELDS, nth, 'timeline', issues);
+    warnUnknownFields(item, ITEM_FIELDS, nth, 'timeline', warn);
     const f = entriesOf(item);
     const time = readText(f.get('time')?.value, `${nth}的 time`, 'time', TIMELINE_TIME_MAX, fail, { hint: 'time 写一个短的时间点，例如 12-05 14:00、第 2 周、现在；有冒号和空格时不用加引号' });
     if (time === null) fail(`${nth}缺少 time`, item.line, 'time', 'time 写一个短的时间点，例如 12-05、第 2 周、现在');
