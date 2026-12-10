@@ -142,8 +142,7 @@ describe('随机的合法输入', () => {
             return sameValue;
         }
       };
-      const series = Array.from({ length: m }, (_, j) => Array.from({ length: cats }, value).map((v, i) => (pie && i === 0 && v <= 0 ? 1 : v)));
-      if (pie && series[0]!.every((v) => v === 0)) series[0]![0] = 1;
+      const series: number[][] = Array.from({ length: m }, () => Array.from({ length: cats }, value).map((v, i) => (pie && i === 0 && v <= 0 ? 1 : v)));
       const yaml = [
         `type: ${type}`,
         stacked ? 'stacked: true' : '',
