@@ -997,7 +997,7 @@ curl -sS -X POST ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_K
 \`\`\`
 
 - \`page.url\` 是给用户打开的链接，原样发给用户。
-- \`decisions\` 列出每道题的选项 id 和推荐项 id（简写的选项在这里能看到自动编号）。
+- \`decisions\` 列出每道题的选项 id 和推荐项 id（简写的选项在这里能看到自动编号）；细项（#decision 的 \`minor: true\`）多一个 \`"minor":true\`，普通题没有这个字段。
 - \`warnings\` 是不影响发布的问题（未知字段、被丢弃的 HTML、缺少推荐章节等），值得顺手改掉。
 - 同一个 slug 再提交一次：内容完全相同时返回 200 和同样结构的响应，加 \`"replayed":true\`，不会重复创建；内容不同时返回 409 \`slug_taken\`，要改用 PUT 发布新版本。见 #idempotency。
 - 发的是汇报（\`type: report\`）时，\`page\` 里多一个 \`"type":"report"\`，\`decisions\` 是空数组，\`next\` 提醒你不用等结果，见 #report。
