@@ -471,8 +471,7 @@ export interface AnnotationDTO {
   submitted: boolean;
 }
 
-/** GET /api/web/pages/:pageId?version=N（不传 version 为当前版本） */
-/** 盒子的地址前缀（PageDetailResponse.box）。 */
+/** 盒子的地址（PageDetailResponse.box）。 */
 export interface BoxAccessDTO {
   /**
    * 这一版每个盒子的地址：块 id → /api/box/<令牌>/<块 id>（设了 BOX_ORIGIN 时是那个源上的完整地址）。
@@ -483,6 +482,7 @@ export interface BoxAccessDTO {
   expiresAt: string;
 }
 
+/** GET /api/web/pages/:pageId?version=N（不传 version 为当前版本） */
 export interface PageDetailResponse {
   page: PageListItemDTO & {
     space: { id: string; name: string };
