@@ -14,6 +14,7 @@ import { itemCardFor, liveDetailOf } from './live';
 import { versionType } from './page-type';
 import { isLiveType } from '../../shared/briefing/types';
 import { noteDTOs } from './notes';
+import { seenReviews } from './seen';
 import { versionDiffOf } from './version-diff';
 
 function breadcrumbs(deps: AppDeps, folderId: string | null): { id: string; name: string }[] {
@@ -33,22 +34,35 @@ function byCreated(rows: AnnotationRow[]): AnnotationRow[] {
   return [...rows].sort((a, b) => (a.created_at === b.created_at ? (a.id < b.id ? -1 : 1) : a.created_at < b.created_at ? -1 : 1));
 }
 
-/** 比 versionNo 早、最近一个有批阅记录的版本：答案、那一版没提交时的总评、各题的题干、推荐和选项名。 */
-function previousReviewOf(deps: AppDeps, page: PageRow, versionNo: number, carry: PageCarry): PreviousReviewDTO | null {
-  const prev = deps.db.get<ReviewRow>(
-    'SELECT * FROM reviews WHERE page_id = ? AND version < ? ORDER BY version DESC LIMIT 1',
-    page.id,
-    versionNo,
-  );
-  if (!prev) return null;
-  const decisions: PreviousReviewDTO['decisions'] = Object.fromEntries(
-    (carry.parsed(prev.version)?.decisions ?? []).map((d) => [
+/** 某一版各题的题干、推荐和选项名。 */
+function decisionsSeen(carry: PageCarry, version: number): PreviousReviewDTO['decisions'] {
+  return Object.fromEntries(
+    (carry.parsed(version)?.decisions ?? []).map((d) => [
       d.id,
       { question: d.question, recommended: [...d.recommended], options: Object.fromEntries(d.options.map((o) => [o.id, o.label])) },
     ]),
   );
+}
+
+/**
+ * 比 versionNo 早、最近一个有批阅记录的版本：答案、那一版没提交时的总评、各题的题干、推荐和选项名。
+ * 那一版只是草稿时另带最近提交过批阅的那一版（lastSubmitted，细项要不要看一眼时也和它比，见 shared/briefing/minor.ts）。
+ */
+function previousReviewOf(deps: AppDeps, page: PageRow, versionNo: number, carry: PageCarry): PreviousReviewDTO | null {
+  const [prev, submittedRow] = seenReviews(deps.db, page.id, versionNo);
+  if (!prev) return null;
   const submitted = prev.state === 'submitted';
-  return { version: prev.version, answers: parseAnswersJson(prev.answers), comment: submitted ? '' : prev.comment, submitted, decisions };
+  const out: PreviousReviewDTO = {
+    version: prev.version,
+    answers: parseAnswersJson(prev.answers),
+    comment: submitted ? '' : prev.comment,
+    submitted,
+    decisions: decisionsSeen(carry, prev.version),
+  };
+  if (submittedRow) {
+    out.lastSubmitted = { version: submittedRow.version, answers: parseAnswersJson(submittedRow.answers), decisions: decisionsSeen(carry, submittedRow.version) };
+  }
+  return out;
 }
 
 export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: number | undefined): PageDetailResponse {

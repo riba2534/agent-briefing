@@ -680,6 +680,11 @@ export interface PreviousReviewDTO {
    * 推荐有没有变（「推荐已改为 …」），以及说明沿用的选项在这一版已经不存在。options 的键是选项 id，值是选项名。
    */
   decisions: Record<string, { question: string; recommended: string[]; options: Record<string, string> }>;
+  /**
+   * 那一版只是草稿时，最近提交过批阅的那一版的答案和各题（结构同上）。细项要不要机主看一眼也和它比（推荐和他提交时见到的不一样、
+   * 他当时答过），见 shared/briefing/minor.ts。那一版已提交、或者更早没有提交过时不带；旧服务端不返回。
+   */
+  lastSubmitted?: { version: number; answers: ReviewAnswers; decisions: PreviousReviewDTO['decisions'] };
 }
 
 /** PUT /api/web/pages/:pageId/review/draft：自动保存草稿。只能保存当前版本、未提交的批阅。 */
