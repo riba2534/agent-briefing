@@ -88,7 +88,8 @@ import {
 } from './draft';
 import { blockSnippet, BriefingDocument, headingAnchorId, IN_APP_ATTR, openDetailsFor } from './markdown';
 import { autoNext, isTypingTarget, lastDecision, nextUnanswered, previousDecision, queueAnchorOf } from './navigation';
-import { attentionMinors, attentionText, collapsedMinors, decisionNumbers, minorNotices, minorRecapText, pendingMinorText } from './minor';
+import type { MinorNotice } from '../../shared/briefing/minor';
+import { attentionMinors, attentionText, canCollapseMinor, collapsedMinors, decisionNumbers, minorNotices, minorRecapText, pendingMinorText } from './minor';
 import { findNextReview, within, type QueueData, type SubmittedPage } from './advance';
 import { AdvanceNotice, cameFromQueue, FROM_QUEUE, NextUp, QueueNav, useFocusWhenFresh, useReviewQueue } from './PageQueue';
 import { buildQuote, locateQuote } from './quote';
@@ -209,6 +210,9 @@ function ProgressRing({ pct, check = true }: { pct: number; check?: boolean }) {
 }
 
 const POP_WIDTH = 320;
+
+/** 不能作答时没有「要看一眼」的细项。 */
+const NO_NOTICES: ReadonlyMap<string, MinorNotice> = new Map();
 
 /** 窄屏版面（没有右侧栏，批注和目录收进底部面板），和 review.css 的断点一致。 */
 const SHEET_LAYOUT_QUERY = '(max-width: 999px)';
@@ -1418,7 +1422,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
   const recChangedAny = decisions.some((d) => carry[d.id]?.recChanged);
   // 正文里收起的细项（没作答、没展开），不展开就按推荐办
   // 要机主看一眼的细项（推荐和他上次见到的不一样、他以前答过而这一版没沿用上、沿用的答案推荐已改）：不收起，概要卡里列出来，确认框逐项列出
-  const notices = useMemo(() => minorNotices(decisions, answers, previousReview), [decisions, answers, previousReview]);
+  // 只在能作答时提示（和沿用提示一样）：提交以后这些细项按结论照常显示成「按推荐」或「没展开」，和发给 Agent 的说法一致
+  const notices = useMemo(() => (editable ? minorNotices(decisions, answers, previousReview) : NO_NOTICES), [editable, decisions, answers, previousReview]);
   const attention = useMemo(() => attentionMinors(decisions, handover, carry, notices), [decisions, handover, carry, notices]);
   const collapsed = useMemo(() => collapsedMinors(decisions, answers, openedMinors, handover, attention), [decisions, answers, openedMinors, handover, attention]);
   // 细项的「按推荐办」在这一页上成不成立：能作答时、提交的结论是同意或要求修改时成立；否决、不归我管、先放着时只说没展开（和给 Agent 的说法一致）
@@ -1476,7 +1481,8 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
       const n = editable ? nextUnanswered(decisions, answers, d.id, settled, collapsed) : null;
       const next: NextTarget | null = n ? { id: n.id, index: numbers.get(n.id) ?? null, question: n.question, required: n.required } : null;
       // 点开的细项还没作答、也没写备注时可以收起（作答过的保持展开）
-      const collapsible = isMinor(d) && openedMinors.has(d.id) && !handedOf(handover, d.id) && !canHandOver(d, answers[d.id]);
+      // 点开过、还没作答的细项可以收起（作答过的、要看一眼的不给）
+      const collapsible = canCollapseMinor(d, answers[d.id], openedMinors, attention, handover);
       return (
         <DecisionCard
           decision={d}
@@ -1496,7 +1502,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         />
       );
     },
-    [decisions, numbers, answers, editable, carry, decChanges, need, onAnswer, onCardNext, onGoSubmit, handover, version, settled, collapsed, openedMinors, oneTap, openMinor, collapseMinor, notices, minorApplies],
+    [decisions, numbers, answers, editable, carry, decChanges, need, onAnswer, onCardNext, onGoSubmit, handover, version, settled, collapsed, openedMinors, oneTap, openMinor, collapseMinor, notices, minorApplies, attention],
   );
 
   /** 跳到某一节的标题（目录、页首总括里的章节名）：滚到顶栏下面，焦点跟到标题上，键盘用户接着往下读，面板收起后焦点也不会丢。 */

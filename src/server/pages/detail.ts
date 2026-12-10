@@ -6,13 +6,13 @@ import type { AppDeps } from '../context';
 import type { AnnotationRow, FolderRow, PageRow, PageVersionRow, ReviewRow, SpaceRow } from '../auth/rows';
 import { notFound } from '../lib/errors';
 import type { AnnotationDTO, PageDetailResponse, PreviousReviewDTO } from '../../shared/web-api';
-import { handedOver, toHandoverDTO } from './batches';
+import { decisionsOfVersion, handedOver, toHandoverDTO } from './batches';
 import { pageCarry, type PageCarry } from './carry';
 import { getPageVersion, getReview, listAnnotations, parseAnswersJson, parseStoredAnchor } from './common';
 import { loadPageListItem, toReviewDTO } from './dto';
 import { itemCardFor, liveDetailOf } from './live';
 import { versionType } from './page-type';
-import { isLiveType } from '../../shared/briefing/types';
+import { isLiveType, type Decision } from '../../shared/briefing/types';
 import { noteDTOs } from './notes';
 import { seenReviews } from './seen';
 import { versionDiffOf } from './version-diff';
@@ -35,9 +35,9 @@ function byCreated(rows: AnnotationRow[]): AnnotationRow[] {
 }
 
 /** 某一版各题的题干、推荐和选项名。 */
-function decisionsSeen(carry: PageCarry, version: number): PreviousReviewDTO['decisions'] {
+function decisionsSeen(decisions: Iterable<Decision>): PreviousReviewDTO['decisions'] {
   return Object.fromEntries(
-    (carry.parsed(version)?.decisions ?? []).map((d) => [
+    [...decisions].map((d) => [
       d.id,
       { question: d.question, recommended: [...d.recommended], options: Object.fromEntries(d.options.map((o) => [o.id, o.label])) },
     ]),
@@ -57,10 +57,11 @@ function previousReviewOf(deps: AppDeps, page: PageRow, versionNo: number, carry
     answers: parseAnswersJson(prev.answers),
     comment: submitted ? '' : prev.comment,
     submitted,
-    decisions: decisionsSeen(carry, prev.version),
+    // 上一版这一次请求里多半已经解析过（带过来的批注要在上一版里定位），沿用同一份
+    decisions: decisionsSeen(carry.parsed(prev.version)?.decisions ?? []),
   };
   if (submittedRow) {
-    out.lastSubmitted = { version: submittedRow.version, answers: parseAnswersJson(submittedRow.answers), decisions: decisionsSeen(carry, submittedRow.version) };
+    out.lastSubmitted = { version: submittedRow.version, answers: parseAnswersJson(submittedRow.answers), decisions: decisionsSeen(decisionsOfVersion(deps.db, page.id, submittedRow.version).values()) };
   }
   return out;
 }

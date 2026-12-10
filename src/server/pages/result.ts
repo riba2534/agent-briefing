@@ -239,13 +239,18 @@ function noteOnly(d: ResultDecision): boolean {
   return d.answer === null && d.text === null && d.note !== null;
 }
 
+/** 机主在更早的版本上见过的各题（见 seen.ts）；这一版没有细项时用不上，不查库。 */
+function seenFor(deps: AppDeps, pageId: string, version: number, decisions: readonly Decision[]): (id: string) => SeenDecision[] {
+  return decisions.some(isMinor) ? seenDecisionsFor(deps.db, pageId, version) : () => [];
+}
+
 /** 摘要里说明细项为什么提示过用户看一眼。 */
 function noticeSentence(d: ResultDecision): string {
   const n = d.minor_notice!;
   const before = n.before.map((x) => `「${oneLine(x)}」`).join('');
   return n.reason === 'previous_answer'
     ? `用户第 ${n.version} 版${d.type === 'text' ? '填' : '选'}的${before}这一版没沿用上，这次没再作答`
-    : `推荐和用户在第 ${n.version} 版见到的不同，当时是${before}`;
+    : `推荐和用户在第 ${n.version} 版见到的不同，当时${n.before.length > 0 ? `是${before}` : '这道题没有推荐'}`;
 }
 
 /** 用户没展开的细项怎么办（next 里用）。 */
@@ -529,7 +534,7 @@ export function buildReviewResult(
   const decisions = version && type === 'plan' ? parseSource(deps, version.source_md).decisions : [];
   const answers = parseAnswersJson(review.answers);
   const { annotations, placements } = resultAnnotations(deps, page.id, review.version);
-  const seen = seenDecisionsFor(deps.db, page.id, review.version);
+  const seen = seenFor(deps, page.id, review.version, decisions);
   const result: ResultReview = {
     id: review.id,
     verdict: agentVerdict(verdict, type),
@@ -588,7 +593,7 @@ function buildPartialResult(
   held: HandedOverMap,
 ): { review: ResultReview; markdown: string; next: string } {
   const decisions = [...decisionsOfVersion(deps.db, page.id, version).values()];
-  const seen = seenDecisionsFor(deps.db, page.id, version);
+  const seen = seenFor(deps, page.id, version, decisions);
   const finalBatch = delivery.final ? allBatches.length + 1 : null;
   const inDelivery = new Map<string, { answer: DecisionAnswer; batch: number }>();
   for (const b of delivery.batches) for (const [id, answer] of Object.entries(batchAnswers(b))) inDelivery.set(id, { answer, batch: b.seq });

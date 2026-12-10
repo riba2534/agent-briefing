@@ -19,7 +19,10 @@ export interface SeenDecision {
 
 export type MinorNoticeReason = 'previous_answer' | 'recommendation_changed';
 
-/** 要机主看一眼的原因、是第几版、那一版的说法（previous_answer：他选的选项名或填的内容；recommendation_changed：当时的推荐项）。 */
+/**
+ * 要机主看一眼的原因、是第几版、那一版的说法（previous_answer：他选的选项名或填的内容，不会为空；
+ * recommendation_changed：当时的推荐项，空数组表示那一版这道题没有推荐）。
+ */
 export interface MinorNotice {
   reason: MinorNoticeReason;
   version: number;
@@ -67,6 +70,8 @@ export function minorNotice(d: Decision, answer: DecisionAnswer | undefined, see
   for (const s of seen) {
     if (expressed(s.answer)) return { reason: 'previous_answer', version: s.version, before: answerWords(s.answer!, s.decision?.options ?? {}) };
   }
+  // 现在没有推荐的（填空题的细项）不展开就是不答，推荐怎么变都不会替他做决定，不用看
+  if (d.recommended.length === 0) return null;
   for (const s of seen) {
     if (s.decision && !sameRecommendation(d, s.decision)) {
       return { reason: 'recommendation_changed', version: s.version, before: s.decision.recommended.map((id) => s.decision!.options[id] ?? id) };
@@ -77,11 +82,17 @@ export function minorNotice(d: Decision, answer: DecisionAnswer | undefined, see
 
 const quoted = (items: readonly string[], max = 40) => items.map((s) => `「${s.length > max ? `${s.slice(0, max)}…` : s}」`).join('');
 
-/** 给人看的一句：「推荐和第 1 版不同：当时是「zstd」，现在是「gzip」」「第 1 版你选的「zstd」这一版没有沿用上」。 */
+/** 「当时是「zstd」」；那一版没有推荐时「当时没有推荐」。 */
+const recWords = (items: readonly string[], max: number) => (items.length > 0 ? `是${quoted(items, max)}` : '没有推荐');
+
+/**
+ * 给人看的一句：「推荐和第 1 版不同：当时是「zstd」，现在是「gzip」」「推荐和第 1 版不同：当时没有推荐，现在是「gzip」」
+ * 「第 1 版你选的「zstd」这一版没有沿用上」。
+ */
 export function minorNoticeText(d: Decision, n: MinorNotice, max = 40): string {
   if (n.reason === 'previous_answer') {
     return `第 ${n.version} 版你${d.type === 'text' ? '填' : '选'}的${quoted(n.before, max)}这一版没有沿用上，${d.type === 'text' ? '不再填就是不填' : '不改就按现在的推荐办'}`;
   }
   const now = recommendedLabels(d);
-  return `推荐和第 ${n.version} 版不同：当时是${quoted(n.before, max)}，现在是${quoted(now, max)}`;
+  return `推荐和第 ${n.version} 版不同：当时${recWords(n.before, max)}，现在${recWords(now, max)}`;
 }

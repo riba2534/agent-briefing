@@ -277,3 +277,29 @@ describe('提交以后的只读页', () => {
     expect(overview(html)).toContain('另有 2 项细节，不改就按推荐办');
   });
 });
+
+describe('带提示的细项在提交以后', () => {
+  /** 场景 C 的上一版：format 选过 lz4（这一版没有了）。 */
+  const prevC = () => prevReview({ formatOptions: { o1: 'zstd', o2: 'gzip', o9: 'lz4' }, answers: { storage: ans(['o1']), format: ans(['o9']) } });
+  const submittedWith = (verdict: 'approve' | 'reject', exactVerdict: 'on_hold' | undefined, previousReview: PageDetailResponse['previousReview']) =>
+    render(detail({ previousReview, review: review({ storage: ans(['o1']) }, { state: 'submitted', verdict, exactVerdict, submittedAt: '2026-12-02T03:00:00Z' }) }));
+
+  it('否决、先放着：不再写「不改就按现在的推荐办」、不带待处理记号，和普通细项一样只写没展开', () => {
+    for (const html of [submittedWith('reject', undefined, prevC()), submittedWith('reject', 'on_hold', prevReview({ formatRec: ['o2'] }))]) {
+      expect(text(decHtml(html, 'format'))).toBe('细项：压缩格式？，没展开（推荐：zstd）展开');
+      expect(html).not.toContain('不改就按现在的推荐办');
+      expect(html).not.toContain('推荐和第 1 版不同');
+      expect(html).not.toContain('minor-notice');
+      expect(mainList(html)).not.toContain('压缩格式？');
+    }
+  });
+
+  it('同意、机主没动这道细项：写按推荐办，不是「未作答」，没有待处理记号', () => {
+    for (const prev of [prevC(), prevReview({ formatRec: ['o2'] })]) {
+      const html = submittedWith('approve', undefined, prev);
+      expect(text(decHtml(html, 'format'))).toBe('细项：压缩格式？，按推荐：zstd展开');
+      expect(mainList(html)).not.toContain('压缩格式？');
+      expect(html).not.toContain('minor-notice');
+    }
+  });
+});
