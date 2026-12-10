@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer } from '../../shared/briefing/types';
-import { ANSWER_TEXT_MAX_CHARS, isDecisionAnswered } from '../../shared/briefing/answers';
+import { ANSWER_TEXT_MAX_CHARS, followsRecommendation, isDecisionAnswered, isMinor } from '../../shared/briefing/answers';
 import { IconCaretRight, IconCheck, IconSparkle } from '../components/icons';
 import { StatusMark } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
@@ -26,8 +26,8 @@ export function multiLimitText(d: Decision): string | null {
 
 export interface DecisionCardProps {
   decision: Decision;
-  /** 第几题（从 1 开始）。 */
-  index: number;
+  /** 第几题（从 1 开始，见 decisionNumbers）；细项为 null，卡片上标「细」。 */
+  index: number | null;
   answer: DecisionAnswer | undefined;
   editable: boolean;
   /** 沿用情况（沿用第几版、推荐已改、上一版的选项已经没有了、题目和上一版不同）；只读时为 null。 */
@@ -47,14 +47,67 @@ export interface DecisionCardProps {
    * version 是正在看的这一版（判断是不是之前版本交的）。没交时不传。
    */
   handed?: { record: HandedOverDTO; version: number } | null;
+  /** 细项展开着、还没作答也没写备注时：「收起」（收回成一行，不改就按推荐办）。别的情况不传。 */
+  onCollapse?: (decisionId: string) => void;
 }
 
 export interface NextTarget {
   id: string;
-  /** 第几题（从 1 开始）。 */
-  index: number;
+  /** 第几题（从 1 开始）；细项为 null。 */
+  index: number | null;
   question: string;
   required: boolean;
+}
+
+/** 「第 3 题」；细项是「细项」。 */
+function nthLabel(index: number | null): string {
+  return index === null ? '细项' : `第 ${index} 题`;
+}
+
+export interface MinorRowProps {
+  decision: Decision;
+  /** 和上一版比的变化（新增、推荐变了……）：收起的时候也标出来，不能藏掉。 */
+  changes?: readonly DecisionChange[];
+  /** 能作答时按钮写「改」（填空题写「填写」），只读时写「展开」。 */
+  editable: boolean;
+  /** viaKeyboard：用键盘（Enter/空格）触发的，展开后把焦点放进题目 */
+  onOpen: (decisionId: string, viaKeyboard: boolean) => void;
+}
+
+/**
+ * 正文里收起的细项：一行「细项：题干，按推荐：…」（填空题「不填就跳过」）和一个「改」。点开是完整的题目卡片。
+ * id 和题目卡片相同（dec-<题目 id>），跳题、量位置照常找得到。
+ */
+export function MinorRow({ decision: d, changes, editable, onOpen }: MinorRowProps) {
+  const rec = d.recommended.length > 0 ? optionLabels(d, d.recommended) : null;
+  const action = editable ? (d.type === 'text' ? '填写' : '改') : '展开';
+  return (
+    <div className="dec-mini" id={`dec-${d.id}`}>
+      <span className="mini-text">
+        <span className="mini-k">细项：</span>
+        <span className="mini-q">{d.question}</span>
+        {rec ? (
+          <>
+            ，按推荐：
+            <span className="mini-rec">
+              <IconSparkle />
+              {rec}
+            </span>
+          </>
+        ) : (
+          '，不填就跳过'
+        )}
+      </span>
+      {changes?.map((c) => (
+        <span key={c} className={`chip vd-tag ${c === 'added' ? 'added' : 'changed'}`}>
+          {DECISION_CHANGE_LABEL[c]}
+        </span>
+      ))}
+      <button type="button" className="btn sm fill mini-open" aria-label={`${action}细项：${d.question}`} onClick={(e) => onOpen(d.id, e.detail === 0)}>
+        {action}
+      </button>
+    </div>
+  );
 }
 
 /**
@@ -66,7 +119,7 @@ function NextStep({ next, onNext, onGoSubmit }: Pick<DecisionCardProps, 'next' |
     <button type="button" className={`btn sm${next.required ? '' : ' fill'} dn-btn`} onClick={(e) => onNext(next.id, e.detail === 0)}>
       <span className="dn-k">{next.required ? '下一题' : '下一题（可不答）'}</span>
       <span className="dn-q">
-        第 {next.index} 题：{next.question}
+        {nthLabel(next.index)}：{next.question}
       </span>
       <IconCaretRight />
     </button>
@@ -87,7 +140,7 @@ function NextStep({ next, onNext, onGoSubmit }: Pick<DecisionCardProps, 'next' |
 }
 
 /** 选择题卡片：单选 / 多选 / 自由填写，推荐项、推荐理由、「其他」、备注。 */
-export function DecisionCard({ decision: d, index, answer, editable: canEdit, carry: carryIn, changes, need, onChange, next, onNext, onGoSubmit, handed = null }: DecisionCardProps) {
+export function DecisionCard({ decision: d, index, answer, editable: canEdit, carry: carryIn, changes, need, onChange, next, onNext, onGoSubmit, handed = null, onCollapse }: DecisionCardProps) {
   const toast = useToast();
   // 已经交给 Agent 的题：锁住，不再标沿用
   const editable = canEdit && !handed;
@@ -100,6 +153,9 @@ export function DecisionCard({ decision: d, index, answer, editable: canEdit, ca
   const carriedFrom = carry?.from ?? null;
   const gone = carry?.gone ?? null;
   const changed = carry?.changed ?? null;
+  const minor = isMinor(d);
+  // 细项展开后选的和推荐不一样：标出来（不展开就按推荐办，改了的要一眼看出改了）
+  const offRec = minor && followsRecommendation(d, answer) === false;
 
   const set = (patch: Partial<DecisionAnswer>) => onChange(d.id, patchAnswer(d, answer, patch));
 
@@ -124,19 +180,24 @@ export function DecisionCard({ decision: d, index, answer, editable: canEdit, ca
   if (d.type !== 'text' && d.allowOther) options.push({ id: OTHER_OPTION_ID, label: '其他', detail: null });
 
   return (
-    <div className={`dec${need ? ' need' : ''}${handed ? ' handed' : ''}`} id={`dec-${d.id}`}>
+    <div className={`dec${need ? ' need' : ''}${handed ? ' handed' : ''}${minor ? ' minor' : ''}`} id={`dec-${d.id}`}>
       <div className="dec-top">
         <span className="num" aria-hidden="true">
-          {index}
+          {index ?? '细'}
         </span>
         <div className="dec-q">
-          <span className="sr-only">第 {index} 题：</span>
+          <span className="sr-only">{nthLabel(index)}：</span>
           {d.question}
         </div>
+        {onCollapse ? (
+          <button type="button" className="link-btn quiet minor-close" aria-label={`收起细项：${d.question}`} onClick={() => onCollapse(d.id)}>
+            收起
+          </button>
+        ) : null}
       </div>
       <div className="dec-tags">
         <span className="chip">{TYPE_LABEL[d.type]}</span>
-        <span className="chip">{d.required ? '必答' : '可不答'}</span>
+        <span className="chip">{minor ? (d.type === 'text' ? '细项，可不填' : '细项，不改就按推荐办') : d.required ? '必答' : '可不答'}</span>
         {limit ? <span className="chip">{limit}</span> : null}
         {hasRec ? (
           <span className="chip rec">
@@ -144,6 +205,7 @@ export function DecisionCard({ decision: d, index, answer, editable: canEdit, ca
             推荐：{optionLabels(d, d.recommended)}
           </span>
         ) : null}
+        {offRec ? <span className="chip outline rec-diff">和推荐不一样</span> : null}
         {handed ? <span className="chip handed-chip">{handedLabel(handed.record, handed.version)}</span> : null}
         {carriedFrom !== null ? <span className="chip outline carried">沿用第 {carriedFrom} 版</span> : null}
         {carry?.recChanged ? <span className="chip rec-changed">推荐已改</span> : null}
