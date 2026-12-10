@@ -6,7 +6,6 @@
  * 由 refreshDetail 更新；草稿（答案、总评）只在挂载时按详情初始化一次（init），刷新不重算、不覆盖。
  */
 import {
-  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -38,9 +37,10 @@ import type {
 } from '../../shared/web-api';
 import { verdictOf } from '../../shared/web-api';
 import { api, errorCode, errorField, errorMessage } from '../api';
-import { pageHref, spaceHref } from '../pages/lib/space-view';
+import { pageHref } from '../pages/lib/space-view';
 import { useSession } from '../session';
 import { copyText } from '../ui/clipboard';
+import { PageCrumbs } from '../components/Crumbs';
 import { CancelButton } from '../components/dialogs';
 import { Dropdown } from '../components/Dropdown';
 import { IconCaretRight, IconCheck, IconClose, IconMore, IconPencil, IconSparkle } from '../components/icons';
@@ -1911,17 +1911,7 @@ export function ReviewView({ data, parsed, onReload, onGoVersion, onAdvance, adv
         <div className="review-main">
           <header className="r-header">
             <div className="r-top">
-              <nav className="crumbs" aria-label="所在位置">
-                <Link to={spaceHref(space.id, { kind: 'all' })}>{space.name}</Link>
-                {breadcrumbs.map((b) => (
-                  <Fragment key={b.id}>
-                    <span className="sep" aria-hidden="true">
-                      /
-                    </span>
-                    <Link to={spaceHref(space.id, { kind: 'folder', id: b.id })}>{b.name}</Link>
-                  </Fragment>
-                ))}
-              </nav>
+              <PageCrumbs space={space} breadcrumbs={breadcrumbs} />
               <QueueNav queue={queueState.queue} />
             </div>
             <div className="r-head">

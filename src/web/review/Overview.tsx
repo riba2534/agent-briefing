@@ -1,5 +1,4 @@
 import { Fragment, useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
 import { REPORT_OUTCOME_LABEL, type Decision, type FrontMatter, type RelatedLink, type ReportOutcome, type ReviewAnswers, type StageInfo } from '../../shared/briefing/types';
 import { followsRecommendation, isMinor } from '../../shared/briefing/answers';
 import { IconCaretRight, IconSparkle } from '../components/icons';
@@ -8,7 +7,7 @@ import { useInputModality } from '../ui/viewport';
 import type { HandoverDTO } from '../../shared/web-api';
 import { changedText, goneText, recommendedTargets, type CarryMap } from './carry';
 import { countRequiredSettled, handedLabel, handedOf, handoverProgress } from './handover';
-import { decisionNumbers, minorSummaryText } from './minor';
+import { minorSummaryText } from './minor';
 import { needsDestinationLabel } from './links';
 import { SafeAnchor, webLinkItems } from './note-text';
 import { answerSummary, optionLabels } from './submit';
@@ -71,7 +70,6 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
   // 题目清单只列主要的题；细项收在下面「另有 N 项细节，不改就按推荐办」里（没有细项的页面和以前一样）
   const main = decisions.filter((d) => !isMinor(d));
   const minors = decisions.filter(isMinor);
-  const numbers = decisionNumbers(decisions);
   const [minorOpen, setMinorOpen] = useState(false);
   const { answered, total } = countRequiredSettled(decisions, answers, handover);
   const progress = handoverProgress(decisions, handover);
@@ -114,8 +112,7 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
             {progress.done > 0 ? ` · 已交 ${progress.done}/${progress.total}` : null}
           </div>
           <div className="todo-list">
-            {main.map((d) => {
-              const i = (numbers.get(d.id) ?? 1) - 1;
+            {main.map((d, i) => {
               const mine = answerSummary(d, answers[d.id], 18);
               const handed = handedOf(handover, d.id);
               const c = handed ? undefined : carry[d.id];
@@ -326,17 +323,24 @@ function RelatedLinks({ links, origin }: { links: RelatedLink[]; origin: string 
   return (
     <div className="ov-sec">
       <div className="ov-label">相关链接</div>
-      <ul className="rp-links">
-        {items.map(({ key, link, text }) => (
-          <li key={key}>
-            <SafeAnchor link={link} origin={origin} className="rp-link glass-row">
-              <span className="rp-link-text">{text}</span>
-              {needsDestinationLabel(text, link) ? <span className="link-domain">（{link.display}）</span> : null}
-            </SafeAnchor>
-          </li>
-        ))}
-      </ul>
+      <RelatedLinkList items={items} origin={origin} />
     </div>
+  );
+}
+
+/** 相关链接的列表（汇报的概要卡、活页的「相关链接」）。items 是 webLinkItems 挑出来的。 */
+export function RelatedLinkList({ items, origin }: { items: ReturnType<typeof webLinkItems>; origin: string | null }) {
+  return (
+    <ul className="rp-links">
+      {items.map(({ key, link, text }) => (
+        <li key={key}>
+          <SafeAnchor link={link} origin={origin} className="rp-link glass-row">
+            <span className="rp-link-text">{text}</span>
+            {needsDestinationLabel(text, link) ? <span className="link-domain">（{link.display}）</span> : null}
+          </SafeAnchor>
+        </li>
+      ))}
+    </ul>
   );
 }
 

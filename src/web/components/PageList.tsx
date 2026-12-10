@@ -1,7 +1,7 @@
 import { Link, useNavigate } from 'react-router';
 import { isLiveType } from '../../shared/briefing/types';
 import { arrivedAt, type FolderNodeDTO, type PageListItemDTO } from '../../shared/web-api';
-import { LiveTag, StateLabel } from '../live/parts';
+import { StateLabel } from '../live/parts';
 import { MarkLabel, StatusChip, TypeTag } from '../ui/StatusChip';
 import { formatDateTime, formatRelative } from '../ui/format';
 import { displayPath } from '../pages/lib/folders';
@@ -124,7 +124,7 @@ export function PageList({ folders, pages, showPath, pendingWord = '待批阅', 
             </div>
             <div className="c-title" role="cell">
               <div className="title">
-                {isLiveType(p.type) ? <LiveTag type={p.type} /> : <TypeTag type={p.type} />}
+                <TypeTag type={p.type} />
                 <Link to={href} onClick={(e) => e.stopPropagation()}>
                   {p.title || '（无标题）'}
                 </Link>

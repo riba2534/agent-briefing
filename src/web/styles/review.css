@@ -128,13 +128,13 @@
 .review-page .vd-auto.solo{margin-top:0;font-size:15px;color:var(--ink)}
 .review-page .vd-sec{color:var(--accent-ink);font-weight:560;text-decoration:underline;text-decoration-color:var(--accent-ring);text-decoration-thickness:1.5px;text-underline-offset:3px;unicode-bidi:isolate}
 .review-page .vd-sec:hover{text-decoration-color:var(--accent)}
-/* 和上一版比的记号：小圆点 + 字，改过、变了 = 强调色，新加、新增 = 绿。二级标题旁、目录里、题目卡片上是同一套 */
-.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag){--vd:var(--accent);--vd-ink:var(--accent-ink)}
-.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag).added{--vd:var(--green);--vd-ink:var(--green-ink)}
-.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag)::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--vd)}
+/* 和上一版比的记号：小圆点 + 字，改过、变了 = 强调色，新加、新增 = 绿。二级标题旁、目录里、题目卡片和收起的细项上是同一套 */
+.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag, .dec-mini .vd-tag){--vd:var(--accent);--vd-ink:var(--accent-ink)}
+.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag, .dec-mini .vd-tag).added{--vd:var(--green);--vd-ink:var(--green-ink)}
+.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag, .dec-mini .vd-tag)::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--vd)}
 .review-page :is(.sec-mark, .toc-mark){display:inline-flex;align-items:center;gap:5px;color:var(--vd-ink);font-weight:600;letter-spacing:.01em;white-space:nowrap;-webkit-user-select:none;user-select:none}
 .review-page .sec-mark{height:22px;margin-left:10px;padding:0 9px 0 8px;border-radius:var(--r-pill);background:color-mix(in oklch, var(--vd) 10%, transparent);font-size:12.5px;line-height:1;vertical-align:3px}
-.review-page .dec-tags .chip.vd-tag{background:color-mix(in oklch, var(--vd) 10%, transparent);color:var(--vd-ink)}
+.review-page :is(.dec-tags, .dec-mini) .chip.vd-tag{background:color-mix(in oklch, var(--vd) 10%, transparent);color:var(--vd-ink)}
 
 /* 需要你决定：色板上的半透明白行 */
 .review-page .todo-list{display:flex;flex-direction:column;gap:6px}
@@ -846,10 +846,6 @@ html body:has(.review-page .pop.as-sheet) .toast{bottom:calc(var(--kb-inset, 0px
 .review-page .dec-mini .mini-rec{display:inline-flex;align-items:center;gap:4px;color:var(--accent-ink);font-weight:600}
 .review-page .dec-mini .mini-rec .svg-ico{flex:none;width:11px;height:11px}
 .review-page .dec-mini .mini-open{flex:none;margin-left:auto}
-/* 收起时也标出和上一版比的变化（推荐变了、新增……），和题目卡片上的记号一样 */
-.review-page .dec-mini .chip.vd-tag{--vd:var(--accent);--vd-ink:var(--accent-ink);background:color-mix(in oklch, var(--vd) 10%, transparent);color:var(--vd-ink)}
-.review-page .dec-mini .chip.vd-tag.added{--vd:var(--green);--vd-ink:var(--green-ink)}
-.review-page .dec-mini .chip.vd-tag::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--vd)}
 /* 展开的细项：题干右边「收起」（还没作答时才有）；卡片编号位写「细」 */
 .review-page .dec-top .minor-close{flex:none;margin-top:2px;font-size:13px}
 /* 概要卡题目清单下面：另有 N 项细节，不改就按推荐办（点开列出各项） */
