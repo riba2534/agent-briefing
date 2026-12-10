@@ -10,6 +10,9 @@ import { handedOver, toHandoverDTO } from './batches';
 import { pageCarry, type PageCarry } from './carry';
 import { getPageVersion, getReview, listAnnotations, parseAnswersJson, parseStoredAnchor } from './common';
 import { loadPageListItem, toReviewDTO } from './dto';
+import { itemCardFor, liveDetailOf } from './live';
+import { versionType } from './page-type';
+import { isLiveType } from '../../shared/briefing/types';
 import { noteDTOs } from './notes';
 import { versionDiffOf } from './version-diff';
 
@@ -79,9 +82,11 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
     annotations = byCreated([...listAnnotations(db, page.id, versionNo), ...movedAway]).map((r) => carry.dto(r, versionNo));
   }
 
+  const pageItem = loadPageListItem(db, page.id);
+  const currentType = pageItem.type ?? 'plan';
   return {
     page: {
-      ...loadPageListItem(db, page.id),
+      ...pageItem,
       space: { id: space.id, name: space.name },
       breadcrumbs: breadcrumbs(deps, page.folder_id),
       versions: versions.map((v) => ({ version: v.version, createdAt: v.created_at, keyName: v.key_name })),
@@ -103,5 +108,9 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
     notes: noteDTOs(db, page.id),
     // 按题提交：这一版已经交给 Agent 的题（锁住，整页结论只管其余的）；没有时为 null
     handover: toHandoverDTO(db, page.id, versionNo, handedOver(db, page.id, versionNo)),
+    // 活页：卡片字段和挂在它下面的页面（按当前版本，看旧版本时也一样）
+    live: isLiveType(currentType) ? liveDetailOf(deps, page, currentType) : null,
+    // 方案、汇报：正在看的这一版用 item 挂的事项（批阅页的事项条）
+    item: itemCardFor(deps, page, versionNo, versionType(db, page.id, versionNo)),
   };
 }

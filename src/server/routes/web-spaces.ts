@@ -16,8 +16,10 @@ import {
   spaceDTO,
   updateSpace,
 } from '../accounts/spaces';
+import { boardForWeb } from '../pages/live';
 import type {
   ApiKeyDTO,
+  BoardResponse,
   CreateApiKeyResponse,
   FolderNodeDTO,
   FolderTreeResponse,
@@ -66,6 +68,9 @@ export function webSpaceRoutes(deps: AppDeps): Hono<AppEnv> {
   });
 
   app.get('/spaces/:spaceId', requireUser, (c) => c.json({ space: spaceDTO(db, ownedSpace(c)) } satisfies { space: SpaceDTO }));
+
+  // 空间的看板：事项和展示页（活页）、待处理的份数
+  app.get('/spaces/:spaceId/board', requireUser, (c) => c.json<BoardResponse>(boardForWeb(deps, ownedSpace(c).id)));
 
   app.patch('/spaces/:spaceId', requireUser, async (c) => {
     const space = ownedSpace(c);

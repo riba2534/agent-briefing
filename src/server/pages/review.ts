@@ -8,7 +8,7 @@ import { ApiError, badRequest, conflict } from '../lib/errors';
 import { newId } from '../lib/ids';
 import { unansweredRequired, validateAnswers } from '../../shared/briefing';
 import { canHandOver } from '../../shared/briefing/answers';
-import { isQuickVerdict, type Decision, type DecisionAnswer, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
+import { isLiveType, isQuickVerdict, type Decision, type DecisionAnswer, type ReviewAnswers, type Verdict } from '../../shared/briefing/types';
 import type { ReviewDTO, ReviewMutationResponse } from '../../shared/web-api';
 import { decisionsOfVersion, handedOver, listBatches, toHandoverDTO, withHandedOver } from './batches';
 import { moveCarriedAnnotations } from './carry';
@@ -27,6 +27,19 @@ export function assertCurrentVersion(page: PageRow, version: number): void {
       extra: { currentVersion: page.current_version },
     });
   }
+}
+
+/**
+ * 活页（事项、展示页）不批阅：存草稿、提交、按题提交、撤回、写批注都拒绝。缓存的旧前端会把活页当成方案显示，
+ * 这里挡住，活页就不会被提交、变成已批阅或回到待处理。
+ */
+export function assertReviewable(deps: AppDeps, page: PageRow, version: number): void {
+  const type = versionType(deps.db, page.id, version);
+  if (!isLiveType(type)) return;
+  const noun = type === 'item' ? '事项' : '展示页';
+  throw badRequest('not_reviewable', `这是${noun}，不用批阅，也不能写批注`, {
+    hint: '刷新页面；需要你拍板的事 Agent 会另发方案，挂在这件事下面',
+  });
 }
 
 export function assertNotSubmitted(review: ReviewRow | undefined): void {
@@ -94,6 +107,7 @@ export function saveDraft(
   return deps.db.tx(() => {
     const page = getPage(deps.db, pageId)!;
     assertCurrentVersion(page, input.version);
+    assertReviewable(deps, page, input.version);
     assertNotSubmitted(getReview(deps.db, page.id, input.version));
     checkComment(input.comment);
     checkAnswers(decisionsOf(deps, page, input.version), input.answers, true);
@@ -117,6 +131,7 @@ export function submitReview(
     const { db } = deps;
     const page = getPage(db, pageId)!;
     assertCurrentVersion(page, input.version);
+    assertReviewable(deps, page, input.version);
     assertNotSubmitted(getReview(db, page.id, input.version));
     // 归档后 Agent 被告知不要再等（见 agent-api 的 archived）：提交了也没人来取，要先恢复
     if (page.archived_at) {
@@ -201,6 +216,7 @@ export function handOver(
     const { db } = deps;
     const page = getPage(db, pageId)!;
     assertCurrentVersion(page, input.version);
+    assertReviewable(deps, page, input.version);
     assertNotSubmitted(getReview(db, page.id, input.version));
     if (page.archived_at) {
       throw conflict('page_archived', '页面已归档，恢复后才能提交批阅', { hint: '点页面上的「恢复」，或者在列表里恢复这个页面' });
@@ -264,6 +280,7 @@ export function reopenReview(deps: AppDeps, pageId: string, input: { version: nu
     const { db } = deps;
     const page = getPage(db, pageId)!;
     assertCurrentVersion(page, input.version);
+    assertReviewable(deps, page, input.version);
     const review = getReview(db, page.id, input.version);
     // 撤回这一版 Agent 还没取走的全部：整页结论和按题提交的几批。和 Agent 取走在同一把写锁下（事务），只会有一方成功
     const batches = listBatches(db, page.id, input.version);

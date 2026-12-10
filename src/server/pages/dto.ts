@@ -8,6 +8,7 @@ import type { AnnotationDTO, AnnotationPlacement, PageHandoverSummaryDTO, PageLi
 import { handoverSummaries } from './batches';
 import { effectiveStatus, parseAnswersJson, parseStoredAnchor } from './common';
 import { pageNotesSummary } from './notes';
+import { versionFields } from './version-fields';
 import { currentPageType } from './page-type';
 import { reviewVerdict } from './verdict';
 
@@ -52,9 +53,16 @@ export function toPageListItem(
     updatedAt: row.updated_at,
     publishedAt: row.published_at,
     type,
+    ...(type === 'item' ? itemStateField(db, row) : {}),
     notes,
     ...(handover ? { handover } : {}),
   };
+}
+
+/** 事项的列表项带上 state（看板之外的列表上显示事项的状态）；读不出来时不带。 */
+function itemStateField(db: Db, row: PageListRow): Pick<PageListItemDTO, 'state'> {
+  const state = versionFields(db, row.id, row.current_version).state;
+  return state ? { state } : {};
 }
 
 export function loadPageListItem(db: Db, pageId: string): PageListItemDTO {
