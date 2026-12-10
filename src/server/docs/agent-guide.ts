@@ -3,7 +3,7 @@
  * 建页面 → 把链接发给用户 → wait 取结果 → 按结论继续 → 发布新版本并回复批注；汇报发完不用等，之后再取；
  * 不需要用户重新决定的事（回答疑问、回应总评、告诉用户已经做完）写回复或进展，不发新版本。
  * 小节标题后的 {#xxx} 是稳定锚点，错误响应的 docs 字段链接到这里
- * （解析器用 DocsAnchor 里的 #format、#decision、#report、#metrics、#details、#images）。
+ * （解析器用 DocsAnchor 里的 #format、#decision、#report、#metrics、#details、#images、#svg、#chart、#flow、#timeline）。
  */
 export function agentGuide(publicUrl: string): string {
   return `# Agent Briefing 使用说明（写给 Agent）
@@ -490,7 +490,7 @@ reason: 30 天足够发现大多数误删。
 
 ### 内容块 {#blocks}
 
-正文支持 10 种块，方案和汇报都能用（选择题只能用在方案里）：
+正文支持 14 种块，方案和汇报都能用（选择题只能用在方案里）：
 
 | 块 | 写法 | 用途 |
 |---|---|---|
@@ -502,10 +502,16 @@ reason: 30 天足够发现大多数误删。
 | 提示框 | \`> [!NOTE]\`、\`> [!TIP]\`、\`> [!IMPORTANT]\`、\`> [!WARNING]\`、\`> [!CAUTION]\` | 写风险和注意事项 |
 | 关键数字 | \`\`\`\` \`\`\`metrics \`\`\`\` 代码块 | 结果里最重要的几个数字，显示成一排数字卡片，见 #metrics |
 | 折叠块 | \`> [!DETAILS] 标题\` | 长日志、过程细节，默认收起，见 #details |
-| 图片 | \`![说明](data:image/webp;base64,...)\` | 截图、图表，内联在 Markdown 里，见 #images |
+| 图表 | \`\`\`\` \`\`\`chart \`\`\`\` 代码块 | 数据：柱状图、折线图、面积图、饼图，只写数据，网站来画，见 #chart |
+| 链路图 | \`\`\`\` \`\`\`flow \`\`\`\` 代码块 | 系统之间怎么流、一件事卡在哪一步，节点带状态，见 #flow |
+| 时间线 | \`\`\`\` \`\`\`timeline \`\`\`\` 代码块 | 先后发生了什么，见 #timeline |
+| SVG 图 | \`\`\`\` \`\`\`svg \`\`\`\` 代码块 | 别的图块画不了的示意图，可以带动画，见 #svg |
+| 图片 | \`![说明](data:image/webp;base64,...)\` | 截图，内联在 Markdown 里，见 #images |
 | 选择题 | \`\`\`\` \`\`\`decision \`\`\`\` 代码块 | 需要用户拍板的事，只能用在方案里，见 #decision |
 
-不支持：原始 HTML（会被丢弃并给警告）、Mermaid 图、SVG 和 GIF 图片。外链图片不加载，只显示成链接；要让用户直接看到图，就内联（#images）。
+要画图时：数据用图表（#chart），系统之间怎么流用链路图（#flow），先后发生了什么用时间线（#timeline），别的示意图用 SVG（#svg），几个关键数字用关键数字卡片（#metrics）。图比大段文字好懂，能画就画。
+
+不支持：原始 HTML（会被丢弃并给警告）、Mermaid 图和 GIF 图片。外链图片不加载，只显示成链接；要让用户直接看到截图，就内联（#images）。
 
 ### 选择题 {#decision}
 
@@ -640,7 +646,7 @@ required: false
 ![部署后的首页，加载时间 1.2 秒](data:image/webp;base64,UklGRsqCAQBXRUJQVlA4IL6CAQBQawedAS...)
 \`\`\`
 
-- 只支持 png、jpeg、webp，前缀分别是 \`data:image/png;base64,\`、\`data:image/jpeg;base64,\`、\`data:image/webp;base64,\`（\`image/jpg\` 也按 jpeg 处理）。
+- 只支持 png、jpeg、webp，前缀分别是 \`data:image/png;base64,\`、\`data:image/jpeg;base64,\`、\`data:image/webp;base64,\`（\`image/jpg\` 也按 jpeg 处理）。SVG 写成 \`data:image/svg+xml;base64,\` 也行，规则见 #svg，不过直接写 svg 代码块更省事。
 - 方括号里是图片说明：图片单独成段时显示在图片下方，读屏软件也读它。写清楚这张图说明了什么。
 - data 地址写在一行里，中间不能换行。
 
@@ -667,7 +673,7 @@ awk 'FNR==NR { img = img $0; next } $0 == "{{IMG}}" { print img; next } { print 
 
 发布时检查每一张图。不合格的不拒收，但这张图不显示，只显示成「图片：说明」，并给警告 \`invalid_image\`（带行号；信息里只写类型、大小、宽高，不带图片数据）。发布后看一眼 \`warnings\`，按 hint 改：
 
-- 类型只能是 png、jpeg、webp：SVG 转成 png；GIF 换成一张 png 截图。
+- 类型只能是 png、jpeg、webp 和 svg（svg 的规则见 #svg）；GIF 换成一张 png 截图。
 - 内容要能按 base64 解开，文件头要和声明的类型一致：例如声明的是 \`image/png\`、内容其实是 JPEG，会给警告，hint 里给出正确的 data 前缀。
 - 宽、高都不超过 8192 像素，总像素不超过 4096×4096。超了就缩小到宽 1600 像素以内。
 - 一页里的内联图片加起来不超过约 6700 万像素（4 张 4096×4096）；放不下的那几张不显示。
@@ -678,6 +684,138 @@ awk 'FNR==NR { img = img $0; next } $0 == "{{IMG}}" { print img; next } { print 
 **外链图片不显示。** \`![说明](https://...)\` 只显示成一个链接「图片：说明（域名）」，用户点了在新标签页打开。网站不从外部地址加载任何内容：外部图片随时可能被换掉，加载时还会让对方的服务器知道用户什么时候打开了页面。要用户直接看到的图就内联；只是参考资料就直接给链接。链接里写 data 地址（\`[下载](data:...)\`）也不接受。
 
 给你的批阅结果、批注引用的原文里都不会出现图片数据。\`GET /api/v1/pages/{ref}/source\` 取回的原文里图片照原样保留，改完直接 PUT 回去即可。
+
+### SVG 图 {#svg}
+
+别的图块画不了的示意图（架构草图、界面示意、带动画的过程）直接写 SVG：放在 \`\`\`\` \`\`\`svg \`\`\`\` 代码块里，页面上按**图片**显示。围栏后面的文字是图注，显示在图下方，读屏软件也读它。方案和汇报都能用。
+
+\`\`\`\`markdown
+\`\`\`svg 摘要任务每 4 小时跑一次，橙色的点是正在跑的那一次
+<svg viewBox="0 0 640 120" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, sans-serif">
+  <rect x="0.5" y="0.5" width="639" height="119" rx="12" fill="#f6f8fc" stroke="#dde3ee"/>
+  <line x1="60" y1="52" x2="580" y2="52" stroke="#c7d0e0" stroke-width="2"/>
+  <g font-size="14" fill="#4b5563" text-anchor="middle">
+    <circle cx="60" cy="52" r="6" fill="#3b6fd6"/><text x="60" y="88">0:00</text>
+    <circle cx="320" cy="52" r="6" fill="#3b6fd6"/><text x="320" y="88">12:00</text>
+    <circle cx="580" cy="52" r="6" fill="#3b6fd6"/><text x="580" y="88">24:00</text>
+  </g>
+  <circle cy="52" r="5" fill="#e8743b">
+    <animate attributeName="cx" from="60" to="580" dur="6s" repeatCount="indefinite"/>
+  </circle>
+</svg>
+\`\`\`
+\`\`\`\`
+
+写 SVG 的要点：
+
+- 根元素写 \`viewBox="0 0 宽 高"\`。viewBox 的宽就是图最大的显示宽度（像素），正文最宽约 680 像素，建议写 600–680；写了数字的 \`width\`、\`height\` 时以它们为准。屏幕窄时图按比例缩小，不会超出正文。
+- 按浅色背景画：底色用白色或很浅的灰，文字和线条用深色。网站只有浅色界面。
+- 字号不小于 12（按 viewBox 的单位）。手机上 640 宽的图会缩到一半左右，要用户看清的字写 14 以上，或者把图画窄一些（例如 360 宽、竖着排）。
+- 想让图动起来，用 SVG 自带的 \`<animate>\`、\`<animateMotion>\`（例如一个点沿着线流动），或者在 \`<style>\` 里写 CSS 的 \`@keyframes\`。
+- 按图片显示的 SVG 不执行脚本、不加载外部资源：\`<script>\`、链接、外部图片和字体都不起作用，要显示的东西都直接画在图里。
+- \`xmlns\` 可以不写，网站会补上。
+
+发布时检查每一个 svg 块。不合格的不拒收，但这一块按普通代码块显示（显示 SVG 源码），并给警告 \`invalid_svg\`（带行号和改法）：
+
+- 去掉开头的空白和 \`<?xml …?>\` 声明后要以 \`<svg\` 开头，整块只有一个 \`<svg>\` 元素；
+- 根元素要有 \`viewBox\`，或者同时有数字的 \`width\` 和 \`height\`；宽高比不超过 20:1；
+- 是格式正确的 XML：标签都闭合（没有内容的写成 \`<rect … />\`），属性值都加引号，文字和属性值里的 \`&\` 写成 \`&amp;\`、\`<\` 写成 \`&lt;\`；
+- 不能有 \`<!DOCTYPE\`、\`<!ENTITY\`；用到 \`inkscape:\` 这类名字空间前缀时要在根元素上声明（\`xlink:\` 网站会补上）；
+- 单块不超过 256 KB。
+
+内联图片 \`![说明](data:image/svg+xml;base64,...)\` 也接受，校验规则和显示方式都一样；直接写 svg 代码块更省事。
+
+### 图表 {#chart}
+
+数据（数量对比、趋势、构成）用 \`\`\`\` \`\`\`chart \`\`\`\`：你只写数据，网站画柱状图、折线图、面积图、饼图或环形图，带坐标轴和图例，悬停（手机上点一下）能看到每一项的数值。方案和汇报都能用。
+
+\`\`\`\`markdown
+\`\`\`chart
+title: 每天处理的消息数
+unit: 条
+x: [周一, 周二, 周三, 周四, 周五]
+series:
+  - { name: 群聊, data: [320, 410, 380, 450, 520] }
+  - { name: 私聊, data: [80, 95, 70, 110, 130] }
+note: 数据来自摘要任务的日志
+\`\`\`
+\`\`\`\`
+
+只有一组数据时用简写 \`data\`，每项「名称: 数值」，按书写顺序画：
+
+\`\`\`\`markdown
+\`\`\`chart
+type: donut
+title: 摘要里的话题
+data: { 发布: 12, 故障: 5, 需求: 9, 其他: 4 }
+\`\`\`
+\`\`\`\`
+
+| 字段 | 说明 |
+|---|---|
+| \`type\` | \`bar\` 柱状图（默认）、\`line\` 折线图、\`area\` 面积图、\`pie\` 饼图、\`donut\` 环形图 |
+| \`x\` + \`series\` | 多组数据：\`x\` 是类别，\`series\` 每项 \`{ name, data }\`，\`data\` 和 \`x\` 一样多；有好几组时每组都要写 \`name\`（图例里显示） |
+| \`data\` | 只有一组数据时的简写：\`{ 名称: 数值, … }\`；和 \`x\`、\`series\` 只能写一种 |
+| \`stacked\` | \`true\` 时堆叠（只用于 \`bar\`、\`area\`），看构成和合计；不写时几组数据并排 |
+| \`horizontal\` | \`true\` 时画成横向柱状图（只用于 \`bar\`）：类别名长、类别多时更好读 |
+| \`title\`、\`unit\`、\`note\` | 标题（最多 60 字）；数值的单位，例如 \`ms\`、\`%\`、\`次\`（最多 10 字）；图下面的一行小字（最多 120 字） |
+
+- 怎么选：比较几项用 \`bar\`；随时间变化用 \`line\`（强调累计总量用 \`area\`）；看占比用 \`pie\` 或 \`donut\`，5 块以内最好读。
+- 数值只写数字（\`12\`、\`-3.5\`、\`1e6\`），单位写在 \`unit\` 里；不要写 \`12%\` 或带引号的 \`"12"\`。
+- 上限：最多 8 组数据（分类色只有 8 种）；柱状图最多 30 个类别，并排的柱子（类别数 × 组数）最多 60 根；折线图、面积图每组最多 60 个点；饼图、环形图最多 8 块、不能有负数，加起来要大于 0；堆叠图不能有负数。类别名、系列名最多 24 字。
+- 写错（不是合法的 YAML、数值不是数字、超上限等）时不拒收：这一块按普通代码块显示，给警告 \`invalid_chart\`（带行号、\`field\` 和改法）。\`stacked\`、\`horizontal\` 用在不支持的类型上只给 \`ignored_field\` 提醒，照常画。
+
+### 链路图 {#flow}
+
+系统之间怎么流、一件事经过哪几个环节、卡在了哪一步，用 \`\`\`\` \`\`\`flow \`\`\`\`：写节点和连线，网站自动排版，节点标出状态，正在流动的连线上有沿着箭头移动的点。屏幕窄、横着放不下时自动改成从上往下排。方案和汇报都能用。
+
+\`\`\`\`markdown
+\`\`\`flow
+title: 消息摘要链路
+nodes:
+  - { id: lark, label: 飞书群消息, state: done }
+  - { id: job, label: 摘要任务, note: 每 4 小时, state: current }
+  - { id: llm, label: 模型归纳, state: done }
+  - { id: board, label: 看板展示页, state: todo }
+edges:
+  - { from: lark, to: job, state: active }
+  - { from: job, to: llm, label: 分批 }
+  - { from: llm, to: board, state: idle }
+  - { from: llm, to: job, label: 超时重试, state: broken }
+\`\`\`
+\`\`\`\`
+
+只是一条链时最简单：只写节点名称、不写 \`edges\`，按顺序连起来：
+
+\`\`\`\`markdown
+\`\`\`flow
+nodes: [采集, 清洗, 入库, 看板]
+\`\`\`
+\`\`\`\`
+
+- \`nodes\`：2–16 个。每项写名称，或者 \`{ id, label, note, state }\`：\`id\` 给连线用（不写 \`label\` 时显示 \`id\`），\`label\` 最多 30 字，\`note\` 是节点里的一行小字（最多 60 字）。\`state\` 是 \`done\` 完成、\`current\` 进行中、\`todo\` 未开始、\`problem\` 有问题，图下面列出用到的记号。
+- \`edges\`：最多 24 条，每项 \`{ from, to, label, state }\`，\`from\`、\`to\` 写节点的 \`id\`（不是 \`label\`）。\`state\` 是 \`active\` 流动中（强调色，带流动的点）、\`idle\` 空闲（灰色虚线）、\`broken\` 中断（红色虚线加一个叉）；\`label\` 最多 16 字。不写 \`edges\` 时按 \`nodes\` 的顺序串成一条链；写 \`edges: []\` 表示没有连线。
+- \`direction\`：\`right\`（默认，从左往右）或 \`down\`（从上往下）；\`animate: false\` 关掉流动的点（系统设了减少动态效果时本来就不动）；\`title\` 最多 60 字。
+- 一条链、带一两个分叉或汇合、有一条回头的边（重试、循环）都能排清楚，回头的边画在图的外侧。节点多、交叉多时拆成几张图。
+- 写错（节点 \`id\` 重复、连线指向不存在的 \`id\`、自己连自己、同一对节点同一个方向写了两条、超上限等）时不拒收：这一块按普通代码块显示，给警告 \`invalid_flow\`。
+
+### 时间线 {#timeline}
+
+先后发生了什么（事故经过、项目的几个里程碑）用 \`\`\`\` \`\`\`timeline \`\`\`\`：YAML 列表，每项一个时间点，按书写顺序从上往下排。方案和汇报都能用。
+
+\`\`\`\`markdown
+\`\`\`timeline
+- { time: 12-08 09:00, title: 上线第一版, state: done }
+- { time: 12-09 14:30, title: 群消息太多，归纳超时, detail: 一次取 2000 条消息，模型 60 秒没返回, state: problem }
+- { time: 12-10 10:00, title: 改成分批归纳, state: done }
+- { time: 现在, title: 接入看板, state: current }
+- { time: 下周, title: 加上私聊摘要, state: todo }
+\`\`\`
+\`\`\`\`
+
+- 每项：\`time\`（必填，最多 24 字，例如 \`12-05 14:00\`、\`第 2 周\`、\`现在\`）、\`title\`（必填，最多 60 字）、\`detail\`（可选，最多 200 字）、\`state\`（可选，和链路图的节点一样：\`done\`、\`current\`、\`todo\`、\`problem\`）。
+- 最多 40 项；细碎的过程放进折叠块（#details）。
+- 写错时不拒收：这一块按普通代码块显示，给警告 \`invalid_timeline\`。
 
 ### 推荐的章节顺序 {#sections}
 
@@ -1045,6 +1183,7 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 更多常见问题：
 
 - 警告 \`invalid_metrics\`、\`invalid_image\`：页面照常发布，但写错的关键数字按普通代码块显示、不合格的图片只显示成「图片：说明」。按 hint 改完再发一版（#metrics、#images）。
+- 警告 \`invalid_svg\`、\`invalid_chart\`、\`invalid_flow\`、\`invalid_timeline\`：页面照常发布，但写错的图块按普通代码块显示（用户看到的是源码，不是图）。按 hint 改完再发一版（#svg、#chart、#flow、#timeline）。
 
 - 返回的 \`warnings\` 不影响发布，但建议按 hint 改掉，例如缺少推荐章节、未知的 front matter 字段。
 - 用户说已经批完，但 \`review\` 还是 pending：确认用的是同一个页面（slug 或 id）和当前版本；如果用户点了「修改批阅」，要等他重新提交。
