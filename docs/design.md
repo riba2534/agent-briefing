@@ -438,7 +438,7 @@ curl -sS -X POST $B/api/v1/pages/db-daily-backup/archive $H
 3. **严格 CSP**：`script-src 'self'` 加 nonce，`img-src 'self' data:`，`frame-ancestors 'none'`；开启 Trusted Types。
 4. **API 和网页分开鉴权**：`/api/v1` 只认 Bearer key、不认 cookie、拒绝跨域浏览器请求，所以没有 CSRF；网页接口只认会话 cookie（`HttpOnly`、`Secure`、`SameSite=Lax`）加 CSRF token，不认 key。泄露的 key 因此不能冒充用户提交批阅或新建 key。
 5. **多用户下的变化**：第一版一个空间只有所有者能看，主要风险是泄露的 key 往你的空间塞恶意内容，上面这些措施已经覆盖。第二期加成员和分享以后，内容会跨用户展示；因为渲染路径里根本没有执行脚本的通道，防护方式不用变。
-6. **不托管 HTML**。以后要支持，必须放在独立注册的域名上加沙箱（沿用上一轮 §1.5、§6）。
+6. **不托管 HTML**。以后要支持，必须放在独立注册的域名上加沙箱（沿用上一轮 §1.5、§6）。现在的做法（```` ```html-box ````、```` ```mermaid ````、```` ```echarts ```` 三种盒子）：先不另注册域名，服务器单独返回这一块，页面用 `<iframe sandbox="allow-scripts">` 加载，响应自己的 CSP 再带一次 `sandbox allow-scripts` 并禁掉全部网络，`Sec-Fetch-Dest` 不是 `iframe` 时 403；三层各自都能让盒内脚本跑在不透明源里，拿不到登录身份、读不到页面、发不出请求。原因：机主要「直接生成一个流动的页面」，只靠网站自己画的图块做不到；同源加沙箱在现代浏览器里已经够用，独立域名留了 `BOX_ORIGIN` 开关，需要时再加一层，不用改代码。
 
 ## 5. 界面
 

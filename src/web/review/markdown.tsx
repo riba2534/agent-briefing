@@ -7,6 +7,7 @@
  * 关键数字（block.metrics）渲染成数字卡片，折叠块（block.details）渲染成默认收起的 <details>。
  * 四种图块：SVG（block.svg）和内联 SVG 图片一样按图片显示（<img> + 解析器拼的 data 地址，不把 SVG 标记插进页面）；
  * 图表、链路图、时间线（block.chart、block.flow、block.timeline）由 ./blocks 里的组件用 React 画。
+ * 盒子（block.box：```html-box、```mermaid、```echarts）是一个 sandbox 的 iframe，加载服务器单独返回的文档，见 ./blocks/Box。
  */
 import { createElement, Fragment, memo, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -21,6 +22,8 @@ import { Modal } from '../ui/Modal';
 import { Chart } from './blocks/Chart';
 import { Flow } from './blocks/Flow';
 import { Timeline } from './blocks/Timeline';
+import { BoxBlock } from './blocks/Box';
+import { BOX_KIND_LABEL } from '../../shared/briefing/box';
 import { appPath, needsDestinationLabel, safeImage, safeLink } from './links';
 import { NO_QUOTE_ATTR } from './dom-text';
 import { SECTION_MARK_LABEL, type SectionMark } from './version-diff';
@@ -363,6 +366,7 @@ const MarkdownBlock = memo(function MarkdownBlock({ block, annotatable, annotate
   else if (block.chart) body = <Chart spec={block.chart} />;
   else if (block.flow) body = <Flow spec={block.flow} />;
   else if (block.timeline) body = <Timeline items={block.timeline} />;
+  else if (block.box && node.type === 'code') body = <BoxBlock spec={block.box} blockId={block.id} fallback={<CodeBlock node={node} />} />;
   else if (block.details && node.type === 'blockquote') body = <Fold title={block.details.title} node={node} ctx={ctx} />;
   else body = renderBlockNode(node, ctx, block.alert);
   return (
@@ -450,6 +454,7 @@ export function blockSnippet(block: BriefingBlock | undefined, max = 60): string
   else if (block.chart) text = `图表：${block.chart.title ?? block.chart.categories.join('、')}`;
   else if (block.flow) text = `链路图：${block.flow.title ?? block.flow.nodes.map((n) => n.label).join(' → ')}`;
   else if (block.timeline) text = `时间线：${block.timeline.map((t) => t.title).join('、')}`;
+  else if (block.box) text = `${BOX_KIND_LABEL[block.box.kind]}：${block.box.caption ?? '没有图注'}`;
   else if (block.details) text = `${block.details.title}：${toString(block.node)}`;
   else text = toString(block.node);
   text = text.replace(/\s+/g, ' ').trim();

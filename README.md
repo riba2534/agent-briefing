@@ -68,7 +68,7 @@ Agent Briefing 把这一来一回改成网页：
 
 | 功能 | 说明 |
 |---|---|
-| **页面** | 分方案、汇报、事项、展示页四类。方案是 Markdown 正文加 ```` ```decision ```` 选择题（单选、多选、自由填写，可以多一个「其他」选项；标了 `minor: true` 的细项收成一行，不展开就按推荐办，不算进必答和进度）；四类都支持章节目录、任务列表、表格、代码块、提示框，以及关键数字卡片（```` ```metrics ````）、默认收起的折叠块（`> [!DETAILS] 标题`）和内联图片（png、jpeg、webp、svg）；Agent 用几行 YAML 就能画图：图表（```` ```chart ````：柱状、折线、面积、饼图）、链路图（```` ```flow ````：节点带状态，流动中的连线有移动的点）、时间线（```` ```timeline ````），别的示意图直接写 SVG（```` ```svg ````，按图片显示，可以带动画）；同一页面可以发布多个版本，旧版本只读 |
+| **页面** | 分方案、汇报、事项、展示页四类。方案是 Markdown 正文加 ```` ```decision ```` 选择题（单选、多选、自由填写，可以多一个「其他」选项；标了 `minor: true` 的细项收成一行，不展开就按推荐办，不算进必答和进度）；四类都支持章节目录、任务列表、表格、代码块、提示框，以及关键数字卡片（```` ```metrics ````）、默认收起的折叠块（`> [!DETAILS] 标题`）和内联图片（png、jpeg、webp、svg）；Agent 用几行 YAML 就能画图：图表（```` ```chart ````：柱状、折线、面积、饼图）、链路图（```` ```flow ````：节点带状态，流动中的连线有移动的点）、时间线（```` ```timeline ````），别的示意图直接写 SVG（```` ```svg ````，按图片显示，可以带动画）；这些画不了的，Agent 还可以写 Mermaid（```` ```mermaid ````）、ECharts 的 option（```` ```echarts ````），或者一段带脚本的 HTML（```` ```html-box ````），在页面里一个隔离的小窗口（盒子）里运行；同一页面可以发布多个版本，旧版本只读 |
 | **汇报** | Agent 做完一件事、阶段进展或调研结论时发「汇报」（front matter 写 `type: report`）：不能有选择题，页头显示结果状态（完成、部分完成、受阻、失败）和相关链接；你看完点「已阅」，有意见可以写批注和总评，点一下就提交；列表里标「汇报」，可以按方案、汇报筛选，空间卡片上分开显示要决定的和只要看一眼的数量 |
 | **看板** | 每个空间一个看板（`/s/<空间>/board`，空间里有事项时进入空间默认落在这里）：最上面是待处理的份数和「开始处理」，下面一行展示页，再下面是事项按「等你 / Agent 在做 / 等外部 / 先放着」分四列，已完结的收起来。卡片上有阶段、现状、下一步、截止（还有几天、已逾期）、在等你的已经等了多久、挂在它下面还没批的页面（点了直达）、多久前更新、可能过时（超过 Agent 约定的刷新时间）和 Agent 的新进展。点卡片看这件事的梳理：正文、进展、挂在下面的方案和汇报及结论、历史版本；方案挂了事项时，批阅页顶上有一条事项条。空间卡片上显示「事项 N 件，等你 M 件」 |
 | **批阅** | 逐题作答，每题可以加备注；答完一题点一下就到下一道没答的题，都答完就去提交（电脑上 <kbd>J</kbd> 下一题、<kbd>K</kbd> 上一题）；对选中的原文或整段写批注，再写一段总评；草稿保存在服务端，刷新不丢；提交前确认，Agent 取走结果之前还能修改；不用作答的两种结论「不归我管，别跟了」「先放着」在概要卡里和提交栏「更多」里，点一下就交出去；一页有好几道题时可以「先交已答的 N 题」（提交栏「更多」和概要卡题目清单下面都有），交出去的题锁住、取走之前能撤回，其余的以后再交或给整页结论（整页结论只管还没交的题），列表上标「已交 6/9」；待处理按最早来的在前排（按 Agent 发布当前版本的时间，取走、移动、归档都不影响），提交后直接进入同一空间的下一份（页头下面提示上一份已提交，点「返回查看」或浏览器后退回去），这个空间批完了就停在原页（交了一部分的页面同一轮里不再自动跳到，批完了的那一屏给直接去看它们的入口） |
@@ -345,6 +345,7 @@ API key：abk_...
 | 链路图 | ```` ```flow ```` 代码块，YAML 写节点和连线 | 自动排版，节点带状态，流动中的连线上有移动的点；窄屏上竖排 |
 | 时间线 | ```` ```timeline ```` 代码块，YAML 列表 | 先后发生了什么，每项带时间和状态 |
 | SVG 图 | ```` ```svg ```` 代码块，围栏后面写图注 | 按图片显示（不执行脚本、不加载外部资源），SVG 自带的动画照常播放 |
+| 盒子 | ```` ```mermaid ````、```` ```echarts ````（ECharts 的 option，JSON）、```` ```html-box ````（带脚本的 HTML），围栏后面可以写 `height=420` 和图注 | 在一个隔离的小窗口里运行：不能联网、读不到页面和你的登录身份、不能弹窗跳转；跟着内容自动长高，下面一行小字「由 Agent 生成」。每页最多 12 个 |
 | 折叠块 | `> [!DETAILS] 标题` 开头的引用 | 默认收起，点标题展开，适合长日志和过程细节 |
 | 图片 | `![说明](data:image/webp;base64,…)` | 内联显示，说明文字在图下方；只接受 png、jpeg、webp（svg 按 SVG 图的规则），和正文一起受 1 MiB 上限约束，建议先压缩到单张 200 KB、宽 1600 像素以内 |
 
@@ -442,6 +443,7 @@ flowchart LR
 | `DB_PATH` | 数据库文件 | `$DATA_DIR/agent-briefing.db` |
 | `APP_COMMIT` | 当前版本，`/healthz` 返回它。构建镜像时用 `--build-arg APP_COMMIT=<提交号>` 写入 | `dev` |
 | `WEB_DIST_DIR` | 前端构建产物目录，一般不用改 | `dist/web` |
+| `BOX_ORIGIN` | 盒子（```` ```html-box ```` 等）用的独立源，例如 `https://box.example.net`：另外注册的域名，反向代理指到同一个应用。设了以后页面从这个源加载盒子和 `/box-lib/`；不设时和本站同源，靠 iframe 沙箱和响应头隔离（见「安全设计」）。说明见部署手册 | 不设 |
 
 ## 自己部署
 
@@ -463,12 +465,13 @@ flowchart LR
 ## 安全设计
 
 - **两套鉴权分开**：Agent API（`/api/v1`）只认 `Authorization: Bearer` key，不读 cookie；网页接口只认会话 cookie（`HttpOnly`、`SameSite=Lax`，https 下带 `Secure` 和 `__Host-` 前缀），写请求还要带 CSRF token。泄露的 key 不能冒充用户提交批阅或新建 key。
-- **严格的 CSP**：`script-src 'self'`、`style-src 'self'`、`img-src 'self' data:`、`worker-src 'self'`、`manifest-src 'self'`、`frame-ancestors 'none'`，并开启 Trusted Types：只允许建一个名为 `ab-sw` 的策略，它只放行 `/sw.js` 一个地址，用来注册 Service Worker（`navigator.serviceWorker.register()` 只接受 Trusted Types 生成的地址）。
+- **严格的 CSP**：`script-src 'self'`、`style-src 'self'`、`img-src 'self' data:`、`frame-src 'self'`（只用来加载盒子，设了 `BOX_ORIGIN` 时换成那个源）、`worker-src 'self'`、`manifest-src 'self'`、`frame-ancestors 'none'`，并开启 Trusted Types：只允许建一个名为 `ab-sw` 的策略，它只放行 `/sw.js` 一个地址，用来注册 Service Worker（`navigator.serviceWorker.register()` 只接受 Trusted Types 生成的地址）。
 - **Service Worker 不碰用户数据**：只缓存应用外壳和带哈希的静态资源；`/api/`、`/healthz` 和给 Agent 的说明直接走网络，不经过缓存。退出登录时清掉这台设备上的批阅草稿。
 - **密码**：用 argon2id 哈希（Node 内置实现），登录失败按用户名和 IP 限速。
 - **令牌只存哈希**：API key、会话令牌、申请查询链接里的令牌、上一版的邀请链接令牌在库里只存 SHA-256 哈希；key 原文只在新建时显示一次。邀请码按原文保存，方便管理员随时复制，只有管理员和对应的申请人看得到。
 - **公开入口防滥用**：注册和申请邀请码是两个不用登录就能写入的接口。注册按 IP 限速（填错邀请码 15 分钟内最多 10 次，注册每小时最多 10 次），邀请码有约 59 bit 随机性，猜不出来；扣邀请码次数是原子的，同一个码被同时使用也不会超过可用次数。申请按 IP 每小时最多 3 次（IPv6 同一个 /48 合计最多 6 次），待处理最多 50 条，带一个只有机器人才会填的隐藏字段，管理员可以随时关闭入口。申请内容只有管理员能看，按纯文本显示。
-- **不信任 Agent 提交的内容**：标题、正文、选项、批注都按纯文本或 React 元素渲染，不经过 `innerHTML`；Markdown 里的原始 HTML 直接丢弃，外链图片不加载；内联图片只接受 png、jpeg、webp 和 SVG，按文件头核对类型、读出宽高后才显示；SVG（```` ```svg ```` 和 data 地址）先用字符串检查是不是格式正确的 XML，再拼成 data 地址按 `<img>` 显示，不把 SVG 标记插进页面：当图片加载的 SVG 不执行脚本、不加载外部资源，内容安全策略不用为它放宽。图表、链路图、时间线是网站自己用 React 画的，Agent 只提供数据。
+- **不信任 Agent 提交的内容**：标题、正文、选项、批注都按纯文本或 React 元素渲染，不经过 `innerHTML`；Markdown 里的原始 HTML 直接丢弃，外链图片不加载；内联图片只接受 png、jpeg、webp 和 SVG，按文件头核对类型、读出宽高后才显示；SVG（```` ```svg ```` 和 data 地址）先用字符串检查是不是格式正确的 XML，再拼成 data 地址按 `<img>` 显示，不把 SVG 标记插进页面：当图片加载的 SVG 不执行脚本、不加载外部资源，内容安全策略不用为它放宽。图表、链路图、时间线是网站自己用 React 画的，Agent 只提供数据。正文里不经过盒子的部分仍然没有任何执行脚本的通道。
+- **盒子里的脚本跑在隔离的小窗口里**：```` ```html-box ````、```` ```mermaid ````、```` ```echarts ```` 是全站唯一运行 Agent 写的脚本的地方，内容一律按不可信对待（可能来自被注入的输入，例如 Agent 在总结的群聊消息）。服务器单独返回这一块（`GET /api/box/<令牌>/<块 id>`），页面用 `<iframe sandbox="allow-scripts">` 加载。三层互相独立，缺一层盒内脚本也跑不进本站的源：iframe 的 `sandbox` 只有 `allow-scripts`（没有 `allow-same-origin`、`allow-top-navigation`、`allow-popups`、`allow-forms`）；盒子响应自己的 CSP 带 `sandbox allow-scripts`，直接打开这个地址文档也是不透明源；请求头 `Sec-Fetch-Dest` 存在且不是 `iframe` 时返回 403 纯文本。盒子的 CSP 以 `default-src 'none'` 起步，只许内联脚本和样式、本站的 `/box-lib/`、data 和 blob 图片字体，`connect-src`、`form-action`、`frame-src`、`worker-src` 都是 `'none'`，不给 `unsafe-eval`，`frame-ancestors` 只有本站（`PUBLIC_URL` 的源；没设 `BOX_ORIGIN` 时盒子和页面同源，再加 `'self'`）；页面的 CSP 加了 `frame-src 'self'`，盒子把自己跳到外站也会被挡住。所以盒内脚本拿不到登录身份（`document.cookie` 读不到）、读不到页面（`parent.document` 报错）、用 fetch、XHR、表单发不出请求、弹不出窗口。**限制不完整的地方**：WebRTC 和 DNS 预解析不归 CSP 管，盒子响应带 `X-DNS-Prefetch-Control: off`、CSP 加了 `webrtc 'block'`（不认识的浏览器会忽略），文档最前面的脚本在 Agent 的任何脚本之前把 `RTCPeerConnection` 这些构造函数换成改不回来的 `undefined`，但浏览器对这两条通道的限制并不完整，盒子里的内容仍有可能被盒子自己的脚本送出去；所以不要把敏感内容和来自不可信输入的脚本放进同一个盒子（说明文档 #html-box 也这样告诉 Agent）。盒子的地址只认令牌，不读 cookie：页面详情接口（已登录、能看这个页面）给每个盒子一个令牌，是服务器用进程内随机密钥做的 HMAC，绑定页面、版本、块号和 12 小时的过期时间，一个令牌只能取一个盒子，重启后全部失效；空间主人被停用后取不到。服务端只认字面上以 `/api/box/` 开头的请求路径（`/%61pi/box/…` 这种编码过的是 404），Service Worker 也不接管 iframe 里的导航。盒子和页面之间只有一种消息：盒子报自己的内容高度（只带一个数字，目标源写 `'*'`），页面核对消息来自那个 iframe 的窗口、源是 `"null"`，把高度夹在上下限之间、150 毫秒内最多改一次，来回跳得太频繁就固定住，不往盒子里发任何消息。可以用 `BOX_ORIGIN` 把盒子放到另外注册的域名上，再多一层：那个域名上只有盒子和内置库（见[部署手册](docs/deploy.md)）。
 - **越权访问返回 404**：访问不属于自己的空间、页面或 key，返回和「不存在」相同的 404。
 - **最小权限运行**：容器以非 root 用户运行；部署脚本只把端口绑在 `127.0.0.1`。
 
@@ -484,6 +487,8 @@ npm test            # 测试
 npm run check       # 类型检查 + 测试 + 构建
 npm run e2e:docker  # 浏览器检查：在 Docker 容器里构建，跑 Chromium、Firefox × 7 个尺寸
 ```
+
+开发时要看盒子（```` ```html-box ````、```` ```mermaid ````、```` ```echarts ````），把 `PUBLIC_URL` 设成页面实际所在的地址（用 `npm run dev:web` 时是 `PUBLIC_URL=http://localhost:5173`，后端照常在 8787，`/api/`、`/box-lib/` 都由 5173 转发过去；`/box-lib/` 的文件要先 `npm run build:web` 生成）。盒子 CSP 里内置库的地址按 `PUBLIC_URL` 写，地址对不上时 Mermaid、ECharts 盒子加载不到库。
 
 **macOS 本机不要直接跑 `npx playwright test`（也不要跑 `npm run e2e`），只用 `npm run e2e:docker`**：在 macOS 上直接起 Playwright 的浏览器跑检查，曾两次把系统的窗口服务（WindowServer）搞崩，登录会话被登出、所有程序被关掉。容器里的浏览器跑在 Docker 的 Linux 虚拟机里、用软件渲染，不经过 macOS 的窗口服务。详见下面的「浏览器检查」。
 
@@ -523,6 +528,7 @@ docs/              # 部署手册、设计方案、第一版范围
 | `board.spec.ts` | 看板和活页（事项、展示页）：进入空间默认落在看板、没有横向溢出、卡片内容和链接不被悬浮元素挡住、窄屏上下排时「等你」在最前；点卡片进活页，活页上没有提交栏和作答；挂了事项的方案在概要卡上方显示事项条；空间卡片上的「事项 N 件，等你 M 件」 |
 | `minor.spec.ts` | 细项（`minor: true`）：正文里收成一行、不挡别的内容，点「改」展开后落在顶栏和提交栏之间、改过的标出和推荐不一样；概要卡只列主要的题、「另有 N 项细节」能展开；进度、「下一题」和 J/K、「全部按推荐」都不算没展开的细项；确认框写明几项细节按推荐办；Agent 取到的细项标「按推荐办」；没有横向溢出 |
 | `blocks.spec.ts` | 图块：图表、链路图、时间线、SVG 图在每个尺寸上都画出来了（SVG 的图片加载成功）、不超出正文、图里的字不重叠也不被裁掉、没有横向溢出；窄屏上链路图竖排；悬停或点一下图表看到数值，触屏上点图不点选段落；写错的块显示成代码块。手机和电脑宽度各截一张图（`test-results` 里的 `blocks-<尺寸>.png`） |
+| `box.spec.ts` | 盒子（```` ```html-box ````、```` ```mermaid ````、```` ```echarts ````）：在真实浏览器里证明隔离——盒内 `window.origin` 是 `"null"`、读不到 cookie、`fetch('/api/web/session')` 失败、访问 `parent.document` 报错、跳到外站被父页面的 `frame-src` 挡住（请求没发出去）、`window.open` 和改 `top.location` 无效、直接在新标签页打开盒子地址是 403 纯文本；三种盒子在每个尺寸上都画出来了（没有被 CSP 拦下的东西）、自动高度和固定高度、不超出正文、没有横向溢出；装着 Service Worker 的页面里盒子照常加载，Service Worker 不注销。手机和电脑宽度上每个盒子各截一张图（`box-<尺寸>-<第几个>.png`） |
 | `verdicts.spec.ts` | 「不归我管，别跟了」「先放着」：概要卡和提交栏「更多」里都点得到、点一下就交出去并进入下一份、撤回、Agent 取到的值和 next；待处理最早来的在前，取走、移动、归档后恢复、撤回不改位置 |
 
 在容器里跑：`npm run e2e:docker`（`scripts/e2e-docker.sh`）在 Playwright 官方镜像里构建并跑检查，`--` 后面的参数原样交给 `playwright test`。
@@ -567,7 +573,7 @@ npx playwright show-report                                            # 看上�
 
 **能几个人一起批同一个页面吗？** 第一版不能：空间只属于创建它的用户，没有空间成员和分享链接。第一版做了什么、推后了什么见 [docs/v1-scope.md](docs/v1-scope.md)。
 
-**页面里能放图片和 Mermaid 吗？** 图片可以：Agent 把 png、jpeg、webp 转成 base64 写进 Markdown（`![说明](data:image/webp;base64,…)`），和正文一起受 1 MiB 上限约束。要画图时 Agent 写图块：数据用 ```` ```chart ````，链路用 ```` ```flow ````，经过用 ```` ```timeline ````，别的示意图直接写 ```` ```svg ````（见说明文档的 #chart、#flow、#timeline、#svg）。Mermaid 不支持。Markdown 里的外链图片不会自动加载，点击后在新标签页打开；原始 HTML 会被丢弃。
+**页面里能放图片和 Mermaid 吗？** 都可以。图片：Agent 把 png、jpeg、webp 转成 base64 写进 Markdown（`![说明](data:image/webp;base64,…)`），和正文一起受 1 MiB 上限约束。要画图时 Agent 先写图块：数据用 ```` ```chart ````，链路用 ```` ```flow ````，经过用 ```` ```timeline ````，别的示意图直接写 ```` ```svg ````（见说明文档的 #chart、#flow、#timeline、#svg）；这些画不了的再用盒子：```` ```mermaid ````、```` ```echarts ````，要交互的写 ```` ```html-box ````（#mermaid、#echarts、#html-box），它们在隔离的小窗口里运行。Markdown 里的外链图片不会自动加载，点击后在新标签页打开；正文里直接写的原始 HTML 会被丢弃。
 
 **Agent 只是想告诉我做完了，也要我批吗？** 不用。让它发汇报（front matter 写 `type: report`），你看完点「已阅」就行，有意见可以写批注。需要你拍板的事它应该发方案。
 

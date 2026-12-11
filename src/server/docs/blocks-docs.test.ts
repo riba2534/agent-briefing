@@ -52,9 +52,9 @@ describe('说明文档：四种图块', () => {
     const blocks = sectionOf('blocks');
     for (const anchor of ANCHORS) expect(blocks).toContain(`#${anchor}`);
     expect(blocks).toContain('数据用图表（#chart），系统之间怎么流用链路图（#flow），先后发生了什么用时间线（#timeline），别的示意图用 SVG（#svg）');
-    // 不再说不支持 SVG；Mermaid、原始 HTML 仍不支持
-    expect(guide).not.toMatch(/不支持[^。\n]*SVG/);
-    expect(blocks).toMatch(/不支持：原始 HTML[^。\n]*Mermaid/);
+    // 不再说不支持 SVG、Mermaid；正文里直接写的原始 HTML 仍不支持（盒子见 box-docs.test.ts）
+    expect(guide).not.toMatch(/不支持[^。\n]*(SVG|Mermaid)/);
+    expect(blocks).toMatch(/不支持：正文里直接写的原始 HTML/);
     // 错误一节说明了四个警告不拒收
     expect(sectionOf('errors')).toContain('`invalid_svg`、`invalid_chart`、`invalid_flow`、`invalid_timeline`：页面照常发布');
   });
@@ -62,7 +62,7 @@ describe('说明文档：四种图块', () => {
   it('/llms.txt 和 OpenAPI 同步', () => {
     const llms = llmsTxt(BASE);
     for (const anchor of ANCHORS) expect(llms).toContain(`${BASE}/agent-guide.md#${anchor}`);
-    expect(llms).toContain('14 种内容块');
+    expect(llms).toContain('17 种内容块');
     const spec = JSON.stringify(openApiDocument(BASE));
     for (const code of ['invalid_svg', 'invalid_chart', 'invalid_flow', 'invalid_timeline']) expect(spec).toContain(code);
   });

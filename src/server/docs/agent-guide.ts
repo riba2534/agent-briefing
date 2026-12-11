@@ -3,7 +3,8 @@
  * 建页面 → 把链接发给用户 → wait 取结果 → 按结论继续 → 发布新版本并回复批注；汇报发完不用等，之后再取；
  * 不需要用户重新决定的事（回答疑问、回应总评、告诉用户已经做完）写回复或进展，不发新版本。
  * 小节标题后的 {#xxx} 是稳定锚点，错误响应的 docs 字段链接到这里
- * （解析器用 DocsAnchor 里的 #format、#decision、#report、#metrics、#details、#images、#writing、#svg、#chart、#flow、#timeline）。
+ * （解析器用 DocsAnchor 里的 #format、#decision、#report、#metrics、#details、#images、#writing、#svg、#chart、#flow、#timeline、
+ * #html-box、#mermaid、#echarts）。
  * #writing 里的篇幅阈值取自 shared/briefing/writing.ts，和校验器用的是同一组常量。
  */
 import { DECISION_MAX, LEAD_MAX, MAIN_DECISIONS_MAX, NO_VISUAL_AFTER, PLAN_BODY_MAX, REPORT_BODY_MAX } from '../../shared/briefing/writing';
@@ -699,7 +700,7 @@ minor: true
 
 ### 内容块 {#blocks}
 
-正文支持 14 种块，方案和汇报都能用（选择题只能用在方案里）：
+正文支持 17 种块，方案和汇报都能用（选择题只能用在方案里）：
 
 | 块 | 写法 | 用途 |
 |---|---|---|
@@ -715,12 +716,15 @@ minor: true
 | 链路图 | \`\`\`\` \`\`\`flow \`\`\`\` 代码块 | 系统之间怎么流、一件事卡在哪一步，节点带状态，见 #flow |
 | 时间线 | \`\`\`\` \`\`\`timeline \`\`\`\` 代码块 | 先后发生了什么，见 #timeline |
 | SVG 图 | \`\`\`\` \`\`\`svg \`\`\`\` 代码块 | 别的图块画不了的示意图，可以带动画，见 #svg |
+| Mermaid 图 | \`\`\`\` \`\`\`mermaid \`\`\`\` 代码块 | 时序图、状态图、甘特图这类 Mermaid 能画、上面的图块画不了的图，见 #mermaid |
+| ECharts 图 | \`\`\`\` \`\`\`echarts \`\`\`\` 代码块 | 图表画不了的数据图（散点、热力、雷达、桑基、仪表盘、双轴……），写 ECharts 的 option，见 #echarts |
+| HTML Box | \`\`\`\` \`\`\`html-box \`\`\`\` 代码块 | 要交互、要脚本的内容（切换、筛选、动画），在页面里一个隔离的小窗口运行，见 #html-box |
 | 图片 | \`![说明](data:image/webp;base64,...)\` | 截图，内联在 Markdown 里，见 #images |
 | 选择题 | \`\`\`\` \`\`\`decision \`\`\`\` 代码块 | 需要用户拍板的事，只能用在方案里，见 #decision |
 
-要画图时：数据用图表（#chart），系统之间怎么流用链路图（#flow），先后发生了什么用时间线（#timeline），别的示意图用 SVG（#svg），几个关键数字用关键数字卡片（#metrics）。图比大段文字好懂，能画就画。
+要画图时：数据用图表（#chart），系统之间怎么流用链路图（#flow），先后发生了什么用时间线（#timeline），别的示意图用 SVG（#svg），几个关键数字用关键数字卡片（#metrics）。图比大段文字好懂，能画就画。这些是网站自己画的，手机上排得好、打开快，先用它们；画不了的再用盒子：Mermaid 能画的图用 #mermaid，图表画不了的数据图用 #echarts，要交互、要脚本时才用 #html-box。
 
-不支持：原始 HTML（会被丢弃并给警告）、Mermaid 图和 GIF 图片。外链图片不加载，只显示成链接；要让用户直接看到截图，就内联（#images）。
+不支持：正文里直接写的原始 HTML（会被丢弃并给警告；要写 HTML 用 \`\`\`\` \`\`\`html-box \`\`\`\`，\`\`\`\` \`\`\`html \`\`\`\` 只是普通代码块）和 GIF 图片。外链图片不加载，只显示成链接；要让用户直接看到截图，就内联（#images）。
 
 ### 选择题 {#decision}
 
@@ -1047,6 +1051,113 @@ nodes: [采集, 清洗, 入库, 看板]
 - 每项：\`time\`（必填，最多 24 字，例如 \`12-05 14:00\`、\`第 2 周\`、\`现在\`）、\`title\`（必填，最多 60 字）、\`detail\`（可选，最多 200 字）、\`state\`（可选，和链路图的节点一样：\`done\`、\`current\`、\`todo\`、\`problem\`）。
 - 最多 40 项；细碎的过程放进折叠块（#details）。
 - 写错时不拒收：这一块按普通代码块显示，给警告 \`invalid_timeline\`。
+
+### Mermaid 图 {#mermaid}
+
+时序图、状态图、甘特图、类图这类 Mermaid 能画、#flow 和 #timeline 画不了的图，直接写 \`\`\`\` \`\`\`mermaid \`\`\`\`：网站在页面里一个隔离的小窗口（盒子，见 #html-box）里用 Mermaid 画出来。只是一条链路、几个环节的状态，先用 #flow；先后发生了什么，先用 #timeline。方案和汇报都能用。
+
+\`\`\`\`markdown
+\`\`\`mermaid 摘要任务每次怎么跑
+sequenceDiagram
+    participant T as 定时任务
+    participant L as 飞书
+    participant M as 模型
+    T->>L: 拉最近 4 小时的群消息
+    L-->>T: 消息列表
+    T->>M: 分批归纳
+    M-->>T: 话题和要点
+    T->>T: 发布展示页
+\`\`\`
+\`\`\`\`
+
+- 围栏后面的文字是图注。可以写 \`height=数字\`（60–1600 像素）固定高度；不写就按画出来的图的高度显示，最高 1200 像素，再高在盒子里滚动。
+- 用 Mermaid 的标准语法（网站带的是 Mermaid 12）。按安全模式（\`securityLevel: strict\`）画：节点上的点击、链接和 HTML 标签都不起作用，文字照原样显示。
+- 发布时不检查 Mermaid 的语法：写错了页面照常发布，用户在盒子里看到的是一段报错。没把握的写法先对照 Mermaid 的文档，或者换成 #flow、#timeline。
+- 内容是空的、图注太长、\`height\` 写错时给警告 \`invalid_box\`，这一块按普通代码块显示。
+
+### ECharts 图 {#echarts}
+
+#chart 画不了的数据图（散点图、热力图、雷达图、桑基图、漏斗图、仪表盘、K 线、双坐标轴的组合图……）写 \`\`\`\` \`\`\`echarts \`\`\`\`：内容是一个 ECharts 的 option，写成 JSON 对象，网站在盒子（#html-box）里用 ECharts 6 画。柱状、折线、面积、饼图先用 #chart。方案和汇报都能用。
+
+\`\`\`\`markdown
+\`\`\`echarts height=320 各群的消息量和有效话题
+{
+  "tooltip": {"trigger": "axis"},
+  "legend": {"data": ["消息数", "有效话题"]},
+  "xAxis": {"type": "category", "data": ["研发群", "产品群", "值班群", "闲聊群"]},
+  "yAxis": [{"type": "value", "name": "消息数"}, {"type": "value", "name": "话题"}],
+  "series": [
+    {"name": "消息数", "type": "bar", "data": [820, 460, 310, 1290]},
+    {"name": "有效话题", "type": "line", "yAxisIndex": 1, "data": [14, 9, 6, 2]}
+  ]
+}
+\`\`\`
+\`\`\`\`
+
+- 必须是标准 JSON：键名和字符串都用双引号，不写注释，最后一项后面不加逗号。ECharts 里要写函数的地方（\`formatter\` 等）改用字符串模板，例如 \`"formatter": "{b}：{c} 条"\`。
+- 不写 \`height\` 时图高 360 像素；写了 \`height=数字\`（60–1600）按它。宽度跟着正文，手机上约 340 像素：类别多时用横向柱状图，或者少放几类。
+- 盒子里不能联网：地图、远程图片、远程数据都用不了，数据直接写进 option，图片只能用 data 地址。
+- 发布时检查：不是合法的 JSON、不是一个对象（\`{ … }\`）时给警告 \`invalid_echarts\`（带行号），这一块按普通代码块显示。option 里的字段写错不给警告，用户在盒子里看到报错或空白。
+
+### HTML Box {#html-box}
+
+上面的图块都画不了时（要点击切换、筛选、动画，或者整块自己排版的仪表盘）写 \`\`\`\` \`\`\`html-box \`\`\`\`：一段 HTML，可以带 \`<style>\` 和 \`<script>\`，也可以是完整的 HTML 文档。网站把它放进页面里一个隔离的小窗口（盒子）运行。方案和汇报都能用。
+
+\`\`\`\`markdown
+\`\`\`html-box height=200 点按钮切换看哪个群
+<style>
+  .tabs button { border: 1px solid #d0d6e2; background: #fff; border-radius: 999px; padding: 4px 12px; margin-right: 6px; }
+  .tabs button[aria-pressed="true"] { background: #1f2a44; color: #fff; }
+  .num { font-size: 40px; font-weight: 600; margin-top: 12px; }
+</style>
+<div class="tabs"></div>
+<div class="num" id="num"></div>
+<script>
+  const data = { 研发群: 820, 产品群: 460, 值班群: 310 };
+  const tabs = document.querySelector('.tabs');
+  function show(name) {
+    document.getElementById('num').textContent = data[name] + ' 条消息';
+    for (const b of tabs.children) b.setAttribute('aria-pressed', String(b.textContent === name));
+  }
+  for (const name of Object.keys(data)) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.addEventListener('click', () => show(name));
+    tabs.append(b);
+  }
+  show('研发群');
+</script>
+\`\`\`
+\`\`\`\`
+
+**盒子里能做的**
+
+- 运行内联的 \`<script>\`、\`<style>\` 和 \`onclick\` 这类属性；画 canvas、SVG，做动画，响应点击和键盘。
+- 用网站自带的两个库，地址固定：\`<script src="/box-lib/echarts.min.js"></script>\`、\`<script src="/box-lib/mermaid.min.js"></script>\`。
+- 图片、字体、音视频用 data 地址，或者脚本里生成的 blob。
+
+**做不到的**（浏览器直接挡住，不是建议）
+
+- 不能联网：\`fetch\`、XHR、WebSocket、外部脚本、外部图片和字体都会失败。要用的数据直接写进 HTML 或脚本里。
+- 读不到页面和用户的身份：盒子是一个来源不明的独立小窗口，读 \`document.cookie\` 会报错或是空的，访问 \`parent.document\` 会报错，localStorage 这类存储也用不了。
+- 不能弹窗、不能跳走：\`window.open\`、\`alert\`、改 \`top.location\`、提交表单、把盒子自己跳到别的网站都不起作用。
+- 不能用 \`eval\`、\`new Function\`，也不能给 \`setTimeout\` 传字符串；\`RTCPeerConnection\` 这些 WebRTC 接口也去掉了。
+- **限制不完整的地方**：浏览器对 WebRTC 和 DNS 预解析的限制并不完整（网站已经尽量关掉），盒子自己的脚本仍有可能借它们把盒子里的内容送出去。所以不要把敏感内容和来自不可信输入的脚本（例如从群聊、网页、邮件里摘来的代码）放进同一个盒子：敏感数据用 #chart、#metrics 这些网站自己画的图块，或者放在一个只有你自己写的脚本的盒子里。每个盒子的地址只能取它自己，送出去也拿不到同一页别的盒子。
+
+**高度和样子**
+
+- 围栏后面写 \`height=数字\`（60–1600 像素）时盒子固定这么高，内容超出就在盒子里滚动；不写就跟着内容自动长高，最高 1200 像素。自动长高时不要用 \`100vh\`、\`height: 100%\` 撑满（盒子会一路长到上限）。
+- 宽度跟着正文：手机上约 340 像素，电脑上最宽约 680 像素。按宽度自适应排版（flex 换行、\`max-width: 100%\`）；横着放不下的在盒子里滚动，不会把页面撑宽。
+- 网站只有浅色界面，按白底设计。盒子默认是透明背景、系统字体、深色文字、没有外边距，你的样式可以覆盖。
+- 盒子下面有一行小字「由 Agent 生成，在隔离的窗口里运行」，围栏后面的图注显示在它旁边。盒子里的字不能选中写批注，用户只能给整块写批注。
+
+**规则**
+
+- 什么时候用：先用网站自己画的图块（#metrics、#chart、#flow、#timeline、#svg），不够再用 #mermaid、#echarts，再不够才用 html-box。
+- 一页最多 12 个盒子（html-box、mermaid、echarts 合计），第 13 个起按普通代码块显示，给警告 \`invalid_box\`。盒子的内容算在整页 1 MiB 里（#limits）。
+- 盒子写在顶层：前后各空一行，不能放进列表或引用里（放进去的只是普通代码块）。
+- \`height\` 写错、图注超过 120 字、内容是空的：给警告 \`invalid_box\`，这一块按普通代码块显示。脚本出错不给警告，盒子里显示到哪算哪。
+- 正文里直接写的 HTML 标签照旧会被丢弃（警告 \`raw_html_dropped\`）；\`\`\`\` \`\`\`html \`\`\`\` 是普通代码块，只显示源码。
 
 ### 推荐的章节顺序 {#sections}
 
@@ -1467,6 +1578,7 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 - 警告 \`invalid_metrics\`、\`invalid_image\`：页面照常发布，但写错的关键数字按普通代码块显示、不合格的图片只显示成「图片：说明」。按 hint 改完再发一版（#metrics、#images）。
 - 警告 \`item_not_found\`：\`item:\` 写的事项在这个空间里找不到，页面照常发布但没挂上；警告 \`missing_slug\`：事项、展示页没写 slug（#item）。
 - 警告 \`invalid_svg\`、\`invalid_chart\`、\`invalid_flow\`、\`invalid_timeline\`：页面照常发布，但写错的图块按普通代码块显示（用户看到的是源码，不是图）。按 hint 改完再发一版（#svg、#chart、#flow、#timeline）。
+- 警告 \`invalid_box\`、\`invalid_echarts\`：页面照常发布，但这个盒子（html-box、mermaid、echarts）按普通代码块显示。\`height\` 写错、图注太长、内容是空的、一页超过 12 个盒子是 \`invalid_box\`，ECharts 的内容不是 JSON 对象是 \`invalid_echarts\`（#html-box、#mermaid、#echarts）。
 - 用户说已经批完，但 \`review\` 还是 pending：确认用的是同一个页面（slug 或 id）和当前版本；如果用户点了「修改批阅」，要等他重新提交。
 - 取结果返回 \`"status":"archived"\`：页面已归档，通常是用户不需要这份了。停止等待和轮询，需要时先问用户；还要推进就用 PUT 发布新版本，会自动取消归档。
 - 页面被用户移动到别的目录后，新版本里的 path 不会生效，这是预期行为。

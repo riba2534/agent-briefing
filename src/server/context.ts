@@ -27,6 +27,8 @@ export interface AppDeps {
   /** 当前时间。测试里可以替换。 */
   now: () => Date;
   events: AppEvents;
+  /** 盒子令牌（server/box/token.ts）的 HMAC 密钥：进程启动时随机生成，只在内存里，重启后旧令牌全部失效。 */
+  boxKey: Uint8Array;
 }
 
 /** Agent API 请求里，Bearer key 对应的身份。 */

@@ -136,3 +136,17 @@
 
 /* ---------- SVG 图：和内联图片一样按图片显示，不加描边（图自己有底色和边框时由它决定） ---------- */
 .review-page .doc .svg-fig .img-zoom img{box-shadow:none}
+
+/*
+  ---------- 盒子（```html-box、```mermaid、```echarts）：Agent 写的内容在 sandbox 的 iframe 里运行 ----------
+  细描边圈出这块是嵌进来的内容；高度由组件按盒子报的内容高度设（写了 height= 时固定），宽度跟正文，横向放不下时在盒子里滚动。
+  加载中、失败、离线时盖一层占位。图注下面一行弱提示「由 Agent 生成」，用辅助色，不抢正文。
+*/
+.box{min-width:0;margin:4px 0 1.3em;padding:0}
+.box-frame{position:relative;overflow:hidden;border:1px solid var(--hair);border-radius:var(--r-md);background:var(--paper)}
+.box-iframe{display:block;width:100%;border:0;background:transparent}
+.box-state{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:12px;background:var(--paper);font-size:var(--fs-sm);line-height:1.6;color:var(--ink-3);text-align:center}
+.box-state.box-offline{position:static}
+.box figcaption{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 10px;margin-top:8px;font-size:var(--fs-sm);line-height:1.6;color:var(--ink-3);text-align:center}
+.box-caption{color:var(--ink-2)}
+.box-note{font-size:var(--fs-xs)}

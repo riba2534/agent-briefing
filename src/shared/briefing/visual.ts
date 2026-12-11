@@ -1,7 +1,7 @@
 /**
  * 「算不算图」：篇幅提醒（正文很长却一张图都没有）和各处要数图的地方共用这一处判断。
- * 算图的：校验通过的内联图片；写对了的关键数字、SVG、图表、链路图、时间线这些围栏块。表格不算：
- * 表格还是要逐格读的文字。
+ * 算图的：校验通过的内联图片；写对了的关键数字、SVG、图表、链路图、时间线这些围栏块，
+ * 以及写对了的盒子（```html-box、```mermaid、```echarts，block.box）。表格不算：表格还是要逐格读的文字。
  */
 import { INLINE_IMAGE_KEY, type BriefingBlock } from './types';
 
@@ -16,6 +16,8 @@ export type VisualCodeLang = (typeof VISUAL_CODE_LANGS)[number];
 export function isVisualBlock(block: BriefingBlock): boolean {
   const fields = block as unknown as Record<string, unknown>;
   if (VISUAL_CODE_LANGS.some((lang) => fields[lang] != null)) return true;
+  // 三种盒子的语言名不同，写对了都设 block.box
+  if (block.box != null) return true;
   return hasInlineImage(block.node);
 }
 

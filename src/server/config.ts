@@ -22,6 +22,11 @@ export interface Config {
   adminPassword: string | null;
   /** 前端构建产物目录。 */
   webDistDir: string;
+  /**
+   * 盒子（```html-box、```mermaid、```echarts）用的独立源，例如 https://box.example.net，不带路径和结尾斜杠。
+   * 设了以后页面从这个源加载盒子和 /box-lib/；不设（null）时和本站同源，靠 iframe 的 sandbox 和响应头隔离，见 server/box/。
+   */
+  boxOrigin: string | null;
 }
 
 function bool(value: string | undefined, fallback: boolean): boolean {
@@ -42,6 +47,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`PUBLIC_URL 不是合法的 URL：${publicUrl}`);
   }
   const dataDir = path.resolve(env.DATA_DIR ?? './data');
+  const boxOrigin = parseBoxOrigin(env.BOX_ORIGIN, publicUrl);
   return {
     host,
     port,
@@ -54,7 +60,44 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     adminUsername: env.ADMIN_USERNAME?.trim() || null,
     adminPassword: env.ADMIN_PASSWORD || null,
     webDistDir: env.WEB_DIST_DIR ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../web'),
+    boxOrigin,
   };
+}
+
+/** 主机名的一段：字母、数字、连字符，不以连字符开头或结尾，最多 63 个字符（URL 已经转成小写、国际化域名转成 xn--）。 */
+const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const IPV6_RE = /^\[[0-9a-f:.]+\]$/;
+
+/**
+ * BOX_ORIGIN：只能是 http(s) 的源（协议 + 主机 + 端口），不能带路径、查询和用户名密码；本站是 https 时它也必须是 https；
+ * 主机名只能有合法的主机名字符（它会原样写进 CSP）；和本站的主机不能相同，也不能有父子域名关系（那样就不是独立的网站，
+ * cookie 可以共享）。不合格时启动报错。没设返回 null。
+ */
+function parseBoxOrigin(value: string | undefined, publicUrl: string): string | null {
+  const raw = value?.trim().replace(/\/+$/, '');
+  if (!raw) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`BOX_ORIGIN 不是合法的 URL：${raw}`);
+  }
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error(`BOX_ORIGIN 只写协议和域名（可以带端口），例如 https://box.example.net：${raw}`);
+  }
+  const site = new URL(publicUrl);
+  if (site.protocol === 'https:' && url.protocol !== 'https:') {
+    throw new Error(`PUBLIC_URL 是 https，BOX_ORIGIN 也要用 https：${raw}`);
+  }
+  const host = url.hostname;
+  if (!IPV6_RE.test(host) && !host.split('.').every((label) => HOST_LABEL_RE.test(label))) {
+    throw new Error(`BOX_ORIGIN 的主机名里有不允许的字符：${raw}`);
+  }
+  const siteHost = site.hostname;
+  if (host === siteHost || host.endsWith(`.${siteHost}`) || siteHost.endsWith(`.${host}`)) {
+    throw new Error(`BOX_ORIGIN 要用另外注册的域名，不能和 PUBLIC_URL 的主机相同，也不能是它的子域名或上级域名：${raw}`);
+  }
+  return url.origin;
 }
 
 /** 测试用的配置。 */
@@ -71,6 +114,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     adminUsername: null,
     adminPassword: null,
     webDistDir: '/nonexistent',
+    boxOrigin: null,
     ...overrides,
   };
 }

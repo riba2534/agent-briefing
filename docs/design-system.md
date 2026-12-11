@@ -8,7 +8,7 @@
 | `src/web/styles/app.css` | 应用页面：顶栏（含头像上的待处理数）、登录注册、申请邀请码和申请查询、空间列表、目录树和页面列表、空间设置、用户设置、空状态 |
 | `src/web/styles/admin.css` | 管理后台（申请、邀请码、用户）、账号页的管理后台入口 |
 | `src/web/styles/review.css` | 批阅视图：概要卡（含汇报概要卡）、正文（含关键数字、折叠块、图片）、选择题、批注、提交栏，规则都挂在 `.review-page` 下 |
-| `src/web/styles/blocks.css` | 正文里的图块：图表、链路图、时间线（`.viz` 下），SVG 图；分类色 `--viz-1` … `--viz-8` |
+| `src/web/styles/blocks.css` | 正文里的图块：图表、链路图、时间线（`.viz` 下），SVG 图，盒子（`.box`）；分类色 `--viz-1` … `--viz-8` |
 
 页面 CSS 只用设计变量，不写十六进制颜色。视觉语言参考了 [Kaze](https://kaze.build/) 的做法（色相驱动的颜色、颗粒背板、白纸面、墨色药丸按钮、克制的状态记号），样式和组件都是本项目自己实现的。
 
@@ -81,7 +81,7 @@
 
 ## 图块
 
-正文里的四种图块（```` ```chart ````、```` ```flow ````、```` ```timeline ````、```` ```svg ````）。前三种是 React 画的 SVG 和元素（`src/web/review/blocks/`），样式在 `blocks.css`，根元素都带 `.viz`；SVG 图按图片显示。站点只有浅色，图按白纸设计。
+正文里的四种图块（```` ```chart ````、```` ```flow ````、```` ```timeline ````、```` ```svg ````），以及在隔离的 iframe 里运行的盒子（```` ```html-box ````、```` ```mermaid ````、```` ```echarts ````）。前三种是 React 画的 SVG 和元素（`src/web/review/blocks/`），样式在 `blocks.css`，根元素都带 `.viz`；SVG 图按图片显示。站点只有浅色，图按白纸设计。
 
 **分类色**：图表的系列按固定顺序取色，不循环（所以最多 8 个系列、饼图最多 8 块）；只用来区分系列，不表达好坏，文字一律用墨色。由 `--hue` 推出，和整站一起换色相，第 1 色就是强调色的色相：
 
@@ -104,5 +104,6 @@
 | 链路图 | `figure.viz.flow`（`data-dir="right\|down"`）> `.flow-node`（`.flow-box`、`.flow-label`、`.flow-note`）、`.flow-edge.e-*`、`.flow-legend` | 节点是白纸圆角框，进行中描强调色边、有问题描红边。状态记号 `.flow-mark`：完成=绿底对勾，进行中=强调色圆环加点，未开始=空心圈，有问题=红底叹号。连线：默认墨色实线，`active` 强调色加流动的点（`@keyframes flow-dots`，减少动态效果时不动），`idle` 灰色虚线，`broken` 红色虚线加叉。图下面列出用到的记号 |
 | 时间线 | `.viz.tl` > `.tl-item.st-*`（`.tl-time`、`.tl-rail` > `.tl-dot`、`.tl-body` > `.tl-title`、`.tl-detail`） | 记号和链路图同一套，竖线连起来。容器宽于 520px 时时间在左边一列，否则在标题上方（容器查询） |
 | SVG 图 | `figure.fig.svg-fig` | 和内联图片一样（`<img>` + data 地址，点了看大图），不加描边；显示宽度不超过它声明的宽度和正文宽度 |
+| 盒子 | `figure.box.box-<html\|mermaid\|echarts>`（`data-box-state="loading\|ready\|failed\|offline"`）> `.box-frame` > `iframe.box-iframe`、`.box-state`；`figcaption` > `.box-caption`、`.box-note` | ```` ```html-box ````、```` ```mermaid ````、```` ```echarts ```` 的 sandbox iframe（`src/web/review/blocks/Box.tsx`）。白纸底、`--hair` 细描边、`--r-md` 圆角，圈出这是嵌进来的内容；高度按盒子报的内容高度（或写的 `height=`）。加载中、失败（「重新加载」按钮）、离线时盖一层白纸占位，文字 `--ink-3`。图注 `--ink-2`，下面「由 Agent 生成，在隔离的窗口里运行」用 `--fs-xs`、`--ink-3`，是弱提示，不用强调色和琥珀色。盒子里的样子由 Agent 决定，网站只注入浅色、系统字体、无外边距的基础样式 |
 
 颗粒纹理 `src/web/assets/grain.png` 由 `node scripts/make-grain.mjs [种子] [透明度系数]` 生成（64×64，约 2.5 KB），随构建打包，由本站提供。透明度系数（默认 0.6）烘进图片，`body`、`.plate`、`.plate-soft` 把它作为最上层背景直接叠在渐变上，不另设 opacity。

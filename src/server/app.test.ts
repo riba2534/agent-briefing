@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CONTENT_SECURITY_POLICY, RETIRE_SW_SCRIPT } from './app';
+import { CONTENT_SECURITY_POLICY, contentSecurityPolicy, RETIRE_SW_SCRIPT } from './app';
 import { makeTestContext } from './test/helpers';
 import { SW_TRUSTED_TYPES_POLICY } from '../web/pwa/register';
 
@@ -29,6 +29,9 @@ function webDist({ withSw = true, withManifest = true } = {}): string {
   write('icons/icon-192.png', 'png');
   write('splash/iphone-15-portrait.png', 'png');
   write('screenshots/narrow-1.png', 'png');
+  // 盒子的内置库：带内容哈希的文件和清单（构建时写的）；mermaid 的清单项指向一个不存在的文件
+  write('box-lib/echarts.0123456789ab.min.js', 'var echarts={};');
+  write('box-lib/manifest.json', '{"echarts.min.js":"echarts.0123456789ab.min.js","mermaid.min.js":"mermaid.ba9876543210.min.js"}');
   if (withManifest) write('manifest.webmanifest', '{"name":"Agent Briefing"}');
   if (withSw) write('sw.js', SW);
   return dir;
@@ -142,6 +145,39 @@ describe('静态文件', () => {
     }
   });
 
+  it('盒子的内置库 /box-lib/：带哈希的文件缓存一年，固定地址返回同样的内容、缓存一天；CORP 是 cross-origin（盒子是不透明源）；找不到时 404，不回退成入口 HTML', async () => {
+    const dir = webDist();
+    const hashed = await request(dir, '/box-lib/echarts.0123456789ab.min.js');
+    expect(hashed.status).toBe(200);
+    expect(hashed.headers.get('content-type')).toMatch(/^text\/javascript/);
+    expect(hashed.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(hashed.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+    expect(await hashed.text()).toBe('var echarts={};');
+    const fixed = await request(dir, '/box-lib/echarts.min.js');
+    expect(fixed.status).toBe(200);
+    expect(fixed.headers.get('content-type')).toMatch(/^text\/javascript/);
+    expect(fixed.headers.get('cache-control')).toBe('public, max-age=86400');
+    expect(fixed.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+    expect(await fixed.text()).toBe('var echarts={};');
+    for (const p of ['/box-lib/mermaid.min.js', '/box-lib/mermaid.ba9876543210.min.js', '/box-lib/other.js']) {
+      const missing = await request(dir, p);
+      expect(missing.status, p).toBe(404);
+      expect(missing.headers.get('content-type'), p).not.toMatch(/text\/html/);
+      expect(missing.headers.get('cache-control'), p).toBe('no-store');
+    }
+    // 更早的构建（没有清单、文件名不带哈希）：固定地址照旧，缓存一天
+    const old = webDist();
+    fs.rmSync(path.join(old, 'box-lib'), { recursive: true });
+    fs.mkdirSync(path.join(old, 'box-lib'));
+    fs.writeFileSync(path.join(old, 'box-lib/echarts.min.js'), 'var old={};');
+    const legacy = await request(old, '/box-lib/echarts.min.js');
+    expect(legacy.headers.get('cache-control')).toBe('public, max-age=86400');
+    expect(await legacy.text()).toBe('var old={};');
+    // 别的静态文件照旧是 same-origin
+    expect((await request(dir, '/favicon.svg')).headers.get('cross-origin-resource-policy')).toBe('same-origin');
+    expect((await request(dir, '/assets/index-abc123.js')).headers.get('cross-origin-resource-policy')).toBe('same-origin');
+  });
+
   it('带哈希的资源长期缓存；找不到时 404，不回退成入口 HTML', async () => {
     const dir = webDist();
     const found = await request(dir, '/assets/index-abc123.js');
@@ -156,7 +192,7 @@ describe('静态文件', () => {
 });
 
 describe('CSP 与接口缓存', () => {
-  it('完整的 CSP：同源的 worker 和 manifest；Trusted Types 只允许注册 Service Worker 用的 ab-sw 策略', () => {
+  it('完整的 CSP：同源的 worker 和 manifest；框架只许同源的盒子；Trusted Types 只允许注册 Service Worker 用的 ab-sw 策略', () => {
     expect(CONTENT_SECURITY_POLICY).toBe(
       [
         "default-src 'self'",
@@ -165,6 +201,7 @@ describe('CSP 与接口缓存', () => {
         "img-src 'self' data:",
         "font-src 'self'",
         "connect-src 'self'",
+        "frame-src 'self'",
         "worker-src 'self'",
         "manifest-src 'self'",
         "object-src 'none'",
@@ -178,6 +215,10 @@ describe('CSP 与接口缓存', () => {
     // 策略名和页面里建的一致；不允许重复建、没有 default 策略、没有内联和外部来源
     expect(CONTENT_SECURITY_POLICY.split('; ')).toContain(`trusted-types ${SW_TRUSTED_TYPES_POLICY}`);
     expect(CONTENT_SECURITY_POLICY).not.toMatch(/allow-duplicates|trusted-types[^;]*default|unsafe-|https?:|\*/);
+    // 设了 BOX_ORIGIN 时只放开那一个源，而且只在 frame-src 里
+    const withBox = contentSecurityPolicy({ boxOrigin: 'https://box.example.net' });
+    expect(withBox).toBe(CONTENT_SECURITY_POLICY.replace("frame-src 'self'", 'frame-src https://box.example.net'));
+    expect(withBox.replace('frame-src https://box.example.net', '')).not.toMatch(/allow-duplicates|trusted-types[^;]*default|unsafe-|https?:|\*/);
   });
 
   it('页面、sw.js 都带 CSP；/api/ 照旧 no-store', async () => {

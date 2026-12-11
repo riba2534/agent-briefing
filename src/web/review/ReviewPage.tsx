@@ -19,6 +19,7 @@ import { FROM_QUEUE } from './PageQueue';
 import { ReviewView } from './ReviewView';
 import { ItemBar } from '../live/ItemBar';
 import { LiveView } from '../live/LiveView';
+import { BoxScope } from './blocks/Box';
 import { detailMatchesRoute, liveDetailPath } from '../live/refetch';
 import '../styles/review.css';
 
@@ -180,31 +181,34 @@ export default function ReviewPage() {
   const live = detail.live ?? null;
   return (
     <AppShell space={detail.page.space}>
-      {parsed && live ? (
-        <LiveView
-          key={`${detail.page.id}:${detail.version.version}:${reloadKey}`}
-          data={{ ...detail, live }}
-          parsed={parsed}
-          onGoVersion={goVersion}
-          onFreshDetail={freshLiveDetail}
-          requested={v}
-        />
-      ) : parsed ? (
-        <ReviewView
-          key={`${detail.page.id}:${detail.version.version}:${reloadKey}:${rebuilds}`}
-          data={detail}
-          parsed={parsed}
-          onReload={reload}
-          onGoVersion={goVersion}
-          onAdvance={advance}
-          advancedFrom={advancedFrom}
-          onAdvancedDismiss={dismissAdvanced}
-          onFreshDetail={freshDetail}
-          itemBar={detail.item ? <ItemBar card={detail.item} /> : undefined}
-        />
-      ) : (
-        <StatePad title="这一版的内容无法解析" sub="请让 Agent 重新发布这一版。" />
-      )}
+      {/* 正文里的盒子（html-box、mermaid、echarts）从这里拿这一版的地址前缀 */}
+      <BoxScope key={`${detail.page.id}:${detail.version.version}`} pageId={detail.page.id} version={detail.version.version} box={detail.box}>
+        {parsed && live ? (
+          <LiveView
+            key={`${detail.page.id}:${detail.version.version}:${reloadKey}`}
+            data={{ ...detail, live }}
+            parsed={parsed}
+            onGoVersion={goVersion}
+            onFreshDetail={freshLiveDetail}
+            requested={v}
+          />
+        ) : parsed ? (
+          <ReviewView
+            key={`${detail.page.id}:${detail.version.version}:${reloadKey}:${rebuilds}`}
+            data={detail}
+            parsed={parsed}
+            onReload={reload}
+            onGoVersion={goVersion}
+            onAdvance={advance}
+            advancedFrom={advancedFrom}
+            onAdvancedDismiss={dismissAdvanced}
+            onFreshDetail={freshDetail}
+            itemBar={detail.item ? <ItemBar card={detail.item} /> : undefined}
+          />
+        ) : (
+          <StatePad title="这一版的内容无法解析" sub="请让 Agent 重新发布这一版。" />
+        )}
+      </BoxScope>
     </AppShell>
   );
 }

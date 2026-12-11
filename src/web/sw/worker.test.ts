@@ -71,10 +71,12 @@ function setup(responder: Responder = () => js()) {
 
 const CACHE = `ab-shell-${BUILD}`;
 
-function nav(path: string): Request {
+/** 导航请求：顶层页面（destination 为 document），或者 iframe 里的（盒子）。 */
+function nav(path: string, destination: RequestDestination = 'document'): Request {
   const req = new Request(`${ORIGIN}${path}`);
-  // Request 构造函数不允许 mode: 'navigate'，测试里直接盖掉
+  // Request 构造函数不允许 mode: 'navigate'、也不能设 destination，测试里直接盖掉
   Object.defineProperty(req, 'mode', { value: 'navigate' });
+  Object.defineProperty(req, 'destination', { value: destination });
   return req;
 }
 const get = (path: string, origin = ORIGIN) => new Request(`${origin}${path}`);
@@ -248,6 +250,32 @@ describe('route：页面导航', () => {
       throw new TypeError('offline');
     });
     expect((await t.worker.route(nav('/'), undefined, t.waitUntil)!).type).toBe('error');
+  });
+
+  it('iframe 里的导航（盒子把自己跳到别的同源地址）不接管：不用缓存的外壳、不做回滚检测、不注销', async () => {
+    // 盒子里的脚本把自己跳到 /%61pi/box/…：服务端（旧版本）解码后返回一份没有 X-Briefing-Sw 的 HTML
+    const t = setup(() => html(null, false));
+    t.caches.seed(CACHE, { '/': html(BUILD) });
+    for (const path of ['/%61pi/box/pg_x.1.2.SIG/b1', '/', '/p/pg_1']) {
+      for (const dest of ['iframe', 'frame', 'object', 'embed'] as RequestDestination[]) {
+        expect(t.worker.route(nav(path, dest), undefined, t.waitUntil), `${dest} ${path}`).toBeNull();
+      }
+    }
+    // 开了 Navigation Preload 时用掉预加载的响应，照样不检查、不注销
+    const res = await t.worker.route(nav('/%61pi/box/pg_x.1.2.SIG/b1', 'iframe'), Promise.resolve(html(null, false)), t.waitUntil)!;
+    expect(res.headers.get('x-briefing-sw')).toBeNull();
+    await t.settle();
+    expect(t.deps.unregister).not.toHaveBeenCalled();
+    expect(await t.caches.keys()).toEqual([CACHE]);
+  });
+
+  it('顶层导航到编码过的 /api/ 路径（/%61pi/…）按接口旁路，不做回滚检测', async () => {
+    const t = setup(() => html(null, false));
+    t.caches.seed(CACHE, { '/': html(BUILD) });
+    expect(t.worker.route(nav('/%61pi/box/pg_x.1.2.SIG/b1'), undefined, t.waitUntil)).toBeNull();
+    expect(t.worker.route(nav('/%E0%A4%A/x'), undefined, t.waitUntil)).toBeNull();
+    await t.settle();
+    expect(t.deps.unregister).not.toHaveBeenCalled();
   });
 
   it('不是 HTML、或不是 200 的响应没有标记都不算回滚', async () => {

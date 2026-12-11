@@ -248,6 +248,44 @@ ssh ubuntu@server.example.com \
 - `GET /api/v1/board`、`status=live`、`type=item|display` 在上一版里不存在（404 或 400）。
 - 再升级回来：每次启动时把待处理、已批阅里当前版本是事项、展示页的页面放回「已被取走」（启动日志会写放回了几个），它们回到看板、不再算待处理；回滚期间在上一版里给它们写的批阅和批注还在库里，但不再显示。回滚期间 Agent 发的事项版本照常算进历史版本。
 
+### 回滚到没有盒子的版本
+
+盒子（```` ```html-box ````、```` ```mermaid ````、```` ```echarts ````）没有数据库迁移，回滚只换容器：
+
+- 上一版不认识这三种围栏块，按普通代码块显示源码；Agent 照常能发，只是收不到 `invalid_box`、`invalid_echarts` 警告。
+- 上一版的页面 CSP 没有 `frame-src`，也没有 `/api/box/` 路由（返回 JSON 404）：缓存着新前端、还没刷新的页面里，盒子加载失败、显示「重新加载」，刷新拿到旧前端后变回代码块。
+- 再升级回来不用做任何事。
+
+## 盒子（HTML Box）和 BOX_ORIGIN
+
+页面里的盒子是一个 `<iframe sandbox="allow-scripts">`，加载 `GET /api/box/<令牌>/<块 id>` 返回的文档（隔离的三层保护见 [README 的安全设计](../README.md#安全设计)）。令牌用进程内的随机密钥签名，**重启或部署之后旧令牌全部失效**：开着的页面里还没加载的盒子会显示「重新加载」，点一下重新取令牌即可，不用做别的。
+
+盒子里用的 echarts、mermaid 是构建时从 `node_modules` 拷进 `dist/web/box-lib/` 的（约 6.6 MB），文件名带内容哈希（`echarts.<哈希>.min.js`），另有一份清单 `manifest.json`；随 `dist/` 一起进镜像，运行时不需要 `node_modules`。盒子模板用带哈希的地址；给 Agent 的固定地址 `/box-lib/echarts.min.js`、`/box-lib/mermaid.min.js` 返回同样的内容。
+
+| 路径 | 说明 |
+|---|---|
+| `/api/box/*` | `Cache-Control: no-store`；自己的 CSP（`sandbox allow-scripts`、`default-src 'none'`、`frame-ancestors` 只有本站：`PUBLIC_URL` 的源，没设 `BOX_ORIGIN` 时再加 `'self'`），不带 `X-Frame-Options`；请求头 `Sec-Fetch-Dest` 不是 `iframe` 时 403 |
+| `/box-lib/*` | 带哈希的文件 `public, max-age=31536000, immutable`（升级库之后文件名跟着变），固定地址和清单 `public, max-age=86400`；都带 `Cross-Origin-Resource-Policy: cross-origin`（盒子是不透明源，加载它们算跨源）；文件不存在时 404 |
+
+反向代理不要改写这几个头，也不要给 `/api/box/*` 加缓存。盒子响应还带 `X-DNS-Prefetch-Control: off`。
+
+盒子的地址里带着令牌（每个令牌只能取一个盒子，12 小时有效）。应用自己的错误日志会把令牌打码，但反向代理的访问日志会原样记下 `/api/box/<令牌>/<块 id>`：介意的话对 `/api/box/*` 关掉访问日志或打码（Caddy 用 `log_skip`，nginx 在对应的 `location` 里 `access_log off;`）。
+
+**同一个域名下，盒子里的死循环会卡住整个页面。** Safari、Firefox 把同一个网站的 iframe 和页面放在同一个线程里，盒子里写个 `while (true) {}` 整页都会没有响应（读不到也带不走数据）。这个风险接受了；设了 `BOX_ORIGIN` 之后盒子在另一个网站上，浏览器会把它放到单独的进程里，可以缓解。
+
+**BOX_ORIGIN（可选，默认不设）。** 不设时盒子和本站同源，靠上面三层保护。要让盒子跑在一个完全独立的网站上（再多一层：就算浏览器的沙箱出了漏洞，盒子也在另一个站点里），准备一个**另外注册的域名**（不要用本站的子域名），反向代理指到同一个应用，然后在环境文件里加：
+
+```
+BOX_ORIGIN=https://box.example.net
+```
+
+- 只写协议和域名（可以带端口），不能带路径，写错时应用启动失败（部署脚本会自动回滚）。
+- 设了以后，页面从这个源加载盒子和 `/box-lib/`，页面 CSP 的 `frame-src` 只放行它，盒子 CSP 里的内置库地址也换成它；`frame-ancestors` 只写 `PUBLIC_URL` 的源（不再加 `'self'`：那时它指的是盒子源自己）。
+- 应用按请求 `Host` 里的主机名分（转成小写、去掉结尾的点，不看端口）：盒子源的主机名上不论哪个端口都只有 `GET`、`HEAD` 的 `/api/box/*` 和 `/box-lib/*`，别的（入口页、登录、所有接口、`/healthz`）一律 404，在那里打不开网站、也登录不了；本站的主机上不再给 `/api/box/*`，盒子只从盒子源出。反向代理要原样转发 `Host`（Caddy 默认如此；nginx 加 `proxy_set_header Host $host;`），不然盒子会全部 404。
+- 本站是 https 时它也必须是 https；主机名只能有字母、数字、连字符和点；不能和 `PUBLIC_URL` 的主机相同，也不能是它的子域名或上级域名（例如本站是 `briefing.example.com`，`box.briefing.example.com` 和 `example.com` 都不行）。不合格时应用启动失败。
+- 改了 `BOX_ORIGIN` 要重新部署（重启容器）才生效；回滚时环境文件不变，上一版程序不认识这个变量，忽略它。
+- 去掉它：删掉这一行重新部署，盒子回到同源。
+
 ## Service Worker：更新、回滚与应急
 
 网站带一个 Service Worker（`/sw.js`），让添加到主屏幕的应用启动更快、断网时也能打开并显示离线状态。它只缓存应用外壳（入口 HTML）和带哈希的静态资源，接口返回的数据一律不缓存。

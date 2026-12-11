@@ -65,7 +65,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
     400:
       '请求或 Markdown 不合法（errors 一次列出全部问题），例如 invalid_front_matter、invalid_decision、decision_in_report（汇报里放了选择题）、' +
       'decision_in_live（事项、展示页里放了选择题）、type_change（方案、汇报和事项、展示页之间互换）、invalid_request。' +
-      '关键数字块写错（invalid_metrics）、内联图片不合格（invalid_image）、图块写错（invalid_svg、invalid_chart、invalid_flow、invalid_timeline）不拒收，只出现在成功响应的 warnings 里；' +
+      '关键数字块写错（invalid_metrics）、内联图片不合格（invalid_image）、图块写错（invalid_svg、invalid_chart、invalid_flow、invalid_timeline）、盒子写错（invalid_box、invalid_echarts）不拒收，只出现在成功响应的 warnings 里；' +
       '篇幅提醒（long_page、long_lead、many_decisions、long_decision、no_visual，见说明文档 #writing）同样只是警告',
     401: '缺少 key（missing_key）、key 无效（invalid_key）或已吊销（key_revoked）',
     404:
@@ -300,7 +300,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           type: 'object',
           required: ['code', 'message'],
           properties: {
-            code: str('错误码或警告码，例如 invalid_decision、decision_in_report、page_not_found；警告有 invalid_metrics、invalid_image、invalid_svg、invalid_chart、invalid_flow、invalid_timeline、ignored_field、unknown_field'),
+            code: str('错误码或警告码，例如 invalid_decision、decision_in_report、page_not_found；警告有 invalid_metrics、invalid_image、invalid_svg、invalid_chart、invalid_flow、invalid_timeline、invalid_box、invalid_echarts、ignored_field、unknown_field'),
             message: str(),
             line: { type: 'integer', description: 'Markdown 里的行号（从 1 开始）' },
             field: str('出错的字段'),
