@@ -14,7 +14,7 @@ import type { AnnotationDTO } from '../../shared/web-api';
 import { pageCarry, type PageCarry } from './carry';
 import { getPage, getPageVersion, getReview, parseSource } from './common';
 import { toAnnotationDTO } from './dto';
-import { assertCurrentVersion, assertNotSubmitted } from './review';
+import { assertCurrentVersion, assertNotSubmitted, assertReviewable } from './review';
 
 function checkBody(body: string): string {
   const text = body.trim();
@@ -80,6 +80,7 @@ export function createAnnotation(
   return deps.db.tx(() => {
     const page = getPage(deps.db, pageId)!;
     assertEditable(deps, page, input.version);
+    assertReviewable(deps, page, input.version);
     const body = checkBody(input.body);
     const anchor = resolveAnchor(deps, page, input.version, input.anchor);
     const now = deps.now().toISOString();
@@ -114,6 +115,7 @@ export function updateAnnotation(
     const annotation = freshRow(deps, stale);
     const page = getPage(deps.db, annotation.page_id)!;
     assertPageVersion(page, input.pageVersion);
+    assertReviewable(deps, page, page.current_version);
     const carry = assertRowEditable(deps, page, annotation);
     const body = input.body === undefined ? annotation.body : checkBody(input.body);
     const kind = input.kind ?? annotation.kind;
@@ -129,6 +131,7 @@ export function deleteAnnotation(deps: AppDeps, stale: AnnotationRow, pageVersio
     const annotation = freshRow(deps, stale);
     const page = getPage(deps.db, annotation.page_id)!;
     assertPageVersion(page, pageVersion);
+    assertReviewable(deps, page, page.current_version);
     assertRowEditable(deps, page, annotation);
     deps.db.run('DELETE FROM annotations WHERE id = ?', annotation.id);
   });
@@ -144,6 +147,7 @@ export function resolveAnnotation(deps: AppDeps, stale: AnnotationRow, resolved:
     const annotation = freshRow(deps, stale);
     const page = getPage(deps.db, annotation.page_id)!;
     assertPageVersion(page, pageVersion);
+    assertReviewable(deps, page, page.current_version);
     if (annotation.version >= page.current_version) {
       throw conflict('annotation_not_previous', '只有上一版（更早版本）的批注可以标为已解决', {
         hint: '当前版本的批注可以直接修改或删除',

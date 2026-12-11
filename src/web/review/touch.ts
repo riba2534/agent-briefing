@@ -11,7 +11,7 @@
 export const TOUCH_SELECTION_SETTLE_MS = 350;
 
 /** 点到这些元素上不算「点段落」：链接、按钮、输入框、选项、题目卡片、代码块的展开按钮，它们有自己的用途。 */
-export const TAP_IGNORE_SELECTOR = 'a, button, input, textarea, select, label, summary, [role="button"], .dec, .code-toggle';
+export const TAP_IGNORE_SELECTOR = 'a, button, input, textarea, select, label, summary, [role="button"], .dec, .dec-mini, .code-toggle';
 
 export type TouchActionKind = 'text' | 'block';
 

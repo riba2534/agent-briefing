@@ -43,10 +43,44 @@ export interface CommentReply {
 export const NOTE_TEXT_MAX_CHARS = 1000;
 
 /**
- * 页面类型：plan 方案（默认，用户作答、给结论）；report 汇报（用户看完点「已阅」，可以写批注）。
- * 由 front matter 的 type 字段决定，按版本算：同一个页面的不同版本可以是不同类型。
+ * 页面类型：plan 方案（默认，用户作答、给结论）；report 汇报（用户看完点「已阅」，可以写批注）；
+ * item 事项、display 展示页（合称活页：Agent 用同一个 slug 原地更新，不进待处理 / 已处理队列）。
+ * 由 front matter 的 type 字段决定，按版本算：同一个页面的不同版本可以是不同类型（方案、汇报和活页之间不能互换，见服务端 publish.ts）。
  */
-export type PageType = 'plan' | 'report';
+export type PageType = 'plan' | 'report' | 'item' | 'display';
+
+/** 活页的两种类型。 */
+export type LivePageType = Extract<PageType, 'item' | 'display'>;
+
+/** 页面类型的叫法（警告、错误、Agent API 的 next 里用）。 */
+export const PAGE_TYPE_NOUN: Record<PageType, string> = { plan: '方案', report: '汇报', item: '事项', display: '展示页' };
+
+/** 是不是活页（事项、展示页）：不用批阅，没有结论，不进待处理 / 已处理队列。 */
+export function isLiveType(type: PageType | null | undefined): type is LivePageType {
+  return type === 'item' || type === 'display';
+}
+
+/** 事项的状态（看板按它分列）：等你 / Agent 在做 / 等外部 / 先放着 / 已完结。 */
+export type ItemState = 'needs_you' | 'working' | 'waiting' | 'on_hold' | 'done';
+
+export const ITEM_STATES: readonly ItemState[] = ['needs_you', 'working', 'waiting', 'on_hold', 'done'];
+
+export const ITEM_STATE_LABEL: Record<ItemState, string> = {
+  needs_you: '等你',
+  working: 'Agent 在做',
+  waiting: '等外部',
+  on_hold: '先放着',
+  done: '已完结',
+};
+
+/** 事项的 next（下一步是什么、等谁做）最多几个字。 */
+export const NEXT_MAX_CHARS = 120;
+
+/** front matter 的 refresh（预期多久更新一次）：原样的写法（30m、4h、1d）和换算成的分钟数（1 分钟到 30 天）。 */
+export interface RefreshSpec {
+  text: string;
+  minutes: number;
+}
 
 /** 汇报的结果状态：完成 / 部分完成 / 受阻 / 失败。 */
 export type ReportOutcome = 'done' | 'partial' | 'blocked' | 'failed';
@@ -91,13 +125,23 @@ export interface FrontMatter {
   commentReplies: CommentReply[];
   /** 汇报的结果状态；没写或是方案时为 null。 */
   outcome: ReportOutcome | null;
-  /** 汇报的相关链接；没写或是方案时为空数组。 */
+  /** 汇报和活页的相关链接；没写或是方案时为空数组。 */
   links: RelatedLink[];
   /**
    * 这一版改了什么：Agent 发新版本时写的一句话（可多行），显示在页首，和自动标出的改动放在一起。
    * 方案和汇报都能用；没写为 null。第 1 版写了也照样显示（没有上一版可比）。
    */
   changes: string | null;
+  /** 事项的状态（事项必填）；不是事项、没写或写错时为 null。 */
+  state: ItemState | null;
+  /** 事项的下一步：是什么、等谁做（最多 NEXT_MAX_CHARS 字）；不是事项或没写为 null。 */
+  next: string | null;
+  /** 事项的截止日期 YYYY-MM-DD；不是事项或没写为 null。 */
+  due: string | null;
+  /** 活页预期多久更新一次；不是活页或没写为 null。 */
+  refresh: RefreshSpec | null;
+  /** 方案、汇报挂在哪件事项上（事项的 slug）；活页或没写为 null。 */
+  item: string | null;
 }
 
 /** slug 规则：小写字母、数字、连字符，1–80 位，不能以连字符开头或结尾，不能以 pg_ 开头。 */
@@ -125,8 +169,14 @@ export interface Decision {
   recommended: string[];
   reason: string | null;
   allowOther: boolean;
-  /** 默认 true。 */
+  /** 默认 true。细项（minor）一律为 false。 */
   required: boolean;
+  /**
+   * 细项（选择题里写 minor: true）：不要求作答，批阅页上默认收成一行，不展开就按推荐办。
+   * 单选、多选的细项一定有推荐（没写推荐的按普通的可不答题处理，这里为 false）；填空题的细项不展开就是不答。
+   * 解析器总是写上；手写的 Decision（旧数据、测试）没有这个字段时按 false。
+   */
+  minor?: boolean;
   /** 多选的数量下限 / 上限；没写为 null。 */
   min: number | null;
   max: number | null;
@@ -168,6 +218,96 @@ export interface BriefingBlock {
    * 第一段开头的 [!DETAILS] 标记和同一行的标题已从 node 的子节点里删掉，剩下的是折叠起来的内容。
    */
   details?: { title: string };
+  /**
+   * 下面四个是图块（```svg、```chart、```flow、```timeline）写对了时的内容，node 仍是对应语言的 code 节点，渲染时改用图。
+   * 写错的不设这个字段（只给警告），渲染端按普通代码块显示。字段名和围栏的语言名相同（visual.ts 靠它判断算不算图）。
+   */
+  svg?: SvgImage;
+  chart?: ChartSpec;
+  flow?: FlowSpec;
+  timeline?: TimelineItem[];
+}
+
+/**
+ * 校验过的 SVG（```svg 代码块）。按图片显示（<img> + data 地址）：不执行脚本、不加载外部资源，SVG 自带的动画照常播放。
+ */
+export interface SvgImage {
+  /** data:image/svg+xml;base64,<数据>，由解析器按校验过（补过 xmlns）的源码重新拼出。 */
+  src: string;
+  /**
+   * 最大显示尺寸（像素）：根元素数字的 width、height；只写了一个或都没写时按 viewBox 的比例补出另一个，都没写时就是 viewBox 的宽高。
+   * 显示宽度不超过 width，也不超过正文宽度；高度按比例。
+   */
+  width: number;
+  height: number;
+  /** 图注：围栏后面的文字；没写为 null。 */
+  caption: string | null;
+}
+
+export type ChartType = 'bar' | 'line' | 'area' | 'pie' | 'donut';
+
+export interface ChartSeries {
+  /** 只有一个系列且没写名称时为空串（不显示图例）。 */
+  name: string;
+  /** 和 ChartSpec.categories 一一对应，都是有限数字。 */
+  values: number[];
+}
+
+/** ```chart 代码块：网站自己画的图表。 */
+export interface ChartSpec {
+  type: ChartType;
+  title: string | null;
+  /** 数值后缀（例如 ms、%、次）。 */
+  unit: string | null;
+  /** 图下面的一行小字。 */
+  note: string | null;
+  /** 堆叠（只用于 bar、area）。 */
+  stacked: boolean;
+  /** 横向柱状图（只用于 bar）。 */
+  horizontal: boolean;
+  /** 类别（柱状图的每一组、折线的横轴、饼图的每一块）。 */
+  categories: string[];
+  /** 1–8 个系列；饼图、环形图只有一个。 */
+  series: ChartSeries[];
+}
+
+/** 链路图节点和时间线条目的状态：完成 / 正在做 / 还没做 / 有问题。 */
+export type FlowNodeState = 'done' | 'current' | 'todo' | 'problem';
+/** 链路图连线的状态：正在流动 / 空闲 / 断了。 */
+export type FlowEdgeState = 'active' | 'idle' | 'broken';
+
+export interface FlowNode {
+  id: string;
+  label: string;
+  note: string | null;
+  state: FlowNodeState | null;
+}
+
+export interface FlowEdge {
+  from: string;
+  to: string;
+  label: string | null;
+  state: FlowEdgeState | null;
+}
+
+/** ```flow 代码块：节点和连线的链路图。 */
+export interface FlowSpec {
+  title: string | null;
+  /** 默认 right；窄屏放不下时渲染端自动改成 down。 */
+  direction: 'right' | 'down';
+  /** active 的连线上有没有流动的点（默认 true；系统设了减少动态效果时不动）。 */
+  animate: boolean;
+  nodes: FlowNode[];
+  /** 没写 edges 时由解析器按 nodes 的顺序串成一条链。 */
+  edges: FlowEdge[];
+}
+
+/** ```timeline 代码块的一项。 */
+export interface TimelineItem {
+  time: string;
+  title: string;
+  detail: string | null;
+  state: FlowNodeState | null;
 }
 
 /** 关键数字的一项：名称 + 数值（都是纯文本），detail 是数值下面的一行小字。 */
@@ -177,8 +317,8 @@ export interface MetricItem {
   detail: string | null;
 }
 
-/** 内联图片（data 地址）允许的类型。 */
-export type InlineImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
+/** 内联图片（data 地址）允许的类型。SVG 按 ```svg 代码块的规则校验，见 svg.ts。 */
+export type InlineImageMime = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/svg+xml';
 
 /**
  * 校验通过的内联图片。解析器把它挂在 mdast image 节点的 data.inlineImage 上（见 INLINE_IMAGE_KEY）；

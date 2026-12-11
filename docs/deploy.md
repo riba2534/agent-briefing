@@ -167,6 +167,34 @@ bash deploy/deploy.sh
 
 新容器 30 秒内没有通过健康检查（起不来、反复重启、`/healthz` 返回的版本不是这次的提交号）时，脚本会打印新容器最近 40 行日志，删掉新容器，把旧容器改回原名并启动，然后以非 0 退出。`deployment.json` 的 `last_action` 是 `auto_rollback`，`last_failed_commit` 记录失败的提交。
 
+### 升级到带看板的版本之前：查一下有没有写了 type: item、type: display 的旧页面
+
+带看板的版本把 front matter 写了 `type: item`、`type: display` 的页面当成事项、展示页（活页）。上一版程序不认识这两个值，只给一条警告、按方案存进待处理。如果库里有这样的旧页面，升级后它会被认成活页：每次启动时被移出待处理，机主不能再批阅它；机主已经提交、Agent 还没取走的批阅，Agent 再取只会拿到 `"status":"live"`，那份结果就取不到了。
+
+升级前在服务器上跑下面这条只读查询（以只读方式打开数据库，不改任何东西，旧版本正在运行时就可以跑），列出待处理、已批阅里当前版本没有选择题、front matter 写了这两种 type 的页面：
+
+```bash
+ssh ubuntu@server.example.com 'docker exec -i agent-briefing node -' <<'JS'
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync('/data/agent-briefing.db', { readOnly: true });
+const rows = db.prepare(`
+  SELECT p.id, p.slug, p.title, p.status, p.archived_at, v.version, substr(v.source_md, 1, 8192) AS head
+  FROM pages p JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
+  WHERE p.status IN ('pending', 'reviewed') AND v.decision_count = 0`).all();
+const hits = rows.filter((r) => {
+  const fm = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(r.head);
+  return fm && /^type[ \t]*:[ \t]*["']?(item|display)["']?[ \t]*(#.*)?$/m.test(fm[1]);
+});
+for (const r of hits) console.log([r.status, r.archived_at ? '已归档' : '未归档', r.slug ?? r.id, `第 ${r.version} 版`, r.title].join('\t'));
+console.log(`共 ${hits.length} 个`);
+JS
+```
+
+每行是状态（`pending` 待批阅、`reviewed` 机主已提交）、是否已归档、slug（没有时是页面 id）、版本和标题，最后一行是总数。输出「共 0 个」就可以直接升级。有的话先处理完再升级，处理完再查一次：
+
+- `reviewed`：先让 Agent 用 `GET /api/v1/pages/<slug>/review` 取走结果（已归档的也能取）。
+- `pending`：让 Agent 发一版去掉 `type: item` / `type: display` 的新版本（要它当汇报就写 `type: report`），升级后它照旧是方案或汇报；或者确认不需要了，在网站上归档。
+
 ### 本机中断或断网时，以服务器上的结果为准
 
 真正替换容器的是服务器上的 `remote-deploy.sh`，本机只负责上传和显示输出。
@@ -210,6 +238,15 @@ ssh ubuntu@server.example.com \
 - 换回来的容器 30 秒内没通过健康检查时，脚本撤销这次回滚。
 - 要回到更早的版本：在开发机上 `git checkout <提交号>`，再执行 `bash deploy/deploy.sh`（该提交里要有部署脚本）。服务器上已有这个提交的镜像时，构建几乎不花时间。
 - 回滚只换代码，不动数据库。如果新版本做过数据库迁移，回滚到迁移前的版本时要用迁移前的快照恢复数据库，见上面的「数据库迁移」。
+
+### 回滚到没有看板的版本
+
+事项、展示页（看板）没有数据库迁移：它们是页面的两种新类型，类型和卡片字段都从每一版的 front matter 算，库里的状态存成「已被取走」。回滚到没有看板的上一版程序时，只换容器、不用恢复快照：
+
+- 上一版没有看板，事项和展示页在「全部页面」和「已被取走」里显示成普通的方案（已被取走），不会进待处理队列和任何待处理计数；打开是一份没有选择题的方案，front matter 里的 `state`、`next` 这些字段不显示。机主在上一版里对它提交批阅也没关系，升级回来后照样放回看板。
+- 回滚期间 Agent 照常能发事项、展示页：上一版把 `type: item` 当成不认识的类型、按方案收下（给一条 `ignored_field` 警告），新发的或者更新了的事项会出现在待处理里，机主可能在上一版里批它，Agent 的 `GET …/review` 也会像方案一样等结果。回滚期间可以先让 Agent 暂停更新事项和展示页。
+- `GET /api/v1/board`、`status=live`、`type=item|display` 在上一版里不存在（404 或 400）。
+- 再升级回来：每次启动时把待处理、已批阅里当前版本是事项、展示页的页面放回「已被取走」（启动日志会写放回了几个），它们回到看板、不再算待处理；回滚期间在上一版里给它们写的批阅和批注还在库里，但不再显示。回滚期间 Agent 发的事项版本照常算进历史版本。
 
 ## Service Worker：更新、回滚与应急
 

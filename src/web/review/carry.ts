@@ -2,7 +2,7 @@
  * 沿用上一版答案的题：沿用第几版、推荐是不是改了、上一版选的选项这一版还在不在、题目是不是换了，以及「全部按推荐」改哪些题。都是纯函数。
  * 上一版的题干、推荐和选项名来自服务端的 previousReview，每次现算，换设备也一样。
  */
-import { answerOf, followsRecommendation, isDecisionAnswered, sameSet, validCarriedFrom } from '../../shared/briefing/answers';
+import { answerOf, followsRecommendation, isDecisionAnswered, isMinor, sameSet, validCarriedFrom } from '../../shared/briefing/answers';
 import { OTHER_OPTION_ID, type Decision, type DecisionAnswer, type ReviewAnswers } from '../../shared/briefing/types';
 import type { PreviousReviewDTO } from '../../shared/web-api';
 import { changedCarry, normalizeAnswer, patchAnswer, prevDecisionOf, type ChangedCarry } from './draft';
@@ -111,9 +111,16 @@ export function carryByDecision(
   return out;
 }
 
-/** 「全部按推荐」要改的题：有推荐的题里，没答的 + 沿用且推荐已改的。用户这一版亲手改过的不动。 */
+/**
+ * 「全部按推荐」要改的题：有推荐的题里，没答的 + 沿用且推荐已改的。用户这一版亲手改过的不动。
+ * 没答的细项不算：它们不展开本来就按推荐办，不用多存一份答案。
+ */
 export function recommendedTargets(decisions: Decision[], answers: ReviewAnswers, carry: CarryMap): Decision[] {
-  return decisions.filter((d) => d.recommended.length > 0 && (!isDecisionAnswered(d, answerOf(answers, d.id)) || carry[d.id]?.recChanged === true));
+  return decisions.filter((d) => {
+    if (d.recommended.length === 0) return false;
+    if (carry[d.id]?.recChanged === true) return true;
+    return !isMinor(d) && !isDecisionAnswered(d, answerOf(answers, d.id));
+  });
 }
 
 /** 按推荐选好 recommendedTargets 里的题（保留备注、去掉沿用标记）。changed 是其中推荐已改的沿用题有几道。 */

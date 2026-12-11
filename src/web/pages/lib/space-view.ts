@@ -1,3 +1,4 @@
+import { PAGE_TYPE_NOUN } from '../../../shared/briefing/types';
 import { isPageTypeFilter, type PageListResponse, type PageStatusDTO, type PageTypeFilter, type SpaceDTO } from '../../../shared/web-api';
 
 /** 空间名称和说明的长度上限（与接口一致）。 */
@@ -37,6 +38,19 @@ export function spaceHref(spaceId: string, scope: FolderScope, status: StatusFil
   if (type !== 'all') q.set('type', type);
   const qs = q.toString();
   return `/s/${encodeURIComponent(spaceId)}${qs ? `?${qs}` : ''}`;
+}
+
+/** 空间的看板：/s/:spaceId/board */
+export function boardHref(spaceId: string): string {
+  return `/s/${encodeURIComponent(spaceId)}/board`;
+}
+
+/**
+ * 进入空间时要不要落在看板：地址就是 /s/:spaceId（没有目录、状态、类型筛选），并且空间里有事项或展示页。
+ * 旧服务端不返回 counts.live，按没有处理（和以前一样落在页面列表）。
+ */
+export function landsOnBoard(search: string, counts: Pick<SpaceDTO['counts'], 'live'>): boolean {
+  return new URLSearchParams(search).toString() === '' && (counts.live ?? 0) > 0;
 }
 
 /** 空间设置页：/s/:spaceId/settings?tab=overview|keys */
@@ -109,21 +123,36 @@ export interface TypeTab {
   count: number;
 }
 
-/** 状态标签页旁边的类型筛选：全部 / 方案 / 汇报，数字是同一状态范围内的数量（接口的 typeCounts）。 */
-export function typeTabs(typeCounts: NonNullable<PageListResponse['typeCounts']>): TypeTab[] {
-  return [
-    { key: 'all', label: '全部', count: typeCounts.plan + typeCounts.report },
+/**
+ * 状态标签页旁边的类型筛选：全部 / 方案 / 汇报，数字是同一状态范围内的数量（接口的 typeCounts）。
+ * 范围里有事项、展示页（或者正在筛它们）时再加「事项」「展示」。
+ */
+export function typeTabs(typeCounts: NonNullable<PageListResponse['typeCounts']>, current: PageTypeFilter = 'all'): TypeTab[] {
+  const item = typeCounts.item ?? 0;
+  const display = typeCounts.display ?? 0;
+  const tabs: TypeTab[] = [
+    { key: 'all', label: '全部', count: typeCounts.plan + typeCounts.report + item + display },
     { key: 'plan', label: '方案', count: typeCounts.plan },
     { key: 'report', label: '汇报', count: typeCounts.report },
   ];
+  if (item > 0 || current === 'item') tabs.push({ key: 'item', label: '事项', count: item });
+  if (display > 0 || current === 'display') tabs.push({ key: 'display', label: '展示', count: display });
+  return tabs;
+}
+
+/** 这一屏有没有事项、展示页：有的话也显示类型筛选（说法不变，活页不进待处理 / 已处理）。 */
+export function liveInView(list: Pick<PageListResponse, 'typeCounts'> | null, type: PageTypeFilter): boolean {
+  if (type === 'item' || type === 'display') return true;
+  return (list?.typeCounts?.item ?? 0) + (list?.typeCounts?.display ?? 0) > 0;
 }
 
 /**
- * 这一屏有没有汇报的迹象：地址里已经在筛类型、空间里有待阅的汇报，或者这个范围里有汇报（接口的 typeCounts，旧服务端没有）。
+ * 这一屏有没有汇报的迹象：地址里在筛汇报、空间里有待阅的汇报，或者这个范围里有汇报（接口的 typeCounts，旧服务端没有）。
  * 有的话显示类型筛选（还要接口给了 typeCounts）、用两类都通顺的说法；只用方案的空间一律没有，列表和以前一样。
+ * 筛的是方案、事项、展示页时不算：只有方案和活页的空间，筛完叫法还是待批阅、已批阅（活页不进待处理 / 已处理）。
  */
 export function reportsInView(list: Pick<PageListResponse, 'typeCounts'> | null, type: PageTypeFilter, pendingReports: number | undefined): boolean {
-  if (type !== 'all' || (pendingReports ?? 0) > 0) return true;
+  if (type === 'report' || (pendingReports ?? 0) > 0) return true;
   return (list?.typeCounts?.report ?? 0) > 0;
 }
 
@@ -143,9 +172,11 @@ export function viewTitle(status: StatusFilter, wording: StatusWording = 'plan')
   }
 }
 
-/** 列表为空时的说明。筛了类型时说「方案」「汇报」，否则说「页面」。 */
+const TYPE_NOUN: Record<PageTypeFilter, string> = { all: '页面', ...PAGE_TYPE_NOUN };
+
+/** 列表为空时的说明。筛了类型时说「方案」「汇报」「事项」「展示页」，否则说「页面」。 */
 export function emptyListText(status: StatusFilter, type: PageTypeFilter = 'all', wording: StatusWording = 'plan'): string {
-  const noun = type === 'plan' ? '方案' : type === 'report' ? '汇报' : '页面';
+  const noun = TYPE_NOUN[type];
   switch (status) {
     case 'pending':
       return `没有${PENDING_WORD[wording]}的${noun}。`;

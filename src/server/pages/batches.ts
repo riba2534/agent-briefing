@@ -11,7 +11,7 @@ import type { Db } from '../db/db';
 import type { PageRow, ReviewBatchRow, ReviewRow } from '../auth/rows';
 import { VersionCache } from '../lib/version-cache';
 import { parseBriefing } from '../../shared/briefing';
-import { sameDecisionFor } from '../../shared/briefing/answers';
+import { isMinor, sameDecisionFor } from '../../shared/briefing/answers';
 import type { Decision, DecisionAnswer, ReviewAnswers } from '../../shared/briefing/types';
 import type { HandedOverDTO, HandoverDTO, PageHandoverSummaryDTO } from '../../shared/web-api';
 import { getPageVersion, parseAnswersJson } from './common';
@@ -115,7 +115,7 @@ export function toHandoverDTO(db: Db, pageId: string, version: number, held: Han
 }
 
 /**
- * 列表里的「已交 6/9」：当前版本交给 Agent 的题数（含之前版本交的、题目没变的）、题目总数、当前版本交过几批。
+ * 列表里的「已交 6/9」：当前版本交给 Agent 的题数（含之前版本交的、题目没变的）、题目总数（不含没交的细项）、当前版本交过几批。
  * 只查这张表里有行的页面；没有的不在返回的 Map 里。
  */
 export function handoverSummaries(db: Db, pages: Pick<PageRow, 'id' | 'current_version'>[]): Map<string, PageHandoverSummaryDTO> {
@@ -130,9 +130,11 @@ export function handoverSummaries(db: Db, pages: Pick<PageRow, 'id' | 'current_v
     if (!withBatches.has(p.id)) continue;
     const held = handedOver(db, p.id, p.current_version);
     if (held.size === 0) continue;
+    // 题目总数只算主要的题和已经交了的细项：没交的细项整页结论时不改就按推荐办，不算「还剩」（没有细项的页面和以前一样）
+    const decisions = [...decisionsOfVersion(db, p.id, p.current_version).values()];
     out.set(p.id, {
       done: held.size,
-      total: decisionsOfVersion(db, p.id, p.current_version).size,
+      total: decisions.filter((d) => !isMinor(d) || held.has(d.id)).length,
       batches: batchCount(db, p.id, p.current_version),
     });
   }

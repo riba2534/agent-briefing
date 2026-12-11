@@ -19,6 +19,7 @@ import { webSpaceRoutes } from './routes/web-spaces';
 import { webPageRoutes } from './routes/web-pages';
 import { agentApiRoutes } from './routes/agent-api';
 import { docsRoutes } from './routes/docs';
+import { settleLivePages } from './pages/live';
 import { CACHE_PREFIX, MANIFEST_URL, SW_MARKER_HEADER, SW_MARKER_VALUE, SW_URL } from '../shared/pwa';
 
 /**
@@ -86,6 +87,10 @@ function clientIp(c: Context<AppEnv>, trustProxy: boolean): string {
 }
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
+  // 回滚到上一版程序期间被改回待处理的活页（事项、展示页），放回 collected（见 pages/live.ts）
+  const settled = settleLivePages(deps.db);
+  if (settled > 0) console.log(`启动时把 ${settled} 个事项、展示页从待处理放回了看板`);
+
   const app = new Hono<AppEnv>();
 
   app.use('*', async (c, next) => {

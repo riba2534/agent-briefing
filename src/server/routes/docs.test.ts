@@ -384,14 +384,14 @@ describe('说明文档', () => {
     const reviewStatuses = (doc.paths['/api/v1/pages/{ref}/review'].get.responses['200'].content['application/json'].schema.oneOf as Json[])
       .flatMap((s) => doc.components.schemas[s.$ref.split('/').pop()].properties.status.enum)
       .sort();
-    expect(reviewStatuses).toEqual(['archived', 'collected', 'pending', 'reviewed']);
+    expect(reviewStatuses).toEqual(['archived', 'collected', 'live', 'pending', 'reviewed']);
     expect(doc.components.schemas.ReviewArchivedResponse.properties.archived_at).toBeDefined();
 
     // 汇报：page.type 只在汇报时出现、列表的 type 参数、结论 acknowledged、新错误码
     const schemas = doc.components.schemas;
-    expect(schemas.PageSummary.properties.type).toMatchObject({ type: 'string', enum: ['report'] });
+    expect(schemas.PageSummary.properties.type).toMatchObject({ type: 'string', enum: ['report', 'item', 'display'] });
     const listParams = doc.paths['/api/v1/pages'].get.parameters as Json[];
-    expect(listParams.find((p) => p.name === 'type')).toMatchObject({ in: 'query', required: false, schema: { enum: ['plan', 'report'] } });
+    expect(listParams.find((p) => p.name === 'type')).toMatchObject({ in: 'query', required: false, schema: { enum: ['plan', 'report', 'item', 'display'] } });
     expect(schemas.ReviewResultResponse.properties.review.properties.verdict.enum).toContain('acknowledged');
     expect(schemas.PageStatusResponse.properties.review.anyOf[0].properties.verdict.anyOf[0].enum).toContain('acknowledged');
     const raw = JSON.stringify(doc);
@@ -486,5 +486,63 @@ describe('说明文档', () => {
     for (const name of ['ReviewPendingResponse', 'ReviewArchivedResponse']) expect(schemas[name].properties.notes, name).toBeUndefined();
     const raw = JSON.stringify(doc);
     for (const code of ['reply_target_not_found', 'too_many_notes']) expect(raw, code).toContain(code);
+  });
+
+  it('#item、#display、#board：完整示例零警告并和 fixtures 一致，响应示例和真实响应的字段一致，接口表、错误表、/llms.txt、/openapi.json 同步', async () => {
+    const { t, alice } = await setup();
+    const { text } = await getGuide(t);
+    const item = sectionOf(text, 'item');
+    const display = sectionOf(text, 'display');
+    const [itemMd] = markdownExamples(item);
+    const [displayMd] = markdownExamples(display);
+    for (const [name, md, type] of [['item', itemMd, 'item'], ['display', displayMd, 'display']] as const) {
+      const r = parseBriefing(`${md}\n`);
+      expect(r.errors, name).toEqual([]);
+      expect(r.warnings, name).toEqual([]);
+      expect(r.frontMatter?.type, name).toBe(type);
+      // 和测试用的 fixtures 是同一份
+      const fixture = fs.readFileSync(new URL(`../../shared/briefing/fixtures/${name}.md`, import.meta.url), 'utf8');
+      expect(`${md}\n`, name).toBe(fixture);
+    }
+    // 发哪一种：方案、汇报、事项、展示页都写了；方案挂到事项上
+    for (const word of ['type: item', 'type: display', 'item: <事项的 slug>']) expect(text).toContain(word);
+    // #writing 和 #item 互相链接：背景写进事项页、方案用 item: 挂上去；篇幅提醒不查活页
+    const writing = sectionOf(text, 'writing');
+    expect(writing).toContain('见 #item');
+    expect(writing).toContain('`item: <事项的 slug>`');
+    expect(writing).toContain('事项和展示页（#item、#display）不查');
+    expect(item).toContain('见 #writing');
+
+    // 响应示例的字段和真实响应一致：建事项、看板
+    const created = await publish(t, alice.key.secret, itemMd!);
+    const [itemExample] = jsonExamples(item).get('item')!;
+    expect(keys(itemExample)).toEqual(keys(created));
+    expect(keys(itemExample.page)).toEqual(keys(created.page));
+    await publish(t, alice.key.secret, displayMd!);
+    await publish(t, alice.key.secret, EXAMPLE_MD.replace(/^slug: .*$/m, 'slug: backup-retention\nitem: db-backup'));
+    const board = (await call(agentRequest(t, alice.key.secret, 'GET', '/api/v1/board'))).body;
+    const [boardExample] = jsonExamples(text).get('board')!;
+    expect(keys(boardExample)).toEqual(keys(board));
+    expect(keys(boardExample.items[0])).toEqual(keys(board.items[0]));
+    expect(keys(boardExample.items[0].pending_pages[0])).toEqual(keys(board.items[0].pending_pages[0]));
+    expect(keys(boardExample.displays[0])).toEqual(keys(board.displays[0]));
+    expect(keys(boardExample.pending)).toEqual(keys(board.pending));
+
+    expect(sectionOf(text, 'api')).toContain('| `GET /api/v1/board` |');
+    expect(sectionOf(text, 'list')).toContain('`live`');
+    expect(sectionOf(text, 'review')).toContain('"status":"live"');
+    const errors = sectionOf(text, 'errors');
+    for (const code of ['decision_in_live', 'type_change', 'page_archived', 'item_not_found', 'missing_slug']) expect(errors, code).toContain(code);
+
+    const llms = await (await t.app.request('/llms.txt')).text();
+    for (const a of ['item', 'display', 'board']) expect(llms).toContain(`${BASE}/agent-guide.md#${a}`);
+    const doc = JSON.parse(await (await t.app.request('/openapi.json')).text()) as Json;
+    expect(Object.keys(doc.paths['/api/v1/board'])).toEqual(['get']);
+    const schemas = doc.components.schemas;
+    expect(keys(schemas.BoardResponse.properties)).toEqual(keys(board));
+    expect(keys(schemas.BoardCard.properties)).toEqual(keys(board.items[0]));
+    expect(schemas.PageStatus.enum).toContain('live');
+    const listParams = doc.paths['/api/v1/pages'].get.parameters as Json[];
+    expect(listParams.find((p) => p.name === 'status').schema.enum).toContain('live');
   });
 });

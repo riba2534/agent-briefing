@@ -1,10 +1,14 @@
 import { isSafeWebUrl } from '../safe-url';
-import { charCount, forbiddenChar, type DocsAnchor, type IssueCollector } from './issues';
+import { charCount, forbiddenChar, IssueCollector, type DocsAnchor } from './issues';
 import {
   CHANGES_MAX_CHARS,
+  ITEM_STATES,
+  isLiveType,
+  NEXT_MAX_CHARS,
   NOTE_TEXT_MAX_CHARS,
   RELATED_LINK_LABEL_MAX,
   RELATED_LINKS_MAX,
+  PAGE_TYPE_NOUN,
   REPORT_OUTCOMES,
   SLUG_RE,
   SUMMARY_MAX_CHARS,
@@ -12,18 +16,45 @@ import {
   type AnnotationReply,
   type CommentReply,
   type FrontMatter,
+  type ItemState,
+  type LivePageType,
   type ParsedBriefing,
   type PageType,
+  type RefreshSpec,
   type RelatedLink,
   type ReportOutcome,
   type StageInfo,
 } from './types';
 import { entriesOf, isEmptyValue, parseYaml, scalarString, type YEntry, type YValue } from './yaml';
 
-const KNOWN_FIELDS = ['title', 'summary', 'type', 'stage', 'recommendation', 'path', 'slug', 'replies', 'outcome', 'links', 'changes'];
+const KNOWN_FIELDS = [
+  'title',
+  'summary',
+  'type',
+  'stage',
+  'recommendation',
+  'path',
+  'slug',
+  'replies',
+  'outcome',
+  'links',
+  'changes',
+  'state',
+  'next',
+  'due',
+  'refresh',
+  'item',
+];
 
 /** 只用于汇报的字段：方案里写了只给警告、忽略。 */
 const REPORT_ONLY_FIELDS = ['outcome', 'links'];
+
+/** 只用于事项的字段：其他类型里写了只给警告、忽略（state 在事项里必填）。 */
+const ITEM_ONLY_FIELDS = ['state', 'next', 'due'];
+const ITEM_ONLY_HINT = '一件持续推进的事请发成事项（type: item），方案、汇报用 item: <事项的 slug> 挂到它上面；不是就删掉这个字段';
+
+/** 活页不用的字段：写了只给警告、忽略。 */
+const NOT_FOR_LIVE_FIELDS = ['recommendation', 'outcome', 'replies', 'item'];
 
 /** 没有 front matter 时 hint 里给的完整写法。 */
 export const FRONT_MATTER_EXAMPLE = [
@@ -39,7 +70,13 @@ export const FRONT_MATTER_EXAMPLE = [
 ].join('\n');
 
 const STAGE_EXAMPLE = 'stage: { steps: [调研, 出方案, 实施, 验收], current: 出方案 }';
-const TYPE_HINT = 'type 写 report（汇报：做完的事，用户看完点「已阅」）或 plan（方案：需要用户拍板，默认值，可以不写）';
+const TYPE_HINT =
+  'type 写 plan（方案：需要用户拍板，默认值，可以不写）、report（汇报：做完的事，用户看完点「已阅」）、item（事项：一件持续推进的事，放在看板上）或 display（展示页：定时刷新的摘要）';
+const STATE_HINT =
+  'state 写 needs_you（等你）、working（Agent 在做）、waiting（等外部）、on_hold（先放着）、done（已完结）之一，例如：state: working';
+const DUE_HINT = 'due 写成 YYYY-MM-DD，例如：due: 2026-12-31';
+const REFRESH_HINT = 'refresh 写一个数加单位 m（分钟）、h（小时）、d（天），1 分钟到 30 天，例如：refresh: 4h';
+const ITEM_REF_HINT = 'item 写事项的 slug（小写字母、数字和连字符），例如：item: db-backup';
 const OUTCOME_HINT = 'outcome 写 done（完成）、partial（部分完成）、blocked（受阻）、failed（失败）之一，例如：outcome: done';
 const LINKS_EXAMPLE = 'links:\n  - { label: "PR #13", url: https://github.com/owner/repo/pull/13 }\n  - https://example.com/docs';
 const SLUG_HINT = 'slug 只能用小写字母、数字和连字符，1–80 位，不能以连字符开头或结尾，例如：slug: db-daily-backup';
@@ -101,6 +138,23 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
   reportMissingRequired(issues, fenceLine, missing);
   const type = readType(fields.get('type'), issues);
 
+  if (isLiveType(type)) {
+    return {
+      title: title ?? '',
+      summary: summary ?? '',
+      type,
+      ...readLiveFields(fields, type, fenceLine, issues),
+      path: readPath(fields.get('path'), issues),
+      slug: readSlug(fields.get('slug'), issues),
+      replies: [],
+      commentReplies: [],
+      recommendation: null,
+      outcome: null,
+      changes: readChanges(fields.get('changes'), issues),
+      item: null,
+    };
+  }
+
   let recommendation: string | null = null;
   let outcome: ReportOutcome | null = null;
   let links: RelatedLink[] = [];
@@ -119,17 +173,11 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
     links = readLinks(fields.get('links'), issues);
   } else {
     recommendation = readOptionalString(fields.get('recommendation'), 'recommendation', issues, true);
-    for (const name of REPORT_ONLY_FIELDS) {
-      const entry = fields.get(name);
-      if (entry && !isEmptyValue(entry.value)) {
-        issues.warn('ignored_field', `${name} 只用于汇报（type: report），方案里已忽略`, 'report', {
-          line: entry.line,
-          field: name,
-          hint: '这是一份汇报就在 front matter 里加 type: report；是方案就删掉这个字段',
-        });
-      }
-    }
+    warnIgnored(fields, REPORT_ONLY_FIELDS, 'report', issues, (name) => `${name} 只用于汇报（type: report），方案里已忽略`, '这是一份汇报就在 front matter 里加 type: report；是方案就删掉这个字段');
   }
+
+  const only = (name: string) => (name === 'refresh' ? '事项和展示页（type: item / display）' : '事项（type: item）');
+  warnIgnored(fields, [...ITEM_ONLY_FIELDS, 'refresh'], 'item', issues, (name) => `${name} 只用于${only(name)}，${PAGE_TYPE_NOUN[type]}里已忽略`, ITEM_ONLY_HINT);
 
   const replies = readReplies(fields.get('replies'), issues);
   return {
@@ -145,47 +193,173 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
     outcome,
     links,
     changes: readChanges(fields.get('changes'), issues),
+    state: null,
+    next: null,
+    due: null,
+    refresh: null,
+    item: readItemRef(fields.get('item'), issues),
   };
+}
+
+/** 活页（事项、展示页）专有的字段：stage、state、next、due 只用于事项，links、refresh 两种都能用；活页不用的字段给警告。 */
+function readLiveFields(
+  fields: Map<string, YEntry>,
+  type: LivePageType,
+  fenceLine: number,
+  issues: IssueCollector,
+): Pick<FrontMatter, 'stage' | 'state' | 'next' | 'due' | 'refresh' | 'links'> {
+  const noun = PAGE_TYPE_NOUN[type];
+  warnIgnored(fields, NOT_FOR_LIVE_FIELDS, type, issues, (name) => `${noun}不用 ${name}，已忽略`, (name) =>
+    name === 'item' ? 'item 只用于方案和汇报，把它们挂到某件事项上' : `${noun}没有批阅和结论：需要用户拍板的事另发一份方案（用 item: <事项的 slug> 挂到事项上），做完的事另发汇报`,
+  );
+  const links = readLinks(fields.get('links'), issues, type);
+  const refresh = readRefresh(fields.get('refresh'), type, issues);
+  if (type === 'display') {
+    warnIgnored(fields, [...ITEM_ONLY_FIELDS, 'stage'], 'display', issues, (name) => `${name} 只用于事项（type: item），展示页里已忽略`, '要放在看板上跟进的事请发成事项（type: item）；展示页只显示标题、摘要、更新时间和正文');
+    return { stage: null, state: null, next: null, due: null, refresh, links };
+  }
+  return {
+    stage: readStage(fields.get('stage'), issues),
+    state: readState(fields.get('state'), fenceLine, issues),
+    next: readCappedText(fields.get('next'), 'next', NEXT_MAX_CHARS, '只写下一步是什么、等谁做，例如：next: 等你确认备份保留 30 天还是 90 天；细节写进正文', issues, 'item'),
+    due: readDue(fields.get('due'), issues),
+    refresh,
+    links,
+  };
+}
+
+/** 事项的 state：必填，只能是 ITEM_STATES 之一。 */
+function readState(entry: YEntry | undefined, fenceLine: number, issues: IssueCollector): ItemState | null {
+  if (!entry || isEmptyValue(entry.value)) {
+    issues.error('missing_field', 'front matter 缺少 state：事项要写现在的状态', 'item', { line: fenceLine, field: 'state', hint: STATE_HINT });
+    return null;
+  }
+  return readEnum(entry, 'state', ITEM_STATES, STATE_HINT, issues, 'item');
+}
+
+/** 事项的 due：可选，YYYY-MM-DD，要是真实存在的日期。 */
+function readDue(entry: YEntry | undefined, issues: IssueCollector): string | null {
+  if (!entry || isEmptyValue(entry.value)) return null;
+  const text = scalarString(entry.value)?.trim() ?? '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  const date = m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) : null;
+  if (!date || date.toISOString().slice(0, 10) !== text) {
+    typeError(issues, entry, 'due', text ? `due「${text}」不是合法的日期` : 'due 要写成一个日期', DUE_HINT, 'item');
+    return null;
+  }
+  return text;
+}
+
+/** 预期多久更新一次的写法：数字加 m / h / d。 */
+const REFRESH_RE = /^(\d{1,6})\s*([mhd])$/;
+const REFRESH_UNIT_MINUTES: Record<string, number> = { m: 1, h: 60, d: 24 * 60 };
+/** refresh 的上限：30 天。 */
+const REFRESH_MAX_MINUTES = 30 * 24 * 60;
+
+/** 把 refresh 的写法换算成分钟；不合法或超出 1 分钟到 30 天时返回 null。 */
+export function refreshMinutes(text: string): number | null {
+  const m = REFRESH_RE.exec(text.trim());
+  if (!m) return null;
+  const minutes = Number(m[1]) * REFRESH_UNIT_MINUTES[m[2]!]!;
+  return minutes >= 1 && minutes <= REFRESH_MAX_MINUTES ? minutes : null;
+}
+
+function readRefresh(entry: YEntry | undefined, anchor: DocsAnchor, issues: IssueCollector): RefreshSpec | null {
+  if (!entry || isEmptyValue(entry.value)) return null;
+  const text = scalarString(entry.value)?.trim() ?? '';
+  const minutes = text ? refreshMinutes(text) : null;
+  if (minutes === null) {
+    typeError(issues, entry, 'refresh', text ? `refresh「${text}」不认识，或者超出了 1 分钟到 30 天` : 'refresh 要写成一个时长', REFRESH_HINT, anchor);
+    return null;
+  }
+  return { text: text.replace(/\s+/g, ''), minutes };
+}
+
+/** 方案、汇报的 item：挂到哪件事项上（事项的 slug）。找不到这件事项由服务端给警告。 */
+function readItemRef(entry: YEntry | undefined, issues: IssueCollector): string | null {
+  const text = readOptionalString(entry, 'item', issues);
+  if (text === null || !entry) return null;
+  const slug = text.trim();
+  if (!SLUG_RE.test(slug) || slug.startsWith('pg_')) {
+    typeError(issues, entry, 'item', `item「${slug}」不是合法的 slug`, ITEM_REF_HINT, 'item');
+    return null;
+  }
+  return slug;
 }
 
 /** changes：这一版改了什么，可选，可多行，最多 CHANGES_MAX_CHARS 字。 */
 function readChanges(entry: YEntry | undefined, issues: IssueCollector): string | null {
-  const text = readOptionalString(entry, 'changes', issues, true);
+  return readCappedText(entry, 'changes', CHANGES_MAX_CHARS, 'changes 只写一两句话说明这一版改了什么，例如：changes: 按你的选择改用对象存储，补了「风险」一节；细节写进正文', issues);
+}
+
+/** 可选、可多行、有字数上限的文字（changes、事项的 next）：去掉首尾空白，空的为 null。 */
+function readCappedText(
+  entry: YEntry | undefined,
+  field: string,
+  max: number,
+  hint: string,
+  issues: IssueCollector,
+  anchor: DocsAnchor = 'format',
+): string | null {
+  const text = readOptionalString(entry, field, issues, true);
   if (text === null || !entry) return null;
   const trimmed = text.trim();
   if (!trimmed) return null;
-  if (charCount(trimmed) > CHANGES_MAX_CHARS) {
-    typeError(
-      issues,
-      entry,
-      'changes',
-      `changes 最多 ${CHANGES_MAX_CHARS} 字，现在是 ${charCount(trimmed)} 字`,
-      `changes 只写一两句话说明这一版改了什么，例如：changes: 按你的选择改用对象存储，补了「风险」一节；细节写进正文`,
-    );
+  if (charCount(trimmed) > max) {
+    typeError(issues, entry, field, `${field} 最多 ${max} 字，现在是 ${charCount(trimmed)} 字`, hint, anchor);
     return null;
   }
   return trimmed;
+}
+
+/** type 字段能写的值。 */
+function isPageTypeName(text: string): text is PageType {
+  return text === 'plan' || text === 'report' || text === 'item' || text === 'display';
+}
+
+/**
+ * 解析好的一版是什么类型：front matter 的 type，但带选择题的一律按方案（上线前旧程序存下的、front matter 里恰好写了
+ * type: report 的方案照旧当方案；服务端 src/server/pages/page-type.ts 按 decision_count 用同一条规则）。
+ */
+export function effectivePageType(parsed: Pick<ParsedBriefing, 'frontMatter' | 'decisions'>): PageType {
+  return parsed.decisions.length > 0 ? 'plan' : (parsed.frontMatter?.type ?? 'plan');
 }
 
 /**
  * 只读出页面类型，不做其他校验：列表、计数这些地方要知道很多页面的类型，又不想整份解析。
  * 和 parseBriefing 的 frontMatter.type 一致（入库前服务端会核对）；front matter 缺失、写错时按 plan。
  */
-/**
- * 解析好的一版是方案还是汇报：front matter 写了 type: report、且没有选择题才是汇报。带选择题的一律按方案
- * （服务端 src/server/pages/page-type.ts 按 decision_count 用同一条规则）。
- */
-export function effectivePageType(parsed: Pick<ParsedBriefing, 'frontMatter' | 'decisions'>): PageType {
-  return parsed.frontMatter?.type === 'report' && parsed.decisions.length === 0 ? 'report' : 'plan';
-}
-
 export function pageTypeOf(source: string): PageType {
   const m = FRONT_MATTER_RE.exec(source);
   if (!m) return 'plan';
   const parsed = parseYaml(m[1]!, 2);
   if (!parsed.ok || parsed.root?.kind !== 'map') return 'plan';
   const entry = parsed.root.entries.find((e) => e.key === 'type');
-  return entry && entry.value.kind === 'scalar' && entry.value.text.trim() === 'report' ? 'report' : 'plan';
+  const text = entry && entry.value.kind === 'scalar' ? entry.value.text.trim() : '';
+  return isPageTypeName(text) ? text : 'plan';
+}
+
+/**
+ * 只解析原文开头的 front matter（不解析正文，不报问题）：列表、看板要知道很多页面的卡片字段（state、next、item……）。
+ * 没有 front matter 或写错时为 null。
+ */
+export function frontMatterOf(source: string): FrontMatter | null {
+  const m = FRONT_MATTER_RE.exec(source);
+  if (!m) return null;
+  return parseFrontMatter(m[1]!, 1, new IssueCollector(undefined));
+}
+
+/**
+ * 只看原文开头一段（head）能不能读到完整的 front matter：能读到（或者开头就不是 front matter）返回 true，
+ * 读不全（结束的 --- 不在 head 里，或者正好截在结束行上）返回 false，调用方再读整份。complete 为 true 表示 head 就是整份原文。
+ */
+export function frontMatterInHead(head: string, complete: boolean): boolean {
+  if (complete) return true;
+  const m = FRONT_MATTER_RE.exec(head);
+  // 开头是 ---、但这一段里还没看到结束的 ---（包括第一行就长到这一段放不下）：要读整份
+  if (!m) return !/^---[ \t]*(?:\r?\n|\r?$)/.test(head);
+  // 匹配到 head 末尾（结束行后面没有换行）时，原文里这一行可能还没完，不能下结论
+  return m[0].endsWith('\n');
 }
 
 /**
@@ -193,23 +367,25 @@ export function pageTypeOf(source: string): PageType {
  * head 里没有读到完整的 front matter（开头是 --- 但结束的 --- 不在 head 里，或者正好截在结束行上）时返回 null，调用方再读整份。
  */
 export function pageTypeOfHead(head: string, complete: boolean): PageType | null {
-  if (complete) return pageTypeOf(head);
-  const m = FRONT_MATTER_RE.exec(head);
-  // 开头是 ---、但这一段里还没看到结束的 ---（包括第一行就长到这一段放不下）：要读整份
-  if (!m) return /^---[ \t]*(?:\r?\n|\r?$)/.test(head) ? null : 'plan';
-  // 匹配到 head 末尾（结束行后面没有换行）时，原文里这一行可能还没完，不能下结论
-  return m[0].endsWith('\n') ? pageTypeOf(head) : null;
+  return frontMatterInHead(head, complete) ? pageTypeOf(head) : null;
 }
 
 /** 文件开头的 front matter（和 remark-frontmatter 的规则一致：第一行就是 ---，到单独一行 --- 结束）。 */
 const FRONT_MATTER_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
 /** 只能取几个固定值之一的字段（outcome）：没写为 null，写错报错带行号和可选值。 */
-function readEnum<T extends string>(entry: YEntry | undefined, field: string, allowed: readonly T[], hint: string, issues: IssueCollector): T | null {
+function readEnum<T extends string>(
+  entry: YEntry | undefined,
+  field: string,
+  allowed: readonly T[],
+  hint: string,
+  issues: IssueCollector,
+  anchor: DocsAnchor = 'report',
+): T | null {
   if (!entry || isEmptyValue(entry.value)) return null;
   const text = scalarString(entry.value)?.trim();
   if (text && (allowed as readonly string[]).includes(text)) return text as T;
-  issues.error('invalid_front_matter', text ? `${field}「${text}」不认识` : `${field} 要写成一个单词`, 'report', {
+  issues.error('invalid_front_matter', text ? `${field}「${text}」不认识` : `${field} 要写成一个单词`, anchor, {
     line: entry.value.line,
     field,
     hint,
@@ -221,7 +397,7 @@ function readEnum<T extends string>(entry: YEntry | undefined, field: string, al
 function readType(entry: YEntry | undefined, issues: IssueCollector): PageType {
   if (!entry || isEmptyValue(entry.value)) return 'plan';
   const text = scalarString(entry.value)?.trim();
-  if (text === 'report' || text === 'plan') return text;
+  if (text && isPageTypeName(text)) return text;
   issues.warn('ignored_field', text ? `type「${text}」不认识，按方案处理` : 'type 要写成一个单词，按方案处理', 'report', {
     line: entry.value.line,
     field: 'type',
@@ -274,22 +450,22 @@ export function relatedLinkUrl(raw: string): string | null {
   return isSafeWebUrl(url) && url.href.length <= 2000 ? url.href : null;
 }
 
-function readLinks(entry: YEntry | undefined, issues: IssueCollector): RelatedLink[] {
+function readLinks(entry: YEntry | undefined, issues: IssueCollector, anchor: DocsAnchor = 'report'): RelatedLink[] {
   if (!entry || isEmptyValue(entry.value)) return [];
   const v = entry.value;
   if (v.kind !== 'seq') {
-    typeError(issues, entry, 'links', 'links 要写成列表', `例如：\n${LINKS_EXAMPLE}`, 'report');
+    typeError(issues, entry, 'links', 'links 要写成列表', `例如：\n${LINKS_EXAMPLE}`, anchor);
     return [];
   }
   if (v.items.length > RELATED_LINKS_MAX) {
-    typeError(issues, entry, 'links', `links 最多 ${RELATED_LINKS_MAX} 项，现在是 ${v.items.length} 项`, '只留最重要的几个，其余写进正文', 'report');
+    typeError(issues, entry, 'links', `links 最多 ${RELATED_LINKS_MAX} 项，现在是 ${v.items.length} 项`, '只留最重要的几个，其余写进正文', anchor);
     return [];
   }
   const out: RelatedLink[] = [];
   v.items.forEach((item, i) => {
     const field = `links[${i}]`;
     const fail = (message: string, hint: string, line = item.line) =>
-      issues.error('invalid_front_matter', message, 'report', { line, field, hint });
+      issues.error('invalid_front_matter', message, anchor, { line, field, hint });
     let rawUrl: string | undefined;
     let label: string | null = null;
     if (item.kind === 'scalar') {
@@ -298,7 +474,7 @@ function readLinks(entry: YEntry | undefined, issues: IssueCollector): RelatedLi
       const fields = entriesOf(item);
       for (const e of item.entries) {
         if (e.key !== 'url' && e.key !== 'label') {
-          issues.warn('unknown_field', `links 第 ${i + 1} 项的字段 ${e.key} 不认识，已忽略`, 'report', {
+          issues.warn('unknown_field', `links 第 ${i + 1} 项的字段 ${e.key} 不认识，已忽略`, anchor, {
             line: e.line,
             field: `${field}.${e.key}`,
             hint: 'links 的每一项只支持 url 和 label',
@@ -346,6 +522,23 @@ function reportMissingRequired(issues: IssueCollector, fenceLine: number, names:
         ? `在 front matter 里加一行 title: 页面标题（${TITLE_MAX_CHARS} 字以内）`
         : `在 front matter 里加一行 summary: 一句话说明这是什么事（${SUMMARY_MAX_CHARS} 字以内）`;
     issues.error('missing_field', `front matter 缺少 ${name}`, 'format', { line: fenceLine, field: name, hint });
+  }
+}
+
+/** 这类页面不用的字段：写了（值不为空）给 ignored_field 警告、忽略。 */
+function warnIgnored(
+  fields: Map<string, YEntry>,
+  names: readonly string[],
+  anchor: DocsAnchor,
+  issues: IssueCollector,
+  message: (name: string) => string,
+  hint: string | ((name: string) => string),
+): void {
+  for (const name of names) {
+    const entry = fields.get(name);
+    if (entry && !isEmptyValue(entry.value)) {
+      issues.warn('ignored_field', message(name), anchor, { line: entry.line, field: name, hint: typeof hint === 'string' ? hint : hint(name) });
+    }
   }
 }
 

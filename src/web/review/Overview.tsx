@@ -1,12 +1,14 @@
-import { Fragment, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Fragment, useState, type ReactNode } from 'react';
 import { REPORT_OUTCOME_LABEL, type Decision, type FrontMatter, type RelatedLink, type ReportOutcome, type ReviewAnswers, type StageInfo } from '../../shared/briefing/types';
-import { IconSparkle } from '../components/icons';
+import { followsRecommendation, isMinor } from '../../shared/briefing/answers';
+import { IconCaretRight, IconSparkle } from '../components/icons';
 import { StatusMark, type MarkKind } from '../ui/StatusChip';
 import { useInputModality } from '../ui/viewport';
 import type { HandoverDTO } from '../../shared/web-api';
 import { changedText, goneText, recommendedTargets, type CarryMap } from './carry';
 import { countRequiredSettled, handedLabel, handedOf, handoverProgress } from './handover';
+import { decisionNumbers, minorSummaryText } from './minor';
+import { minorNoticeText, type MinorNotice } from '../../shared/briefing/minor';
 import { needsDestinationLabel } from './links';
 import { SafeAnchor, webLinkItems } from './note-text';
 import { answerSummary, optionLabels } from './submit';
@@ -30,6 +32,16 @@ export interface OverviewProps {
   version?: number;
   /** 题目清单下面的「先交已答的 N 题」，能按题提交时才传。 */
   handoverAction?: ReactNode;
+  /** 点「另有 N 项细节」展开后的某一项：在正文里展开这道细项并跳过去。没有细项时不用传。 */
+  onOpenMinor?: (decisionId: string, viaKeyboard: boolean) => void;
+  /**
+   * 要机主看一眼的细项（见 attentionMinors）：不藏在「另有 N 项细节」里，和主要的题列在一起并写明原因（推荐已改、上一版选的已失效……）。
+   * notices 是其中推荐变了、他以前答过的那些的原因。
+   */
+  attention?: ReadonlySet<string>;
+  notices?: ReadonlyMap<string, MinorNotice>;
+  /** 细项的「按推荐办」成不成立（见 MinorRow 的 applies）。不传按成立。 */
+  minorApplies?: boolean;
 }
 
 const STEP_STATE_TEXT = { done: '已完成', cur: '当前', next: '未开始' } as const;
@@ -63,12 +75,38 @@ function stageOf(frontMatter: FrontMatter | null): StageInfo | null {
 }
 
 /** 概要卡（整页的主角，色板承载）：这是什么事、阶段条、Agent 推荐、需要你决定（逐题）、全部按推荐。 */
-export function Overview({ frontMatter, decisions, answers, carry, editable, onJump, onAllRecommended, lead, quickActions, handover = null, version = 0, handoverAction }: OverviewProps) {
+const NO_IDS: ReadonlySet<string> = new Set();
+const NO_NOTICES: ReadonlyMap<string, MinorNotice> = new Map();
+
+export function Overview({
+  frontMatter,
+  decisions,
+  answers,
+  carry,
+  editable,
+  onJump,
+  onAllRecommended,
+  lead,
+  quickActions,
+  handover = null,
+  version = 0,
+  handoverAction,
+  onOpenMinor,
+  attention = NO_IDS,
+  notices = NO_NOTICES,
+  minorApplies = true,
+}: OverviewProps) {
+  // 题目清单只列主要的题和要看一眼的细项；其余细项收在下面「另有 N 项细节，不改就按推荐办」里（没有细项的页面和以前一样）
+  const main = decisions.filter((d) => !isMinor(d) || attention.has(d.id));
+  const minors = decisions.filter((d) => isMinor(d) && !attention.has(d.id));
+  const numbers = decisionNumbers(decisions);
+  const [minorOpen, setMinorOpen] = useState(false);
   const { answered, total } = countRequiredSettled(decisions, answers, handover);
   const progress = handoverProgress(decisions, handover);
-  const hasRec = decisions.some((d) => d.recommended.length > 0);
-  // 没答的题，以及推荐已改的沿用题
+  // 没答的题，以及推荐已改的沿用题（没答的细项不算，见 recommendedTargets）
   const canUseRec = recommendedTargets(decisions, answers, carry).length > 0;
+  // 「全部按推荐」：主要的题有推荐才显示；只有细项有推荐时不显示（没答的细项本来就按推荐办），除非有推荐已改的沿用细项
+  const hasRec = main.some((d) => d.recommended.length > 0) || canUseRec;
   const stage = stageOf(frontMatter);
   // 触屏上没有悬停和实体键盘：说手指的用法，不提快捷键
   const touch = useInputModality() === 'touch';
@@ -104,7 +142,10 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
             {progress.done > 0 ? ` · 已交 ${progress.done}/${progress.total}` : null}
           </div>
           <div className="todo-list">
-            {decisions.map((d, i) => {
+            {main.map((d) => {
+              // 主要的题按出现顺序编号，要看一眼的细项标「细」
+              const n = numbers.get(d.id) ?? null;
+              const minor = n === null;
               const mine = answerSummary(d, answers[d.id], 18);
               const handed = handedOf(handover, d.id);
               const c = handed ? undefined : carry[d.id];
@@ -118,15 +159,16 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
               if (recChanged) flag = `推荐已改为 ${optionLabels(d, d.recommended)}`;
               else if (gone) flag = goneText(gone);
               else if (changed) flag = changedText(changed, true);
+              else if (!mine && notices.has(d.id)) flag = minorNoticeText(d, notices.get(d.id)!, 18);
               let mark: MarkKind = 'idle';
-              let state = d.required ? '必答，未答' : '可不答，未答';
+              let state = minor ? '细项，要看一眼，未答' : d.required ? '必答，未答' : '可不答，未答';
               if (handed) {
                 mark = 'done';
                 state = handedLabel(handed, version);
               } else if (mine) {
                 mark = recChanged ? 'needs' : 'done';
                 state = '已答';
-              } else if (d.required && editable) mark = 'needs';
+              } else if ((d.required || minor) && editable) mark = 'needs';
               if (from !== null) state += `，沿用第 ${from} 版`;
               if (flag) state += `，${flag}`;
               let right;
@@ -166,14 +208,14 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
                 <button type="button" key={d.id} className={`todo glass-row${mine || handed ? ' answered' : ''}${handed ? ' handed' : ''}`} onClick={(e) => onJump(d.id, e.detail === 0)}>
                   <StatusMark kind={mark} />
                   <span className="num" aria-hidden="true">
-                    {i + 1}
+                    {n ?? '细'}
                   </span>
                   <span className="q">
                     <span className="sr-only">
-                      第 {i + 1} 题，{state}：
+                      {minor ? '细项' : `第 ${n} 题`}，{state}：
                     </span>
                     {d.question}
-                    {d.required ? null : <span className="opt-tag">（可不答）</span>}
+                    {minor ? <span className="opt-tag">（细项）</span> : d.required ? null : <span className="opt-tag">（可不答）</span>}
                   </span>
                   {right}
                   {flag ? (
@@ -185,6 +227,21 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
               );
             })}
           </div>
+          {minors.length > 0 ? (
+            <div className="ov-minor">
+              <button type="button" className="ov-minor-toggle" aria-expanded={minorOpen} onClick={() => setMinorOpen((v) => !v)}>
+                <IconCaretRight className="ov-minor-chev" />
+                {minorSummaryText(minors.length, main.length > 0, minorApplies)}
+              </button>
+              {minorOpen ? (
+                <div className="todo-list minor-list">
+                  {minors.map((d) => (
+                    <MinorTodo key={d.id} decision={d} answers={answers} handover={handover} version={version} editable={editable} applies={minorApplies} onOpen={(id, kb) => onOpenMinor?.(id, kb)} />
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {handoverAction}
         </div>
       ) : null}
@@ -210,6 +267,79 @@ export function Overview({ frontMatter, decisions, answers, carry, editable, onJ
   );
 }
 
+/** 「另有 N 项细节」展开后的一行：细项的题干，右边是按推荐、你选的（和推荐不一样时标出来）或已交。 */
+function MinorTodo({
+  decision: d,
+  answers,
+  handover,
+  version,
+  editable,
+  applies,
+  onOpen,
+}: {
+  decision: Decision;
+  answers: ReviewAnswers;
+  handover: HandoverDTO | null;
+  version: number;
+  editable: boolean;
+  /** 「按推荐办」成不成立：否决、不归我管、先放着之后只说没展开。 */
+  applies: boolean;
+  onOpen: (decisionId: string, viaKeyboard: boolean) => void;
+}) {
+  const mine = answerSummary(d, answers[d.id], 18);
+  const handed = handedOf(handover, d.id);
+  const offRec = !!mine && followsRecommendation(d, answers[d.id]) === false;
+  let state: string;
+  let right: ReactNode;
+  if (handed) {
+    state = handedLabel(handed, version);
+    right = (
+      <span className="ans-side">
+        <span className="ans mine">{mine ? `你选：${mine}` : '写了备注'}</span>
+        <span className="chip handed-chip" aria-hidden="true">
+          {state}
+        </span>
+      </span>
+    );
+  } else if (mine) {
+    state = offRec ? '已改，和推荐不一样' : '已答';
+    right = (
+      <span className="ans-side">
+        <span className="ans mine">你选：{mine}</span>
+        {offRec ? (
+          <span className="chip outline rec-diff" aria-hidden="true">
+            和推荐不一样
+          </span>
+        ) : null}
+      </span>
+    );
+  } else if (d.recommended.length > 0) {
+    state = applies ? '没展开，按推荐办' : '没展开';
+    right = (
+      <span className="ans rec">
+        <IconSparkle />
+        {applies ? '按推荐' : '推荐'} {optionLabels(d, d.recommended)}
+      </span>
+    );
+  } else {
+    state = applies ? '没展开，不填' : '没展开';
+    right = <span className="ans">{editable ? '不填就跳过' : '没填'}</span>;
+  }
+  return (
+    <button type="button" className={`todo glass-row minor${mine || handed ? ' answered' : ''}`} onClick={(e) => onOpen(d.id, e.detail === 0)}>
+      <StatusMark kind={mine || handed ? 'done' : 'idle'} />
+      <span className="num" aria-hidden="true">
+        细
+      </span>
+      <span className="q">
+        <span className="sr-only">细项，{state}：</span>
+        {d.question}
+      </span>
+      {right}
+    </button>
+  );
+}
+
 /**
  * 结果状态的记号：完成 = 绿底对勾，失败 = 红底叉（和同意、否决同一套记号）；
  * 部分完成 = 橙色半满的圆，受阻 = 橙底一道横杠（禁行），图形见 review.css。
@@ -230,17 +360,24 @@ function RelatedLinks({ links, origin }: { links: RelatedLink[]; origin: string 
   return (
     <div className="ov-sec">
       <div className="ov-label">相关链接</div>
-      <ul className="rp-links">
-        {items.map(({ key, link, text }) => (
-          <li key={key}>
-            <SafeAnchor link={link} origin={origin} className="rp-link glass-row">
-              <span className="rp-link-text">{text}</span>
-              {needsDestinationLabel(text, link) ? <span className="link-domain">（{link.display}）</span> : null}
-            </SafeAnchor>
-          </li>
-        ))}
-      </ul>
+      <RelatedLinkList items={items} origin={origin} />
     </div>
+  );
+}
+
+/** 相关链接的列表（汇报的概要卡、活页的「相关链接」）。items 是 webLinkItems 挑出来的。 */
+export function RelatedLinkList({ items, origin }: { items: ReturnType<typeof webLinkItems>; origin: string | null }) {
+  return (
+    <ul className="rp-links">
+      {items.map(({ key, link, text }) => (
+        <li key={key}>
+          <SafeAnchor link={link} origin={origin} className="rp-link glass-row">
+            <span className="rp-link-text">{text}</span>
+            {needsDestinationLabel(text, link) ? <span className="link-domain">（{link.display}）</span> : null}
+          </SafeAnchor>
+        </li>
+      ))}
+    </ul>
   );
 }
 

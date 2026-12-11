@@ -2,7 +2,7 @@
  * 按题提交（一页多题时先交已答的几题）在批阅页上的纯函数：哪些题已经交给 Agent（锁住）、现在能交哪几题、进度和说法。
  * 已交的题来自服务端的 handover（见 shared/web-api.ts 的 HandoverDTO），换设备也一样。
  */
-import { answerOf, canHandOver, isDecisionAnswered } from '../../shared/briefing/answers';
+import { answerOf, canHandOver, isDecisionAnswered, isMinor } from '../../shared/briefing/answers';
 import type { Decision, ReviewAnswers } from '../../shared/briefing/types';
 import type { HandedOverDTO, HandoverDTO } from '../../shared/web-api';
 
@@ -26,14 +26,20 @@ export interface HandoverPlan {
   open: Decision[];
   /** 其中现在就能交的（答了，或者只写了备注）。 */
   ready: Decision[];
-  /** 能不能「先交已答的 N 题」：方案有两道及以上的题，至少一题能交，交完至少还剩一题（全部都交用整页结论）。 */
+  /** 交了 ready 之后还剩几道主要的题（没作答的细项不算：整页结论时不改就按推荐办）。 */
+  left: number;
+  /**
+   * 能不能「先交已答的 N 题」：方案有两道及以上的题，至少一题能交，交完至少还剩一道主要的题（全部都交用整页结论；
+   * 只剩没作答的细项时也直接给整页结论）。没有细项的页面就是「交完至少还剩一题」。
+   */
   available: boolean;
 }
 
 export function handoverPlan(decisions: Decision[], answers: ReviewAnswers, handover: HandoverDTO | null | undefined): HandoverPlan {
   const open = decisions.filter((d) => !handedOf(handover, d.id));
   const ready = open.filter((d) => canHandOver(d, answerOf(answers, d.id)));
-  return { open, ready, available: decisions.length >= 2 && ready.length > 0 && ready.length < open.length };
+  const left = open.filter((d) => !ready.includes(d) && !isMinor(d)).length;
+  return { open, ready, left, available: decisions.length >= 2 && ready.length > 0 && left > 0 };
 }
 
 /** 已经交给 Agent 的题 id（算答了：只写了备注、没选的也是）。 */
@@ -47,10 +53,14 @@ export function countRequiredSettled(decisions: Decision[], answers: ReviewAnswe
   return { answered: required.filter((d) => isDecisionAnswered(d, answerOf(answers, d.id)) || handedOf(handover, d.id)).length, total: required.length };
 }
 
-/** 交了几题、一共几题、还剩几题（「已交 6/9 题，还剩 3 题」）。 */
+/**
+ * 交了几题、一共几题、还剩几题（「已交 6/9 题，还剩 3 题」）。一共几题只算主要的题和已经交了的细项：
+ * 没交的细项整页结论时不改就按推荐办，不算「还剩」（和服务端列表里的「已交 6/9」同一个算法）。
+ */
 export function handoverProgress(decisions: Decision[], handover: HandoverDTO | null | undefined): { done: number; total: number; left: number } {
   const done = decisions.filter((d) => handedOf(handover, d.id)).length;
-  return { done, total: decisions.length, left: decisions.length - done };
+  const total = decisions.filter((d) => !isMinor(d) || handedOf(handover, d.id)).length;
+  return { done, total, left: total - done };
 }
 
 /** 题目上的标签：这一版交的写「已交给 Agent」，之前版本交的（题目没变）写「已交（第 N 版）」。 */

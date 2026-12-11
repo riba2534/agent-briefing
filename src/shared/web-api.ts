@@ -2,7 +2,19 @@
  * 网页接口（/api/web/*，会话 cookie + CSRF）的请求和响应类型。前后端共用，改动由 leader 负责。
  * 路由清单和错误码见 CONTRACT.md。时间字段都是 ISO 8601 UTC 字符串。
  */
-import type { AnnotationAnchor, AnnotationKind, BaseVerdict, DecisionAnswer, PageType, QuickVerdict, ReviewAnswers, Verdict } from './briefing/types';
+import type {
+  AnnotationAnchor,
+  AnnotationKind,
+  BaseVerdict,
+  DecisionAnswer,
+  ItemState,
+  LivePageType,
+  PageType,
+  QuickVerdict,
+  ReviewAnswers,
+  StageInfo,
+  Verdict,
+} from './briefing/types';
 import type { VersionDiff } from './briefing/version-diff';
 
 /* ---------------- 账号 ---------------- */
@@ -261,6 +273,12 @@ export interface SpaceDTO {
     keys: number;
     /** 有 Agent 新回复或新进展（机主还没看过）的页面数，不含已归档。旧服务端不返回。 */
     unseenNotes?: number;
+    /** 未归档的活页（事项和展示页）数；大于 0 时进入空间默认落在看板。旧服务端不返回。 */
+    live?: number;
+    /** 未归档、还没完结的事项数（空间卡片上的「事项 N 件」）。旧服务端不返回。 */
+    items?: number;
+    /** 其中等你（state: needs_you）的事项数。旧服务端不返回。 */
+    itemsNeedYou?: number;
   };
 }
 
@@ -324,8 +342,13 @@ export interface PageListItemDTO {
    * 旧服务端不返回，前端用 updatedAt 代替。
    */
   publishedAt?: string;
-  /** 当前版本的类型：plan 方案、report 汇报。旧服务端不返回，按 plan 处理。 */
+  /**
+   * 当前版本的类型：plan 方案、report 汇报、item 事项、display 展示页。旧服务端不返回，按 plan 处理。
+   * 事项和展示页（活页）不批阅：status 是库里存的 collected（已归档时 archived），新前端按 type 显示，不显示批阅状态。
+   */
   type?: PageType;
+  /** 事项的状态（type 为 item 时才有）。旧服务端不返回。 */
+  state?: ItemState;
   /**
    * Agent 写的回复和进展（见 AgentNoteDTO）：count 总条数，unseen 机主还没看过的条数，latest 最新一条的开头。
    * 页面没有回复和进展时为 null；旧服务端不返回。
@@ -360,16 +383,16 @@ export interface PageNotesSummaryDTO {
  * GET /api/web/spaces/:spaceId/pages?folderId=&status=&type=
  * 顺序：status=pending 按 publishedAt 从早到晚（最早来的在前，是待处理队列的顺序），其他按 publishedAt 从新到旧；同一时间按 id。
  * - 不传 folderId：整个空间（递归）；folderId=root：只看空间根下直接放的页面；folderId=fd_...：只看这个目录下直接放的页面。
- * - status：all（默认，不含已归档）| pending | reviewed | collected | archived
- * - type：不传为全部；plan 只看方案；report 只看汇报（按当前版本的类型）。其他值 400 invalid_request。
- * counts 是同一个 folderId、同一个 type 范围内各状态的数量，用于状态标签页上的数字。
- * typeCounts 是同一个 folderId、同一个 status 范围内方案和汇报各有多少，用于类型筛选上的数字。
+ * - status：all（默认，不含已归档）| pending | reviewed | collected | archived。活页（事项、展示页）只在 all 和 archived 里。
+ * - type：不传为全部；plan 只看方案；report 只看汇报；item 只看事项；display 只看展示页（按当前版本的类型）。其他值 400 invalid_request。
+ * counts 是同一个 folderId、同一个 type 范围内各状态的数量，用于状态标签页上的数字（活页只算进 all 和 archived）。
+ * typeCounts 是同一个 folderId、同一个 status 范围内各类型有多少，用于类型筛选上的数字。
  */
 export interface PageListResponse {
   items: PageListItemDTO[];
   counts: { all: number; pending: number; reviewed: number; collected: number; archived: number };
-  /** 旧服务端不返回。 */
-  typeCounts?: { plan: number; report: number };
+  /** 旧服务端不返回；item、display 更早的服务端也不返回。 */
+  typeCounts?: { plan: number; report: number; item?: number; display?: number };
 }
 
 /**
@@ -380,8 +403,8 @@ export function arrivedAt(p: Pick<PageListItemDTO, 'publishedAt' | 'updatedAt'>)
   return p.publishedAt ?? p.updatedAt;
 }
 
-/** 列表的类型筛选：all 为全部，plan 只看方案，report 只看汇报（按当前版本的类型）。 */
-export const PAGE_TYPE_FILTERS = ['all', 'plan', 'report'] as const satisfies readonly ('all' | PageType)[];
+/** 列表的类型筛选：all 为全部，其余只看这一类（按当前版本的类型）。 */
+export const PAGE_TYPE_FILTERS = ['all', 'plan', 'report', 'item', 'display'] as const satisfies readonly ('all' | PageType)[];
 export type PageTypeFilter = (typeof PAGE_TYPE_FILTERS)[number];
 
 export function isPageTypeFilter(v: string): v is PageTypeFilter {
@@ -501,6 +524,81 @@ export interface PageDetailResponse {
    * 这些题锁住不能再改；整页结论只管其余的题。没有交过任何一题时为 null；旧服务端不返回（undefined）。
    */
   handover?: HandoverDTO | null;
+  /** 页面当前是活页（事项、展示页）时：卡片字段和挂在它下面的方案、汇报。方案、汇报为 null；旧服务端不返回。 */
+  live?: LiveDetailDTO | null;
+  /** 方案、汇报用 front matter 的 item 挂在某件事项上时，那件事项的卡片（批阅页的事项条）。没挂或找不到为 null；旧服务端不返回。 */
+  item?: LiveCardDTO | null;
+}
+
+/* ---------------- 活页（事项、展示页）和看板 ---------------- */
+
+/** 看板上的一张卡（事项或展示页），也用在活页的页头和批阅页的事项条上。时间都是 ISO 8601 UTC。 */
+export interface LiveCardDTO {
+  id: string;
+  slug: string | null;
+  type: LivePageType;
+  title: string;
+  /** 事项的现状一句话；展示页的摘要。 */
+  summary: string;
+  version: number;
+  /** 所在目录。 */
+  path: string;
+  /** 事项的状态；展示页为 null。 */
+  state: ItemState | null;
+  /** 事项的阶段条；没写、展示页为 null。 */
+  stage: StageInfo | null;
+  /** 事项的下一步；没写、展示页为 null。 */
+  next: string | null;
+  /** 事项的截止日期 YYYY-MM-DD；没写、展示页为 null。 */
+  due: string | null;
+  /** 预期多久更新一次（30m、4h、1d）；没写为 null。 */
+  refresh: string | null;
+  /** 当前这个 state 从什么时候开始（往回找连续同一 state 的最早那一版的发布时间）；展示页为 null。 */
+  stateSince: string | null;
+  /** 当前版本的发布时间。 */
+  publishedAt: string;
+  /** 最近更新：当前版本的发布时间和 Agent 最近一条进展的时间里较晚的那个。 */
+  lastUpdate: string;
+  /** 可能过时：写了 refresh 时超过 1.5 倍没更新；事项没写 refresh、还在等你 / 在做 / 等外部时超过 72 小时没更新。 */
+  stale: boolean;
+  /** 已归档（看板上不出现；活页详情、事项条上要说明）。 */
+  archived: boolean;
+  /** 挂在这件事项下、还在待处理队列里的方案和汇报（最早来的在前）。展示页为空数组。 */
+  pending: { id: string; title: string; type: 'plan' | 'report' }[];
+  /** Agent 的回复和进展的摘要（unseen 是机主还没看过的条数）；没有为 null。 */
+  notes: PageNotesSummaryDTO | null;
+}
+
+/** 挂在某件事项下的一份方案或汇报（活页详情的「相关页面」）。 */
+export interface RelatedPageDTO {
+  id: string;
+  title: string;
+  summary: string;
+  type: 'plan' | 'report';
+  status: PageStatusDTO;
+  version: number;
+  publishedAt: string;
+  /** 当前版本已经提交的结论；还没提交为 null。 */
+  verdict: Verdict | null;
+}
+
+export interface LiveDetailDTO {
+  card: LiveCardDTO;
+  /** 挂在这件事项下的方案和汇报（当前版本的 item 是它的 slug），待处理的在前（最早来的在前），其余最新发布的在前；不含已归档。展示页为空数组。 */
+  related: RelatedPageDTO[];
+}
+
+/**
+ * GET /api/web/spaces/:spaceId/board：空间的看板。只含未归档的活页。
+ * items 包括已完结的；按列分组、列内排序由前端做（src/shared/live.ts 的 boardColumns），这里按最近更新从新到旧。
+ */
+export interface BoardResponse {
+  /** 展示页，最近更新的在前。 */
+  displays: LiveCardDTO[];
+  /** 事项，最近更新的在前。 */
+  items: LiveCardDTO[];
+  /** 待处理的方案和汇报：份数、其中汇报几份、队首（最早来的一份，「开始处理」打开它；没有为 null）。 */
+  pending: { count: number; reports: number; first: string | null };
 }
 
 /** 交给 Agent 的一题。 */
@@ -582,6 +680,11 @@ export interface PreviousReviewDTO {
    * 推荐有没有变（「推荐已改为 …」），以及说明沿用的选项在这一版已经不存在。options 的键是选项 id，值是选项名。
    */
   decisions: Record<string, { question: string; recommended: string[]; options: Record<string, string> }>;
+  /**
+   * 那一版只是草稿时，最近提交过批阅的那一版的答案和各题（结构同上）。细项要不要机主看一眼也和它比（推荐和他提交时见到的不一样、
+   * 他当时答过），见 shared/briefing/minor.ts。那一版已提交、或者更早没有提交过时不带；旧服务端不返回。
+   */
+  lastSubmitted?: { version: number; answers: ReviewAnswers; decisions: PreviousReviewDTO['decisions'] };
 }
 
 /** PUT /api/web/pages/:pageId/review/draft：自动保存草稿。只能保存当前版本、未提交的批阅。 */

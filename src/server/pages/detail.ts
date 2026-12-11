@@ -6,11 +6,15 @@ import type { AppDeps } from '../context';
 import type { AnnotationRow, FolderRow, PageRow, PageVersionRow, ReviewRow, SpaceRow } from '../auth/rows';
 import { notFound } from '../lib/errors';
 import type { AnnotationDTO, PageDetailResponse, PreviousReviewDTO } from '../../shared/web-api';
-import { handedOver, toHandoverDTO } from './batches';
+import { decisionsOfVersion, handedOver, toHandoverDTO } from './batches';
 import { pageCarry, type PageCarry } from './carry';
 import { getPageVersion, getReview, listAnnotations, parseAnswersJson, parseStoredAnchor } from './common';
 import { loadPageListItem, toReviewDTO } from './dto';
+import { itemCardFor, liveDetailOf } from './live';
+import { versionType } from './page-type';
+import { isLiveType, type Decision } from '../../shared/briefing/types';
 import { noteDTOs } from './notes';
+import { seenReviews } from './seen';
 import { versionDiffOf } from './version-diff';
 
 function breadcrumbs(deps: AppDeps, folderId: string | null): { id: string; name: string }[] {
@@ -30,22 +34,36 @@ function byCreated(rows: AnnotationRow[]): AnnotationRow[] {
   return [...rows].sort((a, b) => (a.created_at === b.created_at ? (a.id < b.id ? -1 : 1) : a.created_at < b.created_at ? -1 : 1));
 }
 
-/** 比 versionNo 早、最近一个有批阅记录的版本：答案、那一版没提交时的总评、各题的题干、推荐和选项名。 */
-function previousReviewOf(deps: AppDeps, page: PageRow, versionNo: number, carry: PageCarry): PreviousReviewDTO | null {
-  const prev = deps.db.get<ReviewRow>(
-    'SELECT * FROM reviews WHERE page_id = ? AND version < ? ORDER BY version DESC LIMIT 1',
-    page.id,
-    versionNo,
-  );
-  if (!prev) return null;
-  const decisions: PreviousReviewDTO['decisions'] = Object.fromEntries(
-    (carry.parsed(prev.version)?.decisions ?? []).map((d) => [
+/** 某一版各题的题干、推荐和选项名。 */
+function decisionsSeen(decisions: Iterable<Decision>): PreviousReviewDTO['decisions'] {
+  return Object.fromEntries(
+    [...decisions].map((d) => [
       d.id,
       { question: d.question, recommended: [...d.recommended], options: Object.fromEntries(d.options.map((o) => [o.id, o.label])) },
     ]),
   );
+}
+
+/**
+ * 比 versionNo 早、最近一个有批阅记录的版本：答案、那一版没提交时的总评、各题的题干、推荐和选项名。
+ * 那一版只是草稿时另带最近提交过批阅的那一版（lastSubmitted，细项要不要看一眼时也和它比，见 shared/briefing/minor.ts）。
+ */
+function previousReviewOf(deps: AppDeps, page: PageRow, versionNo: number, carry: PageCarry): PreviousReviewDTO | null {
+  const [prev, submittedRow] = seenReviews(deps.db, page.id, versionNo);
+  if (!prev) return null;
   const submitted = prev.state === 'submitted';
-  return { version: prev.version, answers: parseAnswersJson(prev.answers), comment: submitted ? '' : prev.comment, submitted, decisions };
+  const out: PreviousReviewDTO = {
+    version: prev.version,
+    answers: parseAnswersJson(prev.answers),
+    comment: submitted ? '' : prev.comment,
+    submitted,
+    // 上一版这一次请求里多半已经解析过（带过来的批注要在上一版里定位），沿用同一份
+    decisions: decisionsSeen(carry.parsed(prev.version)?.decisions ?? []),
+  };
+  if (submittedRow) {
+    out.lastSubmitted = { version: submittedRow.version, answers: parseAnswersJson(submittedRow.answers), decisions: decisionsSeen(decisionsOfVersion(deps.db, page.id, submittedRow.version).values()) };
+  }
+  return out;
 }
 
 export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: number | undefined): PageDetailResponse {
@@ -79,9 +97,11 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
     annotations = byCreated([...listAnnotations(db, page.id, versionNo), ...movedAway]).map((r) => carry.dto(r, versionNo));
   }
 
+  const pageItem = loadPageListItem(db, page.id);
+  const currentType = pageItem.type ?? 'plan';
   return {
     page: {
-      ...loadPageListItem(db, page.id),
+      ...pageItem,
       space: { id: space.id, name: space.name },
       breadcrumbs: breadcrumbs(deps, page.folder_id),
       versions: versions.map((v) => ({ version: v.version, createdAt: v.created_at, keyName: v.key_name })),
@@ -103,5 +123,9 @@ export function getPageDetail(deps: AppDeps, page: PageRow, requestedVersion: nu
     notes: noteDTOs(db, page.id),
     // 按题提交：这一版已经交给 Agent 的题（锁住，整页结论只管其余的）；没有时为 null
     handover: toHandoverDTO(db, page.id, versionNo, handedOver(db, page.id, versionNo)),
+    // 活页：卡片字段和挂在它下面的页面（按当前版本，看旧版本时也一样）
+    live: isLiveType(currentType) ? liveDetailOf(deps, page, currentType) : null,
+    // 方案、汇报：正在看的这一版用 item 挂的事项（批阅页的事项条）
+    item: itemCardFor(deps, page, versionNo, versionType(db, page.id, versionNo)),
   };
 }

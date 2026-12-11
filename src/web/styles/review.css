@@ -128,13 +128,13 @@
 .review-page .vd-auto.solo{margin-top:0;font-size:15px;color:var(--ink)}
 .review-page .vd-sec{color:var(--accent-ink);font-weight:560;text-decoration:underline;text-decoration-color:var(--accent-ring);text-decoration-thickness:1.5px;text-underline-offset:3px;unicode-bidi:isolate}
 .review-page .vd-sec:hover{text-decoration-color:var(--accent)}
-/* 和上一版比的记号：小圆点 + 字，改过、变了 = 强调色，新加、新增 = 绿。二级标题旁、目录里、题目卡片上是同一套 */
-.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag){--vd:var(--accent);--vd-ink:var(--accent-ink)}
-.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag).added{--vd:var(--green);--vd-ink:var(--green-ink)}
-.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag)::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--vd)}
+/* 和上一版比的记号：小圆点 + 字，改过、变了 = 强调色，新加、新增 = 绿。二级标题旁、目录里、题目卡片和收起的细项上是同一套 */
+.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag, .dec-mini .vd-tag){--vd:var(--accent);--vd-ink:var(--accent-ink)}
+.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag, .dec-mini .vd-tag).added{--vd:var(--green);--vd-ink:var(--green-ink)}
+.review-page :is(.sec-mark, .toc-mark, .dec-tags .vd-tag, .dec-mini .vd-tag)::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--vd)}
 .review-page :is(.sec-mark, .toc-mark){display:inline-flex;align-items:center;gap:5px;color:var(--vd-ink);font-weight:600;letter-spacing:.01em;white-space:nowrap;-webkit-user-select:none;user-select:none}
 .review-page .sec-mark{height:22px;margin-left:10px;padding:0 9px 0 8px;border-radius:var(--r-pill);background:color-mix(in oklch, var(--vd) 10%, transparent);font-size:12.5px;line-height:1;vertical-align:3px}
-.review-page .dec-tags .chip.vd-tag{background:color-mix(in oklch, var(--vd) 10%, transparent);color:var(--vd-ink)}
+.review-page :is(.dec-tags, .dec-mini) .chip.vd-tag{background:color-mix(in oklch, var(--vd) 10%, transparent);color:var(--vd-ink)}
 
 /* 需要你决定：色板上的半透明白行 */
 .review-page .todo-list{display:flex;flex-direction:column;gap:6px}
@@ -833,3 +833,31 @@ html body:has(.review-page .pop.as-sheet) .toast{bottom:calc(var(--kb-inset, 0px
 .review-page .ov-handover .btn{height:32px;color:var(--ink-2)}
 .review-page .ov-handover .btn .mark{width:13px;height:13px}
 .review-page .next-up .nu-partial a{font-weight:600}
+
+/* ---------- 细项（minor: true）：正文里收成一行「细项：题干，按推荐：…」，点「改」展开成完整的题目卡片 ---------- */
+.review-page .dec-mini{
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:14px -24px;padding:10px 12px 10px 24px;border-radius:var(--r-lg);
+  background:var(--wash);box-shadow:inset 0 0 0 1px var(--hair);font-size:14px;line-height:1.6;color:var(--ink-2);
+  scroll-margin-top:calc(var(--topbar-total) + 24px)
+}
+.review-page .dec-mini .mini-text{flex:1 1 14em;min-width:0;overflow-wrap:anywhere}
+.review-page .dec-mini .mini-k{color:var(--ink-3);font-weight:600}
+.review-page .dec-mini .mini-q{color:var(--ink);font-weight:560}
+.review-page .dec-mini .mini-rec{display:inline-flex;align-items:center;gap:4px;color:var(--accent-ink);font-weight:600}
+.review-page .dec-mini .mini-rec .svg-ico{flex:none;width:11px;height:11px}
+.review-page .dec-mini .mini-open{flex:none;margin-left:auto}
+/* 展开的细项：题干右边「收起」（还没作答时才有）；卡片编号位写「细」 */
+.review-page .dec-top .minor-close{flex:none;margin-top:2px;font-size:13px}
+/* 概要卡题目清单下面：另有 N 项细节，不改就按推荐办（点开列出各项） */
+.review-page .ov-minor{margin-top:8px}
+.review-page .ov-minor-toggle{
+  display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 2px;border:0;border-radius:var(--r-sm);background:none;
+  font:inherit;font-size:13.5px;color:var(--ink-2);cursor:pointer
+}
+.review-page .ov-minor-toggle:hover{color:var(--ink)}
+.review-page .ov-minor-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.review-page .ov-minor-chev{flex:none;width:12px;height:12px;transition:transform var(--t-fast) var(--ease)}
+.review-page .ov-minor-toggle[aria-expanded="true"] .ov-minor-chev{transform:rotate(90deg)}
+.review-page .minor-list{margin-top:6px}
+.review-page .todo.minor .q{font-weight:500;color:var(--ink-2)}
+html[data-input="touch"] .review-page .ov-minor-toggle{min-height:44px}

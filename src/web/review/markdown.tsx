@@ -5,6 +5,8 @@
  * 只有解析器校验过的内联图片（image 节点的 data.inlineImage）才生成 <img>，其余 data 图片显示成「图片：alt」。
  * 引用式链接和图片已由解析器换成普通的 link / image，定义节点也已删除。
  * 关键数字（block.metrics）渲染成数字卡片，折叠块（block.details）渲染成默认收起的 <details>。
+ * 四种图块：SVG（block.svg）和内联 SVG 图片一样按图片显示（<img> + 解析器拼的 data 地址，不把 SVG 标记插进页面）；
+ * 图表、链路图、时间线（block.chart、block.flow、block.timeline）由 ./blocks 里的组件用 React 画。
  */
 import { createElement, Fragment, memo, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -12,9 +14,13 @@ import type { Blockquote, Code, ListItem, Nodes, Paragraph, PhrasingContent, Tab
 import { toString } from 'mdast-util-to-string';
 import { inlineImageOf } from '../../shared/briefing/images';
 import { isAnnotatableBlock, nestedAlertOf } from '../../shared/briefing/markdown';
-import type { AlertKind, BriefingBlock, InlineImage, MetricItem } from '../../shared/briefing/types';
+import type { AlertKind, BriefingBlock, MetricItem } from '../../shared/briefing/types';
+import '../styles/blocks.css';
 import { IconCaretRight, IconCheck, IconPencil } from '../components/icons';
 import { Modal } from '../ui/Modal';
+import { Chart } from './blocks/Chart';
+import { Flow } from './blocks/Flow';
+import { Timeline } from './blocks/Timeline';
 import { appPath, needsDestinationLabel, safeImage, safeLink } from './links';
 import { NO_QUOTE_ATTR } from './dom-text';
 import { SECTION_MARK_LABEL, type SectionMark } from './version-diff';
@@ -252,7 +258,7 @@ function renderBlockNode(node: Nodes, ctx: Ctx, topAlert?: AlertKind): ReactNode
   switch (node.type) {
     case 'paragraph': {
       const solo = soloImage(node);
-      if (solo) return <Figure image={solo.image} alt={solo.alt} />;
+      if (solo) return <Figure image={solo.image} alt={solo.alt} svg={solo.svg} />;
       return <p>{renderInlines(node.children, ctx)}</p>;
     }
     case 'heading':
@@ -353,6 +359,10 @@ const MarkdownBlock = memo(function MarkdownBlock({ block, annotatable, annotate
   if (picked) cls.push('blk-picked');
   let body: ReactNode;
   if (block.metrics) body = <Metrics items={block.metrics} />;
+  else if (block.svg) body = <Figure image={block.svg} alt={block.svg.caption ?? 'SVG 图'} caption={block.svg.caption} svg />;
+  else if (block.chart) body = <Chart spec={block.chart} />;
+  else if (block.flow) body = <Flow spec={block.flow} />;
+  else if (block.timeline) body = <Timeline items={block.timeline} />;
   else if (block.details && node.type === 'blockquote') body = <Fold title={block.details.title} node={node} ctx={ctx} />;
   else body = renderBlockNode(node, ctx, block.alert);
   return (
@@ -431,11 +441,15 @@ export function BriefingDocument({
   );
 }
 
-/** 块的纯文本摘要（侧栏里整段批注的引文）。关键数字是「名称 数值」，折叠块以标题开头。 */
+/** 块的纯文本摘要（侧栏里整段批注的引文）。关键数字是「名称 数值」，折叠块以标题开头，图块是「图表：标题」这样的一句。 */
 export function blockSnippet(block: BriefingBlock | undefined, max = 60): string {
   if (!block) return '';
   let text: string;
   if (block.metrics) text = block.metrics.map((m) => `${m.label} ${m.value}`).join(' · ');
+  else if (block.svg) text = `图：${block.svg.caption ?? 'SVG 图'}`;
+  else if (block.chart) text = `图表：${block.chart.title ?? block.chart.categories.join('、')}`;
+  else if (block.flow) text = `链路图：${block.flow.title ?? block.flow.nodes.map((n) => n.label).join(' → ')}`;
+  else if (block.timeline) text = `时间线：${block.timeline.map((t) => t.title).join('、')}`;
   else if (block.details) text = `${block.details.title}：${toString(block.node)}`;
   else text = toString(block.node);
   text = text.replace(/\s+/g, ' ').trim();
@@ -492,22 +506,33 @@ function Fold({ title, node, ctx }: { title: string; node: Blockquote; ctx: Ctx 
   );
 }
 
+/** 图片显示用到的字段：data 地址和宽高（内联图片的 InlineImage、```svg 的 SvgImage 都有）。 */
+interface ImageSource {
+  src: string;
+  width: number;
+  height: number;
+}
+
 /** 段落里只有一张合格的内联图片（不算空白）时返回它，显示成带说明的 figure。 */
-function soloImage(p: Paragraph): { image: InlineImage; alt: string } | null {
+function soloImage(p: Paragraph): { image: ImageSource; alt: string; svg: boolean } | null {
   const kids = p.children.filter((c) => !(c.type === 'text' && c.value.trim() === ''));
   const only = kids.length === 1 ? kids[0] : undefined;
   if (only?.type !== 'image') return null;
   const image = inlineImageOf(only);
-  return image ? { image, alt: only.alt?.trim() ?? '' } : null;
+  return image ? { image, alt: only.alt?.trim() ?? '', svg: image.mime === 'image/svg+xml' } : null;
 }
 
-function Figure({ image, alt }: { image: InlineImage; alt: string }) {
+/**
+ * 单独成段的图片和 ```svg：居中，下面是说明文字（不进选字批注）。SVG 的显示宽度不超过它声明的宽度（img 的 width），
+ * 也不超过正文宽度；高度按比例。
+ */
+function Figure({ image, alt, caption = alt, svg = false }: { image: ImageSource; alt: string; caption?: string | null; svg?: boolean }) {
   return (
-    <figure className="fig">
+    <figure className={svg ? 'fig svg-fig' : 'fig'}>
       <InlineImg image={image} alt={alt} />
-      {alt ? (
+      {caption ? (
         <figcaption aria-hidden="true" {...nq}>
-          {alt}
+          {caption}
         </figcaption>
       ) : null}
     </figure>
@@ -518,7 +543,7 @@ function Figure({ image, alt }: { image: InlineImage; alt: string }) {
  * 内联图片：src 用解析器重新拼的 data 地址，带宽高（不跳版面）、懒加载。点一下在弹窗里看大图。
  * 图片包在按钮里：触屏上点图看大图，不算点选段落（见 touch.ts 的 TAP_IGNORE_SELECTOR）；没有文字节点，不影响选字批注的偏移。
  */
-function InlineImg({ image, alt }: { image: InlineImage; alt: string }) {
+function InlineImg({ image, alt }: { image: ImageSource; alt: string }) {
   const [zoom, setZoom] = useState(false);
   const close = () => setZoom(false);
   return (

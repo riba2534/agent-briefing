@@ -9,10 +9,11 @@ import { folderPath } from '../folders';
 import { unauthorized } from '../lib/errors';
 import { parseBriefing } from '../../shared/briefing';
 import { validCarriedFrom } from '../../shared/briefing/answers';
-import type { AnnotationAnchor, PageType, ParsedBriefing, ReviewAnswers } from '../../shared/briefing/types';
+import { isLiveType, type AnnotationAnchor, type LivePageType, type PageType, type ParsedBriefing, type ReviewAnswers } from '../../shared/briefing/types';
 import type { AnnotationPlacement, PageStatusDTO } from '../../shared/web-api';
-import { reportTypeField } from './page-type';
+import { typeField } from './page-type';
 import { VERDICT_KEY } from './verdict';
+import { versionFields } from './version-fields';
 
 /**
  * 重新确认 key 仍然有效（没被吊销、空间所有者没被停用，条件同 requireApiKey）。
@@ -78,18 +79,35 @@ export function reportCollectHint(page: Pick<PageRow, 'id' | 'slug'>): string {
   return `GET /api/v1/pages/${pageRef(page)}/review 取（不带 wait）`;
 }
 
-/** Agent API 响应里的 page 对象。type 是当前版本的类型，汇报时多一个 type: report。 */
+/**
+ * Agent API 响应里的 page 对象。type 是当前版本的类型，汇报时多一个 type: report。
+ * 活页（事项、展示页）：status 是 live（已归档为 archived），带 type；事项另带 state、stage、next、due。
+ */
 export function pageSummary(deps: AppDeps, page: PageRow, type: PageType) {
+  const live = isLiveType(type);
   return {
     id: page.id,
     slug: page.slug,
     title: page.title,
-    ...reportTypeField(type),
+    ...typeField(type),
     path: folderPath(deps.db, page.folder_id),
-    status: agentStatus(deps.db, page),
+    status: live ? liveAgentStatus(page) : agentStatus(deps.db, page),
     version: page.current_version,
     url: pageUrl(deps, page.id),
+    ...(live ? itemCardFields(deps.db, page, type) : {}),
   };
+}
+
+/** Agent API 里活页的 status：live，已归档为 archived。 */
+export function liveAgentStatus(page: Pick<PageRow, 'archived_at'>): 'live' | 'archived' {
+  return page.archived_at ? 'archived' : 'live';
+}
+
+/** Agent API 的活页对象里事项多带的卡片字段（state、stage、next、due）；展示页没有。 */
+export function itemCardFields(db: Db, page: Pick<PageRow, 'id' | 'current_version'>, type: LivePageType) {
+  if (type !== 'item') return {};
+  const f = versionFields(db, page.id, page.current_version);
+  return { state: f.state, stage: f.stage, next: f.next, due: f.due };
 }
 
 /** 归档页面；已归档的不动。归档后不会再有结果，唤醒挂着的 review?wait=，让它们立即返回 archived。 */

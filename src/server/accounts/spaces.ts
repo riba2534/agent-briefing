@@ -6,6 +6,7 @@ import type { ApiKeyRow, SpaceRow, UserRow } from '../auth/rows';
 import { badRequest, conflict } from '../lib/errors';
 import { newId } from '../lib/ids';
 import type { ApiKeyDTO, CreateApiKeyResponse, SpaceDTO } from '../../shared/web-api';
+import { liveCounts, type LiveCounts } from '../pages/live';
 import { currentPageType } from '../pages/page-type';
 import { toApiKeyDTO } from './dto';
 
@@ -47,7 +48,7 @@ function pendingReportCounts(db: Db, where: string, param: string): Map<string, 
   return counts;
 }
 
-function toSpaceDTO(row: SpaceWithCounts, pendingReports: number): SpaceDTO {
+function toSpaceDTO(row: SpaceWithCounts, pendingReports: number, live: LiveCounts | undefined): SpaceDTO {
   return {
     id: row.id,
     name: row.name,
@@ -63,6 +64,8 @@ function toSpaceDTO(row: SpaceWithCounts, pendingReports: number): SpaceDTO {
       folders: row.c_folders,
       keys: row.c_keys,
       unseenNotes: row.c_unseen_notes,
+      // 没有活页的空间不带这三项（和以前的响应一样），前端按 0 处理
+      ...(live ? { live: live.live, items: live.items, itemsNeedYou: live.needsYou } : {}),
     },
   };
 }
@@ -70,17 +73,19 @@ function toSpaceDTO(row: SpaceWithCounts, pendingReports: number): SpaceDTO {
 /* ---------------- 空间 ---------------- */
 
 export function listSpaces(db: Db, owner: UserRow): SpaceDTO[] {
-  const reports = pendingReportCounts(db, 'p.space_id IN (SELECT id FROM spaces WHERE owner_id = ?)', owner.id);
+  const scope = 'p.space_id IN (SELECT id FROM spaces WHERE owner_id = ?)';
+  const reports = pendingReportCounts(db, scope, owner.id);
+  const live = liveCounts(db, scope, owner.id);
   return db
     .all<SpaceWithCounts>(`${SPACE_SELECT} WHERE s.owner_id = ? ORDER BY s.updated_at DESC, s.rowid DESC`, owner.id)
-    .map((row) => toSpaceDTO(row, reports.get(row.id) ?? 0));
+    .map((row) => toSpaceDTO(row, reports.get(row.id) ?? 0, live.get(row.id)));
 }
 
 /** 空间 DTO（带计数）。调用前必须已经用 getOwnedSpace 做过归属检查。 */
 export function spaceDTO(db: Db, space: SpaceRow): SpaceDTO {
   const row = db.get<SpaceWithCounts>(`${SPACE_SELECT} WHERE s.id = ?`, space.id);
   if (!row) throw new Error(`空间 ${space.id} 在归属检查之后消失了`);
-  return toSpaceDTO(row, pendingReportCounts(db, 'p.space_id = ?', space.id).get(space.id) ?? 0);
+  return toSpaceDTO(row, pendingReportCounts(db, 'p.space_id = ?', space.id).get(space.id) ?? 0, liveCounts(db, 'p.space_id = ?', space.id).get(space.id));
 }
 
 export function createSpace(deps: AppDeps, owner: UserRow, input: { name: string; description?: string }): SpaceDTO {

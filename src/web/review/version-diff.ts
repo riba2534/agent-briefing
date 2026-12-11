@@ -7,6 +7,7 @@ import { clipText, normalizeText } from '../../shared/text';
 import type { Decision, TocEntry } from '../../shared/briefing/types';
 import { sectionKey, type DecisionChange, type HeaderField, type SectionDiff, type VersionDiff } from '../../shared/briefing/version-diff';
 import type { DecisionCarry } from './carry';
+import { decisionNumbers } from './minor';
 
 export type SectionMark = 'changed' | 'added';
 
@@ -127,13 +128,22 @@ function questionNumbers(indices: number[]): string {
 const ASPECT: Partial<Record<DecisionChange, string>> = { question: '题目', options: '选项', recommended: '推荐' };
 
 function decisionPhrases(diff: VersionDiff, decisions: readonly Decision[]): string[] {
-  const index = new Map(decisions.map((d, i) => [d.id, i + 1]));
+  // 题号和题目卡片上的一样：主要的题 1、2、3……，细项不占编号、按题干说（没有细项的页面就是在全部题目里的位置）
+  const index = decisionNumbers(decisions);
   const added: number[] = [];
+  const minors: string[] = [];
   // 同样几处变了的题合在一起说：「第 1、3 题的推荐变了」
   const groups = new Map<string, number[]>();
   for (const d of diff.decisions) {
     const n = index.get(d.id);
     if (n === undefined) continue;
+    if (n === null) {
+      const name = `细项「${clip(decisions.find((x) => x.id === d.id)!.question)}」`;
+      const aspects = d.changes.flatMap((c) => (ASPECT[c] ? [ASPECT[c]] : [])).join('、');
+      if (d.changes.includes('added')) minors.push(`新增${name}`);
+      else if (aspects) minors.push(`${name}的${aspects}${aspects === '题目' ? '改了' : '变了'}`);
+      continue;
+    }
     if (d.changes.includes('added')) {
       added.push(n);
       continue;
@@ -148,6 +158,7 @@ function decisionPhrases(diff: VersionDiff, decisions: readonly Decision[]): str
   const out: string[] = [];
   if (added.length > 0) out.push(`新增${questionNumbers(added)}`);
   for (const [aspects, nums] of groups) out.push(`${questionNumbers(nums)}的${aspects}${aspects === '题目' ? '改了' : '变了'}`);
+  out.push(...minors);
   const removed = diff.removedDecisions;
   if (removed.length > 0) {
     const names = removed

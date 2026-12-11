@@ -17,6 +17,9 @@ import type { SubmittedPage } from './advance';
 import { loadErrorView, type LoadErrorKind } from './load-error';
 import { FROM_QUEUE } from './PageQueue';
 import { ReviewView } from './ReviewView';
+import { ItemBar } from '../live/ItemBar';
+import { LiveView } from '../live/LiveView';
+import { detailMatchesRoute, liveDetailPath } from '../live/refetch';
 import '../styles/review.css';
 
 type LoadState =
@@ -74,8 +77,7 @@ export default function ReviewPage() {
     setAdvancedFrom(null);
     let alive = true;
     setState({ status: 'loading' });
-    const query = v ? `?version=${encodeURIComponent(v)}` : '';
-    api<PageDetailResponse>('GET', `/api/web/pages/${encodeURIComponent(pageId)}${query}`)
+    api<PageDetailResponse>('GET', liveDetailPath(pageId, v))
       .then((data) => alive && setState({ status: 'ready', data }))
       .catch((error: unknown) => alive && setState({ status: 'error', error }));
     return () => {
@@ -123,6 +125,12 @@ export default function ReviewPage() {
       setAdvancedFrom(null);
     }
   }, []);
+  // 活页刷新回来时核对一次：请求在途时机主换了版本、跳到了别的页面，这份详情就不是地址栏上的了，丢掉
+  const routeRef = useRef({ pageId, v });
+  routeRef.current = { pageId, v };
+  const freshLiveDetail = useCallback((detail: PageDetailResponse) => {
+    if (detailMatchesRoute(detail, routeRef.current)) setState({ status: 'ready', data: detail });
+  }, []);
   const goVersion = useCallback(
     (version: number | null) => {
       navigate(pageHref(pageId, version));
@@ -168,9 +176,20 @@ export default function ReviewPage() {
   }
 
   const { data: detail } = state;
+  // 页面当前是事项、展示页（活页）：没有批阅，换成阅读视图（旧服务端不返回 live，不会走到这里）
+  const live = detail.live ?? null;
   return (
     <AppShell space={detail.page.space}>
-      {parsed ? (
+      {parsed && live ? (
+        <LiveView
+          key={`${detail.page.id}:${detail.version.version}:${reloadKey}`}
+          data={{ ...detail, live }}
+          parsed={parsed}
+          onGoVersion={goVersion}
+          onFreshDetail={freshLiveDetail}
+          requested={v}
+        />
+      ) : parsed ? (
         <ReviewView
           key={`${detail.page.id}:${detail.version.version}:${reloadKey}:${rebuilds}`}
           data={detail}
@@ -181,6 +200,7 @@ export default function ReviewPage() {
           advancedFrom={advancedFrom}
           onAdvancedDismiss={dismissAdvanced}
           onFreshDetail={freshDetail}
+          itemBar={detail.item ? <ItemBar card={detail.item} /> : undefined}
         />
       ) : (
         <StatePad title="这一版的内容无法解析" sub="请让 Agent 重新发布这一版。" />
