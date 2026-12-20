@@ -13,6 +13,16 @@ import {
   SLUG_RE,
   SUMMARY_MAX_CHARS,
   TITLE_MAX_CHARS,
+  APPROVAL_ACTIONS,
+  APPROVAL_EXECUTORS,
+  APPROVAL_RISKS,
+  APPROVAL_TARGET_MAX_CHARS,
+  AUTOMATION_LEVELS,
+  PROJECT_LIST_MAX,
+  PROJECT_SCOPE_MAX_CHARS,
+  PROJECT_TEXT_MAX_CHARS,
+  isHardBoundaryAction,
+  type ApprovalInfo,
   type AnnotationReply,
   type CommentReply,
   type FrontMatter,
@@ -20,6 +30,7 @@ import {
   type LivePageType,
   type ParsedBriefing,
   type PageType,
+  type ProjectInfo,
   type RefreshSpec,
   type RelatedLink,
   type ReportOutcome,
@@ -44,6 +55,8 @@ const KNOWN_FIELDS = [
   'due',
   'refresh',
   'item',
+  'project',
+  'approval',
 ];
 
 /** 只用于汇报的字段：方案里写了只给警告、忽略。 */
@@ -54,7 +67,7 @@ const ITEM_ONLY_FIELDS = ['state', 'next', 'due'];
 const ITEM_ONLY_HINT = '一件持续推进的事请发成事项（type: item），方案、汇报用 item: <事项的 slug> 挂到它上面；不是就删掉这个字段';
 
 /** 活页不用的字段：写了只给警告、忽略。 */
-const NOT_FOR_LIVE_FIELDS = ['recommendation', 'outcome', 'replies', 'item'];
+const NOT_FOR_LIVE_FIELDS = ['recommendation', 'outcome', 'replies', 'item', 'approval'];
 
 /** 没有 front matter 时 hint 里给的完整写法。 */
 export const FRONT_MATTER_EXAMPLE = [
@@ -152,6 +165,8 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
       outcome: null,
       changes: readChanges(fields.get('changes'), issues),
       item: null,
+      project: type === 'item' ? readProject(fields.get('project'), issues) : null,
+      approval: null,
     };
   }
 
@@ -171,13 +186,14 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
     }
     outcome = readOutcome(fields.get('outcome'), issues);
     links = readLinks(fields.get('links'), issues);
+    warnIgnored(fields, ['approval'], 'approval', issues, () => 'approval 只用于方案（要用户同意的事），汇报里已忽略', '要用户批准一个动作就另发一份方案，用 item: <事项的 slug> 挂到同一件事上；汇报只写结果');
   } else {
     recommendation = readOptionalString(fields.get('recommendation'), 'recommendation', issues, true);
     warnIgnored(fields, REPORT_ONLY_FIELDS, 'report', issues, (name) => `${name} 只用于汇报（type: report），方案里已忽略`, '这是一份汇报就在 front matter 里加 type: report；是方案就删掉这个字段');
   }
 
   const only = (name: string) => (name === 'refresh' ? '事项和展示页（type: item / display）' : '事项（type: item）');
-  warnIgnored(fields, [...ITEM_ONLY_FIELDS, 'refresh'], 'item', issues, (name) => `${name} 只用于${only(name)}，${PAGE_TYPE_NOUN[type]}里已忽略`, ITEM_ONLY_HINT);
+  warnIgnored(fields, [...ITEM_ONLY_FIELDS, 'refresh', 'project'], 'item', issues, (name) => `${name} 只用于${only(name)}，${PAGE_TYPE_NOUN[type]}里已忽略`, ITEM_ONLY_HINT);
 
   const replies = readReplies(fields.get('replies'), issues);
   return {
@@ -198,6 +214,8 @@ export function parseFrontMatter(value: string, fenceLine: number, issues: Issue
     due: null,
     refresh: null,
     item: readItemRef(fields.get('item'), issues),
+    project: null,
+    approval: type === 'plan' ? readApproval(fields.get('approval'), issues) : null,
   };
 }
 
@@ -215,7 +233,7 @@ function readLiveFields(
   const links = readLinks(fields.get('links'), issues, type);
   const refresh = readRefresh(fields.get('refresh'), type, issues);
   if (type === 'display') {
-    warnIgnored(fields, [...ITEM_ONLY_FIELDS, 'stage'], 'display', issues, (name) => `${name} 只用于事项（type: item），展示页里已忽略`, '要放在看板上跟进的事请发成事项（type: item）；展示页只显示标题、摘要、更新时间和正文');
+    warnIgnored(fields, [...ITEM_ONLY_FIELDS, 'stage', 'project'], 'display', issues, (name) => `${name} 只用于事项（type: item），展示页里已忽略`, '要放在看板上跟进的事请发成事项（type: item）；展示页只显示标题、摘要、更新时间和正文');
     return { stage: null, state: null, next: null, due: null, refresh, links };
   }
   return {
@@ -248,6 +266,191 @@ function readDue(entry: YEntry | undefined, issues: IssueCollector): string | nu
     return null;
   }
   return text;
+}
+
+/*
+ * 事项的 project 和方案的 approval：Agent 本地策略和审批请求的展示副本。写错的部分只给警告、忽略那一项，
+ * 不拒收整页：这两段是后加的、只用来显示，不能因为它们让一次本来能发的更新失败（旧程序遇到它们也只给 unknown_field 警告）。
+ */
+
+/** project 支持的字段（front matter 里的写法）。 */
+export const PROJECT_FIELDS = ['phase', 'env', 'automation', 'allowed', 'manual', 'scope', 'policy_rev'] as const;
+const PROJECT_EXAMPLE = [
+  'project:',
+  '  phase: 测试环境联调',
+  '  env: [test-lane, 开发机测试实例]',
+  '  automation: full',
+  '  allowed: [派 Worker, 改联调分支, 部署测试环境]',
+  '  manual: [合入主干, 生产上线]',
+  '  policy_rev: 7',
+].join('\n');
+const AUTOMATION_HINT = 'project.automation 写 manual（手动）、assist（半自动）、full（全自动）之一，例如：automation: assist';
+
+/** approval 支持的字段。 */
+export const APPROVAL_FIELDS = ['action', 'target', 'executor', 'risk'] as const;
+const APPROVAL_EXAMPLE = 'approval: { action: test_deploy, target: 测试环境, executor: agent, risk: low }';
+const APPROVAL_ACTION_HINT = `approval.action 写 ${APPROVAL_ACTIONS.join('、')} 之一；都不是就写 other`;
+const EXECUTOR_HINT = 'approval.executor 写 agent（用户同意后由你去做）或 owner（由用户本人手动做，同意只表示确认）';
+const RISK_HINT = 'approval.risk 写 low、medium、high 之一';
+
+/** 展示用字段写错了：给警告、忽略这一项。 */
+function softIgnore(issues: IssueCollector, line: number, field: string, message: string, hint: string, anchor: DocsAnchor): void {
+  issues.warn('ignored_field', message, anchor, { line, field, hint });
+}
+
+/** 一行文字（project、approval 的子字段），写错时警告、返回 null。 */
+function softText(entry: YEntry | undefined, field: string, max: number, issues: IssueCollector, anchor: DocsAnchor): string | null {
+  if (!entry || isEmptyValue(entry.value)) return null;
+  const text = scalarString(entry.value);
+  const line = entry.value.line;
+  if (text === undefined) {
+    softIgnore(issues, line, field, `${field} 要写成一段文字，已忽略`, `例如：${field.split('.').pop()!}: 一句话`, anchor);
+    return null;
+  }
+  return checkedText(text, line, field, max, issues, anchor);
+}
+
+function checkedText(text: string, line: number, field: string, max: number, issues: IssueCollector, anchor: DocsAnchor): string | null {
+  if (!text) return null;
+  const bad = forbiddenChar(text, false);
+  if (bad !== null) {
+    softIgnore(issues, line, field, `${field} 含有不允许的字符 ${bad}，已忽略`, `${field} 只能写一行可见文字`, anchor);
+    return null;
+  }
+  const n = charCount(text);
+  if (n > max) {
+    softIgnore(issues, line, field, `${field} 最多 ${max} 字，现在是 ${n} 字，已忽略`, '缩短成一句话，细节写进正文', anchor);
+    return null;
+  }
+  return text;
+}
+
+/** 短语列表（project.env、allowed、manual）：也接受只写一项的标量；写错的项给警告、跳过。 */
+function softList(entry: YEntry | undefined, field: string, issues: IssueCollector, anchor: DocsAnchor): string[] {
+  if (!entry || isEmptyValue(entry.value)) return [];
+  const v = entry.value;
+  const raw = v.kind === 'scalar' ? [v] : v.kind === 'seq' ? v.items : null;
+  if (raw === null) {
+    softIgnore(issues, v.line, field, `${field} 要写成列表，已忽略`, `例如：${field.split('.').pop()!}: [甲, 乙]`, anchor);
+    return [];
+  }
+  if (raw.length > PROJECT_LIST_MAX) {
+    softIgnore(issues, v.line, field, `${field} 最多 ${PROJECT_LIST_MAX} 项，现在是 ${raw.length} 项，已忽略`, '只留最重要的几项，其余写进正文', anchor);
+    return [];
+  }
+  const out: string[] = [];
+  raw.forEach((item, i) => {
+    const text = scalarString(item);
+    if (text === undefined) {
+      softIgnore(issues, item.line, `${field}[${i}]`, `${field} 第 ${i + 1} 项要写成一段文字，已忽略`, '每一项写一个短语', anchor);
+      return;
+    }
+    const ok = checkedText(text, item.line, `${field}[${i}]`, PROJECT_TEXT_MAX_CHARS, issues, anchor);
+    if (ok !== null) out.push(ok);
+  });
+  return out;
+}
+
+/** 只能取几个固定值之一（project.automation、approval 的子字段）：写错给警告、返回 null。 */
+function softEnum<T extends string>(
+  entry: YEntry | undefined,
+  field: string,
+  allowed: readonly T[],
+  hint: string,
+  issues: IssueCollector,
+  anchor: DocsAnchor,
+): T | null {
+  if (!entry || isEmptyValue(entry.value)) return null;
+  const text = scalarString(entry.value);
+  if (text && (allowed as readonly string[]).includes(text)) return text as T;
+  softIgnore(issues, entry.value.line, field, text ? `${field}「${text}」不认识，已忽略` : `${field} 要写成一个单词，已忽略`, hint, anchor);
+  return null;
+}
+
+/** 事项的 project：这件事作为项目的阶段、环境、自动化等级和授权范围。一项都没读出来时为 null。 */
+function readProject(entry: YEntry | undefined, issues: IssueCollector): ProjectInfo | null {
+  if (!entry || isEmptyValue(entry.value)) return null;
+  const v = entry.value;
+  if (v.kind !== 'map') {
+    softIgnore(issues, v.line, 'project', 'project 要写成一组字段（phase、env、automation……），这一段已忽略', `例如：\n${PROJECT_EXAMPLE}`, 'project');
+    return null;
+  }
+  for (const e of v.entries) {
+    if (!(PROJECT_FIELDS as readonly string[]).includes(e.key)) {
+      issues.warn('unknown_field', `project 里的字段 ${e.key} 不认识，已忽略`, 'project', {
+        line: e.line,
+        field: `project.${e.key}`,
+        hint: `project 支持的字段：${PROJECT_FIELDS.join('、')}`,
+      });
+    }
+  }
+  const f = entriesOf(v);
+  const project: ProjectInfo = {
+    phase: softText(f.get('phase'), 'project.phase', PROJECT_TEXT_MAX_CHARS, issues, 'project'),
+    env: softList(f.get('env'), 'project.env', issues, 'project'),
+    automation: softEnum(f.get('automation'), 'project.automation', AUTOMATION_LEVELS, AUTOMATION_HINT, issues, 'project'),
+    allowed: softList(f.get('allowed'), 'project.allowed', issues, 'project'),
+    manual: softList(f.get('manual'), 'project.manual', issues, 'project'),
+    scope: softText(f.get('scope'), 'project.scope', PROJECT_SCOPE_MAX_CHARS, issues, 'project'),
+    policyRev: softText(f.get('policy_rev'), 'project.policy_rev', PROJECT_TEXT_MAX_CHARS, issues, 'project'),
+  };
+  const empty =
+    project.phase === null &&
+    project.env.length === 0 &&
+    project.automation === null &&
+    project.allowed.length === 0 &&
+    project.manual.length === 0 &&
+    project.scope === null &&
+    project.policyRev === null;
+  return empty ? null : project;
+}
+
+/**
+ * 方案的 approval：要用户批准的是什么动作、对什么做、同意后谁去做、风险多大。
+ * 硬边界动作（合入、正式发布、生产上线、生产写入、权限、新建 Agent、扩大范围、对外承诺）的 executor 一律是 owner；
+ * 写了 agent 给警告 owner_only。action 不认识时按 other（同意后谁做没写时也按 owner：拿不准就留给用户）。
+ */
+function readApproval(entry: YEntry | undefined, issues: IssueCollector): ApprovalInfo | null {
+  if (!entry || isEmptyValue(entry.value)) return null;
+  const v = entry.value;
+  if (v.kind !== 'map') {
+    softIgnore(issues, v.line, 'approval', 'approval 要写成 { action, target, executor, risk }，这一段已忽略', `例如：${APPROVAL_EXAMPLE}`, 'approval');
+    return null;
+  }
+  for (const e of v.entries) {
+    if (!(APPROVAL_FIELDS as readonly string[]).includes(e.key)) {
+      issues.warn('unknown_field', `approval 里的字段 ${e.key} 不认识，已忽略`, 'approval', {
+        line: e.line,
+        field: `approval.${e.key}`,
+        hint: `approval 支持的字段：${APPROVAL_FIELDS.join('、')}`,
+      });
+    }
+  }
+  const f = entriesOf(v);
+  const actionEntry = f.get('action');
+  if (!actionEntry || isEmptyValue(actionEntry.value)) {
+    softIgnore(issues, v.line, 'approval.action', 'approval 缺少 action，这一段已忽略', `${APPROVAL_ACTION_HINT}。例如：${APPROVAL_EXAMPLE}`, 'approval');
+    return null;
+  }
+  const action = softEnum(actionEntry, 'approval.action', APPROVAL_ACTIONS, `${APPROVAL_ACTION_HINT}；这次按 other 显示`, issues, 'approval') ?? 'other';
+  const hardBoundary = isHardBoundaryAction(action);
+  const executorEntry = f.get('executor');
+  const written = softEnum(executorEntry, 'approval.executor', APPROVAL_EXECUTORS, EXECUTOR_HINT, issues, 'approval');
+  if (hardBoundary && written === 'agent' && executorEntry) {
+    issues.warn('owner_only', `approval.action「${action}」是硬边界，只能由用户本人手动做，executor 按 owner 显示`, 'approval', {
+      line: executorEntry.value.line,
+      field: 'approval.executor',
+      hint: '硬边界动作用户同意也只表示确认，你不能自己执行；把 executor 改成 owner 或删掉这一行',
+    });
+  }
+  const executor = hardBoundary ? 'owner' : (written ?? (action === 'other' ? 'owner' : 'agent'));
+  return {
+    action,
+    target: softText(f.get('target'), 'approval.target', APPROVAL_TARGET_MAX_CHARS, issues, 'approval'),
+    executor,
+    risk: softEnum(f.get('risk'), 'approval.risk', APPROVAL_RISKS, RISK_HINT, issues, 'approval'),
+    hardBoundary,
+  };
 }
 
 /** 预期多久更新一次的写法：数字加 m / h / d。 */

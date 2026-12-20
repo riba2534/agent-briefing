@@ -18,6 +18,7 @@ import { loadErrorView, type LoadErrorKind } from './load-error';
 import { FROM_QUEUE } from './PageQueue';
 import { ReviewView } from './ReviewView';
 import { ItemBar } from '../live/ItemBar';
+import { ApprovalBar } from '../live/project';
 import { LiveView } from '../live/LiveView';
 import { BoxScope } from './blocks/Box';
 import { detailMatchesRoute, liveDetailPath } from '../live/refetch';
@@ -203,7 +204,14 @@ export default function ReviewPage() {
             advancedFrom={advancedFrom}
             onAdvancedDismiss={dismissAdvanced}
             onFreshDetail={freshDetail}
-            itemBar={detail.item ? <ItemBar card={detail.item} /> : undefined}
+            itemBar={
+              detail.item || parsed.frontMatter?.approval ? (
+                <>
+                  {detail.item ? <ItemBar card={detail.item} /> : null}
+                  {parsed.frontMatter?.approval ? <ApprovalBar approval={parsed.frontMatter.approval} /> : null}
+                </>
+              ) : undefined
+            }
           />
         ) : (
           <StatePad title="这一版的内容无法解析" sub="请让 Agent 重新发布这一版。" />

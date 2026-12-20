@@ -12,6 +12,7 @@ import type {
   PageDetailResponse,
   PageListResponse,
   PageResponse,
+  ProjectTimelineResponse,
   ReviewDTO,
   ReviewMutationResponse,
 } from '../../shared/web-api';
@@ -24,6 +25,7 @@ import { isStatusFilter, listPagesForWeb } from '../pages/listing';
 import { handOver, reopenReview, saveDraft, submitReview } from '../pages/review';
 import { createAnnotation, deleteAnnotation, resolveAnnotation, updateAnnotation } from '../pages/annotations';
 import { markNotesSeen, normalizeUpTo } from '../pages/notes';
+import { projectTimeline } from '../pages/timeline';
 
 const versionSchema = z.number().int().min(1);
 const answerSchema = z.object({
@@ -118,6 +120,12 @@ export function webPageRoutes(deps: AppDeps): Hono<AppEnv> {
     const version = parsePositiveInt(c.req.query('version'));
     if (version === null) throw notFound('version_not_found', '版本号不合法');
     return c.json<PageDetailResponse>(getPageDetail(deps, page, version));
+  });
+
+  /** 事项的项目时间线（只读，从现有的版本、进展、挂着的方案汇报和批阅记录拼出来）。 */
+  app.get('/pages/:pageId/timeline', requireUser, (c) => {
+    const page = getOwnedPage(db, currentUser(c), c.req.param('pageId'));
+    return c.json<ProjectTimelineResponse>(projectTimeline(deps, page, { limit: c.req.query('limit'), before: c.req.query('before') }));
   });
 
   app.put('/pages/:pageId/review/draft', requireUser, async (c) => {

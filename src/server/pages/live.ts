@@ -9,13 +9,14 @@
 import type { AppDeps } from '../context';
 import type { Db } from '../db/db';
 import type { PageRow, ReviewRow } from '../auth/rows';
-import { isLiveType, type LivePageType, type PageType } from '../../shared/briefing/types';
+import { isLiveType, type ApprovalInfo, type LivePageType, type PageType } from '../../shared/briefing/types';
 import { isStale, recentOrder } from '../../shared/live';
 import type { BoardResponse, LiveCardDTO, LiveDetailDTO, PageNotesSummaryDTO, RelatedPageDTO } from '../../shared/web-api';
 import { effectiveStatus, pageUrl } from './common';
 import { PAGE_LIST_SELECT, type PageListRow } from './dto';
 import { noteSummaries } from './notes';
 import { currentPageType, typeField } from './page-type';
+import { agentApproval, agentProject } from './project';
 import { reviewVerdict } from './verdict';
 import { stateSinceOf, versionFields } from './version-fields';
 
@@ -33,13 +34,14 @@ function latestProgress(db: Db, pageIds: string[]): Map<string, string> {
   return out;
 }
 
-/** 待处理队列里的一份（未归档、pending），最早来的在前；item 是它挂的事项 slug。 */
+/** 待处理队列里的一份（未归档、pending），最早来的在前；item 是它挂的事项 slug，approval 是方案的审批信息。 */
 interface QueuedPage {
   id: string;
   slug: string | null;
   title: string;
   type: 'plan' | 'report';
   item: string | null;
+  approval: ApprovalInfo | null;
 }
 
 /**
@@ -55,8 +57,10 @@ function pendingQueue(db: Db, spaceId: string, item?: string): QueuedPage[] {
     const type = currentPageType(db, r);
     // 启动时已经把活页放回 collected（见 settleLivePages）；万一还有，不算进队列
     if (isLiveType(type)) continue;
-    const of = versionFields(db, r.id, r.current_version).item;
-    if (item === undefined || of === item) picked.set(r.id, { id: r.id, slug: r.slug, title: r.title, type, item: of });
+    const f = versionFields(db, r.id, r.current_version);
+    const of = f.item;
+    const approval = type === 'plan' ? f.approval : null;
+    if (item === undefined || of === item) picked.set(r.id, { id: r.id, slug: r.slug, title: r.title, type, item: of, approval });
   }
   if (picked.size === 0) return [];
   return db
@@ -74,7 +78,7 @@ function pendingByItem(queue: QueuedPage[]): Map<string, LiveCardDTO['pending']>
   for (const q of queue) {
     if (!q.item) continue;
     const list = out.get(q.item) ?? [];
-    list.push({ id: q.id, title: q.title, type: q.type });
+    list.push({ id: q.id, title: q.title, type: q.type, approval: q.approval });
     out.set(q.item, list);
   }
   return out;
@@ -113,6 +117,7 @@ function toCard(db: Db, row: PageListRow, type: LivePageType, ctx: CardContext):
     archived: row.archived_at !== null,
     pending: item && row.slug ? (ctx.pending.get(row.slug) ?? []) : [],
     notes: ctx.notes.get(row.id) ?? null,
+    project: item ? f.project : null,
   };
 }
 
@@ -157,6 +162,12 @@ function liveRowsOfSpace(db: Db, spaceId: string): { row: PageListRow; type: Liv
   });
 }
 
+/** 待处理队列里带审批信息的方案几份、其中同意后要用户本人手动做的几份。 */
+function approvalCounts(queue: QueuedPage[]): { approvals: number; ownerActions: number } {
+  const withApproval = queue.filter((q) => q.approval !== null);
+  return { approvals: withApproval.length, ownerActions: withApproval.filter((q) => q.approval!.executor === 'owner').length };
+}
+
 /** 看板和算它用的待处理队列。 */
 function boardOf(deps: AppDeps, spaceId: string): { board: BoardResponse; queue: QueuedPage[] } {
   const queue = pendingQueue(deps.db, spaceId);
@@ -164,7 +175,12 @@ function boardOf(deps: AppDeps, spaceId: string): { board: BoardResponse; queue:
   const board = {
     displays: cards.filter((c) => c.type === 'display'),
     items: cards.filter((c) => c.type === 'item'),
-    pending: { count: queue.length, reports: queue.filter((q) => q.type === 'report').length, first: queue[0]?.id ?? null },
+    pending: {
+      count: queue.length,
+      reports: queue.filter((q) => q.type === 'report').length,
+      first: queue[0]?.id ?? null,
+      ...approvalCounts(queue),
+    },
   };
   return { board, queue };
 }
@@ -197,11 +213,13 @@ function agentCard(deps: AppDeps, card: LiveCardDTO, slugs: Map<string, string |
     next: card.next,
     due: card.due,
     state_since: card.stateSince,
+    project: agentProject(card.project ?? null),
     pending_pages: card.pending.map((p) => ({
       id: p.id,
       slug: slugs.get(p.id) ?? null,
       title: p.title,
       ...typeField(p.type),
+      approval: agentApproval(p.approval ?? null),
       url: pageUrl(deps, p.id),
     })),
   };
@@ -222,11 +240,18 @@ export function boardForAgent(deps: AppDeps, spaceId: string) {
     next = '更新某件事：PUT /api/v1/pages/<slug>（内容不变不会产生新版本）；只是有进展：POST /api/v1/pages/<slug>/notes。需要用户拍板时另发方案，用 item: <事项的 slug> 挂上去。';
     if (stale > 0) next += ` 有 ${stale} 张卡片可能过时（stale: true），有新情况就更新它们。`;
     if (needsYou > 0) next += ` 有 ${needsYou} 件在等用户（state: needs_you）。`;
+    const owner = board.pending.ownerActions ?? 0;
+    if (owner > 0) next += ` 待处理里有 ${owner} 份审批同意后要用户本人手动做（approval.executor: owner），拿到同意也不要自己执行。`;
   }
   return {
     items,
     displays,
-    pending: { count: board.pending.count, reports: board.pending.reports },
+    pending: {
+      count: board.pending.count,
+      reports: board.pending.reports,
+      approvals: board.pending.approvals ?? 0,
+      owner_actions: board.pending.ownerActions ?? 0,
+    },
     next,
   };
 }
@@ -271,6 +296,7 @@ function relatedPages(db: Db, spaceId: string, slug: string): RelatedPageDTO[] {
       version: row.current_version,
       publishedAt: row.published_at,
       verdict: review ? reviewVerdict(review) : null,
+      approval: type === 'plan' ? versionFields(db, row.id, row.current_version).approval : null,
     });
   }
   const pendingFirst = (p: RelatedPageDTO) => (p.status === 'pending' ? 0 : 1);

@@ -61,6 +61,8 @@ describe('fixtures/example.md', () => {
       due: null,
       refresh: null,
       item: null,
+      project: null,
+      approval: null,
     });
   });
 

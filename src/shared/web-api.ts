@@ -5,11 +5,13 @@
 import type {
   AnnotationAnchor,
   AnnotationKind,
+  ApprovalInfo,
   BaseVerdict,
   DecisionAnswer,
   ItemState,
   LivePageType,
   PageType,
+  ProjectInfo,
   QuickVerdict,
   ReviewAnswers,
   StageInfo,
@@ -360,6 +362,11 @@ export interface PageListItemDTO {
    * 没有交过任何一题时不返回；旧服务端不返回。
    */
   handover?: PageHandoverSummaryDTO;
+  /**
+   * 方案的审批信息（front matter 的 approval：动作、对象、同意后谁做、风险），硬边界动作的 executor 一律是 owner。
+   * 没写、不是方案时不返回；旧服务端不返回。
+   */
+  approval?: ApprovalInfo;
 }
 
 export interface PageHandoverSummaryDTO {
@@ -580,10 +587,12 @@ export interface LiveCardDTO {
   stale: boolean;
   /** 已归档（看板上不出现；活页详情、事项条上要说明）。 */
   archived: boolean;
-  /** 挂在这件事项下、还在待处理队列里的方案和汇报（最早来的在前）。展示页为空数组。 */
-  pending: { id: string; title: string; type: 'plan' | 'report' }[];
+  /** 挂在这件事项下、还在待处理队列里的方案和汇报（最早来的在前）。展示页为空数组。approval 是方案的审批信息（没写为 null，旧服务端不返回）。 */
+  pending: { id: string; title: string; type: 'plan' | 'report'; approval?: ApprovalInfo | null }[];
   /** Agent 的回复和进展的摘要（unseen 是机主还没看过的条数）；没有为 null。 */
   notes: PageNotesSummaryDTO | null;
+  /** 事项的项目信息（front matter 的 project，Agent 本地策略的展示副本）；没写、展示页为 null；旧服务端不返回。 */
+  project?: ProjectInfo | null;
 }
 
 /** 挂在某件事项下的一份方案或汇报（活页详情的「相关页面」）。 */
@@ -597,6 +606,8 @@ export interface RelatedPageDTO {
   publishedAt: string;
   /** 当前版本已经提交的结论；还没提交为 null。 */
   verdict: Verdict | null;
+  /** 方案当前版本的审批信息；没写、汇报为 null；旧服务端不返回。 */
+  approval?: ApprovalInfo | null;
 }
 
 export interface LiveDetailDTO {
@@ -614,8 +625,86 @@ export interface BoardResponse {
   displays: LiveCardDTO[];
   /** 事项，最近更新的在前。 */
   items: LiveCardDTO[];
-  /** 待处理的方案和汇报：份数、其中汇报几份、队首（最早来的一份，「开始处理」打开它；没有为 null）。 */
-  pending: { count: number; reports: number; first: string | null };
+  /**
+   * 待处理的方案和汇报：份数、其中汇报几份、队首（最早来的一份，「开始处理」打开它；没有为 null）。
+   * approvals：其中带审批信息（approval）的方案几份；ownerActions：其中同意后要你本人手动做的几份（硬边界动作都算）。旧服务端不返回这两个。
+   */
+  pending: { count: number; reports: number; first: string | null; approvals?: number; ownerActions?: number };
+}
+
+/* ---------------- 项目时间线 ---------------- */
+
+/**
+ * 时间线上的一条：
+ * - item_version：事项发了一版（第 1 版是「建立」）；changes 是这一版写的「改了什么」。
+ * - state_change：事项的 state 变了（from → to）。
+ * - project_change：项目的阶段、环境、自动化等级或策略版本变了（changed 列出变了的字段和前后的值）。
+ * - progress：Agent 写的一条进展（POST …/notes 不带 reply_to）。
+ * - page_published：挂在这件事项下的方案、汇报发了一版。
+ * - review_batch：用户按题先交了几题。
+ * - review_submitted：用户提交了结论（汇报是「已阅」）。
+ * - review_collected：Agent 取走了结果。
+ * - page_archived：挂在下面的方案、汇报被归档。
+ */
+export type TimelineEventKind =
+  | 'item_version'
+  | 'state_change'
+  | 'project_change'
+  | 'progress'
+  | 'page_published'
+  | 'review_batch'
+  | 'review_submitted'
+  | 'review_collected'
+  | 'page_archived';
+
+/** project_change 里变了的一项。 */
+export interface ProjectFieldChange {
+  field: 'phase' | 'env' | 'automation' | 'policy_rev';
+  from: string | null;
+  to: string | null;
+}
+
+/** 时间线上一条记录里提到的方案、汇报。 */
+export interface TimelinePageRef {
+  id: string;
+  slug: string | null;
+  title: string;
+  type: 'plan' | 'report';
+}
+
+export interface TimelineEventDTO {
+  /** 稳定的 id（同一条记录每次都一样），翻页游标用它。 */
+  id: string;
+  kind: TimelineEventKind;
+  /** 发生时间（ISO 8601 UTC）。 */
+  at: string;
+  /** 一句话说明，例如「发布第 3 版」「Agent 在做 → 等你」「你同意了：备份保留多久」。 */
+  title: string;
+  /** 补充：这一版的 changes、进展的正文、按题交的几题……；没有为 null。 */
+  detail: string | null;
+  /** 事项或挂着的页面的第几版；进展是写的时候页面的版本。 */
+  version: number | null;
+  /** state_change 的前后状态。 */
+  state?: { from: ItemState | null; to: ItemState | null };
+  /** project_change 变了的字段。 */
+  changed?: ProjectFieldChange[];
+  /** 挂着的方案、汇报（page_published、review_*、page_archived）。 */
+  page?: TimelinePageRef;
+  /** review_submitted 的结论（汇报是 acknowledged）。 */
+  verdict?: Verdict | 'acknowledged';
+  /** page_published 那一版方案的审批信息。 */
+  approval?: ApprovalInfo | null;
+  /** 进展带的链接（只有 http(s)；label 为 null 时显示域名）。 */
+  links?: { url: string; label: string | null }[];
+}
+
+/**
+ * GET /api/web/pages/:pageId/timeline?limit=&before=：事项的时间线，新的在前。
+ * nextCursor 是下一页（更早的）的游标，传给 before；没有更早的为 null。只有事项有时间线（别的类型 400 not_item）。
+ */
+export interface ProjectTimelineResponse {
+  events: TimelineEventDTO[];
+  nextCursor: string | null;
 }
 
 /** 交给 Agent 的一题。 */

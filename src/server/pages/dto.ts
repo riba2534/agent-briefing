@@ -54,6 +54,7 @@ export function toPageListItem(
     publishedAt: row.published_at,
     type,
     ...(type === 'item' ? itemStateField(db, row) : {}),
+    ...(type === 'plan' ? planApprovalField(db, row) : {}),
     notes,
     ...(handover ? { handover } : {}),
   };
@@ -63,6 +64,12 @@ export function toPageListItem(
 function itemStateField(db: Db, row: PageListRow): Pick<PageListItemDTO, 'state'> {
   const state = versionFields(db, row.id, row.current_version).state;
   return state ? { state } : {};
+}
+
+/** 方案的列表项带上审批信息（待处理列表上显示动作、风险、谁去做）；没写时不带。 */
+function planApprovalField(db: Db, row: PageListRow): Pick<PageListItemDTO, 'approval'> {
+  const approval = versionFields(db, row.id, row.current_version).approval;
+  return approval ? { approval } : {};
 }
 
 export function loadPageListItem(db: Db, pageId: string): PageListItemDTO {

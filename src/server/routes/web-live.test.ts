@@ -49,7 +49,7 @@ describe('GET /api/web/spaces/:spaceId/board', () => {
     const board = await webGet<BoardResponse>(t, alice, `/api/web/spaces/${alice.space.id}/board`);
     expect(board.items.map((c) => c.id)).toEqual([working.page.id, item.page.id]);
     expect(board.displays.map((c) => c.id)).toEqual([display.page.id]);
-    expect(board.pending).toEqual({ count: 2, reports: 1, first: plan.page.id });
+    expect(board.pending).toEqual({ count: 2, reports: 1, first: plan.page.id, approvals: 0, ownerActions: 0 });
     const card = board.items[1]!;
     expect(card).toMatchObject({
       slug: 'db-backup',
@@ -62,8 +62,9 @@ describe('GET /api/web/spaces/:spaceId/board', () => {
       refresh: '1d',
       stale: false,
       archived: false,
-      pending: [{ id: plan.page.id, title: '数据库每日备份方案', type: 'plan' }],
+      pending: [{ id: plan.page.id, title: '数据库每日备份方案', type: 'plan', approval: null }],
       notes: null,
+      project: null,
     });
     expect(card.stateSince).toBe(card.publishedAt);
     expect(card.lastUpdate).toBe(card.publishedAt);

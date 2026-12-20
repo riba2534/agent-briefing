@@ -4,9 +4,20 @@
  * 卡片整张可点（标题链接铺满卡片），挂在事项下待处理的页面另有自己的链接，点了直达那一页。
  */
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { ITEM_STATE_LABEL } from '../../shared/briefing/types';
-import { BOARD_COLUMNS, boardColumns, durationText, type BoardColumn } from '../../shared/live';
+import {
+  BOARD_COLUMNS,
+  BOARD_FILTER_LABEL,
+  BOARD_FILTERS,
+  boardColumns,
+  boardFilterCounts,
+  durationText,
+  filterBoardItems,
+  parseBoardFilter,
+  type BoardColumn,
+  type BoardFilter,
+} from '../../shared/live';
 import type { BoardResponse, LiveCardDTO, SpaceDTO } from '../../shared/web-api';
 import { Crumbs } from '../components/Crumbs';
 import type { ApiResource } from '../components/hooks';
@@ -17,6 +28,7 @@ import { FROM_QUEUE } from '../review/PageQueue';
 import { useSession } from '../session';
 import { StatusMark } from '../ui/StatusChip';
 import { DueLine, StageMini, StateLabel, UnseenNotes, UpdatedLine } from './parts';
+import { ApprovalChips, ProjectBadges } from './project';
 import '../styles/board.css';
 
 /** 已完结展开后最多列出几件（最近更新的在前）。 */
@@ -30,29 +42,36 @@ const COLUMN_EMPTY: Record<BoardColumn, string> = {
   on_hold: '没有先放着的事',
 };
 
-/** 挂在事项下、还在待处理队列里的页面：一份时直接写标题，多份时写份数；点了打开最早来的那份。 */
+/**
+ * 挂在事项下、还在待处理队列里的页面：一份时直接写标题，多份时写份数；点了打开最早来的那份。
+ * 方案带审批信息时，一份就标动作和谁去做（你手动做用琥珀色），多份就标其中几份是审批。
+ */
 function PendingLink({ card }: { card: LiveCardDTO }) {
   const first = card.pending[0];
   if (!first) return null;
   const n = card.pending.length;
+  const approval = n === 1 ? (first.approval ?? null) : null;
+  const approvals = card.pending.filter((p) => p.approval).length;
   return (
     <Link className="lv-pending" to={pageHref(first.id)} state={FROM_QUEUE} title={card.pending.map((p) => p.title).join('\n')}>
       <StatusMark kind="needs" />
       <span className="lv-pending-text">{n === 1 ? `待处理：${first.title}` : `${n} 份待处理`}</span>
+      {approval ? <ApprovalChips approval={approval} compact /> : n > 1 && approvals > 0 ? <span className="chip ap-count">其中 {approvals} 份审批</span> : null}
     </Link>
   );
 }
 
-/** 事项卡。waited 为 true 时（等你一列）显示已经等了多久。 */
+/** 事项卡。waited 为 true 时（等你一列）显示已经等了多久。是项目时标出阶段、环境、自动化等级。 */
 function ItemCard({ card, waited = false, now }: { card: LiveCardDTO; waited?: boolean; now?: Date }) {
   const since = waited && card.stateSince ? Date.parse(card.stateSince) : NaN;
   return (
-    <article className={`lv-card${card.state === 'needs_you' ? ' is-needs' : ''}`} data-card={card.id}>
+    <article className={`lv-card${card.state === 'needs_you' ? ' is-needs' : ''}${card.project ? ' is-project' : ''}`} data-card={card.id}>
       <h3 className="lv-title">
         <Link className="lv-open" to={pageHref(card.id)}>
           {card.title || '（无标题）'}
         </Link>
       </h3>
+      <ProjectBadges project={card.project} />
       {card.stage && card.stage.steps.length > 0 ? <StageMini stage={card.stage} /> : null}
       {card.summary ? <p className="lv-summary">{card.summary}</p> : null}
       {card.next ? (
@@ -116,11 +135,47 @@ function DoneSection({ items, now }: { items: LiveCardDTO[]; now?: Date }) {
   );
 }
 
-/** 看板正文（数据已经取回）。 */
-export function BoardBody({ spaceId, board, now }: { spaceId: string; board: BoardResponse; now?: Date }) {
+/** 待处理提示条的第二行里审批的说法：「其中 2 份审批，1 份要你本人做」；没有审批为 null。 */
+export function approvalSummary(p: BoardResponse['pending']): string | null {
+  const n = p.approvals ?? 0;
+  if (n <= 0) return null;
+  const owner = p.ownerActions ?? 0;
+  return owner > 0 ? `其中 ${n} 份审批，${owner} 份要你本人做` : `其中 ${n} 份审批`;
+}
+
+/** 只看项目、按自动化等级看的筛选条（地址栏 ?filter=），看板上有项目时才出现。 */
+function FilterBar({ items, filter }: { items: LiveCardDTO[]; filter: BoardFilter }) {
+  const counts = boardFilterCounts(items);
+  if (counts.project === 0) return null;
+  const options = BOARD_FILTERS.filter((f) => f === 'all' || f === 'project' || counts[f] > 0 || f === filter);
+  return (
+    <nav className="bd-filter" aria-label="筛选看板">
+      {options.map((f) => (
+        <Link
+          key={f}
+          replace
+          className={`bd-filter-opt${f === filter ? ' on' : ''}`}
+          aria-current={f === filter ? 'true' : undefined}
+          to={f === 'all' ? '?' : `?filter=${f}`}
+          data-filter={f}
+        >
+          {BOARD_FILTER_LABEL[f]}
+          <span className="n">{counts[f]}</span>
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+/** 看板正文（数据已经取回）。filter 不传时按地址栏的 ?filter= 筛（只看项目、按自动化等级）。 */
+export function BoardBody({ spaceId, board, now, filter: forced }: { spaceId: string; board: BoardResponse; now?: Date; filter?: BoardFilter }) {
   const { publicUrl } = useSession();
-  const { columns, done } = boardColumns(board.items);
+  const [search] = useSearchParams();
+  const filter = forced ?? parseBoardFilter(search.get('filter'));
+  const items = filterBoardItems(board.items, filter);
+  const { columns, done } = boardColumns(items);
   const p = board.pending;
+  const approvalsText = approvalSummary(p);
   const banner =
     p.count > 0 && p.first ? (
       <div className="banner warn bd-pending" role="status">
@@ -129,7 +184,10 @@ export function BoardBody({ spaceId, board, now }: { spaceId: string; board: Boa
         </span>
         <div className="grow">
           <b>{p.count} 份等你处理</b>
-          <div className="sub">{pendingSummary({ pending: p.count, pendingReports: p.reports })}</div>
+          <div className="sub">
+            {pendingSummary({ pending: p.count, pendingReports: p.reports })}
+            {approvalsText ? ` · ${approvalsText}` : ''}
+          </div>
         </div>
         <div className="acts">
           <Link className="btn sm primary" to={pageHref(p.first)} state={FROM_QUEUE}>
@@ -164,7 +222,8 @@ export function BoardBody({ spaceId, board, now }: { spaceId: string; board: Boa
   return (
     <div className="board">
       {banner}
-      {board.displays.length > 0 ? (
+      <FilterBar items={board.items} filter={filter} />
+      {filter === 'all' && board.displays.length > 0 ? (
         <section className="bd-section" aria-label="展示">
           <h2 className="bd-h">展示</h2>
           <div className="bd-grid">

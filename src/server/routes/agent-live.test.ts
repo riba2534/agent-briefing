@@ -61,6 +61,7 @@ describe('发布活页', () => {
       stage: { steps: ['调研', '出方案', '实施', '验收'], current: '出方案' },
       next: '在「备份保留多久」那份方案里选 30 天还是 90 天',
       due: '2026-12-20',
+      project: null,
     });
     expect(r.next).toContain('PUT /api/v1/pages/db-backup');
     expect(status(t, r.page.id)).toBe('collected');
@@ -248,13 +249,15 @@ describe('GET /api/v1/board', () => {
       refresh: '1d',
       stale: false,
       state_since: t2,
-      pending_pages: [{ id: plan.page.id, slug: 'retention', title: '数据库每日备份方案', url: `https://briefing.example.com/p/${plan.page.id}` }],
+      pending_pages: [{ id: plan.page.id, slug: 'retention', title: '数据库每日备份方案', approval: null, url: `https://briefing.example.com/p/${plan.page.id}` }],
     });
+    expect(card.project).toBeNull();
     expect(card.updated_at > t2).toBe(true);
     expect(t0 < t1).toBe(true);
     expect(r.body.displays).toEqual([expect.objectContaining({ slug: 'feishu-digest', type: 'display', refresh: '4h', stale: false })]);
     expect(r.body.displays[0]).not.toHaveProperty('state');
-    expect(r.body.pending).toEqual({ count: 1, reports: 0 });
+    expect(r.body.displays[0]).not.toHaveProperty('project');
+    expect(r.body.pending).toEqual({ count: 1, reports: 0, approvals: 0, owner_actions: 0 });
     expect(r.body.next).toContain('在等用户');
   });
 
