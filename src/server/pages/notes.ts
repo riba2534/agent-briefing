@@ -55,8 +55,8 @@ export interface AgentNoteJson {
 
 /* ---------------- 读取 ---------------- */
 
-/** links 列：JSON 损坏或某一项不合法时跳过，不让详情和结果 500。 */
-function parseLinks(json: string): NoteLink[] {
+/** links 列：JSON 损坏或某一项不合法时跳过，不让详情和结果 500。时间线也用它。 */
+export function parseLinks(json: string): NoteLink[] {
   try {
     const v = JSON.parse(json) as unknown;
     if (!Array.isArray(v)) return [];

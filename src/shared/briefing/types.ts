@@ -108,6 +108,137 @@ export const RELATED_LINKS_MAX = 10;
 /** 相关链接的 label 最多几个字。 */
 export const RELATED_LINK_LABEL_MAX = 60;
 
+/**
+ * 项目的自动化等级（事项 front matter 的 project.automation），只对当前阶段和环境生效：
+ * manual 手动（只在被问时做只读准备）、assist 半自动（自动做可逆的准备，对外、生产、合入等由用户把关）、
+ * full 全自动（在已授权的阶段内接管完整工作流）。网站只展示，授权和执行以 Agent 本地的策略为准。
+ */
+export type AutomationLevel = 'manual' | 'assist' | 'full';
+
+export const AUTOMATION_LEVELS: readonly AutomationLevel[] = ['manual', 'assist', 'full'];
+
+export const AUTOMATION_LABEL: Record<AutomationLevel, string> = {
+  manual: '手动',
+  assist: '半自动',
+  full: '全自动',
+};
+
+/**
+ * 事项的项目信息（front matter 的 project）：这件事作为一个项目当前在哪个阶段、哪个环境、自动化等级和授权范围。
+ * 是 Agent 本地策略的展示副本：网站不执行、不改它，policyRev 用来核对显示的是本地哪一版策略。
+ */
+export interface ProjectInfo {
+  /** 当前阶段，例如「PPE 联调」；没写为 null。 */
+  phase: string | null;
+  /** 当前环境（可以有几个）；没写为空数组。 */
+  env: string[];
+  automation: AutomationLevel | null;
+  /** 当前阶段自动允许的动作（短语）。 */
+  allowed: string[];
+  /** 当前阶段始终由用户手动做的动作（短语）；硬边界动作（见 HARD_BOUNDARY_ACTIONS）不管写没写都由用户做。 */
+  manual: string[];
+  /** 授权范围的一句话说明；没写为 null。 */
+  scope: string | null;
+  /** 本地策略的版本号（原样的文字）；没写为 null。 */
+  policyRev: string | null;
+}
+
+/** project 各字段的上限。 */
+export const PROJECT_TEXT_MAX_CHARS = 60;
+export const PROJECT_LIST_MAX = 20;
+export const PROJECT_SCOPE_MAX_CHARS = 300;
+
+/**
+ * 审批动作（方案 front matter 的 approval.action）。前几种是硬边界：不管 executor 写什么，一律由用户本人手动做，
+ * Agent 拿到「同意」也只表示用户已确认，不能自己执行。其余是 Agent 在用户同意后可以去做的事。
+ */
+export type ApprovalAction =
+  | 'merge'
+  | 'release'
+  | 'prod_deploy'
+  | 'prod_write'
+  | 'permission'
+  | 'new_agent'
+  | 'scope_expand'
+  | 'external_commitment'
+  | 'phase_change'
+  | 'test_deploy'
+  | 'external_message'
+  | 'other';
+
+export const APPROVAL_ACTIONS: readonly ApprovalAction[] = [
+  'merge',
+  'release',
+  'prod_deploy',
+  'prod_write',
+  'permission',
+  'new_agent',
+  'scope_expand',
+  'external_commitment',
+  'phase_change',
+  'test_deploy',
+  'external_message',
+  'other',
+];
+
+/** 硬边界动作：合入、正式发布、生产上线、生产写入、权限密钥、新建 Agent、扩大范围、对外承诺。 */
+export const HARD_BOUNDARY_ACTIONS: readonly ApprovalAction[] = [
+  'merge',
+  'release',
+  'prod_deploy',
+  'prod_write',
+  'permission',
+  'new_agent',
+  'scope_expand',
+  'external_commitment',
+];
+
+export const APPROVAL_ACTION_LABEL: Record<ApprovalAction, string> = {
+  merge: '合入',
+  release: '正式发布',
+  prod_deploy: '生产上线',
+  prod_write: '生产写入',
+  permission: '权限变更',
+  new_agent: '新建 Agent',
+  scope_expand: '扩大范围',
+  external_commitment: '对外承诺',
+  phase_change: '调整阶段或自动化等级',
+  test_deploy: '测试环境部署',
+  external_message: '对外沟通',
+  other: '其他',
+};
+
+export function isHardBoundaryAction(action: ApprovalAction): boolean {
+  return HARD_BOUNDARY_ACTIONS.includes(action);
+}
+
+/** 同意之后谁去做：agent 由 Agent 执行；owner 由用户本人手动做（同意只表示确认）。 */
+export type ApprovalExecutor = 'agent' | 'owner';
+
+export const APPROVAL_EXECUTORS: readonly ApprovalExecutor[] = ['agent', 'owner'];
+
+export const APPROVAL_EXECUTOR_LABEL: Record<ApprovalExecutor, string> = { agent: 'Agent 执行', owner: '你手动做' };
+
+export type ApprovalRisk = 'low' | 'medium' | 'high';
+
+export const APPROVAL_RISKS: readonly ApprovalRisk[] = ['low', 'medium', 'high'];
+
+export const APPROVAL_RISK_LABEL: Record<ApprovalRisk, string> = { low: '低风险', medium: '中风险', high: '高风险' };
+
+/** 方案的审批信息（front matter 的 approval）。executor 是生效后的：硬边界动作一律是 owner。 */
+export interface ApprovalInfo {
+  action: ApprovalAction;
+  /** 对什么做：仓库和 MR、环境、群……；没写为 null。 */
+  target: string | null;
+  executor: ApprovalExecutor;
+  risk: ApprovalRisk | null;
+  /** action 是不是硬边界（见 HARD_BOUNDARY_ACTIONS）。 */
+  hardBoundary: boolean;
+}
+
+/** approval.target 最多几个字。 */
+export const APPROVAL_TARGET_MAX_CHARS = 200;
+
 export interface FrontMatter {
   title: string;
   summary: string;
@@ -142,6 +273,10 @@ export interface FrontMatter {
   refresh: RefreshSpec | null;
   /** 方案、汇报挂在哪件事项上（事项的 slug）；活页或没写为 null。 */
   item: string | null;
+  /** 事项的项目信息；不是事项、没写或整段写错时为 null。 */
+  project: ProjectInfo | null;
+  /** 方案的审批信息；不是方案、没写或 action 写错时为 null。 */
+  approval: ApprovalInfo | null;
 }
 
 /** slug 规则：小写字母、数字、连字符，1–80 位，不能以连字符开头或结尾，不能以 pg_ 开头。 */

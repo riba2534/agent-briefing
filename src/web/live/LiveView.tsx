@@ -23,6 +23,7 @@ import { useForegroundRefresh } from '../ui/foreground';
 import { MarkLabel, StatusChip, StatusMark, TypeTag, VerdictChip } from '../ui/StatusChip';
 import { useToast } from '../ui/toast';
 import { DueLine, StageMini, StateLabel, UpdatedLine } from './parts';
+import { ApprovalChips, ProjectPanel, ProjectTimeline } from './project';
 import { LatestOnly, liveDetailPath, loadLatest } from './refetch';
 import '../styles/board.css';
 
@@ -40,7 +41,7 @@ export interface LiveViewProps {
 /** 正文里的选择题：活页不能有（发布时就拒收），万一有也不显示题目卡片。 */
 const noDecision = () => null;
 
-/** 挂在这件事下的一份方案或汇报：状态（或结论）、标题、摘要。 */
+/** 挂在这件事下的一份方案或汇报：状态（或结论）、标题、摘要；方案带审批信息时标动作、风险和谁去做。 */
 function RelatedRow({ page }: { page: RelatedPageDTO }) {
   return (
     <li>
@@ -53,6 +54,12 @@ function RelatedRow({ page }: { page: RelatedPageDTO }) {
             <TypeTag type={page.type} />
             {page.title || '（无标题）'}
           </span>
+          {page.approval ? (
+            <span className="lv-rel-approval">
+              <ApprovalChips approval={page.approval} />
+              {page.approval.target ? <span className="lv-rel-target">{page.approval.target}</span> : null}
+            </span>
+          ) : null}
           {page.summary ? <span className="lv-rel-sum">{page.summary}</span> : null}
         </span>
       </Link>
@@ -215,6 +222,7 @@ export function LiveView({ data, parsed, onGoVersion, onFreshDetail, requested }
                 <StageMini stage={fm.stage} />
               </div>
             ) : null}
+            {item && fm?.project ? <ProjectPanel project={fm.project} /> : null}
             {item && (fm?.next || fm?.due || Number.isFinite(waitedSince)) ? (
               <div className="lv-sec lv-head-next">
                 {fm?.next ? (
@@ -270,6 +278,10 @@ export function LiveView({ data, parsed, onGoVersion, onFreshDetail, requested }
                 <h2 className="lv-h">相关链接</h2>
                 <RelatedLinkList items={links} origin={origin} />
               </section>
+            ) : null}
+
+            {card.type === 'item' ? (
+              <ProjectTimeline pageId={pageId} refreshKey={`${data.page.currentVersion}:${card.lastUpdate}:${related.map((p) => `${p.id}.${p.version}.${p.status}`).join(',')}`} />
             ) : null}
           </div>
         </div>

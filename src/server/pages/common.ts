@@ -12,6 +12,7 @@ import { validCarriedFrom } from '../../shared/briefing/answers';
 import { isLiveType, type AnnotationAnchor, type LivePageType, type PageType, type ParsedBriefing, type ReviewAnswers } from '../../shared/briefing/types';
 import type { AnnotationPlacement, PageStatusDTO } from '../../shared/web-api';
 import { typeField } from './page-type';
+import { agentApproval, agentProject } from './project';
 import { VERDICT_KEY } from './verdict';
 import { versionFields } from './version-fields';
 
@@ -81,7 +82,8 @@ export function reportCollectHint(page: Pick<PageRow, 'id' | 'slug'>): string {
 
 /**
  * Agent API 响应里的 page 对象。type 是当前版本的类型，汇报时多一个 type: report。
- * 活页（事项、展示页）：status 是 live（已归档为 archived），带 type；事项另带 state、stage、next、due。
+ * 活页（事项、展示页）：status 是 live（已归档为 archived），带 type；事项另带 state、stage、next、due、project。
+ * 方案写了 approval 时多一个 approval（没写的方案和以前逐字相同）。
  */
 export function pageSummary(deps: AppDeps, page: PageRow, type: PageType) {
   const live = isLiveType(type);
@@ -94,7 +96,7 @@ export function pageSummary(deps: AppDeps, page: PageRow, type: PageType) {
     status: live ? liveAgentStatus(page) : agentStatus(deps.db, page),
     version: page.current_version,
     url: pageUrl(deps, page.id),
-    ...(live ? itemCardFields(deps.db, page, type) : {}),
+    ...(live ? itemCardFields(deps.db, page, type) : approvalField(deps.db, page, type)),
   };
 }
 
@@ -103,11 +105,18 @@ export function liveAgentStatus(page: Pick<PageRow, 'archived_at'>): 'live' | 'a
   return page.archived_at ? 'archived' : 'live';
 }
 
-/** Agent API 的活页对象里事项多带的卡片字段（state、stage、next、due）；展示页没有。 */
+/** Agent API 的活页对象里事项多带的卡片字段（state、stage、next、due、project）；展示页没有。 */
 export function itemCardFields(db: Db, page: Pick<PageRow, 'id' | 'current_version'>, type: LivePageType) {
   if (type !== 'item') return {};
   const f = versionFields(db, page.id, page.current_version);
-  return { state: f.state, stage: f.stage, next: f.next, due: f.due };
+  return { state: f.state, stage: f.stage, next: f.next, due: f.due, project: agentProject(f.project) };
+}
+
+/** 方案当前版本写了 approval 时的 { approval }；没写、不是方案时为空对象（响应和以前逐字相同）。 */
+export function approvalField(db: Db, page: Pick<PageRow, 'id' | 'current_version'>, type: PageType) {
+  if (type !== 'plan') return {};
+  const approval = agentApproval(versionFields(db, page.id, page.current_version).approval);
+  return approval ? { approval } : {};
 }
 
 /** 归档页面；已归档的不动。归档后不会再有结果，唤醒挂着的 review?wait=，让它们立即返回 archived。 */

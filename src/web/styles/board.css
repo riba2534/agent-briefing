@@ -98,6 +98,73 @@
 .item-bar.is-archived .ib-title{color:var(--ink-2)}
 .item-bar.is-archived .ib-summary{color:var(--ink-3)}
 
+/* ---------- 项目：看板卡片上的标签、事项页的项目信息、看板的筛选条 ---------- */
+.pj-badges{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.pj-badges .chip{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.chip.pj-phase{background:var(--fill-2);color:var(--ink)}
+.chip.pj-auto.is-full{background:var(--accent-weak);color:var(--accent-ink)}
+.chip.pj-auto.is-assist{background:var(--fill);color:var(--ink-2)}
+.chip.pj-auto.is-manual{background:transparent;box-shadow:inset 0 0 0 1px var(--edge-2);color:var(--ink-2)}
+.pj-panel{display:flex;flex-direction:column;gap:12px;padding:14px 18px 15px;border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-paper)}
+.pj-panel .ov-label{margin:0}
+.pj-grid{display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 150px), 1fr));gap:10px 18px;margin:0}
+.pj-grid > div{min-width:0}
+.pj-grid dt{color:var(--ink-3);font-size:var(--fs-xs);font-weight:600;letter-spacing:.02em}
+.pj-grid dd{margin:3px 0 0;color:var(--ink);font-size:var(--fs-sm);font-weight:560;overflow-wrap:anywhere}
+.pj-scope{margin:0;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.6;overflow-wrap:anywhere}
+.pj-list{display:flex;flex-direction:column;gap:6px;min-width:0}
+.pj-list ul{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.pj-list li{display:inline-flex;align-items:center;min-height:24px;padding:2px 10px;border-radius:var(--r-pill);background:var(--fill);color:var(--ink-2);font-size:var(--fs-xs);font-weight:560;line-height:1.5;overflow-wrap:anywhere}
+.pj-list.is-manual li{background:transparent;box-shadow:inset 0 0 0 1px var(--edge-2);color:var(--ink)}
+.pj-list li.pj-hard{color:var(--ink-2)}
+.pj-note{margin:0;color:var(--ink-3);font-size:var(--fs-xs);line-height:1.6}
+.bd-filter{display:flex;flex-wrap:wrap;gap:6px}
+.bd-filter-opt{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 12px;border-radius:var(--r-pill);background:var(--fill);color:var(--ink-2);font-size:var(--fs-sm);font-weight:560;text-decoration:none;transition:background var(--t-fast) var(--ease)}
+.bd-filter-opt:hover{background:var(--fill-2);color:var(--ink)}
+.bd-filter-opt.on{background:var(--ink);color:var(--paper)}
+.bd-filter-opt .n{font-variant-numeric:tabular-nums;opacity:.72}
+
+/* ---------- 审批：动作、风险、谁去做。琥珀色只给「你本人手动做」 ---------- */
+.ap-chips{display:inline-flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0}
+.chip.ap-action{background:var(--fill-2);color:var(--ink)}
+.chip.ap-action.is-hard{background:var(--paper);box-shadow:inset 0 0 0 1.5px var(--ink-2)}
+.chip.ap-risk.is-high{background:var(--red-weak);color:var(--red-ink)}
+.chip.ap-risk.is-medium{background:var(--orange-weak);color:var(--orange-ink)}
+.chip.ap-risk.is-low{background:var(--green-weak);color:var(--green-ink)}
+.chip.ap-exec{background:var(--fill);color:var(--ink-2)}
+.chip.ap-exec.is-owner{background:var(--amber-weak);color:var(--amber-ink);box-shadow:inset 0 0 0 1px var(--amber)}
+.chip.ap-count{background:var(--paper);color:var(--amber-ink)}
+.lv-pending .ap-chips{flex:none;margin-left:auto}
+.lv-pending .chip{height:20px}
+/* 带审批标签时标题至少留一截，放不下就让标签换到下一行，不把「待处理：标题」挤成省略号 */
+.lv-pending:has(.ap-chips, .ap-count){flex-wrap:wrap;row-gap:4px}
+.lv-pending:has(.ap-chips, .ap-count) .lv-pending-text{flex:1 1 9em}
+.ap-bar{display:flex;flex-direction:column;gap:6px;margin:0 0 var(--s-4);padding:12px 16px 13px;border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-paper)}
+.ap-bar.is-owner{box-shadow:inset 3px 0 0 var(--amber), var(--shadow-paper)}
+.ap-target{margin:0;color:var(--ink);font-size:var(--fs-sm);font-weight:560;overflow-wrap:anywhere}
+.ap-sub{margin:0;color:var(--ink-2);font-size:var(--fs-xs);line-height:1.6}
+.lv-rel-approval{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0}
+.lv-rel-target{color:var(--ink-2);font-size:var(--fs-xs);overflow-wrap:anywhere}
+.pl-approval{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px;min-width:0}
+.pl-approval-target{min-width:0;max-width:100%;color:var(--ink-3);font-size:var(--fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- 项目时间线：时间 · 记号 · 一句话（窄屏时间在上） ---------- */
+.pt-list{display:flex;flex-direction:column;margin:0;padding:0;list-style:none}
+.pt-item{display:grid;grid-template-columns:128px 14px minmax(0,1fr);gap:0 12px;padding:9px 0;border-top:1px solid var(--edge)}
+.pt-item:first-child{border-top:0}
+.pt-time{padding-top:1px;color:var(--ink-3);font-size:var(--fs-xs);font-variant-numeric:tabular-nums}
+.pt-dot{justify-self:center;width:9px;height:9px;margin-top:5px;border-radius:50%;background:var(--edge-2)}
+.pt-item.st-current .pt-dot{background:var(--accent)}
+.pt-item.st-done .pt-dot{background:var(--ink)}
+.pt-item.k-progress .pt-dot{background:var(--ink-3)}
+.pt-body{display:flex;flex-direction:column;gap:3px;min-width:0}
+.pt-title{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;color:var(--ink);font-size:var(--fs-sm);font-weight:560;line-height:1.55;overflow-wrap:anywhere}
+.pt-title a{color:var(--ink)}
+.pt-kind{color:var(--ink-3);font-size:var(--fs-xs);font-weight:600;letter-spacing:.02em}
+.pt-detail{margin:0;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.6;white-space:pre-line;overflow-wrap:anywhere}
+.pt-links{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:var(--fs-xs)}
+.pt-more{align-self:flex-start;margin-top:var(--s-2)}
+
 /* ---------- 窄屏 ---------- */
 @media (max-width:760px){
   .board{gap:var(--s-5)}
@@ -109,8 +176,13 @@
   .lv-head-summary{font-size:17px}
   .lv-rel{flex-direction:column;gap:4px}
   .lv-rel-status{min-width:0}
+  .pj-panel{padding:12px 14px 13px}
+  .pt-item{grid-template-columns:14px minmax(0,1fr);gap:2px 10px}
+  .pt-time{grid-column:2;grid-row:1}
+  .pt-dot{grid-column:1;grid-row:1 / span 2}
+  .pt-body{grid-column:2;grid-row:2}
 }
 
 /* 触屏：卡片里的链接、按钮至少 44px 高 */
-html[data-input="touch"] :is(.lv-pending,.bd-done-toggle){min-height:44px}
+html[data-input="touch"] :is(.lv-pending,.bd-done-toggle,.bd-filter-opt){min-height:44px}
 html[data-input="touch"] .lv-card:active{transform:scale(.99)}

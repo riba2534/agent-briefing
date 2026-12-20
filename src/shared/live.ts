@@ -1,8 +1,45 @@
 /**
- * 活页（事项、展示页）和看板的规则，服务端和前端共用：可能过时、截止日期的说法、看板的分列和排序。
+ * 活页（事项、展示页）和看板的规则，服务端和前端共用：可能过时、截止日期的说法、看板的分列和排序、按项目筛选。
  * 纯函数，时间都从参数传进来。
  */
-import type { ItemState, LivePageType } from './briefing/types';
+import { AUTOMATION_LABEL, type AutomationLevel, type ItemState, type LivePageType, type ProjectInfo } from './briefing/types';
+
+/** 看板的筛选（地址栏 ?filter=）：all 全部、project 只看项目（写了 project 的事项）、按自动化等级看。 */
+export const BOARD_FILTERS = ['all', 'project', 'full', 'assist', 'manual'] as const;
+export type BoardFilter = (typeof BOARD_FILTERS)[number];
+
+export const BOARD_FILTER_LABEL: Record<BoardFilter, string> = {
+  all: '全部',
+  project: '只看项目',
+  full: AUTOMATION_LABEL.full,
+  assist: AUTOMATION_LABEL.assist,
+  manual: AUTOMATION_LABEL.manual,
+};
+
+/** 地址栏的值 → 筛选；不认识、没写都是 all。 */
+export function parseBoardFilter(v: string | null | undefined): BoardFilter {
+  return (BOARD_FILTERS as readonly string[]).includes(v ?? '') ? (v as BoardFilter) : 'all';
+}
+
+type WithProject = { project?: ProjectInfo | null };
+
+function matches(card: WithProject, f: BoardFilter): boolean {
+  if (f === 'all') return true;
+  if (!card.project) return false;
+  return f === 'project' || card.project.automation === (f as AutomationLevel);
+}
+
+/** 按筛选挑出事项（顺序不变）。 */
+export function filterBoardItems<T extends WithProject>(items: readonly T[], f: BoardFilter): T[] {
+  return items.filter((c) => matches(c, f));
+}
+
+/** 每种筛选下有几件（筛选条上的数字）。 */
+export function boardFilterCounts(items: readonly WithProject[]): Record<BoardFilter, number> {
+  const out = { all: 0, project: 0, full: 0, assist: 0, manual: 0 } as Record<BoardFilter, number>;
+  for (const f of BOARD_FILTERS) out[f] = items.filter((c) => matches(c, f)).length;
+  return out;
+}
 
 /** 事项没写 refresh 时，在等你 / 在做 / 等外部超过这么久没更新算可能过时。 */
 const ITEM_STALE_MS = 72 * 60 * 60 * 1000;

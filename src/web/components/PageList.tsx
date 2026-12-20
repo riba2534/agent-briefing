@@ -2,6 +2,7 @@ import { Link, useNavigate } from 'react-router';
 import { isLiveType } from '../../shared/briefing/types';
 import { arrivedAt, type FolderNodeDTO, type PageListItemDTO } from '../../shared/web-api';
 import { StateLabel } from '../live/parts';
+import { ApprovalChips } from '../live/project';
 import { MarkLabel, StatusChip, TypeTag } from '../ui/StatusChip';
 import { formatDateTime, formatRelative } from '../ui/format';
 import { displayPath } from '../pages/lib/folders';
@@ -129,6 +130,12 @@ export function PageList({ folders, pages, showPath, pendingWord = '待批阅', 
                   {p.title || '（无标题）'}
                 </Link>
               </div>
+              {p.approval ? (
+                <div className="pl-approval">
+                  <ApprovalChips approval={p.approval} />
+                  {p.approval.target ? <span className="pl-approval-target">{p.approval.target}</span> : null}
+                </div>
+              ) : null}
               <div className="sub">
                 {showPath ? <span className="path">{displayPath(p.path)}</span> : null}
                 {p.summary}

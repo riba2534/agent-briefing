@@ -64,8 +64,9 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
   const errorText: Record<number, string> = {
     400:
       '请求或 Markdown 不合法（errors 一次列出全部问题），例如 invalid_front_matter、invalid_decision、decision_in_report（汇报里放了选择题）、' +
-      'decision_in_live（事项、展示页里放了选择题）、type_change（方案、汇报和事项、展示页之间互换）、invalid_request。' +
+      'decision_in_live（事项、展示页里放了选择题）、type_change（方案、汇报和事项、展示页之间互换）、invalid_request；取时间线的页面不是事项：not_item。' +
       '关键数字块写错（invalid_metrics）、内联图片不合格（invalid_image）、图块写错（invalid_svg、invalid_chart、invalid_flow、invalid_timeline）、盒子写错（invalid_box、invalid_echarts）不拒收，只出现在成功响应的 warnings 里；' +
+      'project、approval 里写错的子字段（ignored_field、unknown_field）和硬边界动作写了 executor: agent（owner_only）同样只是警告；' +
       '篇幅提醒（long_page、long_lead、many_decisions、long_decision、no_visual，见说明文档 #writing）同样只是警告',
     401: '缺少 key（missing_key）、key 无效（invalid_key）或已吊销（key_revoked）',
     404:
@@ -283,8 +284,23 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
         get: {
           operationId: 'getBoard',
           summary: '这个 key 所在空间的看板：事项和展示页',
-          description: `开工前看一眼：事项的卡片字段、最近更新、可能过时、挂在下面还没批的页面，以及展示页。不含已归档的。见 ${guide}#board`,
+          description: `开工前看一眼：事项的卡片字段、项目信息、最近更新、可能过时、挂在下面还没批的页面（带审批信息），以及展示页。不含已归档的。见 ${guide}#board`,
           responses: { '200': json(ref('BoardResponse'), '看板'), ...errors(401) },
+        },
+      },
+      '/api/v1/pages/{ref}/timeline': {
+        get: {
+          operationId: 'getProjectTimeline',
+          summary: '事项的项目时间线（新的在前，只读）',
+          description:
+            '从已有的记录拼出来：事项的每一版、state 和项目信息（阶段、环境、自动化等级、策略版本）的变化、Agent 写的进展、' +
+            `挂在这件事项下的方案和汇报的发布、按题先交、结论、取走和归档。只有事项有时间线（别的类型 400 not_item）。见 ${guide}#project-timeline`,
+          parameters: [
+            refParam,
+            { name: 'limit', in: 'query', required: false, description: '这一页最多几条，1–200，默认 50', schema: { type: 'integer', minimum: 1, maximum: 200 } },
+            { name: 'before', in: 'query', required: false, description: '上一页响应里的 next_cursor，取更早的记录', schema: { type: 'string' } },
+          ],
+          responses: { '200': json(ref('TimelineResponse'), '时间线'), ...errors(400, 401, 404) },
         },
       },
     },
@@ -330,6 +346,73 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           description: '事项在等谁：等用户、Agent 在做、等外部、先放着、已完结',
         },
         StageInfo: { type: 'object', properties: { steps: strArray, current: nullable(str()) } },
+        ProjectInfo: {
+          type: 'object',
+          description: '事项的项目信息（front matter 的 project）：Agent 本地策略的展示副本，网站不执行',
+          properties: {
+            phase: nullable(str('当前阶段')),
+            env: { ...strArray, description: '当前环境' },
+            automation: nullable({ type: 'string', enum: ['manual', 'assist', 'full'], description: '自动化等级：手动 / 半自动 / 全自动' }),
+            allowed: { ...strArray, description: '当前阶段 Agent 可以自己做的动作' },
+            manual: { ...strArray, description: '当前阶段始终由用户本人做的动作（硬边界动作不管写没写都由用户做）' },
+            scope: nullable(str('授权范围的一句话说明')),
+            policy_rev: nullable(str('本地策略的版本号')),
+          },
+        },
+        ApprovalInfo: {
+          type: 'object',
+          description: '方案的审批信息（front matter 的 approval）。网站只收集结论，不执行任何动作',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['merge', 'release', 'prod_deploy', 'prod_write', 'permission', 'new_agent', 'scope_expand', 'external_commitment', 'phase_change', 'test_deploy', 'external_message', 'other'],
+            },
+            target: nullable(str('对什么做')),
+            executor: { type: 'string', enum: ['agent', 'owner'], description: '同意后谁去做；硬边界动作一律是 owner（用户本人手动做，同意只表示确认）' },
+            risk: nullable({ type: 'string', enum: ['low', 'medium', 'high'] }),
+            hard_boundary: { type: 'boolean', description: 'action 是不是硬边界：merge、release、prod_deploy、prod_write、permission、new_agent、scope_expand、external_commitment' },
+          },
+        },
+        TimelineEvent: {
+          type: 'object',
+          required: ['id', 'kind', 'at', 'title', 'detail', 'version'],
+          properties: {
+            id: str('稳定的 id'),
+            kind: {
+              type: 'string',
+              enum: ['item_version', 'state_change', 'project_change', 'progress', 'page_published', 'review_batch', 'review_submitted', 'review_collected', 'page_archived'],
+            },
+            at: str('发生时间（ISO 8601 UTC）'),
+            title: str('一句话说明'),
+            detail: nullable(str('补充：这一版的 changes、进展的正文、用户的总评')),
+            version: nullable({ type: 'integer' }),
+            state: { type: 'object', description: 'state_change：前后的 state', properties: { from: nullable(ref('ItemState')), to: nullable(ref('ItemState')) } },
+            changed: {
+              type: 'array',
+              description: 'project_change：变了的字段',
+              items: {
+                type: 'object',
+                properties: { field: { type: 'string', enum: ['phase', 'env', 'automation', 'policy_rev'] }, from: nullable(str()), to: nullable(str()) },
+              },
+            },
+            page: {
+              type: 'object',
+              description: '挂着的方案、汇报',
+              properties: { id: str(), slug: nullable(str()), title: str(), type: { type: 'string', enum: ['plan', 'report'] }, url: str() },
+            },
+            verdict: { type: 'string', enum: ['approve', 'revise', 'reject', 'not_mine', 'on_hold', 'acknowledged'] },
+            approval: nullable(ref('ApprovalInfo')),
+            links: { type: 'array', items: { type: 'object', properties: { url: str(), label: nullable(str()) } } },
+          },
+        },
+        TimelineResponse: {
+          type: 'object',
+          properties: {
+            events: { type: 'array', items: ref('TimelineEvent'), description: '新的在前' },
+            next_cursor: nullable(str('还有更早的记录时，传给 before 取下一页')),
+            next,
+          },
+        },
         PageSummary: {
           type: 'object',
           properties: {
@@ -349,6 +432,8 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             stage: nullable(ref('StageInfo')),
             next: nullable(str('只在事项上出现：下一步是什么、等谁做')),
             due: nullable(str('只在事项上出现：截止日期 YYYY-MM-DD')),
+            project: { ...nullable(ref('ProjectInfo')), description: '只在事项上出现：项目信息，没写为 null' },
+            approval: { ...ref('ApprovalInfo'), description: '只在写了 approval 的方案上出现' },
           },
         },
         DecisionSummary: {
@@ -578,7 +663,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
         },
         BoardCard: {
           type: 'object',
-          description: '看板上的一张卡。事项另带 state、stage、next、due、state_since、pending_pages；展示页没有',
+          description: '看板上的一张卡。事项另带 state、stage、next、due、state_since、project、pending_pages；展示页没有',
           properties: {
             id: str(),
             slug: nullable(str()),
@@ -596,12 +681,20 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             next: nullable(str()),
             due: nullable(str()),
             state_since: str('当前这个 state 从什么时候开始'),
+            project: nullable(ref('ProjectInfo')),
             pending_pages: {
               type: 'array',
               description: '挂在这件事项下、还在用户待处理队列里的方案和汇报',
               items: {
                 type: 'object',
-                properties: { id: str(), slug: nullable(str()), title: str(), type: { type: 'string', enum: ['report'] }, url: str() },
+                properties: {
+                  id: str(),
+                  slug: nullable(str()),
+                  title: str(),
+                  type: { type: 'string', enum: ['report'] },
+                  approval: nullable(ref('ApprovalInfo')),
+                  url: str(),
+                },
               },
             },
           },
@@ -614,7 +707,12 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             displays: { type: 'array', items: ref('BoardCard'), description: '展示页，最近更新的在前' },
             pending: {
               type: 'object',
-              properties: { count: { type: 'integer' }, reports: { type: 'integer' } },
+              properties: {
+                count: { type: 'integer' },
+                reports: { type: 'integer' },
+                approvals: { type: 'integer', description: '其中带审批信息（approval）的方案几份' },
+                owner_actions: { type: 'integer', description: '其中同意后要用户本人手动做的几份（executor: owner）' },
+              },
               description: '这个空间待处理的方案和汇报一共几份、其中汇报几份',
             },
             next,

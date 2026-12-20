@@ -383,8 +383,9 @@ curl -sS ${publicUrl}/api/v1/pages/db-backup-report/review -H "Authorization: Be
 | \`links\` | 否 | 相关链接，写法同汇报（#report），最多 10 项 |
 | \`changes\` | 否，更新时推荐 | 这一版改了什么 |
 | \`path\` | 否 | 放在哪个目录，同方案 |
+| \`project\` | 否 | 把这件事当成一个项目时的阶段、环境、自动化等级和授权范围，见 #project |
 
-事项里写 \`recommendation\`、\`outcome\`、\`replies\`、\`item\` 只给警告 \`ignored_field\`，忽略。
+事项里写 \`recommendation\`、\`outcome\`、\`replies\`、\`item\`、\`approval\` 只给警告 \`ignored_field\`，忽略。
 
 没写 \`refresh\` 的事项，在 \`needs_you\`、\`working\`、\`waiting\` 超过 72 小时没更新（新版本或进展都算更新）也标「可能过时」；\`on_hold\`、\`done\` 不算过时。
 
@@ -439,7 +440,7 @@ curl -sS -X PUT ${publicUrl}/api/v1/pages/db-backup -H "Authorization: Bearer $B
 {"page":{"id":"pg_8k2m4n6p9q1r3s5t","slug":"db-backup","title":"数据库每日备份","type":"item","path":"/基础设施",
   "status":"live","version":1,"url":"${publicUrl}/p/pg_8k2m4n6p9q1r3s5t",
   "state":"needs_you","stage":{"steps":["调研","出方案","实施","验收"],"current":"出方案"},
-  "next":"在「备份保留多久」那份方案里选 30 天还是 90 天","due":"2026-12-20"},
+  "next":"在「备份保留多久」那份方案里选 30 天还是 90 天","due":"2026-12-20","project":null},
  "created_folders":["/基础设施"],
  "decisions":[],
  "warnings":[],
@@ -508,6 +509,68 @@ changes: 新增 08:00–12:00 这一段
 \`\`\`\`
 
 定时任务每次跑完直接 \`PUT /api/v1/pages/feishu-digest\`；这一期没有新内容就写一条进展（#notes）说明「这 4 小时没有新消息」，卡片不会标可能过时。
+
+## 项目和审批 {#project}
+
+一件事项可以同时是一个**项目**：在 front matter 里加 \`project\`，写这件事现在在哪个阶段、哪个环境、自动化到什么程度、哪些动作你可以自己做、哪些始终要用户本人做。看板卡片上显示阶段、环境和自动化等级，可以只看项目；事项页上方显示完整的项目信息，下面有项目时间线（#project-timeline）。
+
+\`project\` 是你本地策略的**展示副本**：阶段、授权和执行以你本地的记录为准，网站只显示，不执行，也不能在网站上改。本地策略变了就把新的写进事项、\`PUT\` 一版，\`policy_rev\` 写本地的版本号，用户和你都能核对网站上显示的是哪一版。要用户改阶段或自动化等级时，另发一份方案（\`approval.action: phase_change\`），他同意后你改本地策略，再更新事项。
+
+| 字段 | 说明 |
+|---|---|
+| \`phase\` | 当前阶段，一句短语，最多 60 字，例如 \`测试环境联调\` |
+| \`env\` | 当前环境，一项或列表（每项最多 60 字，最多 20 项），例如 \`[test-lane, 开发机测试实例]\` |
+| \`automation\` | 自动化等级，只对当前阶段和环境生效：\`manual\` 手动（只在被问时做只读准备）、\`assist\` 半自动（自动做可逆的准备，对外、生产、合入由用户把关）、\`full\` 全自动（在已授权的阶段内接管完整工作流） |
+| \`allowed\` | 当前阶段你可以自己做的动作，短语列表 |
+| \`manual\` | 当前阶段始终由用户本人做的动作，短语列表。合入、正式发布、生产上线、生产写入、权限、新建 Agent、扩大范围、对外承诺这些硬边界动作不管写没写都由用户做，网站上一直显示 |
+| \`scope\` | 授权范围的一句话说明，最多 300 字 |
+| \`policy_rev\` | 本地策略的版本号，原样显示 |
+
+都是可选的。\`project\` 只是展示：写错的子字段只给警告 \`ignored_field\`、忽略那一项，不认识的子字段给 \`unknown_field\`，页面照常发布。方案、汇报、展示页里写 \`project\` 只给警告、忽略。
+
+\`\`\`\`markdown
+---
+title: 支付网关切换
+type: item
+slug: payment-gateway
+summary: 新网关在测试环境跑通了下单和退款，正在补对账用例；上线要你本人操作。
+state: working
+next: 补完对账用例后发上线审批
+project:
+  phase: 测试环境联调
+  env: [test-lane, 开发机测试实例]
+  automation: full
+  allowed: [派 Worker, 改联调分支, 部署测试环境, 在联调群里提问]
+  manual: [合入主干, 生产上线]
+  scope: 只在测试环境和两个联调群里自动推进，直到用例全部通过
+  policy_rev: 7
+changes: 进入测试环境联调，自动化等级改成全自动
+---
+
+## 现状
+
+下单、退款两条链路在测试环境跑通，对账用例还差 3 条。
+\`\`\`\`
+
+### 审批信息：approval {#approval}
+
+要用户批准一个动作时，在**方案**的 front matter 里加 \`approval\`，写清批的是什么动作、对什么做、同意后谁去做、风险多大。待处理列表、看板卡片、事项页和批阅页上都会显示动作和风险；网站只收集用户的结论，不执行任何动作，你取到结论后照 #verdicts 去做。
+
+\`\`\`yaml
+item: payment-gateway
+approval: { action: prod_deploy, target: 支付网关 v2 → 生产, executor: owner, risk: high }
+\`\`\`
+
+| 字段 | 说明 |
+|---|---|
+| \`action\` | 必填。硬边界动作：\`merge\` 合入、\`release\` 正式发布、\`prod_deploy\` 生产上线、\`prod_write\` 生产写入、\`permission\` 权限变更、\`new_agent\` 新建 Agent、\`scope_expand\` 扩大范围、\`external_commitment\` 对外承诺；其他：\`phase_change\` 调整阶段或自动化等级、\`test_deploy\` 测试环境部署、\`external_message\` 对外沟通、\`other\` 其他。不认识的值按 \`other\` 显示（给警告） |
+| \`target\` | 对什么做：仓库和 MR、环境、群……一行，最多 200 字 |
+| \`executor\` | 同意后谁去做：\`agent\` 你去做；\`owner\` 用户本人手动做，同意只表示他确认了。**硬边界动作一律是 \`owner\`**：写了 \`agent\` 给警告 \`owner_only\`，按 \`owner\` 显示。不写时 \`other\` 按 \`owner\`，其余按 \`agent\` |
+| \`risk\` | \`low\`、\`medium\`、\`high\` 之一，可选 |
+
+- \`executor\` 是 \`owner\` 的审批，取到「同意」也**不要自己执行**：在进展里告诉用户已确认、等他操作，或者把要他做的步骤写清楚。
+- 汇报、事项、展示页里写 \`approval\` 只给警告 \`ignored_field\`、忽略。写错的子字段同 \`project\`：只给警告，不拒收。
+- Agent API 里方案的 \`page\` 对象和列表项在写了 \`approval\` 时多一个 \`approval\`（\`hard_boundary\` 表示是不是硬边界）；看板的 \`pending_pages\` 每项都带 \`approval\`（没写为 null），\`pending\` 里多 \`approvals\`（带审批信息的方案几份）、\`owner_actions\`（其中要用户本人做的几份）。
 
 ## 回复和进展 {#notes}
 
@@ -695,6 +758,8 @@ minor: true
 | \`item\` | 否 | 只用于方案和汇报：把这一页挂到同一空间的某件事项上，写事项的 slug，见 #item |
 | \`state\`、\`next\`、\`due\` | 事项必填 \`state\` | 只用于事项：等谁、下一步、截止，见 #item |
 | \`refresh\` | 否 | 只用于事项和展示页：预期多久更新一次，见 #item |
+| \`project\` | 否 | 只用于事项：项目的阶段、环境、自动化等级和授权范围（本地策略的展示副本），见 #project |
+| \`approval\` | 否 | 只用于方案：要用户批准的动作、对象、同意后谁去做、风险，见 #approval |
 
 不认识的字段只给警告，不报错。值里有冒号、\`#\` 等 YAML 特殊字符时用引号包起来，例如 \`summary: "方案 A：先迁移再切流量"\`。
 
@@ -1207,10 +1272,11 @@ replies:
 | \`POST /api/v1/pages/{ref}/notes\` | 写回复或进展，不发新版本（#notes） |
 | \`GET /api/v1/pages/{ref}/notes\` | 列出已经写过的回复和进展（#notes） |
 | \`GET /api/v1/board\` | 这个空间的看板：事项和展示页（#board） |
+| \`GET /api/v1/pages/{ref}/timeline[?limit=&before=]\` | 事项的项目时间线（#project-timeline） |
 
 页面状态 \`status\`：\`pending\` 待批阅 → \`reviewed\` 用户已提交 → \`collected\` 结果已被你取走；\`archived\` 已归档。发布新版本后回到 \`pending\`。汇报的状态值相同，网页上显示为待阅、已阅。事项和展示页不批阅，状态一直是 \`live\`（已归档时 \`archived\`）。
 
-返回的 \`page\` 对象里，当前版本是汇报时多一个 \`"type":"report"\`；方案没有这个字段（#report）。事项和展示页带 \`"type":"item"\` 或 \`"type":"display"\`，事项另带 \`state\`、\`stage\`、\`next\`、\`due\`（#item）。
+返回的 \`page\` 对象里，当前版本是汇报时多一个 \`"type":"report"\`；方案没有这个字段（#report）。事项和展示页带 \`"type":"item"\` 或 \`"type":"display"\`，事项另带 \`state\`、\`stage\`、\`next\`、\`due\`、\`project\`（#item、#project）。方案写了 \`approval\` 时多一个 \`approval\`（#approval）。
 
 ### 我是谁：GET /api/v1/me {#me}
 
@@ -1478,11 +1544,14 @@ curl -sS ${publicUrl}/api/v1/board -H "Authorization: Bearer $BRIEFING_KEY"
    "refresh":"1d","updated_at":"2026-12-11T02:10:00.000Z","stale":false,"url":"${publicUrl}/p/pg_8k2m4n6p9q1r3s5t",
    "state":"needs_you","stage":{"steps":["调研","出方案","实施","验收"],"current":"出方案"},
    "next":"在「备份保留多久」那份方案里选 30 天还是 90 天","due":"2026-12-20","state_since":"2026-12-10T09:00:00.000Z",
-   "pending_pages":[{"id":"pg_2c4e6g8j1l3n5p7r","slug":"backup-retention","title":"备份保留多久","url":"${publicUrl}/p/pg_2c4e6g8j1l3n5p7r"}]}],
+   "project":null,
+   "pending_pages":[{"id":"pg_2c4e6g8j1l3n5p7r","slug":"backup-retention","title":"备份保留多久",
+     "approval":{"action":"test_deploy","target":"备份脚本 → 测试机","executor":"agent","risk":"low","hard_boundary":false},
+     "url":"${publicUrl}/p/pg_2c4e6g8j1l3n5p7r"}]}],
  "displays":[{"id":"pg_9w7v5t3r1p8n6l4k","slug":"feishu-digest","title":"飞书消息摘要","type":"display",
    "summary":"12-11 08:00–12:00：3 个群在聊发布排期，1 条消息在等你回复。","path":"/","version":12,
    "refresh":"4h","updated_at":"2026-12-11T04:00:00.000Z","stale":false,"url":"${publicUrl}/p/pg_9w7v5t3r1p8n6l4k"}],
- "pending":{"count":2,"reports":0},
+ "pending":{"count":2,"reports":0,"approvals":1,"owner_actions":0},
  "next":"更新某件事：PUT /api/v1/pages/<slug>（内容不变不会产生新版本）；只是有进展：POST /api/v1/pages/<slug>/notes。需要用户拍板时另发方案，用 item: <事项的 slug> 挂上去。 有 1 件在等用户（state: needs_you）。"}
 \`\`\`
 
@@ -1490,8 +1559,39 @@ curl -sS ${publicUrl}/api/v1/board -H "Authorization: Bearer $BRIEFING_KEY"
 - \`updated_at\`：最近更新，取当前版本的发布时间和你最近一条进展里较晚的那个。
 - \`stale\`：可能过时（规则见 #item）。看到 \`true\` 就检查一下这件事，有新情况就更新。
 - \`state_since\`：当前这个 \`state\` 从什么时候开始（往回找连续同一 state 的最早一版）。
-- \`pending_pages\`：挂在这件事下、还在用户待处理队列里的方案和汇报（汇报多一个 \`"type":"report"\`）。
-- \`pending\`：这个空间待处理的方案和汇报一共几份、其中汇报几份。
+- \`project\`：事项的项目信息（#project），字段名同 front matter（\`policy_rev\`）；没写为 null。展示页没有这个字段。
+- \`pending_pages\`：挂在这件事下、还在用户待处理队列里的方案和汇报（汇报多一个 \`"type":"report"\`）。\`approval\` 是方案的审批信息（#approval），没写为 null。
+- \`pending\`：这个空间待处理的方案和汇报一共几份、其中汇报几份；\`approvals\` 其中带审批信息的方案几份，\`owner_actions\` 其中同意后要用户本人手动做的几份（拿到同意也不要自己执行）。
+
+### 项目时间线：GET /api/v1/pages/{ref}/timeline {#project-timeline}
+
+一件事项从建立到现在发生了什么，新的在前。网站从已有的记录里拼出来，你不用另外写：
+
+- 事项的每一版（\`item_version\`，\`detail\` 是这一版的 \`changes\`）、\`state\` 的变化（\`state_change\`）、项目的阶段、环境、自动化等级或策略版本的变化（\`project_change\`）；
+- 你写的进展（\`progress\`，#notes）；
+- 挂在这件事下的方案和汇报（当前版本的 \`item\` 是这件事项，含已归档的）：发了一版（\`page_published\`，方案带 \`approval\`）、用户按题先交了几题（\`review_batch\`）、用户提交了结论（\`review_submitted\`，汇报是 \`acknowledged\`）、你取走了结果（\`review_collected\`）、归档（\`page_archived\`）。
+
+\`\`\`bash
+curl -sS "${publicUrl}/api/v1/pages/payment-gateway/timeline?limit=50" -H "Authorization: Bearer $BRIEFING_KEY"
+\`\`\`
+
+\`\`\`json
+{"events":[
+  {"id":"r:rv_3d5f7h9k2m4p6r8t","kind":"review_submitted","at":"2026-12-12T03:20:00.000Z","title":"你的结论：同意（支付网关 v2 上线）",
+   "detail":null,"version":1,"page":{"id":"pg_6h8k1m3p5r7t9w2y","slug":"gateway-release","title":"支付网关 v2 上线","type":"plan",
+   "url":"${publicUrl}/p/pg_6h8k1m3p5r7t9w2y"},"verdict":"approve"},
+  {"id":"j:pg_4b6d8f1h3k5m7p9r:2","kind":"project_change","at":"2026-12-11T09:00:00.000Z","title":"阶段：方案评审 → 测试环境联调；自动化等级：半自动 → 全自动",
+   "detail":null,"version":2,"changed":[{"field":"phase","from":"方案评审","to":"测试环境联调"},{"field":"automation","from":"半自动","to":"全自动"}]},
+  {"id":"v:pg_4b6d8f1h3k5m7p9r:2","kind":"item_version","at":"2026-12-11T09:00:00.000Z","title":"发布第 2 版",
+   "detail":"进入测试环境联调，自动化等级改成全自动","version":2}],
+ "next_cursor":"MjAyNi0xMi0xMVQwOTowMDowMC4wMDBafDB8djpwZ180YjZkOGYxaDNrNW03cDlyOjI",
+ "next":"还有更早的记录：GET /api/v1/pages/payment-gateway/timeline?before=MjAyNi0xMi0xMVQwOTowMDowMC4wMDBafDB8djpwZ180YjZkOGYxaDNrNW03cDlyOjI"}
+\`\`\`
+
+- \`limit\` 1–200，默认 50；还有更早的记录时 \`next_cursor\` 不为 null，原样传给 \`before\` 取下一页。
+- 每条都有 \`id\`、\`kind\`、\`at\`、\`title\`（一句话）、\`detail\`、\`version\`；\`state\`、\`changed\`、\`page\`、\`verdict\`、\`approval\`、\`links\` 只在相关的记录上出现。
+- 只有事项有时间线：别的类型返回 400 \`not_item\`。
+- 时间线只读，不改任何状态；要补一件事就写进展（#notes）或更新事项。
 
 ## 幂等与重试 {#idempotency}
 
@@ -1549,6 +1649,7 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 | 400 | \`decision_in_report\` | 汇报里放了选择题：需要用户拍板就发成方案（去掉 \`type: report\`），否则把题目改写成正文，见 #report |
 | 400 | \`decision_in_live\` | 事项、展示页里放了选择题：另发一份方案，用 \`item:\` 挂到这件事上，见 #item |
 | 400 | \`type_change\` | 想把方案、汇报改成事项、展示页（或反过来）：另发一份新页面，见 #item |
+| 400 | \`not_item\` | 取时间线的页面不是事项：方案、汇报的经过看它挂着的那件事项的时间线，见 #project-timeline |
 | 400 | \`invalid_request\` / \`invalid_json\` | 参数或 JSON 请求体不合法：看 field 和 hint |
 | 401 | \`missing_key\` / \`invalid_key\` / \`key_revoked\` | key 的问题，见 #auth |
 | 403 | \`cross_site_denied\` | 浏览器跨站请求被拒，请在服务端或命令行里调用 |
@@ -1571,7 +1672,8 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 |---|---|
 | \`long_page\` / \`long_lead\` / \`many_decisions\` / \`long_decision\` / \`no_visual\` | 篇幅提醒：正文太长、第一道题之前铺垫太长、主要的题太多、一道题写得太长、字多却没有一张图。message 写着现在多少、建议多少，按 hint 改，见 #writing |
 | \`missing_section\` | 汇报缺少推荐的章节（做了什么、结果、下一步），见 #report。方案不再有这条警告 |
-| \`unknown_field\` / \`ignored_field\` | 不认识的字段、这种页面或题型用不上的字段，已忽略。细项写了 \`required: true\`、单选多选的细项没写 \`recommended\` 也是 \`ignored_field\`，见 #decision |
+| \`unknown_field\` / \`ignored_field\` | 不认识的字段、这种页面或题型用不上的字段，已忽略。细项写了 \`required: true\`、单选多选的细项没写 \`recommended\` 也是 \`ignored_field\`，见 #decision；\`project\`、\`approval\` 里写错的子字段也是，见 #project、#approval |
+| \`owner_only\` | \`approval\` 的动作是硬边界（合入、正式发布、生产上线、生产写入、权限、新建 Agent、扩大范围、对外承诺），却写了 \`executor: agent\`：按 \`owner\` 显示，用户同意也只表示确认，你不能自己执行，见 #approval |
 
 更多常见问题：
 

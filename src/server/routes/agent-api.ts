@@ -19,6 +19,7 @@ import { agentNotes, notesField, notesListNext, readNoteInput, writeNote } from 
 import { versionType } from '../pages/page-type';
 import { createPage, preparePublish, publishVersion } from '../pages/publish';
 import { agentVerdict, tryCollect, undecidedCountText } from '../pages/result';
+import { agentTimeline } from '../pages/timeline';
 import { isMinor } from '../../shared/briefing/answers';
 import { decisionsOfVersion, handedOver, latestBatchNo, listBatches } from '../pages/batches';
 import { reviewVerdict } from '../pages/verdict';
@@ -288,6 +289,12 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const page = requirePage(c.get('apiKey'), c.req.param('ref'));
     const notes = agentNotes(db, page.id);
     return c.json({ notes, next: notesListNext(page, notes) });
+  });
+
+  /** 事项的项目时间线（只读）：版本、state 和项目信息的变化、进展、挂着的方案汇报的发布和批阅。见 pages/timeline.ts。 */
+  app.get('/pages/:ref/timeline', auth, (c) => {
+    const page = requirePage(c.get('apiKey'), c.req.param('ref'));
+    return c.json(agentTimeline(deps, page, { limit: c.req.query('limit'), before: c.req.query('before') }));
   });
 
   app.get('/pages/:ref/review', auth, async (c) => {

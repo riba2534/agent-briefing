@@ -8,7 +8,7 @@ import { findFolderByPath } from '../folders';
 import { isLiveType, type PageType } from '../../shared/briefing/types';
 import type { PageListResponse, PageStatusDTO, PageTypeFilter } from '../../shared/web-api';
 import { PAGE_LIST_SELECT, toPageListItem, type PageListRow } from './dto';
-import { agentStatusOf, effectiveStatus, itemCardFields, liveAgentStatus, pageRef, pageUrl } from './common';
+import { agentStatusOf, approvalField, effectiveStatus, itemCardFields, liveAgentStatus, pageRef, pageUrl } from './common';
 import { currentBatchStats, handoverSummaries } from './batches';
 import { noteSummaries } from './notes';
 import { currentPageType, typeField } from './page-type';
@@ -252,7 +252,7 @@ export function listPagesForAgent(deps: AppDeps, spaceId: string, q: AgentListQu
       ...(s ? { batch: s.count + (r.status === 'pending' ? 0 : 1) } : {}),
       updated_at: r.updated_at,
       url: pageUrl(deps, r.id),
-      ...(live ? itemCardFields(db, r, type) : {}),
+      ...(live ? itemCardFields(db, r, type) : approvalField(db, r, type)),
     };
   });
   // 游标指向这一页最后返回的一条：按类型筛选时，中间跳过的不符合类型的行下一页也不会出现
