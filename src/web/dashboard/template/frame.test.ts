@@ -21,7 +21,6 @@ import {
   READY_LIMIT_MS,
   receive,
   REQUEST_GAP_MS,
-  RISE_MAX,
   VIEW_HEIGHT_MAX,
   viewData,
 } from './frame';
@@ -358,16 +357,111 @@ describe('高度', () => {
     expect(other.applied).toEqual([VIEW_HEIGHT_MAX]);
   });
 
-  it('窗口越高内容越高（100vh 再加边距）：长几次就停，不会一路长到上限', () => {
-    const { clock, applied, view } = heights();
+  /** 照真实的视图那样报：每帧量一次内容的高度，变了才报。content 的参数是窗口现在的高度和时间。 */
+  function live(content: (windowHeight: number, now: number) => number) {
+    const h = heights();
+    let stopped = 0;
+    const view = createViewHeight((x) => h.applied.push(x), h.clock, () => stopped++);
+    let sent = -1;
+    const now = () => h.applied.at(-1) ?? 640;
     view.show();
-    view.report(640);
-    for (let i = 0; i < 200; i++) {
-      view.report(applied.at(-1)! + 48);
-      clock.advance(160);
+    return {
+      height: now,
+      stopped: () => stopped,
+      run(ms: number) {
+        for (const end = h.clock.now() + ms; h.clock.now() < end; h.clock.advance(16)) {
+          const x = Math.ceil(content(now(), h.clock.now()));
+          if (x !== sent) view.report((sent = x));
+        }
+      },
+    };
+  }
+  /** 从 start 起用 ms 毫秒从 0 走到 1（先快后慢）。 */
+  const ease = (now: number, start: number, ms: number) => 1 - (1 - Math.min(1, Math.max(0, (now - start) / ms))) ** 2;
+
+  it('连着展开几段带动画的内容：一直跟到底，收起后跟着变矮', () => {
+    for (const ms of [200, 350, 500, 700]) {
+      for (const gap of [250, 400, 600, 800]) {
+        for (const count of [4, 9]) {
+          const closeAt = count * gap + 3000;
+          const v = live((_, now) => {
+            let h = 600;
+            for (let i = 0; i < count; i++) h += 400 * (ease(now, i * gap, ms) - ease(now, closeAt + i * gap, ms));
+            return h;
+          });
+          const name = `${count} 段、每段 ${ms} 毫秒、隔 ${gap} 毫秒`;
+          v.run(closeAt - 16);
+          expect(v.height(), name).toBe(600 + 400 * count);
+          v.run(count * gap + 3000);
+          expect(v.height(), name).toBe(600);
+          expect(v.stopped(), name).toBe(0);
+        }
+      }
     }
-    expect(applied.length).toBeLessThanOrEqual(RISE_MAX + 1);
-    expect(applied.at(-1)).toBe(640 + 48 * RISE_MAX);
+  });
+
+  it('窗口越高内容越高（100vh 再加一截、110vh，带不带过渡动画）：长几次就停，不会一路长到上限', () => {
+    /** 高度的变化用 ms 毫秒走完（* { transition: all .3s }）。 */
+    const smooth = (f: (w: number) => number, ms: number) => {
+      let from = 0;
+      let to = 0;
+      let at = 0;
+      return (w: number, now: number) => {
+        const shownNow = from + (to - from) * ease(now, at, ms);
+        if (f(w) !== to) [from, to, at] = [shownNow, f(w), now];
+        return from + (to - from) * ease(now, at, ms);
+      };
+    };
+    const add = (w: number) => w + 40;
+    const scale = (w: number) => w * 1.1;
+    for (const [name, content] of Object.entries({ add, scale, add300: smooth(add, 300), scale300: smooth(scale, 300), scale500: smooth(scale, 500) })) {
+      const v = live(content);
+      v.run(12_000);
+      const height = v.height();
+      expect(v.stopped(), name).toBe(1);
+      expect(height, name).toBeLessThan(6000);
+      v.run(60_000);
+      expect(v.height(), name).toBe(height);
+    }
+  });
+
+  it('停住之后内容变矮：重新开始跟，之后连着展开带动画的内容也跟到底', () => {
+    for (let ms = 1600; ms <= 3200; ms += 50) {
+      let content = (w: number, _now: number) => w * 1.1;
+      const v = live((w, now) => content(w, now));
+      v.run(12_000);
+      expect(v.stopped()).toBe(1);
+      content = () => 500;
+      v.run(992);
+      expect(v.height()).toBe(500);
+      const start = 12_992;
+      content = (_, now) => 500 + 1500 * ease(now, start, ms);
+      v.run(ms + 3000);
+      expect(v.height(), `${ms} 毫秒`).toBe(2000);
+      expect(v.stopped(), `${ms} 毫秒`).toBe(1);
+    }
+  });
+
+  it('停住之后内容真的变高（展开一段超出 110vh）：跟上去，但不接着一路撑高', () => {
+    let extra = 0;
+    const v = live((w) => Math.max(w * 1.1, extra));
+    v.run(12_000);
+    const before = v.height();
+    extra = before * 1.5;
+    v.run(5000);
+    expect(v.height()).toBe(Math.ceil(extra));
+    expect(v.stopped()).toBe(2);
+  });
+
+  it('一步一步长高（隔一会儿加一行）：不管隔多久都跟到底', () => {
+    for (let gap = 40; gap <= 520; gap++) {
+      for (const phase of [0, 5, 11]) {
+        const v = live((_, now) => 600 + 30 * Math.min(200, Math.floor((now + phase) / gap)));
+        v.run(gap * 200 + 1500);
+        expect(v.height(), `隔 ${gap} 毫秒`).toBe(6600);
+        expect(v.stopped(), `隔 ${gap} 毫秒`).toBe(0);
+      }
+    }
   });
 
   it('隔一阵长高一次（展开一条、来了新数据）一直跟着', () => {
