@@ -44,6 +44,7 @@ export interface ProjectModel {
   /** 被还没完成的任务挡住的。 */
   blocked: DashboardTask[];
   waiting: DashboardTask[];
+  /** 等机主的任务；已经有一条没定的待决定指着它的不重复列。 */
   needsYou: DashboardTask[];
   /** 还没定的。 */
   decisions: DashboardEntry[];
@@ -66,6 +67,7 @@ export interface DashboardModel {
   projects: ProjectModel[];
   byId: Map<string, ProjectModel>;
   tasks: Map<string, DashboardTask>;
+  /** needsYou 是各处「等你定」的唯一口径：没定的待决定 + 等你的任务 + 待批的方案，每件事只算一次。 */
   totals: { needsYou: number; active: number; blocked: number; waiting: number };
 }
 
@@ -118,6 +120,8 @@ export function buildModel(
   const covered = new Set(data.decisions.flatMap((d) => own(refs, d.page)?.id ?? []));
   const queue = pending.filter((p) => !covered.has(p.id));
   const claimed = new Set<string>();
+  // 同一件事既是等你的任务、又写了待决定：只算待决定那一条
+  const asked = new Set(data.decisions.filter(isOpenEntry).flatMap((d) => d.task_id ?? []));
 
   const make = (id: string | null, project: DashboardProject | null): ProjectModel => {
     const list = by.tasks.get(id) ?? [];
@@ -127,7 +131,7 @@ export function buildModel(
     const keys = project ? [project.id, project.page, page?.id].filter((x): x is string => !!x) : [];
     const mine = project ? queue.filter((p) => p.item !== null && keys.includes(p.item)) : queue.filter((p) => !claimed.has(p.id));
     for (const p of mine) claimed.add(p.id);
-    const needsYou = list.filter((t) => t.state === 'needs_you');
+    const needsYou = list.filter((t) => t.state === 'needs_you' && !asked.has(t.id));
     const blocked = list.filter((t) => openBlockers(t, tasks).length > 0);
     const active = list.filter(isActiveTask);
     const waiting = list.filter((t) => t.state === 'waiting');
