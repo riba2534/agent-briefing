@@ -5,7 +5,7 @@
  * 数据用内置示例（support/api.ts 的 snapshot），时间都换成以现在为准。
  */
 import { createSpace, fixture, itemOf, putSnapshot, registerUser, snapshot, web, type PageRef, type Snapshot, type SpaceRef } from './support/api';
-import { animationsDone, expect, expectVisible, note, openPage, openReview, press, scrollYOf, shiftTabKey, tabKey, test, type Locator, type Page } from './support/test';
+import { animationsDone, expect, expectVisible, note, openPage, openReview, press, pressAt, scrollYOf, shiftTabKey, tabKey, test, type Locator, type Page } from './support/test';
 
 const VIEWS = [
   { view: 'overview', tab: '概览', sees: '家庭照片归档' },
@@ -70,6 +70,14 @@ async function openDashboard(page: Page, touch: boolean, space: SpaceRef, query 
   if (touch) await page.touchscreen.tap(3, Math.round(page.viewportSize()!.height * 0.6));
   await expect(page.locator('html'), '输入方式').toHaveAttribute('data-input', touch ? 'touch' : 'mouse');
 }
+
+/** 同一个测试里再次回到前台：2 秒内的几次会合并成一次（foreground.ts 的 MERGE_MS），没触发就隔一会儿再来，直到 seen 通过。 */
+const comeBack = (page: Page, seen: () => Promise<void>) =>
+  expect(async () => {
+    await toBackground(page);
+    await toForeground(page);
+    await seen();
+  }).toPass({ timeout: 10_000 });
 
 const tab = (page: Page, name: string) => page.locator('.db-tabs').getByRole('link', { name });
 /** 工作台里的按钮：顶栏「当前空间」那个按钮的名字带着空间名，不限定范围会一起匹配上。 */
@@ -244,7 +252,9 @@ test('页面开着时 Agent 又发了快照：回到前台就更新；展开的�
   expect(Math.abs((await topOf(row)) - top), '展开的任务在屏幕上的位置').toBeLessThanOrEqual(1);
 
   // 点提示：到概览里「最近的变化」，提示收起
-  await press(touch, page.locator('.db-arrived-go'));
+  // 按坐标点：locator.click() 会先把它「滚进视口」，页面一动它就收起来了，那一下不是用户操作
+  await animationsDone(page, '.db-arrived');
+  await pressAt(page, touch, page.locator('.db-arrived-go'));
   await page.waitForURL('**?view=overview');
   await expect(page.locator('#changes')).toBeFocused();
   await expect(page.locator('#changes')).toContainText('2021 年的照片搬完');
@@ -305,12 +315,17 @@ test('新变化的提示：停在最上面时写在页头里，滚下去以后�
   expect(await topOf(says), '内容没被推下去').toBeCloseTo(at0, 0);
   expect(await under('.db-head-arrived')).toEqual([]);
 
-  // 一点点往下滚：不管停在哪，提示总有一处看得见、点得到
+  // 一点点往下滚：不管停在哪，提示总有一处看得见（页头那句正在滚到顶栏底下、还露着一部分的也算）
   const end = await page.locator('.db-head').evaluate((el) => Math.ceil(el.getBoundingClientRect().bottom) + 24);
   const lost: number[] = [];
   for (let y = 0; y <= end; y += 12) {
     await page.evaluate((top) => window.scrollTo({ top, behavior: 'instant' }), y);
-    const seen = () => page.evaluate(() => [...document.querySelectorAll('.db-head-arrived, .db-arrived-go')].some((el) => window.__ab.unobscured(el)));
+    const seen = () =>
+      page.evaluate(() => {
+        const bar = document.querySelector('.topbar')!.getBoundingClientRect().bottom;
+        const [head, floating] = ['.db-head-arrived', '.db-arrived-go'].map((sel) => document.querySelector(sel));
+        return (!!floating && window.__ab.hits(floating).ok) || (!!head && head.getBoundingClientRect().bottom > bar);
+      });
     if (!(await seen())) {
       await page.waitForTimeout(400); // 换成浮着的要等一下观察器和入场动画
       if (!(await seen())) lost.push(y);
@@ -325,11 +340,11 @@ test('新变化的提示：停在最上面时写在页头里，滚下去以后�
   const card = page.locator('.db-project h3').last();
   const before = await topOf(card);
   itemOf(data.projects, 'garden-sensor').next = '配件到了，周末换。';
-  await change('已搬 7 个文件夹，还剩 1 个。');
-  await expect(page.locator('.db-arrived')).toContainText('有 2 处新变化');
+  await putSnapshot(space, data);
+  await comeBack(page, () => expect(page.locator('.db-arrived')).toContainText('有 2 处新变化', { timeout: 1500 }));
   expect(Math.abs((await topOf(card)) - before), '正在看的移动了（px）').toBeLessThanOrEqual(1);
   // 不看：关掉以后哪里都没有了
-  await press(touch, page.getByRole('button', { name: '不看这个提示' }));
+  await pressAt(page, touch, page.getByRole('button', { name: '不看这个提示' }));
   await expect(page.locator('.db-arrived, .db-head-arrived')).toHaveCount(0);
 });
 
@@ -531,11 +546,7 @@ test.describe('出错', () => {
 
     // 不点：过几秒自己再取
     await fail();
-    await expect(async () => {
-      await toBackground(page);
-      await toForeground(page);
-      await expect(page.locator('.db-content .banner')).toBeVisible({ timeout: 1500 });
-    }, '两次回到前台隔得太近会合并，隔够了再触发').toPass({ timeout: 10_000 });
+    await comeBack(page, () => expect(page.locator('.db-content .banner')).toBeVisible({ timeout: 1500 }));
     await changeNext(space, data);
     await page.unroute(DATA_API);
     await recovered(page, 15_000);

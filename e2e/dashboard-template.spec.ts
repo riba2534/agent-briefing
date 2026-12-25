@@ -396,3 +396,66 @@ test('不超出屏幕，跟着整页滚动：窗口和内容一样高，里面�
   await expect(view.locator('.project').last()).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.tpl-note')).toBeInViewport({ ratio: 1 });
 });
+
+/** 沙箱窗口的高度，和里面的内容实际多高。 */
+async function heights(page: Page, view: Frame): Promise<{ frame: number; content: number }> {
+  const frame = await page.locator('.tpl iframe').evaluate((el) => Math.round(el.getBoundingClientRect().height));
+  return { frame, content: await view.evaluate(() => Math.round(document.body.getBoundingClientRect().height)) };
+}
+
+test('高度跟着内容走：一段接一段带动画地展开，展开完全部露出来，收起后跟着变矮', async ({ page, touch, space }) => {
+  const [folds, tall] = [8, 360];
+  await putSnapshot(space, snapshot());
+  await use(space, {
+    html: `<button id="toggle">展开、收起</button><p id="done">0</p>${'<section class="fold">一段内容</section>'.repeat(folds)}`,
+    css: `body{margin:0}.fold{height:0;overflow:hidden;transition:height .3s linear}.fold.on{height:${tall}px}`,
+    js: `const folds = [...document.querySelectorAll('.fold')];
+const done = document.getElementById('done');
+let on = false;
+document.getElementById('toggle').addEventListener('click', async () => {
+  on = !on;
+  for (const f of folds) {
+    f.classList.toggle('on', on);
+    await new Promise((r) => f.addEventListener('transitionend', r, { once: true }));
+  }
+  done.textContent = String(Number(done.textContent) + 1);
+});`,
+  });
+  const view = await openView(page, space);
+  const settled = async (turn: number, what: string) => {
+    await expect(view.locator('#done')).toHaveText(String(turn), { timeout: 15_000 });
+    await expect
+      .poll(async () => {
+        const h = await heights(page, view);
+        return Math.abs(h.frame - h.content);
+      }, { message: `${what}以后，窗口和内容差多少（px，取整差 1 以内）` })
+      .toBeLessThanOrEqual(1);
+    return (await heights(page, view)).content;
+  };
+  await expect.poll(async () => (await heights(page, view)).frame).toBeLessThan(tall);
+  for (const turn of [1, 3]) {
+    await press(touch, view.locator('#toggle'));
+    expect(await settled(turn, '展开')).toBeGreaterThanOrEqual(folds * tall);
+    expect(await overflowX(page), '横向溢出（px）').toBeLessThanOrEqual(0);
+    await press(touch, view.locator('#toggle'));
+    expect(await settled(turn + 1, '收起')).toBeLessThan(tall);
+  }
+});
+
+test('自己把自己撑高的样式（height: 110vh）：停在有限的高度，不会一直长下去', async ({ page, space }) => {
+  await putSnapshot(space, snapshot());
+  await use(space, { html: '<main>比窗口高一点</main>', css: 'body{margin:0}main{height:110vh}' });
+  const view = await openView(page, space);
+  // 停手看一次不到 1 秒：隔 2.5 秒两次一样，就是真的停了
+  let last = -1;
+  await expect
+    .poll(async () => {
+      const { frame } = await heights(page, view);
+      const same = frame === last;
+      last = frame;
+      return same;
+    }, { message: '高度停下来', intervals: [2500], timeout: 30_000 })
+    .toBe(true);
+  expect(last, '停在多高（px）').toBeLessThan(10_000);
+  await expect(page.locator('.db-content .banner')).toHaveCount(0);
+});
