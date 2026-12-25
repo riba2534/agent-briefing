@@ -81,7 +81,7 @@ describe('POST /api/v1/dashboards/{slug}/templates', () => {
       [{ html: ' ', css: '\n', js: '' }, {}, 400, 'empty_template'],
       [{ ...V1, note: '字'.repeat(201) }, {}, 400, 'invalid_request'],
       [{ html: '字'.repeat(TEMPLATE_MAX_BYTES / 3), css: 'xxx', js: '' }, {}, 413, 'too_large'],
-      [{ html: 'x'.repeat(4 * TEMPLATE_MAX_BYTES), css: '', js: '' }, {}, 413, 'too_large'],
+      [{ html: 'x'.repeat(7 * TEMPLATE_MAX_BYTES), css: '', js: '' }, {}, 413, 'too_large'],
     ];
     for (const [body, headers, status, code] of cases) {
       const r = await req(t, alice, 'POST', '/templates', body, headers);
@@ -96,6 +96,9 @@ describe('POST /api/v1/dashboards/{slug}/templates', () => {
     // 正好到上限可以，备注正好 200 字可以
     const max = { html: 'x'.repeat(TEMPLATE_MAX_BYTES), css: '', js: '', note: '字'.repeat(200) };
     expect((await req(t, alice, 'POST', '/templates', max)).status).toBe(201);
+    // 每个字符都写成 \uXXXX 也一样
+    const escaped = JSON.stringify({ ...max, html: '' }).replace('"html":""', `"html":"${'\\u003c'.repeat(TEMPLATE_MAX_BYTES)}"`);
+    expect((await req(t, alice, 'POST', '/templates', escaped, { 'content-type': 'application/json' })).status).toBe(201);
   });
 
   it('内容原样存取：引号、标签、反斜杠、换行、U+2028', async () => {

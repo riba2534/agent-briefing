@@ -3,7 +3,7 @@
  * Agent 不发新版本时可以写回复和进展（notes）。工作台（dashboards）另有快照和自定义视图的接口，枚举和条数上限取自 shared/dashboard。
  */
 import { DASHBOARD_SCHEMA_VERSION, DASHBOARD_SECTIONS, HEALTH_STATES, TASK_STATES } from '../../shared/dashboard/types';
-import { ID_MAX, SECTION_MAX, TEXT_MAX, TITLE_MAX } from '../../shared/dashboard/validate';
+import { ID_MAX, LINKS_MAX, SECTION_MAX, TEXT_MAX, TITLE_MAX } from '../../shared/dashboard/validate';
 
 type Schema = Record<string, unknown>;
 
@@ -28,7 +28,8 @@ const snapText = (description: string, max: number = TEXT_MAX): Schema => nullab
 const snapTime = (description: string): Schema => nullable({ type: 'string', format: 'date-time', description: `${description}，要带时区` });
 const snapId: Schema = { type: 'string', minLength: 1, maxLength: ID_MAX, description: '稳定的编号，同一节里不能重复，前后不能有空白' };
 const snapTitle: Schema = { type: 'string', minLength: 1, maxLength: TITLE_MAX };
-const snapLinks = { links: { type: 'array', maxItems: 50, items: ref('DashboardLink') }, evidence: { type: 'array', maxItems: 50, items: ref('DashboardLink') } };
+const snapLinkList: Schema = { type: 'array', maxItems: LINKS_MAX, items: ref('DashboardLink') };
+const snapLinks = { links: snapLinkList, evidence: snapLinkList };
 /** 待决定、承诺、日程、自动代办共用的字段。 */
 const snapEntry = {
   id: snapId,

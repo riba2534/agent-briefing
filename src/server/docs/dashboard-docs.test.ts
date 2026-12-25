@@ -526,6 +526,32 @@ describe('错误码、接口表、/llms.txt、OpenAPI', () => {
     expect(props('DashboardLink')).toEqual(keys(data.projects[0]!.links[0]!));
     expect(keys(api.components.schemas.DashboardHealth.properties.sources.items.properties)).toEqual([...keys(data.health.sources[0]!), 'at', 'error'].sort());
   });
+
+  it('OpenAPI 写的长度和条数上限就是校验用的：正好到上限能发，多一个就退回', () => {
+    const { DashboardData, DashboardLink, DashboardTask, DashboardHealth } = api.components.schemas;
+    const accepts = (patch: Json) => validateSnapshot({ ...FULL_SNAPSHOT, ...patch }).ok;
+    const link = { url: 'https://example.com/' };
+    /** 逐个字段试；返回试过的字段。 */
+    const tried = (props: Json, send: (patch: Json) => boolean) =>
+      Object.entries(props).flatMap(([key, schema]) => {
+        const s = flat(schema as Json);
+        const { maxLength, maxItems } = s.anyOf ? flat(s.anyOf[0]) : s;
+        const max = maxLength ?? maxItems;
+        if (max === undefined) return [];
+        const item = (i: number) => (key === 'links' || key === 'evidence' ? link : key in DashboardData.properties ? { id: `x${i}`, name: 'x', title: 'x', state: 'waiting', at: '2026-01-15T10:00:00Z' } : `x${i}`);
+        const value = (n: number) => (maxItems ? Array.from({ length: n }, (_, i) => item(i)) : (key === 'url' ? link.url : '').padEnd(n, 'x'));
+        expect([send({ [key]: value(max) }), send({ [key]: value(max + 1) })], key).toEqual([true, false]);
+        return [key];
+      });
+    for (const name of DASHBOARD_SECTIONS) {
+      const props = flat(flat(DashboardData.properties[name]).items).properties;
+      expect(tried(props, (patch) => accepts({ [name]: [{ ...FULL_SNAPSHOT[name][0]!, ...patch }] })), name).toEqual(expect.arrayContaining(['id', 'links', 'evidence']));
+    }
+    expect(tried(DashboardData.properties, accepts)).toEqual([...DASHBOARD_SECTIONS]);
+    expect(tried(DashboardLink.properties, (patch) => accepts({ agenda: [{ id: 'a', title: 'a', links: [{ ...link, ...patch }] }] }))).toEqual(['label', 'url', 'page']);
+    expect(tried(DashboardTask.properties.waiting_for.anyOf[1].properties, (patch) => accepts({ tasks: [{ id: 'a', title: 'a', state: 'waiting', waiting_for: patch }] }))).toEqual(['who', 'what']);
+    expect(tried(DashboardHealth.properties, (patch) => accepts({ health: { state: 'ok', ...patch } }))).toEqual(['issues']);
+  });
 });
 
 /* ---------------- 按 OpenAPI 的 schema 核对真实数据（只认本站文档用到的写法） ---------------- */

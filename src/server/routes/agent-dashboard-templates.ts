@@ -22,8 +22,8 @@ import { decodeUtf8, readCapped, requestContentType, requestEncoding } from '../
 import { assertKeyActive, parsePositiveInt } from '../pages/common';
 import type { AgentGuards } from './agent-dashboards';
 
-/** 请求体的上限：模板放进 JSON 要转义（引号、换行，有的库把 < 写成 \u003c），给到正文上限的 4 倍；正文本身另按 512 KiB 检查。 */
-const BODY_MAX_BYTES = 4 * TEMPLATE_MAX_BYTES;
+/** 请求体的上限：模板放进 JSON 要转义，最多一个字节变成 6 个（有的库把 < 写成 \u003c），外加备注和字段名；正文本身另按 512 KiB 检查。 */
+const BODY_MAX_BYTES = 6 * TEMPLATE_MAX_BYTES + 16 * 1024;
 
 const publishSchema = z.object({ version: templateVersionField('version'), expected_version: templateVersionField('expected_version') }, bodyObject);
 
