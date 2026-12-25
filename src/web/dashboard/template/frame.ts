@@ -64,8 +64,8 @@ export function receive(
 
 /** 发给视图的内容：快照和说明，没有空间 id、用户、令牌和接口地址。 */
 export function viewData({ state, now, stale }: Pick<DashboardContextValue, 'state' | 'now' | 'stale'>): { data: DashboardData; meta: BridgeMeta } {
-  const { revision, checkedAt, updatedAt, fallback, unread, refs } = state;
-  return { data: state.data, meta: bridgeMeta({ revision, checkedAt, updatedAt, now, stale, fallback, unread, refs }) };
+  const { revision, updatedAt, fallback, unread, refs } = state;
+  return { data: state.data, meta: bridgeMeta({ revision, updatedAt, now, stale, fallback, unread, refs }) };
 }
 
 /** 视图报错里的文字给人看之前先收拾干净：去掉控制字符和改变文字方向的字符，压成一行，不让它冒充引号外面的话。 */
@@ -147,8 +147,8 @@ export function createFrameSession(host: FrameHost): FrameSession {
   /** force：视图刚打招呼，手上什么都没有，一定要发。 */
   const send = (force: boolean) => {
     const { data, meta } = host.current();
-    // now、checked_at 每次核对都变，内容没变时不为它们重画；过没过时看 stale，它变了会发
-    const { now: _now, checked_at: _checkedAt, ...rest } = meta;
+    // now 一直在变，内容没变时不为它重画；过没过时看 stale，它变了会发
+    const { now: _now, ...rest } = meta;
     const metaText = JSON.stringify(rest);
     const dataText = sent?.data === data ? sent.dataText : JSON.stringify(data);
     const same = sent !== null && sent.metaText === metaText && sent.dataText === dataText;
