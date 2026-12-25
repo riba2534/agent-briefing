@@ -5,6 +5,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { FULL_SNAPSHOT } from '../../src/shared/dashboard/fixture';
+import type { DashboardTemplateSource } from '../../src/shared/dashboard/web';
 
 export const BASE_URL = process.env.E2E_BASE_URL!;
 
@@ -73,6 +75,10 @@ function agent<T>(method: string, url: string, key: string, markdown: string): P
   return call<T>(method, `/api/v1${url}`, { authorization: `Bearer ${key}`, 'content-type': 'text/markdown' }, markdown);
 }
 
+function agentJson<T>(method: string, url: string, key: string, body?: unknown): Promise<T> {
+  return call<T>(method, `/api/v1${url}`, { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body === undefined ? undefined : JSON.stringify(body));
+}
+
 export async function createSpace(name: string, s: Session = session()): Promise<SpaceRef> {
   const { space } = await web<{ space: { id: string; name: string } }>('POST', '/spaces', { name }, s);
   const { secret: key } = await web<{ secret: string }>('POST', `/spaces/${space.id}/keys`, { name: 'e2e' }, s);
@@ -103,4 +109,60 @@ export function fixture(name: string, replace: { slug?: string; title?: string }
   if (replace.slug) md = md.replace(/^slug: .*$/m, `slug: ${replace.slug}`);
   if (replace.title) md = md.replace(/^title: .*$/m, `title: ${replace.title}`);
   return md;
+}
+
+/* ---------------- 工作台 ---------------- */
+
+type SnapshotItem = Record<string, unknown> & { id: string };
+
+/** 快照的 data，各节里的条目写得宽松，检查里直接改字段、加条目。 */
+export interface Snapshot {
+  schema_version: number;
+  projects: SnapshotItem[];
+  tasks: SnapshotItem[];
+  events: SnapshotItem[];
+  decisions: SnapshotItem[];
+  commitments: SnapshotItem[];
+  agenda: SnapshotItem[];
+  actions: SnapshotItem[];
+  health: { state: string; issues: string[]; metrics: unknown[]; sources: SnapshotItem[] };
+}
+
+/** 内置示例（src/shared/dashboard/fixture.ts）是按这一刻写的。 */
+const SNAPSHOT_NOW = Date.parse('2026-01-15T10:00:00+08:00');
+
+/** 内置的示例快照，全部时间一起挪到以 now 为准，每次给一份新的。 */
+export function snapshot(now = new Date()): Snapshot {
+  const shift = now.getTime() - SNAPSHOT_NOW;
+  const text = JSON.stringify(FULL_SNAPSHOT).replace(/"\d{4}-\d\d-\d\dT[^"]+"/g, (iso) => `"${new Date(Date.parse(iso.slice(1, -1)) + shift).toISOString()}"`);
+  return JSON.parse(text) as Snapshot;
+}
+
+/** 条目按 id 取出来改。 */
+export function itemOf(list: SnapshotItem[], id: string): SnapshotItem {
+  const item = list.find((x) => x.id === id);
+  if (!item) throw new Error(`快照里没有 ${id}`);
+  return item;
+}
+
+const DASHBOARD = '/dashboards/work-progress';
+
+/** 用 Agent API 发一份快照（先读现在的 revision），返回发完以后的 revision。checkedAt 不写时是现在。 */
+export async function putSnapshot(space: SpaceRef, data: Snapshot, checkedAt = new Date()): Promise<number> {
+  const { dashboards } = await agentJson<{ dashboards: { slug: string; revision: number }[] }>('GET', '/dashboards', space.key);
+  const expected_revision = dashboards.find((d) => d.slug === 'work-progress')?.revision ?? 0;
+  const res = await agentJson<{ revision: number }>('PUT', `${DASHBOARD}/snapshot`, space.key, { expected_revision, checked_at: checkedAt.toISOString(), data });
+  return res.revision;
+}
+
+/** 用 Agent API 存一版自定义视图，返回版本号；还没有启用。 */
+export async function saveTemplate(space: SpaceRef, source: Partial<DashboardTemplateSource>, note = ''): Promise<number> {
+  const { template } = await agentJson<{ template: { version: number } }>('POST', `${DASHBOARD}/templates`, space.key, { html: '', css: '', js: '', ...source, note });
+  return template.version;
+}
+
+/** 用 Agent API 换在用的自定义视图；null 是默认视图。 */
+export async function publishTemplate(space: SpaceRef, version: number | null): Promise<void> {
+  const { published } = await agentJson<{ published: number | null }>('GET', `${DASHBOARD}/templates`, space.key);
+  await agentJson('PUT', `${DASHBOARD}/template`, space.key, { version, expected_version: published });
 }
