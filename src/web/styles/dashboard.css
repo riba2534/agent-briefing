@@ -50,17 +50,17 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
 .db-content{min-height:60vh}
 .db-content>.banner{margin-bottom:var(--s-4)}
 
-/* 看的时候来了新变化：页头还看得见时写在页头那一行里，滚下去以后浮在导航条下面。都不占地方、不推内容 */
+/* 看的时候来了新变化：页头还看得见时写在页头那一行里，滚下去以后浮在导航条下面。都不占地方、不推内容。
+   不加入场动画：粘着的导航条里有动画在跑时，Firefox 这一次不做滚动锚定，正在看的那一条会被新内容推走 */
 .db-head-arrived{border:0;padding:0;background:none;color:var(--accent-ink);font:inherit;font-weight:600;cursor:pointer}
 .db-head-arrived:hover{text-decoration:underline;text-underline-offset:3px}
-.db-arrived{position:absolute;left:50%;top:calc(100% + 10px);display:inline-flex;align-items:center;transform:translateX(-50%);border-radius:var(--r-pill);background:var(--accent);color:var(--paper);box-shadow:var(--shadow-raise);animation:db-arrive var(--t-mid) var(--ease) both}
+.db-arrived{position:absolute;left:50%;top:calc(100% + 10px);display:inline-flex;align-items:center;transform:translateX(-50%);border-radius:var(--r-pill);background:var(--accent);color:var(--paper);box-shadow:var(--shadow-raise)}
 .db-arrived button{display:inline-flex;align-items:center;gap:6px;height:36px;border:0;background:none;color:inherit;font-size:var(--fs-sm);font-weight:600;white-space:nowrap}
 .db-arrived-go{padding:0 4px 0 16px}
 .db-arrived-close{padding:0 12px 0 8px;opacity:.8}
 .db-arrived-close:hover{opacity:1}
 .db-arrived .svg-ico{width:14px;height:14px}
 .db-arrived button:focus-visible{outline-color:var(--paper);outline-offset:-4px;border-radius:var(--r-pill)}
-@keyframes db-arrive{from{opacity:0;transform:translate(-50%, -8px)}}
 
 /* ---------- 概览 ---------- */
 .db-overview{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-6)}
