@@ -69,7 +69,7 @@ function Head({ p }: { p: ProjectModel }) {
 function Breakdown({ p, rows }: { p: ProjectModel; rows: TaskRows }) {
   const { model, query } = useDashboard();
   const sorted = sortTasks(p.tasks, model.tasks);
-  // 等你的任务上面「等你定的」已经列了，这里只说有几件，不再列一遍
+  // 等你的任务上面「等你定的事」已经列了，这里只说有几件，不再列一遍
   const above = new Set(p.needsYou.map((t) => t.id));
   const groups = TASK_GROUPS.map((g) => ({ g, tasks: sorted.filter((t) => taskGroup(t, model.tasks) === g) }));
   if (p.tasks.length === 0) return <Nothing>还没有拆出任务。</Nothing>;
@@ -85,7 +85,7 @@ function Breakdown({ p, rows }: { p: ProjectModel; rows: TaskRows }) {
             <header className="ds-group-head">
               <h3>{TASK_GROUP_LABEL[g]}</h3>
               <span className="ds-quiet">
-                {tasks.length} 件{tasks.some((t) => above.has(t.id)) ? '，在上面「等你定的」里' : ''}
+                {tasks.length} 件{tasks.some((t) => above.has(t.id)) ? '，在上面「等你定的事」里' : ''}
               </span>
             </header>
             {tasks.every((t) => above.has(t.id)) ? null : <TaskList tasks={tasks.filter((t) => !above.has(t.id))} rows={rows} />}
@@ -148,7 +148,7 @@ export function ProjectDetail() {
       <Head p={p} />
       <div className="ds-split">
         <div className="ds-stack">
-          <Block title="等你定的" count={askCount(p)} sections={['decisions']}>
+          <Block title="等你定的事" count={askCount(p)} sections={['decisions']}>
             {askCount(p) > 0 ? <AskList project={p} rows={rows} /> : <Nothing>没有等你定的事。</Nothing>}
             <ReportsLine reports={reports} />
           </Block>

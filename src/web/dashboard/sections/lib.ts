@@ -5,7 +5,6 @@ import { bjClock, bjDay, bjDayLabel } from '../../../shared/dashboard/time';
 import { isActiveTask, isOpenTask, openBlockers, type DashboardModel, type ProjectModel } from '../../../shared/dashboard/model';
 import {
   DASHBOARD_SECTIONS,
-  EVENT_KIND_LABEL,
   entryWord,
   isOpenEntry,
   type DashboardData,
@@ -13,7 +12,6 @@ import {
   type DashboardLink,
   type DashboardSection,
   type DashboardTask,
-  type DashboardWaiting,
   type TaskState,
 } from '../../../shared/dashboard/types';
 import type { DashboardPageRef, DashboardPendingPage } from '../../../shared/dashboard/web';
@@ -137,10 +135,11 @@ export function taskOwners(tasks: Iterable<DashboardTask>): string[] {
   return n.has(NONE) ? [...names, NONE] : names;
 }
 
-/** 在等谁、等什么：「卖家：发货」；只写了一个就只有那一个。 */
-export function waitingText(w: DashboardWaiting | null): string | null {
-  if (!w) return null;
-  return [w.who, w.what].filter(Boolean).join('：') || null;
+/** 在等谁、等什么：「等卖家：发货」，和概览上的说法一样；没写的不提，等外部的任务什么都没写时说一声。 */
+export function waitingText(t: Pick<DashboardTask, 'state' | 'waiting_for'>): string | null {
+  const what = [t.waiting_for?.who, t.waiting_for?.what].filter(Boolean).join('：');
+  if (what) return `等${what}`;
+  return t.state === 'waiting' ? '等外部，没写在等什么' : null;
 }
 
 /** 等外部的：该问的在前，没写什么时候问的按等得久的在前。 */
@@ -149,10 +148,6 @@ export function sortWaiting(list: readonly DashboardTask[]): DashboardTask[] {
 }
 
 /* ---------------- 动态 ---------------- */
-
-export function eventKindLabel(kind: string): string {
-  return Object.hasOwn(EVENT_KIND_LABEL, kind) ? EVENT_KIND_LABEL[kind]! : '动态';
-}
 
 /** 连着的同一天归到一组；传进来的已经按时间排好。 */
 export function groupByDay<T extends { at: string }>(items: readonly T[]): { day: string; items: T[] }[] {
@@ -183,14 +178,17 @@ export interface AskTarget {
   answered: boolean;
 }
 
-/** 先认它自己写的 page；没写时，看它的链接或 id 是不是指着一份还没批的方案。都没有就只能在对话里说。 */
+/** 先认它自己写的 page；没写时，看它的 id 或链接是不是指着一份还没批的方案，再看链接里有没有本空间的页面。都没有就只能在对话里说。 */
 export function askTarget(d: DashboardEntry | DashboardTask, refs: Readonly<Record<string, DashboardPageRef>>, pending: readonly DashboardPendingPage[]): AskTarget | null {
   const page = 'page' in d ? d.page : null;
   const ref = page !== null && Object.hasOwn(refs, page) ? refs[page]! : null;
   if (ref) return { id: ref.id, answered: (ref.type === 'plan' || ref.type === 'report') && ref.status !== 'pending' };
-  const names = new Set([d.id, ...[...d.links, ...d.evidence].flatMap((l) => l.page ?? [])]);
+  const linked = d.links.flatMap((l) => l.page ?? []);
+  const names = new Set([d.id, ...linked]);
   const plan = pending.find((p) => p.type === 'plan' && (names.has(p.id) || (p.slug !== null && names.has(p.slug))));
-  return plan ? { id: plan.id, answered: false } : null;
+  const first = linked.find((x) => Object.hasOwn(refs, x));
+  const id = plan?.id ?? (first === undefined ? undefined : refs[first]!.id);
+  return id === undefined ? null : { id, answered: false };
 }
 
 export const pendingPlans = (p: Pick<ProjectModel, 'pending'>): DashboardPendingPage[] => p.pending.filter((x) => x.type === 'plan');

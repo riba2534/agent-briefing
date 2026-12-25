@@ -15,7 +15,7 @@ export function DecisionsView() {
   const closed = state.data.decisions.filter((d) => !isOpenEntry(d)).sort((a, b) => ((a.at ?? '') < (b.at ?? '') ? 1 : -1));
 
   return (
-    <Block title="等你定的" count={model.totals.needsYou} sections={['decisions', 'tasks']} className="ds-view">
+    <Block title="等你定的事" count={model.totals.needsYou} sections={['decisions', 'tasks']} className="ds-view">
       <p className="ds-lead">这里只列出来，批阅在原来的页面做；在这里看过不算同意。</p>
       {asking.length === 0 ? <Nothing>现在没有等你定的事。</Nothing> : null}
       {asking.map((p) => (

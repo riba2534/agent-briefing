@@ -93,7 +93,7 @@ describe('每一块', () => {
     const d = snapshot({ health: { state: 'error', issues: [], sources: [{ id: 'cal', label: '日历', state: 'error', sections: ['agenda', 'commitments'] }] } });
     expect(render(<ScheduleView />, d)).toContain('日历暂时取不到，这里可能不全');
     const old = render(<ScheduleView />, d, { state: { fallback: { agenda: { checkedAt: '2026-01-14T15:00:00.000Z', source: '日历' } } } });
-    expect(old).toMatch(/日历暂时取不到，这里是 昨天 23:00\s*核对的内容/);
+    expect(old).toContain('日历暂时取不到，这里是昨天 23:00 核对的内容');
     // 没有内容的块平时不显示；来源取不到时留着，免得看起来像真的没有
     const quiet = snapshot({ agenda: [] });
     const broken = snapshot({ agenda: [], health: d.health });
@@ -126,17 +126,17 @@ describe('任务', () => {
     expect(toc).toContain('改成点开才显示');
     expect(toc).toMatch(/href="https:\/\/example.com\/blog\/toc"[^>]*>截图对比/);
     const verify = item(html, 'data-task="photo-verify"');
-    expect(text(verify)).toContain('要先做完「搬 2020–2023 年的照片」');
+    expect(text(verify)).toContain('受阻要等「搬 2020–2023 年的照片」做完');
     expect(verify).toContain('href="/s/sp_1/dashboard/work-progress?view=tasks&amp;task=photo-copy"');
     const probe = text(item(html, 'data-task="garden-probe"'));
-    expect(probe).toContain('在等卖家发货，预计 1 月 18 日到');
+    expect(probe).toContain('等卖家发货，预计 1 月 18 日到');
     expect(probe).toContain('下次问 01-18 10:00');
   });
 
   it('在等谁、等了多久；过了该问的时间说「该问了」', () => {
     const d = snapshot({ ...EMPTY, tasks: [{ id: 't', title: 'x', state: 'waiting', waiting_for: { who: '卖家', what: '发货', since: '2026-01-12T10:00:00+08:00' }, next_check_at: '2026-01-15T09:00:00+08:00' }] });
     const row = text(item(render(<TasksView />, d), 'data-task="t"'));
-    expect(row).toContain('在等卖家：发货');
+    expect(row).toContain('等卖家：发货');
     expect(row).toContain('已等 3 天');
     expect(row).toContain('该问了，原定 今天 09:00');
   });
@@ -204,7 +204,8 @@ describe('动态', () => {
 
   it('「上次看到这里」在新的和看过的之间：同一天里、两天之间都对；没有新的就没有这条线', () => {
     const line = 'aria-label="上次看到这里"';
-    const mid = view({ state: { unread: { events: ['ev-5', 'ev-4'] } } });
+    const mid = view({ state: { unread: { events: ['ev-5', 'ev-4'] }, read: { revision: 3, at: '2026-01-15T01:20:00.000Z' } } });
+    expect(text(mid)).toContain('上次看到这里 · 40 分钟前');
     expect(mid.split(line)).toHaveLength(2);
     expect(mid.indexOf('data-event="ev-4"')).toBeLessThan(mid.indexOf(line));
     expect(mid.indexOf(line)).toBeLessThan(mid.indexOf('data-event="ev-3"'));
@@ -251,7 +252,7 @@ describe('待决定', () => {
     const d = item(html, 'data-ask="dc-storage"');
     expect(text(d)).toContain('建议先留一个月，确认新硬盘没问题再删。');
     expect(d).toContain('现在删能立刻腾出 400 GB');
-    expect(d).toContain('还有 5 天');
+    expect(d).toContain('5 天后截止');
     expect(d).toMatch(/href="\/p\/pg_storage"[^>]*>去处理<\/a>/);
     const plan = item(html, 'data-ask="pg_home"');
     expect(plan).toMatch(/href="\/p\/pg_home"[^>]*>去处理<\/a>/);
@@ -268,7 +269,7 @@ describe('待决定', () => {
     const n = dashboardValue(d, { state }).model.totals.needsYou;
     expect(n).toBeGreaterThan(0);
     expect(rows(html)).toBe(n);
-    expect(html).toContain(`等你定的<span class="n">${n}</span>`);
+    expect(html).toContain(`等你定的事<span class="n">${n}</span>`);
   });
 
   it('待阅的汇报单独一行、不计数；没有别的事的项目合成最后一句', () => {
@@ -304,7 +305,7 @@ describe('日程', () => {
     expect(html.indexOf('aria-label="今天"')).toBeLessThan(html.indexOf('data-agenda="ag-1"'));
     expect(item(html, 'data-agenda="ag-1"')).toContain('15:00–15:30');
     expect(item(html, 'data-agenda="ag-2"')).toContain('10:00');
-    expect(item(html, 'data-commitment="cm-1"')).toContain('还有 16 天');
+    expect(item(html, 'data-commitment="cm-1"')).toContain('16 天后截止');
     expect(html).toContain('data-task="garden-probe"');
   });
 
@@ -403,7 +404,7 @@ describe('资料', () => {
 describe('系统状态', () => {
   it('正常时简短：核对时间、一句话，没有问题列表', () => {
     const html = render(<HealthView />, empty);
-    expect(html).toContain('2 分钟前核对过');
+    expect(html).toContain('2 分钟前核对');
     expect(html).toContain('没有发现问题');
     expect(html).toContain('各块用的都是最新内容');
     expect(html).not.toContain('ds-issues');
@@ -419,10 +420,10 @@ describe('系统状态', () => {
     const html = render(<HealthView />, big, { state: { fallback: { agenda: { checkedAt: '2026-01-14T15:00:00.000Z', source: '日历' } } } });
     expect(all(html, / data-source="([^"]+)"/g)).toEqual(['calendar', 'stats', 'tasks']);
     const cal = text(item(html, 'data-source="calendar"'));
-    expect(cal).toContain('出错了');
+    expect(cal).toContain('有问题');
     expect(cal).toContain('负责承诺、日程');
     expect(cal).toContain('连接超时');
-    expect(cal).toContain('承诺可能不全；日程显示的是旧内容，上次核对是 昨天 23:00');
+    expect(cal).toContain('承诺可能不全；日程用的是昨天 23:00 核对的旧内容');
     expect(cal).toContain('上次成功 昨天 23:00');
     expect(text(item(html, 'data-source="tasks"'))).toContain('上次成功 2 分钟前');
     expect(html).toContain('日历接口从昨晚 23:10 起一直超时');
@@ -443,7 +444,7 @@ describe('项目详情', () => {
 
   it('现状和下一步在最上面，然后依次是等你定的、任务、承诺、动态、资料；有事项页时给链接', () => {
     const html = view('photo-archive', { state: { refs: REFS } });
-    const order = ['aria-label="现状"', 'aria-label="下一步"', 'aria-label="等你定的"', 'aria-label="任务"', 'aria-label="本人承诺"', 'aria-label="动态"', 'aria-label="资料"'].map((s) => html.indexOf(s));
+    const order = ['aria-label="现状"', 'aria-label="下一步"', 'aria-label="等你定的事"', 'aria-label="任务"', 'aria-label="本人承诺"', 'aria-label="动态"', 'aria-label="资料"'].map((s) => html.indexOf(s));
     expect(order.every((x) => x > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(html).toMatch(/href="\/p\/pg_item"[^>]*>打开事项页/);
@@ -468,9 +469,9 @@ describe('项目详情', () => {
     });
     const html = view('p', {}, d);
     expect(all(html, /<section class="ds-group" aria-label="([^"]+)"/g)).toEqual(['在做', '等你', '受阻、等外部', '还没开始']);
-    expect(html).toContain('等你定的<span class="n">2</span>');
+    expect(html).toContain('等你定的事<span class="n">2</span>');
     expect(all(html, / data-task="([^"]+)"/g)).toEqual(['you', 'run', 'asked', 'stuck', 'todo', 'done']);
-    expect(text(html)).toContain('等你2 件，在上面「等你定的」里');
+    expect(text(html)).toContain('等你2 件，在上面「等你定的事」里');
     expect(html.indexOf('ds-fold')).toBeLessThan(html.indexOf('data-task="done"'));
     expect(view('p', { search: '?project=p&task=done' }, d)).toContain('<details class="ds-fold" open="">');
   });

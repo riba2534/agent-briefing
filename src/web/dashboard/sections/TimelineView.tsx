@@ -4,7 +4,7 @@ import { useDashboard } from '../context';
 import { Block, Nothing } from '../parts';
 import type { DashboardQuery } from '../url';
 import { useEventFeed } from './feed';
-import { dividerIndex, eventKindLabel, projectKey } from './lib';
+import { dividerIndex, projectKey } from './lib';
 import { Choices, EventDays, FeedFoot, NoMatch, ProjectPick, SearchBox, type Choice } from './rows';
 
 export function TimelineView() {
@@ -31,7 +31,7 @@ export function TimelineView() {
           {feed.events.length === 0 && feed.complete ? (
             <NoMatch
               what="动态"
-              by={[query.kind && `种类是${eventKindLabel(query.kind)}`, query.project && `项目是${projectName}`, query.q && `文字里有「${query.q}」`]}
+              by={[query.kind && `种类是${kinds.find((k) => k.value === query.kind)!.label}`, query.project && `项目是${projectName}`, query.q && `文字里有「${query.q}」`]}
               onClear={() => set({ q: '', kind: null, project: null })}
             />
           ) : (

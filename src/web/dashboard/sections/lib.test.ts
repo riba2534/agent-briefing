@@ -90,9 +90,11 @@ describe('任务', () => {
       ],
     });
     expect(sortWaiting(d.tasks).map((t) => t.id)).toEqual(['soon', 'late', 'since', 'none']);
-    expect(waitingText({ who: '卖家', what: '发货', since: null })).toBe('卖家：发货');
-    expect(waitingText({ who: null, what: '发货', since: null })).toBe('发货');
-    expect(waitingText({ who: null, what: null, since: '2026-01-10T02:00:00.000Z' })).toBeNull();
+    const say = (state: 'waiting' | 'running', who: string | null, what: string | null) => waitingText({ state, waiting_for: { who, what, since: null } });
+    expect(say('waiting', '卖家', '发货')).toBe('等卖家：发货');
+    expect(say('running', null, '发货')).toBe('等发货');
+    expect(say('waiting', null, null)).toBe('等外部，没写在等什么');
+    expect(waitingText({ state: 'running', waiting_for: null })).toBeNull();
   });
 });
 
@@ -131,10 +133,12 @@ describe('待决定去哪里处理', () => {
     expect(askTarget(ask({ page: 'item' }), refs, [])).toEqual({ id: 'pg_3', answered: false });
   });
 
-  it('没写 page 时认链接里或同名的待批方案；汇报不算；都没有为 null', () => {
+  it('没写 page 时认链接里或同名的待批方案，再认链接里的页面；汇报不算待批；都没有为 null', () => {
     expect(askTarget(ask({ links: [{ label: '方案', page: 'pick-font' }] }), {}, [plan])?.id).toBe('pg_9');
     expect(askTarget(ask({ id: 'pick-font' }), {}, [plan])?.id).toBe('pg_9');
     expect(askTarget(ask({ id: 'pick-font' }), {}, [{ ...plan, type: 'report' }])).toBeNull();
+    expect(askTarget(ask({ links: [{ label: '说明', page: 'item' }] }), refs, [plan])?.id).toBe('pg_3');
+    expect(askTarget(ask({ links: [{ label: '说明', page: 'item' }, { label: '方案', page: 'pick-font' }] }), refs, [plan])?.id).toBe('pg_9');
     expect(askTarget(ask({ page: 'nowhere' }), refs, [plan])).toBeNull();
   });
 });

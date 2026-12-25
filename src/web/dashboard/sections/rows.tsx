@@ -12,10 +12,11 @@ import { IconCaretDown, IconCaretRight, IconSearch, IconSparkle } from '../../co
 import { ApprovalChips } from '../../live/project';
 import { pageHref, spaceHref } from '../../pages/lib/space-view';
 import { MarkLabel, TypeTag } from '../../ui/StatusChip';
+import { eventChange } from '../changes';
 import { useDashboard } from '../context';
 import { Due, Links, PageLink, TaskStateMark, Time, UnreadMark } from '../parts';
 import type { EventFeed } from './feed';
-import { askTarget, dayDate, eventKindLabel, groupByDay, NONE, ownerProject, pendingPlans, projectKey, waitingText, type AgendaSlot, type Material } from './lib';
+import { askTarget, dayDate, groupByDay, NONE, ownerProject, pendingPlans, projectKey, waitingText, type AgendaSlot, type Material } from './lib';
 import '../../styles/dashboard-sections.css';
 
 /* ---------------- 小部件 ---------------- */
@@ -253,7 +254,7 @@ function HoldLine({ task }: { task: DashboardTask }) {
   const { state, model, now } = useDashboard();
   if (!isOpenTask(task)) return null;
   const blockers = openBlockers(task, model.tasks);
-  const waiting = waitingText(task.waiting_for);
+  const waiting = blockers.length > 0 && !task.waiting_for ? null : waitingText(task);
   const since = task.waiting_for?.since ?? null;
   const next = task.next_check_at;
   const mine = task.state === 'needs_you';
@@ -263,16 +264,11 @@ function HoldLine({ task }: { task: DashboardTask }) {
     <span className="ds-hold">
       {blockers.length > 0 ? (
         <span>
-          <span className="db-k">要先做完</span>
-          {blockers.map((id) => `「${model.tasks.get(id)?.title ?? id}」`).join('')}
+          <span className="db-k">受阻</span>
+          要等{blockers.map((id) => `「${model.tasks.get(id)?.title ?? id}」`).join('、')}做完
         </span>
       ) : null}
-      {waiting ? (
-        <span>
-          <span className="db-k">在等</span>
-          {waiting}
-        </span>
-      ) : null}
+      {waiting ? <span>{waiting}</span> : null}
       {since ? <span className="ds-quiet">已等 {elapsedText(now.getTime() - Date.parse(since))}</span> : null}
       {task.state === 'waiting' && next ? (
         <span className={late ? 'ds-late' : 'ds-quiet'}>
@@ -404,7 +400,7 @@ export function DecisionRow({ decision: d }: { decision: DashboardEntry }) {
     <li className="ds-row ds-ask" data-ask={d.id}>
       <span className="ds-state">
         <MarkLabel kind="needs" tone="pending">
-          待决定
+          等你定
         </MarkLabel>
       </span>
       <div className="ds-main">
@@ -415,7 +411,7 @@ export function DecisionRow({ decision: d }: { decision: DashboardEntry }) {
         {d.summary ? <p className="ds-text">{d.summary}</p> : null}
         {d.recommendation ? (
           <p className="ds-rec">
-            <span className="chip rec">
+            <span className="db-rec-k">
               <IconSparkle />
               建议
             </span>
@@ -514,7 +510,7 @@ function EventRow({ event: e, refs, showProject }: { event: DashboardEvent; refs
       <span className="ds-dot" aria-hidden="true" />
       <div className="ds-main">
         <p className="ds-title">
-          <span className="ds-kind">{eventKindLabel(e.kind)}</span>
+          <span className="ds-kind">{eventChange(e).word}</span>
           {e.title}
           <UnreadMark section="events" id={e.id} />
         </p>
@@ -537,11 +533,19 @@ function EventRow({ event: e, refs, showProject }: { event: DashboardEvent; refs
 
 /** 按天分组的动态，新的在前。refs 用来解析它们提到的页面；divider 是「上次看到这里」画在第几条前面。 */
 export function EventDays({ events, refs, divider = null, showProject = true }: { events: readonly DashboardEvent[]; refs: EventFeed['refs']; divider?: number | null; showProject?: boolean }) {
-  const { now } = useDashboard();
+  const { state, now } = useDashboard();
   const mark = divider === null ? null : events[divider]?.id;
   const line = (
     <p className="ds-divider" role="separator" aria-label="上次看到这里">
-      <span>上次看到这里</span>
+      <span>
+        上次看到这里
+        {state.read ? (
+          <>
+            {' · '}
+            <Time at={state.read.at} />
+          </>
+        ) : null}
+      </span>
     </p>
   );
   return (

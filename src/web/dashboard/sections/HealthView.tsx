@@ -1,12 +1,13 @@
 /** 系统状态：来源、指标、问题和核对时间。 */
-import { bjDateTime, bjRelative, elapsedText } from '../../../shared/dashboard/time';
+import { bjDateTime, bjRelative, elapsedText, spaced } from '../../../shared/dashboard/time';
 import { DASHBOARD_SECTIONS, type DashboardSource, type HealthState } from '../../../shared/dashboard/types';
 import { MarkLabel, type MarkKind } from '../../ui/StatusChip';
 import { useDashboard } from '../context';
 import { Block, Time } from '../parts';
 import { checkData, SECTION_LABEL } from './lib';
 
-const STATE_TEXT: Record<HealthState, string> = { ok: '正常', warn: '有点问题', error: '出错了', unknown: '状态不明' };
+/** 和导航条上系统状态的说法一样。 */
+const STATE_TEXT: Record<HealthState, string> = { ok: '正常', warn: '有提醒', error: '有问题', unknown: '状态不明' };
 const STATE_MARK: Record<HealthState, MarkKind> = { ok: 'done', warn: 'conflict', error: 'reject', unknown: 'idle' };
 
 function HealthMark({ state }: { state: HealthState }) {
@@ -18,7 +19,7 @@ function SourceRow({ source: s }: { source: DashboardSource }) {
   const { state, now } = useDashboard();
   const impact = s.sections.map((x) => {
     const fb = state.fallback[x];
-    return fb ? `${SECTION_LABEL[x]}显示的是旧内容，上次核对是 ${bjRelative(fb.checkedAt, now)}` : `${SECTION_LABEL[x]}可能不全`;
+    return fb ? `${SECTION_LABEL[x]}用的是${spaced(bjRelative(fb.checkedAt, now))}核对的旧内容` : `${SECTION_LABEL[x]}可能不全`;
   });
   return (
     <li className="ds-source" data-source={s.id}>
@@ -53,7 +54,7 @@ function StatusBlock() {
             <span className={stale ? 'ds-late' : 'ds-quiet'} title={`${bjDateTime(state.checkedAt)}（北京时间）`}>
               {stale
                 ? `已经 ${elapsedText(now.getTime() - Date.parse(state.checkedAt))}没有核对，内容可能过时`
-                : `${bjRelative(state.checkedAt, now)}核对过`}
+                : `${spaced(bjRelative(state.checkedAt, now))}核对`}
             </span>
           ) : (
             <span className="ds-quiet">还没有核对过</span>

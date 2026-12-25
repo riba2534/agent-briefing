@@ -67,7 +67,7 @@
 .ds-meta .ds-project{color:var(--ink-2);font-weight:560}
 
 /* ---------- 任务 ---------- */
-.ds-task{scroll-margin-top:calc(var(--topbar-total) + 84px);transition:background var(--t-slow) var(--ease)}
+.ds-task{transition:background var(--t-slow) var(--ease)}
 .ds-task:first-child{border-radius:var(--r-lg) var(--r-lg) 0 0}
 .ds-task:last-child{border-radius:0 0 var(--r-lg) var(--r-lg)}
 .ds-task:only-child{border-radius:var(--r-lg)}
@@ -99,8 +99,9 @@
 
 /* ---------- 等你定的 ---------- */
 .ds-ask .ds-title{font-size:var(--fs-md)}
-.ds-rec{display:block;margin:2px 0;max-width:78ch;color:var(--ink);font-size:var(--fs-sm);line-height:1.7;white-space:pre-line;overflow-wrap:anywhere}
-.ds-rec .chip{margin-right:8px;vertical-align:0}
+.ds-rec{margin:2px 0;max-width:72ch;color:var(--ink);font-size:var(--fs-base);line-height:1.6;white-space:pre-line;overflow-wrap:anywhere}
+/* 「影响」「任务」「依据」都是两个字，标签列窄一些，和概览上的写法差不多 */
+.ds-ask .ds-fact{grid-template-columns:26px minmax(0,1fr)}
 .ds-row.ds-ask{grid-template-columns:auto minmax(0,1fr);grid-template-areas:"state side" "main main" "facts facts"}
 .ds-ask .ds-facts,.ds-next.is-only{margin-bottom:5px}
 .ds-tell{color:var(--ink-2);font-size:var(--fs-xs);line-height:1.6}
@@ -127,8 +128,8 @@
 .ds-event .ds-title{font-size:var(--fs-sm);line-height:1.6}
 .ds-kind{margin-right:8px;color:var(--ink-3);font-size:var(--fs-xs);font-weight:600}
 .ds-event.k-blocker .ds-kind{color:var(--orange-ink)}
-.ds-divider{display:flex;align-items:center;gap:12px;margin:var(--s-3) 0;color:var(--accent-ink);font-size:var(--fs-xs);font-weight:600}
-.ds-divider::before,.ds-divider::after{content:"";flex:1;height:1px;background:var(--accent-ring)}
+.ds-divider{display:flex;align-items:center;gap:12px;margin:var(--s-3) 0;color:var(--ink-3);font-size:var(--fs-xs)}
+.ds-divider::before,.ds-divider::after{content:"";flex:1;height:1px;background:var(--edge-2)}
 .ds-more{margin-top:var(--s-4)}
 .ds-more .n{color:var(--ink-3);font-weight:500}
 .ds-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:var(--s-4)}
