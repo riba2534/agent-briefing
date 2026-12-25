@@ -18,10 +18,13 @@ import { AppShell } from '../components/AppShell';
 import { Crumbs } from '../components/Crumbs';
 import { ConfirmDialog, MoveDialog, TextInputDialog } from '../components/dialogs';
 import { FolderTree } from '../components/FolderTree';
+import { dashboardName } from '../dashboard/name';
+import { dashboardPath } from '../dashboard/url';
 import { useApiGet, usePageTitle, type ApiResource } from '../components/hooks';
 import {
   IconArchive,
   IconClock,
+  IconDashboard,
   IconFolder,
   IconInbox,
   IconMenu,
@@ -209,6 +212,12 @@ function SpaceView({ spaceId }: { spaceId: string }) {
       </Link>
       <div className="side-title">视图</div>
       <div className="side-group">
+        {spaceData.dashboards?.map((d) => (
+          <Link key={d.slug} to={dashboardPath(spaceId, d.slug)} className="side-link">
+            <IconDashboard className="side-ico" />
+            <span className="label">{dashboardName(d.slug)}</span>
+          </Link>
+        ))}
         <Link
           to={boardHref(spaceId)}
           className={`side-link${onBoard ? ' on' : ''}`}

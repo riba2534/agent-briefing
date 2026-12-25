@@ -1,6 +1,6 @@
 # 界面设计系统
 
-界面样式分五个文件：
+主要的样式文件：
 
 | 文件 | 内容 |
 |---|---|
@@ -9,6 +9,9 @@
 | `src/web/styles/admin.css` | 管理后台（申请、邀请码、用户）、账号页的管理后台入口 |
 | `src/web/styles/review.css` | 批阅视图：概要卡（含汇报概要卡）、正文（含关键数字、折叠块、图片）、选择题、批注、提交栏，规则都挂在 `.review-page` 下 |
 | `src/web/styles/blocks.css` | 正文里的图块：图表、链路图、时间线（`.viz` 下），SVG 图，盒子（`.box`）；分类色 `--viz-1` … `--viz-8` |
+| `src/web/styles/dashboard.css` | 工作台：页面骨架和各块共用的小部件，类名都以 `db-` 开头 |
+| `src/web/styles/dashboard-sections.css` | 工作台各块：项目详情、任务、动态、待决定、日程与承诺、自动代办、资料、系统状态 |
+| `src/web/styles/dashboard-template.css` | 自定义视图的外框和管理窗口 |
 
 页面 CSS 只用设计变量，不写十六进制颜色。视觉语言参考了 [Kaze](https://kaze.build/) 的做法（色相驱动的颜色、颗粒背板、白纸面、墨色药丸按钮、克制的状态记号），样式和组件都是本项目自己实现的。
 
@@ -105,5 +108,20 @@
 | 时间线 | `.viz.tl` > `.tl-item.st-*`（`.tl-time`、`.tl-rail` > `.tl-dot`、`.tl-body` > `.tl-title`、`.tl-detail`） | 记号和链路图同一套，竖线连起来。容器宽于 520px 时时间在左边一列，否则在标题上方（容器查询） |
 | SVG 图 | `figure.fig.svg-fig` | 和内联图片一样（`<img>` + data 地址，点了看大图），不加描边；显示宽度不超过它声明的宽度和正文宽度 |
 | 盒子 | `figure.box.box-<html\|mermaid\|echarts>`（`data-box-state="loading\|ready\|failed\|offline"`）> `.box-frame` > `iframe.box-iframe`、`.box-state`；`figcaption` > `.box-caption`、`.box-note` | ```` ```html-box ````、```` ```mermaid ````、```` ```echarts ```` 的 sandbox iframe（`src/web/review/blocks/Box.tsx`）。白纸底、`--hair` 细描边、`--r-md` 圆角，圈出这是嵌进来的内容；高度按盒子报的内容高度（或写的 `height=`）。加载中、失败（「重新加载」按钮）、离线时盖一层白纸占位，文字 `--ink-3`。图注 `--ink-2`，下面「由 Agent 生成，在隔离的窗口里运行」用 `--fs-xs`、`--ink-3`，是弱提示，不用强调色和琥珀色。盒子里的样子由 Agent 决定，网站只注入浅色、系统字体、无外边距的基础样式 |
+
+## 工作台
+
+工作台（`/s/:spaceId/dashboard/:slug`）的共用部件在 `src/web/dashboard/parts.tsx`，各块只用它们，不各写一套。颜色的规则和全站一样：琥珀色只表示「等你」，强调色的「新」表示上次看过之后变过，红色只给出错和逾期。不显示百分比进度，没有内容就写一句话，不留空卡片；不放批准、执行类按钮，待决定只给「去处理」的链接。快照里的文字一律按纯文本显示，时间一律是北京时间。
+
+| 组件 | 类名 | 说明 |
+|---|---|---|
+| 一块内容 | `Block`，`.db-block` > `.db-block-head`（`h2` > `.n`） | 标题、数量、右边的链接。`sections` 写这一块用到快照的哪几节：来源取不到时标题下出一行 `.db-source-notice`，写明是哪个来源、内容是什么时候的。渲染出错只换掉这一块（`.db-block-failed`，带「再试一次」），别的照常 |
+| 没有内容 | `Nothing`，`.db-nothing` | 一句话，`--ink-3` |
+| 任务状态 | `TaskStateMark` | 用全站的 `MarkLabel`：准备、在做、复核、验证是光环，返工是橙点，已交付、已完成是对勾，只有「等你」用琥珀点 |
+| 「新」 | `UnreadMark`，`.db-new` | 强调色浅底小标签。只看本人上次点「都看过了」之后有没有变，和批阅无关 |
+| 链接 | `Links`、`PageLink`，`.db-links`、`.db-k` | 外部链接在新标签页打开；本空间的页面用站内链接，找不到时只显示文字 |
+| 时间、截止 | `Time`、`Due`，`.db-due`（`.soon`、`.over`） | 相对时间，悬停看完整的北京时间；一天内到期橙色，逾期红色 |
+
+自定义视图在 sandbox iframe 里运行，样子由模板决定；网站给它注入盒子的基础样式和一小组同名的设计变量，模板写 `var(--ink)`、`var(--hair)` 就能和网站保持一致。
 
 颗粒纹理 `src/web/assets/grain.png` 由 `node scripts/make-grain.mjs [种子] [透明度系数]` 生成（64×64，约 2.5 KB），随构建打包，由本站提供。透明度系数（默认 0.6）烘进图片，`body`、`.plate`、`.plate-soft` 把它作为最上层背景直接叠在渐变上，不另设 opacity。

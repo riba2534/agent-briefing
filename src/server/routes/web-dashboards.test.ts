@@ -10,7 +10,7 @@ import type { DashboardEventsResponse } from '../../shared/dashboard/web';
 import type { SpaceDTO } from '../../shared/web-api';
 import { EVENTS_KEEP_MAX, EVENTS_PAGE_MAX } from '../dashboards/events';
 import { SLUG, dump, publishSnapshot, put, snapshot, view, webPath } from '../dashboards/test-fixtures';
-import { EXAMPLE_MD, REPORT_MD, REPORT_SLUG, call, publish, setup, webRequest, withSlug, type Actor, type Json } from '../pages/test-fixtures';
+import { EXAMPLE_MD, REPORT_MD, REPORT_SLUG, agentRequest, call, publish, setup, webRequest, withSlug, type Actor, type Json } from '../pages/test-fixtures';
 import { sessionFor, type TestContext } from '../test/helpers';
 
 const clone = (v: unknown): Json => structuredClone(v);
@@ -139,6 +139,24 @@ describe('网页数据', () => {
       ['garden-sensor', 'plan', null],
     ]);
     expect(REPORT_SLUG in v.refs).toBe(false);
+  });
+
+  it('发快照不动模板，换模板不动快照的 revision 和更新时间，标已读两样都不动', async () => {
+    const { t, alice } = await setup();
+    await publishSnapshot(t, alice, 0, '02:00', FULL_SNAPSHOT);
+    const path = `/api/v1/dashboards/${SLUG}`;
+    expect((await call(agentRequest(t, alice.key.secret, 'POST', `${path}/templates`, { html: '<p>甲</p>', css: '', js: '' }))).status).toBe(201);
+    tick(t);
+    expect((await call(agentRequest(t, alice.key.secret, 'PUT', `${path}/template`, { version: 1, expected_version: null }))).status).toBe(200);
+    const published = await view(t, alice);
+    expect(published).toMatchObject({ revision: 1, template: { version: 1 } });
+    await publishSnapshot(t, alice, 1, '02:10', { ...FULL_SNAPSHOT, agenda: [] });
+    await call(webRequest(t, alice.auth, 'POST', webPath(alice, '/read'), { revision: 2 }));
+    const after = await view(t, alice);
+    expect(after).toMatchObject({ revision: 2, template: { version: 1 }, read: { revision: 2 } });
+    expect((await call(agentRequest(t, alice.key.secret, 'GET', `${path}/templates`))).body.templates).toHaveLength(1);
+    expect((await call(agentRequest(t, alice.key.secret, 'PUT', `${path}/template`, { version: null, expected_version: 1 }))).status).toBe(200);
+    expect(await view(t, alice)).toMatchObject({ revision: 2, updatedAt: after.updatedAt, read: after.read, template: null });
   });
 
   it('有自定义视图时给版本和地址；还没发过快照时 revision 为 0、各节是空的', async () => {

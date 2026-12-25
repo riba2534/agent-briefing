@@ -274,3 +274,17 @@ describe('空间页：看板', () => {
     }
   });
 });
+
+describe('空间页：工作台入口', () => {
+  const list = { '/api/web/spaces/sp_1/pages': { items: [], counts: { all: 0, pending: 0, reviewed: 0, collected: 0, archived: 0 } } };
+
+  it('空间有工作台时，侧栏在「看板」上面给入口；没有时不显示', () => {
+    setup({ ...space(0), dashboards: [{ slug: 'work-progress' }, { slug: 'home' }] }, list);
+    const html = render('/s/sp_1');
+    expect(html).toMatch(/href="\/s\/sp_1\/dashboard\/work-progress"[^>]*>.*?工作台<\/span>/);
+    expect(html).toContain('工作台 · home');
+    expect(html.indexOf('/dashboard/work-progress')).toBeLessThan(html.indexOf('/s/sp_1/board'));
+    setup(space(0), list);
+    expect(render('/s/sp_1')).not.toContain('/dashboard/');
+  });
+});

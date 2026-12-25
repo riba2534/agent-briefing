@@ -5,7 +5,7 @@
 import { Component, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { brokenSources } from '../../shared/dashboard/model';
-import { bjDateTime, bjRelative, dueLabel } from '../../shared/dashboard/time';
+import { bjDateTime, bjRelative, dueLabel, spaced } from '../../shared/dashboard/time';
 import { TASK_STATE_LABEL, type DashboardLink, type DashboardSection, type TaskState } from '../../shared/dashboard/types';
 import { pageHref } from '../pages/lib/space-view';
 import { MarkLabel, type MarkKind } from '../ui/StatusChip';
@@ -39,7 +39,7 @@ function SourceNotice({ sections }: { sections: readonly DashboardSection[] }) {
   const { state, now } = useDashboard();
   const lines = sections.flatMap((s) => {
     const fb = state.fallback[s];
-    if (fb) return [`${fb.source}暂时取不到，这里是 ${bjRelative(fb.checkedAt, now)}核对的内容`];
+    if (fb) return [`${fb.source}暂时取不到，这里是${spaced(bjRelative(fb.checkedAt, now))}核对的内容`];
     return brokenSources(state.data, s).map((x) => `${x.label}暂时取不到，这里可能不全`);
   });
   if (lines.length === 0) return null;
