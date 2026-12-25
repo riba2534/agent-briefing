@@ -773,7 +773,7 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
 | \`recommendation\`、\`impact\`、\`page\` | 待决定：建议怎么定、定或不定会怎样、去哪一页处理（方案的 slug 或 id） |
 | \`actor\`、\`due_at\`、\`next\` | 承诺：谁答应的、什么时候到期、下一步 |
 | \`starts_at\`、\`ends_at\` | 日程：开始和结束时间 |
-| \`kind\`、\`object\`、\`authority\` | 自动代办：类型（例如 \`回复留言\`）、对什么做的、依据哪条授权 |
+| \`kind\`、\`object\`、\`authority\` | 自动代办：类型（例如 \`回复留言\`）、对什么做的、依据哪条授权（没写时页面上标「没写依据」） |
 
 四节各写一条的例子（只是片段，发的时候七个列表和 \`health\` 都要写全）：
 
@@ -818,7 +818,7 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
 - 来源是 \`ok\` 或 \`warn\` 而列表是空的，就是真的没有内容，页面照实显示没有。
 - 没写 \`sections\`、而 \`id\` 正好是某一节的名字（例如 \`agenda\`）时，就算它负责那一节。
 - \`state\` 写 \`ok\`、\`warn\`、\`error\`、\`unknown\`，只取到一部分写 \`partial\`（按 \`warn\` 显示），没启用的写 \`off\`（不显示）。
-- \`at\` 是这个来源上次成功的时间，只给取不到的来源写。正常的来源不要写：它每次都变，会让每次更新都算「有变化」。
+- \`at\` 是这个来源上次成功的时间，只给取不到的来源写。正常的来源不要写：它每次都变，会让 \`revision\` 每次都加一。
 
 **动态按 id 累积**
 
@@ -836,7 +836,7 @@ python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(s
 \`\`\`
 
 - 数字写整数或普通小数，不要写 \`1.0\`、\`1e-7\`、\`1e16\` 这种，两边的写法不同，算出来的值会对不上；拿不准就写成字符串。
-- 每次都变的东西不要放进 \`data\`：这一轮的耗时、检查了几次、正常来源的时间。列表按固定的先后排。不然每次更新 \`revision\` 都会加一，页面上的「有变化」就没有意义了。
+- 每次都变的东西不要放进 \`data\`：这一轮的耗时、检查了几次、正常来源的时间。列表按固定的先后排。不然每次更新 \`revision\` 都会加一；写进项目、任务的文字里时，页面还会一直给它们标「新」，用户就看不出哪些是真的变了。
 
 **不要放密钥和私人内容**
 
@@ -853,7 +853,7 @@ python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(s
 
 默认视图已经把快照里的内容都排好了，先用它。用户明确说想换个样子时，再写一份自定义视图：一段 HTML、一段 CSS、一段 JS，网站把它们放进工作台里一个隔离的窗口运行，再把数据发进去。
 
-模板只管长什么样，数据仍然来自快照：模板写一次就行，之后照常更新快照，视图自己跟着变。两边的版本互不影响。用户随时能切回默认的各块内容，也能在网页上自己换版本。
+模板只管长什么样，数据仍然来自快照：模板写一次就行，之后照常更新快照，视图自己跟着变。两边的版本互不影响。启用后工作台的导航最前面多一块「自定义」，用户打开工作台先看到它；默认的各块都还在，用户也能在网页上自己换版本。
 
 | 请求体字段 | 说明 |
 |---|---|
@@ -886,7 +886,7 @@ python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(s
 \`\`\`
 
 - \`updated_at\`：内容最近一次变化的时间。\`now\`：发这份数据时服务器的时间。\`stale\`：超过 ${STALE_MINUTES} 分钟没核对。
-- 没有最近核对的时间：它每次核对都变，为它重画会把用户展开的东西收起来。页头一直显示着核对时间，过时了也由页头提示，视图不用管。
+- 没有最近核对的时间：它每次核对都变，为它重画会把用户展开的东西收起来。页头一直显示着核对时间，过时了页面顶部也会提示，视图不用管。
 - \`fallback\`：哪几节用的是上次的内容、是什么时候的、哪个来源取不到。
 - \`unread\`：用户上次点「都看过了」之后新出现或变过的条目 id，按节分；没有的节不写，他从没点过时是空的。
 - \`pages\`：数据里提到、而且找得到的本空间页面，键是数据里 \`page\` 的写法。
@@ -983,7 +983,7 @@ curl -sS -X POST "${publicUrl}/api/v1/dashboards/work-progress/templates?dry_run
 curl -sS -X POST ${publicUrl}/api/v1/dashboards/work-progress/templates -H "Authorization: Bearer $BRIEFING_KEY" \\
   -H "Content-Type: application/json" --data-binary @template.json
 
-# 3. 预览：请用户在工作台页面上打开「自定义视图」，点这一版的「预览」，用的是真实数据，不影响现在的样子
+# 3. 预览：请用户点工作台页头的「自定义视图」，再点这一版的「预览」，用的是真实数据，不影响现在的样子
 
 # 4. 发布第 1 版。expected_version 写现在用着的那一版，用着默认视图就写 null
 curl -sS -X PUT ${publicUrl}/api/v1/dashboards/work-progress/template -H "Authorization: Bearer $BRIEFING_KEY" \\
