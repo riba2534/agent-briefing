@@ -29,19 +29,15 @@ export const REQUEST_GAP_MS = 1000;
 export const VIEW_HEIGHT_MAX = 20_000;
 /** ready 之后等这么久还没有新的高度，就用画之前报的那个：画完的高度比 ready 晚一帧到，先用旧的页面会跳一下。 */
 export const HEIGHT_SETTLE_MS = 200;
-/** 连着变高（两次相隔不超过 RISE_GAP_MS）超过 RISE_MAX 次，就停手看一看是不是自己把自己撑高的，见 createViewHeight。 */
-export const RISE_GAP_MS = 500;
+/** 一路变高超过 RISE_MAX 次，就停手看一看是不是自己把自己撑高的，见 createViewHeight。 */
 export const RISE_MAX = 10;
-/**
- * 停手多久；停手快结束时（最后 MOVING_MS 里）还在报新的高度，就是内容自己在变。
- * 要比常见的过渡动画（0.5 秒以内）长：自己撑高的带着过渡时，停手后还会把这一次的过渡走完。
- */
-export const PAUSE_MS = 800;
-export const MOVING_MS = 200;
-/** 自己撑高的一改完马上就报新的高度：改完这么久以后才第一次报的，是内容自己变了。 */
-export const ECHO_WITHIN_MS = 150;
-/** 改一次马上又高一次，连着超过这么多次就不再跟。 */
-export const ECHO_MAX = 2;
+/** 停手后这么久没有新的高度才算安静。要比慢机器上改完高度到报回来的时间长。 */
+export const QUIET_MS = 800;
+/** 停手后陆续报新的高度超过这么久，就是内容自己在变：自己撑高的只会报这一次的，带着过渡动画也走不了这么久。 */
+export const MOVING_MS = 1200;
+/** 试探时把窗口加高几个像素；内容跟着变、又变得不多（ECHO_PX 以内），就是自己把自己撑高的。 */
+export const NUDGE_PX = 2;
+export const ECHO_PX = 8;
 
 /** 同一个工作台的同一版共用一个窗口；地址里的令牌每次取数都换，不算进来。 */
 export function frameKey(spaceId: string, slug: string, version: number): string {
@@ -225,34 +221,34 @@ export interface ViewHeight {
 
 /**
  * 样式里写了比窗口还高的 100vh（例如 height: 110vh）时，窗口越高内容越高，跟下去没有尽头；折叠段的展开动画也会一路变高，但那要跟到底。
- * 两者的区别是我们停手不改高度时，动画还会接着报，自己撑高的只在刚改完时报一下就不动了。所以一路变高到一定次数就停手一会儿（pause）：
- * 像刚改完那一下的，用上新的高度再停手看一次，每次都这样才不再跟（stopped）；别的都是真实的变化，照常跟。
- * 不再跟之后窗口的高度不变，再报高度就是内容真的变了：没有变高就重新开始跟，变高了用上它再看一次。onStop：不再跟的那一刻调用。
+ * 所以一路变高到一定次数就停手（hold），等它安静下来再用上最新的高度，用完一直没有新的高度就照常跟。用完又高了一截的，
+ * 可能是自己撑高的，也可能是机主碰巧又展开了一段：把窗口加高 2 像素试一下，内容跟着变几个像素的是自己撑高的，不再跟（stopped）；
+ * 没有变、或者变了很多，是真实的变化，用上它接着看。只看安静以后的结果，不看报得快不快，慢机器上一样。
+ * 不再跟之后窗口的高度不变，再报高度就是内容真的变了：没有变高就重新开始跟，变高了用上它，再看一次。onStop：不再跟的那一刻调用。
  */
 export function createViewHeight(apply: (height: number) => void, clock: FollowerClock, onStop?: () => void): ViewHeight {
   let shown = false;
   let held: number | null = null;
-  let mode: 'follow' | 'pause' | 'stopped' = 'follow';
-  /** 现在用的高度，和用上它的时间。 */
+  let mode: 'follow' | 'hold' | 'stopped' = 'follow';
+  /** 现在用的高度，和一路变高了几次。 */
   let last = 0;
-  let lastAt = Number.NEGATIVE_INFINITY;
   let rises = 0;
-  let echoes = 0;
-  /** 停手期间最新报的高度，和第一次、最近一次报的时间。 */
+  /** 停手期间最新报的高度，和第一次报的时间。 */
   let latest = 0;
   let firstAt: number | null = null;
-  let latestAt = 0;
-  /** 等画完的高度、停手，两个不会同时有。 */
+  /** 停手以来用上过一次最新的高度了：再高一截就要试探。 */
+  let used = false;
+  /** 试探之前内容的高度；没在试探为 null。 */
+  let before: number | null = null;
+  /** 等画完的高度、等安静，两个不会同时有。 */
   let timer: unknown;
 
   const follower = createHeightFollower(
     (height) => {
-      const now = clock.now();
-      rises = height > last && now - lastAt <= RISE_GAP_MS ? rises + 1 : 0;
+      rises = height > last ? rises + 1 : 0;
       last = height;
-      lastAt = now;
       apply(height);
-      if (mode === 'pause' || rises > RISE_MAX) pause();
+      if (mode === 'hold' ? before === null : rises > RISE_MAX) hold();
     },
     clock,
     undefined,
@@ -260,50 +256,77 @@ export function createViewHeight(apply: (height: number) => void, clock: Followe
   );
 
   function follow(height: number): void {
+    clock.clearTimeout(timer);
     mode = 'follow';
     rises = 0;
-    echoes = 0;
+    used = false;
     follower.report(height);
   }
 
-  function pause(): void {
-    mode = 'pause';
+  function hold(): void {
+    mode = 'hold';
     latest = last;
     firstAt = null;
-    const since = clock.now();
-    timer = clock.setTimeout(() => {
-      const echo = latest > last && firstAt !== null && firstAt - since <= ECHO_WITHIN_MS && clock.now() - latestAt >= MOVING_MS;
-      if (!echo) follow(latest);
-      else if (++echoes <= ECHO_MAX) follower.report(latest);
-      else {
-        mode = 'stopped';
-        onStop?.();
+    before = null;
+    waitQuiet();
+  }
+
+  /** 停手期间用上最新的高度，接着看。 */
+  function useLatest(): void {
+    used = true;
+    before = null;
+    follower.report(latest);
+  }
+
+  function waitQuiet(): void {
+    clock.clearTimeout(timer);
+    timer = clock.setTimeout(quiet, QUIET_MS);
+  }
+
+  function quiet(): void {
+    if (latest === last) follow(last);
+    else if (!used) useLatest();
+    else if (before === null) {
+      before = latest;
+      firstAt = null;
+      follower.report(last + NUDGE_PX);
+      waitQuiet();
+    } else if (latest === before || latest - before > ECHO_PX) useLatest();
+    else {
+      mode = 'stopped';
+      onStop?.();
+    }
+  }
+
+  function report(raw: number): void {
+    const height = Math.min(VIEW_HEIGHT_MAX, raw);
+    if (!shown) held = height;
+    else if (mode === 'follow') {
+      clock.clearTimeout(timer);
+      follower.report(height);
+    } else if (height <= last) follow(height);
+    else {
+      if (mode === 'stopped') {
+        used = false;
+        hold();
       }
-    }, PAUSE_MS);
+      latest = height;
+      firstAt ??= clock.now();
+      if (clock.now() - firstAt > MOVING_MS) {
+        useLatest();
+        used = false;
+      } else waitQuiet();
+    }
   }
 
   return {
-    report(height) {
-      if (!shown) held = height;
-      else if (mode === 'pause') {
-        latest = Math.min(VIEW_HEIGHT_MAX, height);
-        latestAt = clock.now();
-        firstAt ??= latestAt;
-      } else if (mode === 'follow') {
-        clock.clearTimeout(timer);
-        follower.report(height);
-      } else if (height <= last) follow(height);
-      else {
-        mode = 'pause';
-        follower.report(height);
-      }
-    },
+    report,
     show() {
       if (shown) return;
       shown = true;
       if (held === null) return;
-      const before = held;
-      timer = clock.setTimeout(() => follower.report(before), HEIGHT_SETTLE_MS);
+      const first = held;
+      timer = clock.setTimeout(() => follower.report(first), HEIGHT_SETTLE_MS);
     },
     dispose() {
       clock.clearTimeout(timer);
