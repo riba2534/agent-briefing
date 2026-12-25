@@ -87,6 +87,13 @@ describe('概览：一句话和等你定的事', () => {
     expect(cut(html, 'data-lead="blocked"', '</article>')).toContain('家庭照片归档');
   });
 
+  it('没写现状、只剩一件你已经处理过的：说在等 Agent 更新，不说没有要做的事', () => {
+    const raw = { ...EMPTY, projects: [{ id: 'p', name: '慢慢来' }], decisions: [{ id: 'd', project_id: 'p', title: '定一下', page: 'photo-storage' }] };
+    const html = text(render(state(raw, { refs: { 'photo-storage': { ...REFS['photo-storage']!, status: 'reviewed' } } })));
+    expect(html).toContain('你已处理，等 Agent 更新');
+    expect(html).not.toContain('没有要做的事');
+  });
+
   it('页面解析不到时不给死链接，说在对话里告诉 Agent；待批的方案也列，汇报不列', () => {
     const s = state(FULL_SNAPSHOT, {
       pending: [

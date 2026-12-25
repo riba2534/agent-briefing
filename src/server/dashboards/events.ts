@@ -76,7 +76,7 @@ export function pageOfEvents(db: Db, dashboardId: string, page: EventsPage): Pic
     page.limit + 1,
   );
   let bytes = 0;
-  const slice = rows.slice(0, page.limit).filter((r, i) => i === 0 || (bytes += r.data.length) <= EVENTS_PAGE_BYTES);
+  const slice = rows.slice(0, page.limit).filter((r, i) => (bytes += Buffer.byteLength(r.data)) <= EVENTS_PAGE_BYTES || i === 0);
   return {
     events: slice.map((r) => JSON.parse(r.data) as DashboardEvent),
     nextCursor: rows.length > slice.length ? encodeCursor(slice.at(-1)!.at, slice.at(-1)!.id) : null,

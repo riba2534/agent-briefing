@@ -37,9 +37,9 @@ function keep<T>(prev: T, next: T): T {
 /**
  * 把一次响应合并进手上这一份：只换响应里带了、而且内容真的不同的节，其余保持同一个对象。
  * 合并之后有哪一节和服务器说的指纹对不上，说明增量不是接着手上这一份的（请求乱序、服务器恢复过备份），返回 null，要重新取整份。
- * 什么都没变时返回原来那个对象，页面不用重画。已读只增不减：标完已读之后才到、却还带着旧游标的响应不能把它退回去。
+ * whole：这一份就是因为对不上才取的整份。什么都没变时返回原来那个对象，页面不用重画。已读只增不减：标完已读之后才到、却还带着旧游标的响应不能把它退回去。
  */
-export function mergeResponse(prev: DashboardState | null, res: DashboardResponse): DashboardState | null {
+export function mergeResponse(prev: DashboardState | null, res: DashboardResponse, whole = false): DashboardState | null {
   if (DASHBOARD_PARTS.some((k) => res.parts[k] === undefined && res.hashes[k] !== prev?.hashes[k])) return null;
   const base = prev?.data ?? EMPTY_DATA;
   const parts = DASHBOARD_PARTS.flatMap((k) => {
@@ -49,8 +49,8 @@ export function mergeResponse(prev: DashboardState | null, res: DashboardRespons
   const data = parts.length === 0 ? base : { ...base, ...(Object.fromEntries(parts) as Partial<DashboardData>) };
   const { serverNow: _now, parts: _parts, ...rest } = res;
   if (!prev) return { ...rest, data };
-  // 恢复了更早的备份时，已读也照服务器的
-  const oldRead = res.revision >= prev.revision && prev.read !== null && (res.read === null || res.read.revision < prev.read.revision);
+  // 服务器恢复过备份（revision 变小，或者因为对不上才取的整份）时，已读也照服务器的
+  const oldRead = !whole && res.revision >= prev.revision && prev.read !== null && (res.read === null || res.read.revision < prev.read.revision);
   const next: DashboardState = {
     ...rest,
     data,
@@ -180,7 +180,7 @@ export function createFeed(env: FeedEnv): Feed {
       (res) => {
         if (guard.accept(token)) {
           failures = 0;
-          const state = mergeResponse(view.state, res);
+          const state = mergeResponse(view.state, res, whole);
           whole = state === null;
           if (state === null) again = true;
           // 什么都没变：不惊动页面，时间照旧每分钟自己走（useServerNow）

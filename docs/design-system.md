@@ -126,7 +126,7 @@
 | 时间、截止 | `Time`、`Due`，`.db-due`（`.soon`、`.over`） | 相对时间，悬停看完整的北京时间；一天内到期橙色，逾期红色 |
 | 页头 | `.db-head` > `.db-head-meta`（`.is-stale`、`.db-head-new`）、`.db-head-btns`、`.db-head-hint` | 名字下面写多久前核对、上次看过之后有几处变化；右边是「看板」（回空间看板）「自定义视图」「都看过了」，下面一行小字说明它只记看到哪里。太久没核对、没取到新内容时，内容上方另有一条 `.banner.revise` |
 | 分块导航 | `DashboardNav`，`.db-nav` > `.seg.db-tabs`、`.db-nav-note` | 粘在顶栏下面，底色和页面背板一样；窄屏横着滑，当前这一块自动露出来。「待决定」带琥珀色数字，「系统状态」不正常时带记号。页头滚出去以后，过时的提醒写在右边（窄屏不显示） |
-| 新变化提示 | `.db-arrived`（`.db-arrived-go`、`.db-arrived-close`） | 浮在导航下面的强调色药丸「有 N 处新变化」，不推动内容、不抢滚动位置；点了滚到概览里最近的变化 |
+| 新变化提示 | `.db-head-arrived`、`.db-arrived`（`.db-arrived-go`、`.db-arrived-close`） | 「有 N 处新变化」：页头那一行看得见时写在里面，滚下去以后是浮在导航下面的强调色药丸。不推动内容、不抢滚动位置，点了滚到概览里最近的变化。药丸不加入场动画（Firefox 里会让正在看的内容被推走） |
 | 概览第一块 | `.db-lead.plate-soft` > `.db-says`（`.db-say`）、`.db-need` | 一句大字写几件等你定、几件在做、几件受阻，数字能点；下面是等你定的事，每件写要定什么、建议、影响、截止和「去处理」 |
 | 概览的项目 | `.db-project` > `.db-project-head`、`.db-project-sum`、`.db-project-next`、`.db-project-work`（`.db-work`） | 一个项目一张白纸：左边现状和下一步，右边手上的事，按等你、受阻、在做、等外部排。没动作的项目合成一张 `.db-quiet`，每个一行 |
 | 概览的变化 | `.db-changes` > `.db-change-list` > `.db-change`（`.is-new`）、`.db-seen` | 1180px 以上在右边一栏，窄了排在项目前面；`.db-seen` 是「上次看到这里」的分隔线 |

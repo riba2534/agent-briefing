@@ -443,6 +443,19 @@ describe('高度', () => {
     }
   });
 
+  it('停住之后内容换成正好和窗口一样高：之后再变高照样跟', () => {
+    let content = (w: number) => w * 1.1;
+    const v = live((w) => content(w));
+    v.run(12_000);
+    expect(v.stopped()).toBe(1);
+    const height = v.height();
+    content = () => height;
+    v.run(2000);
+    content = () => height + 1500;
+    v.run(3000);
+    expect(v.height()).toBe(height + 1500);
+  });
+
   it('停住之后内容真的变高（展开一段超出 110vh）：跟上去，但不接着一路撑高', () => {
     let extra = 0;
     const v = live((w) => Math.max(w * 1.1, extra));

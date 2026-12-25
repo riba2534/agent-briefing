@@ -53,7 +53,8 @@ export const ID_MAX = 200;
 export const TITLE_MAX = 300;
 export const TEXT_MAX = 4000;
 const SHORT_MAX = 200;
-const LINKS_MAX = 20;
+/** 一条的 links、evidence 各最多多少个。 */
+export const LINKS_MAX = 20;
 const BLOCKERS_MAX = 50;
 const URL_MAX = 2000;
 /** 一次最多列出这么多个问题，免得一份全错的快照返回几兆的错误。 */

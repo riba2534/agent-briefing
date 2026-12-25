@@ -10,7 +10,7 @@
  */
 import { DECISION_MAX, LEAD_MAX, MAIN_DECISIONS_MAX, NO_VISUAL_AFTER, PLAN_BODY_MAX, REPORT_BODY_MAX } from '../../shared/briefing/writing';
 import { DASHBOARD_STALE_MS } from '../../shared/dashboard/types';
-import { ID_MAX, SECTION_MAX, TEXT_MAX, TITLE_MAX } from '../../shared/dashboard/validate';
+import { ID_MAX, LINKS_MAX, SECTION_MAX, TEXT_MAX, TITLE_MAX } from '../../shared/dashboard/validate';
 
 const STALE_MINUTES = DASHBOARD_STALE_MS / 60_000;
 
@@ -846,7 +846,7 @@ python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(s
 
 - 整个请求体最大 1 MiB（gzip 解压后计算），超出返回 413 \`too_large\`。可以压缩上传：\`gzip -c snapshot.json | curl -sS -X PUT ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization: Bearer $BRIEFING_KEY" -H "Content-Type: application/json" -H "Content-Encoding: gzip" --data-binary @-\`
 - 每次最多：项目 ${SECTION_MAX.projects}、任务 ${SECTION_MAX.tasks}、动态 ${SECTION_MAX.events}、待决定 ${SECTION_MAX.decisions}、承诺 ${SECTION_MAX.commitments}、日程 ${SECTION_MAX.agenda}、自动代办 ${SECTION_MAX.actions} 条。已经了结很久的任务不用一直带着。
-- \`id\` 最多 ${ID_MAX} 个字符，标题和名称 ${TITLE_MAX}，\`summary\`、\`next\`、\`detail\` 这类文字 ${TEXT_MAX}，\`stage\`、\`owner\` 200，\`kind\` 和待决定这几节的 \`state\` 40；一条最多 50 个链接。
+- \`id\` 最多 ${ID_MAX} 个字符，标题和名称 ${TITLE_MAX}，\`summary\`、\`next\`、\`detail\` 这类文字 ${TEXT_MAX}，\`stage\`、\`owner\` 200，\`kind\` 和待决定这几节的 \`state\` 40；一条的 \`links\`、\`evidence\` 各最多 ${LINKS_MAX} 个，地址编码后最多 2000 个字符。
 - 写错时返回 400，\`errors\` 一次列出全部问题（最多 50 个），\`field\` 是出错的位置，例如 \`checked_at\`、\`data.tasks[3].state\`。
 
 ### 自定义视图：/api/v1/dashboards/{slug}/templates {#dashboard-template}
