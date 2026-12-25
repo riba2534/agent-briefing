@@ -42,7 +42,7 @@ function agentTemplate(published: number | null, t: TemplateRow) {
 
 /** 读取并校验 JSON 请求体，写错的字段一次列全。example 是给 Agent 看的正确写法。 */
 async function readBody<S extends z.ZodType>(deps: AppDeps, c: Context<AppEnv>, schema: S, example: string): Promise<z.infer<S>> {
-  const docs = guideUrl(deps, 'dashboard');
+  const docs = guideUrl(deps, 'dashboard-template');
   const hint = `请求体写进文件再用 --data-binary @body.json 上传，例如 ${example}`;
   const contentType = requestContentType(c);
   const encoding = requestEncoding(c);
