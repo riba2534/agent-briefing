@@ -120,10 +120,11 @@
 | 一块内容 | `Block`，`.db-block` > `.db-block-head`（`h2` > `.n`） | 标题、数量、右边的链接。`sections` 写这一块用到快照的哪几节：来源取不到时标题下出一行橙字 `.db-source-notice`，写明是哪个来源、内容是什么时候的。渲染出错只换掉这一块（`.db-block-failed`，带「再试一次」），别的照常 |
 | 没有内容 | `Nothing`，`.db-nothing` | 一句话，`--ink-3` |
 | 任务状态 | `TaskStateMark` | 用全站的 `MarkLabel`：准备、在做、复核、验证是光环，返工是橙点，已交付、已完成是对勾，只有「等你」用琥珀点 |
+| 项目现在怎样、系统状态 | `LeadMark`、`HealthMark` | 也用 `MarkLabel`：受阻、有提醒是橙点，在做是光环，等外部、状态不明是空心圈，已交付、正常是对勾，有问题是红叉，只有「等你决定」用琥珀点 |
 | 「新」 | `UnreadMark`，`.db-new` | 强调色浅底小标签。只看本人上次点「都看过了」之后有没有变，和批阅无关 |
 | 链接 | `Links`、`PageLink`，`.db-links`、`.db-k` | 外部链接在新标签页打开；本空间的页面用站内链接，找不到时只显示文字 |
 | 时间、截止 | `Time`、`Due`，`.db-due`（`.soon`、`.over`） | 相对时间，悬停看完整的北京时间；一天内到期橙色，逾期红色 |
-| 页头 | `.db-head` > `.db-head-meta`（`.is-stale`、`.db-head-new`）、`.db-head-btns`、`.db-head-hint` | 名字下面写多久前核对、上次看过之后有几处变化；右边是「自定义视图」「都看过了」，下面一行小字说明它只记看到哪里。太久没核对、没取到新内容时，内容上方另有一条 `.banner.revise` |
+| 页头 | `.db-head` > `.db-head-meta`（`.is-stale`、`.db-head-new`）、`.db-head-btns`、`.db-head-hint` | 名字下面写多久前核对、上次看过之后有几处变化；右边是「看板」（回空间看板）「自定义视图」「都看过了」，下面一行小字说明它只记看到哪里。太久没核对、没取到新内容时，内容上方另有一条 `.banner.revise` |
 | 分块导航 | `DashboardNav`，`.db-nav` > `.seg.db-tabs`、`.db-nav-note` | 粘在顶栏下面，底色和页面背板一样；窄屏横着滑，当前这一块自动露出来。「待决定」带琥珀色数字，「系统状态」不正常时带记号。页头滚出去以后，过时的提醒写在右边（窄屏不显示） |
 | 新变化提示 | `.db-arrived`（`.db-arrived-go`、`.db-arrived-close`） | 浮在导航下面的强调色药丸「有 N 处新变化」，不推动内容、不抢滚动位置；点了滚到概览里最近的变化 |
 | 概览第一块 | `.db-lead.plate-soft` > `.db-says`（`.db-say`）、`.db-need` | 一句大字写几件等你定、几件在做、几件受阻，数字能点；下面是等你定的事，每件写要定什么、建议、影响、截止和「去处理」 |
@@ -138,7 +139,7 @@
 | 筛选条 | `.ds-filter` > `.ds-search`、`.ds-pick`、`.ds-choices` > `.ds-choice` | 搜索框、下拉、一排条件，选中的条件是深墨底。没有结果时 `.ds-nomatch` 写明按什么找的，给「清除筛选」 |
 | 列表和行 | `.ds-list` > `.ds-row`（`.ds-state`、`.ds-main`、`.ds-next`、`.ds-side`、`.ds-caret`） | 一组一张白纸，行之间细分隔线 |
 | 任务 | `.ds-task`（`.is-target`）、`.ds-hold`、`.ds-row-more` > `.ds-facts` | 点开看下一步、依赖、谁在做和证据；`.ds-hold` 写卡在哪、在等谁。从链接跳过来的那一条底色亮一下 |
-| 等你定的 | `.ds-ask`、`.ds-rec`、`.ds-tell` | 建议前面是强调色 ✦；没有页面可去时写「在和 Agent 的对话里告诉它」 |
+| 等你定的 | `.ds-ask`、`.ds-rec`、`.ds-tell` | 建议前面是强调色 ✦；没有页面可去时写「在和 Agent 的对话里告诉它」。已经批过、快照还没跟上的不计数，收在「你已处理，等 Agent 更新」里 |
 | 动态 | `.ds-events` > `.ds-event.k-*`（`.ds-clock`、`.ds-dot`）、`.ds-divider` | 按天分组，圆点区分种类：结果绿、决定墨、受阻橙、进展和更正空心。分隔线写「上次看到这里」 |
 | 日程、承诺 | `.ds-slot`（`.is-over`） | 左边时间或截止，右边正文；过去的和已了结的变淡 |
 | 自动代办、资料、汇报 | `.ds-action`、`.ds-material`、`.ds-report` | 自动代办没写依据的，橙字标「没写依据」 |

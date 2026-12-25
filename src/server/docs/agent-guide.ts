@@ -601,7 +601,7 @@ approval: { action: prod_deploy, target: 支付网关 v2 → 生产, executor: o
 **和批阅的关系**
 
 - 工作台只展示和跳转，上面没有同意、否决这类按钮。要用户拍板的事照常发方案，结论照常用 \`GET /api/v1/pages/{ref}/review\` 取（#review）。
-- **看过不等于同意。** 用户打开了工作台、点了「都看过了」，只表示他看到了哪里，和批阅没有关系，接口里也不会告诉你。\`decisions\` 里的事在取到结论之前，都不能当成已经定了。
+- **看过不等于同意。** 用户打开了工作台、点了「都看过了」，只表示他看到了哪里，和批阅没有关系，接口里也不会告诉你。\`decisions\` 里的事在取到结论之前，都不能当成已经定了。他在批阅页处理过以后，工作台上这一条不再算「等你定」，改列在「你已处理，等 Agent 更新」里；你取到结论后，下一份快照把它的 \`state\` 改成 \`decided\`（或去掉这一条）。
 
 看这个空间有哪些工作台、各自什么时候核对过：
 
@@ -694,7 +694,7 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
 
 **每次更新的步骤**
 
-1. \`GET …/snapshot\`，记下 \`revision\`。返回 404 \`dashboard_not_found\` 就按 0。
+1. \`GET /api/v1/dashboards\`，记下这个工作台的 \`revision\`（不用下载整份快照）；列表里没有它就按 0。
 2. 记下现在的时间（就是这次的 \`checked_at\`），去各个来源取数，拼出完整的 \`data\`。
 3. \`PUT …/snapshot\`，\`expected_revision\` 写第 1 步读到的值。
 
