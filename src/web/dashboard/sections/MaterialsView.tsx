@@ -2,6 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { projectKey } from '../../../shared/dashboard/model';
+import { DASHBOARD_SECTIONS } from '../../../shared/dashboard/types';
 import { arrivedAt, type PageListItemDTO, type PageListResponse } from '../../../shared/web-api';
 import { useApiGet } from '../../components/hooks';
 import { Loading, LoadError } from '../../components/StateViews';
@@ -67,7 +68,7 @@ export function MaterialsView() {
   const groups = model.projects.map((p) => ({ p, list: projectMaterials(p, state.data, model, state.refs) })).filter((g) => g.list.length > 0);
   return (
     <div className="ds-view ds-split">
-      <Block title="资料" count={groups.reduce((n, g) => n + g.list.length, 0)} sections={['projects', 'tasks', 'events', 'decisions', 'actions']}>
+      <Block title="资料" count={groups.reduce((n, g) => n + g.list.length, 0)} sections={DASHBOARD_SECTIONS}>
         {groups.length === 0 ? <Nothing>还没有附上任何链接。</Nothing> : null}
         {groups.map(({ p, list }) => (
           <ProjectGroup key={projectKey(p.id)} project={p} count={`${list.length} 份`}>

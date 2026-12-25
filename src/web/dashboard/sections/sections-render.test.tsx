@@ -22,8 +22,8 @@ const empty = snapshot(EMPTY);
 const big = bigSnapshot();
 
 const REFS: Record<string, DashboardPageRef> = {
-  'photo-storage': { id: 'pg_storage', title: '旧硬盘上的照片要不要删', type: 'plan', status: 'pending' },
-  'photo-archive': { id: 'pg_item', title: '家庭照片归档', type: 'item', status: 'collected' },
+  'photo-storage': { id: 'pg_storage', slug: null, title: '旧硬盘上的照片要不要删', type: 'plan', status: 'pending' },
+  'photo-archive': { id: 'pg_item', slug: null, title: '家庭照片归档', type: 'item', status: 'collected' },
 };
 const pending = (id: string, over: Partial<DashboardPendingPage> = {}): DashboardPendingPage => ({ id, slug: null, title: `页面 ${id}`, type: 'plan', item: null, approval: null, ...over });
 
@@ -233,7 +233,7 @@ describe('动态', () => {
     expect(html).toContain('<a href="/p/pg_storage" data-discover="true">方案</a>');
     expect(html).toContain('<span>没了的</span>');
     // 翻出来的旧动态：整份工作台里没有这一页，用接口跟着那一页给的
-    const old = render(<EventDays events={d.events} refs={{ gone: { id: 'pg_old', title: '旧方案', type: 'plan', status: 'archived' } }} />, d);
+    const old = render(<EventDays events={d.events} refs={{ gone: { id: 'pg_old', slug: null, title: '旧方案', type: 'plan', status: 'archived' } }} />, d);
     expect(old).toMatch(/href="\/p\/pg_old"[^>]*>没了的/);
   });
 });

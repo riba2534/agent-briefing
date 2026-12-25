@@ -76,7 +76,7 @@ export function pageRefs(db: Db, spaceId: string, data: Partial<DashboardLists>)
     keys,
   )) {
     const type = currentPageType(db, row);
-    const ref: DashboardPageRef = { id: row.id, title: row.title, type, status: effectiveStatus(row) };
+    const ref: DashboardPageRef = { id: row.id, slug: row.slug, title: row.title, type, status: effectiveStatus(row) };
     if (named.has(row.id)) refs[row.id] = ref;
     if (row.slug && (named.has(row.slug) || (type === 'item' && projects.has(row.slug)))) refs[row.slug] = ref;
   }

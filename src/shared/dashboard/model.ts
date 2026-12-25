@@ -84,14 +84,20 @@ export type Ask =
   | { kind: 'task'; id: string; task: DashboardTask; target: AskTarget | null }
   | { kind: 'plan'; id: string; plan: DashboardPendingPage; target: AskTarget };
 
-/** 先认它自己写的 page；没写时，看它的 id 或链接是不是指着一份还没批的方案，再看链接里有没有本空间的页面。 */
+/** 批过、看过了的方案和汇报，或者已经归档的。 */
+const isSettled = (ref: DashboardPageRef): boolean => (ref.type === 'plan' || ref.type === 'report') && ref.status !== 'pending';
+
+/**
+ * 先认它自己写的 page；没写时，看它的 id 或链接是不是指着一份还没批的方案，再看链接里有没有本空间的页面。
+ * 只有写明 page 的才认「已经批过」：链接可能只是背景资料，那份批过了不等于这件事办完了，所以只是不再当成去处，事情照样算着。
+ */
 export function askTarget(d: DashboardEntry | DashboardTask, refs: Readonly<Record<string, DashboardPageRef>>, pending: readonly DashboardPendingPage[]): AskTarget | null {
   const ref = 'page' in d ? pageRef(refs, d.page) : null;
-  if (ref) return { id: ref.id, answered: (ref.type === 'plan' || ref.type === 'report') && ref.status !== 'pending' };
+  if (ref) return { id: ref.id, answered: isSettled(ref) };
   const linked = d.links.flatMap((l) => l.page ?? []);
   const names = new Set([d.id, ...linked]);
   const plan = pending.find((p) => p.type === 'plan' && (names.has(p.id) || (p.slug !== null && names.has(p.slug))));
-  const id = plan?.id ?? linked.map((x) => pageRef(refs, x)?.id).find((x) => x !== undefined);
+  const id = plan?.id ?? linked.map((x) => pageRef(refs, x)).find((r) => r !== null && !isSettled(r))?.id;
   return id === undefined ? null : { id, answered: false };
 }
 
@@ -194,7 +200,8 @@ export function buildModel(
     const list = by.tasks.get(id) ?? [];
     const events = by.events.get(id) ?? [];
     const page = project ? (pageRef(refs, project.page) ?? pageRef(refs, project.id)) : null;
-    const keys = project ? [project.id, project.page, page?.id].filter((x): x is string => !!x) : [];
+    // 方案、汇报用事项的 slug 挂上来；项目里写的可能是 slug，也可能是 id
+    const keys = project ? [project.id, project.page, page?.slug].filter((x): x is string => !!x) : [];
     const attached = project ? queue.filter((p) => p.item !== null && keys.includes(p.item)) : queue.filter((p) => !claimed.has(p.id));
     for (const p of attached) claimed.add(p.id);
 

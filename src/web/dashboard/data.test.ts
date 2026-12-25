@@ -20,7 +20,7 @@ function response(over: Partial<DashboardResponse> = {}): DashboardResponse {
     fallback: {},
     unread: { tasks: ['blog-toc'] },
     read: { revision: 2, at: '2026-01-15T00:00:00.000Z' },
-    refs: { 'photo-storage': { id: 'pg_1', title: '旧硬盘', type: 'plan', status: 'pending' } },
+    refs: { 'photo-storage': { id: 'pg_1', slug: null, title: '旧硬盘', type: 'plan', status: 'pending' } },
     pending: [],
     eventsCursor: null,
     template: null,

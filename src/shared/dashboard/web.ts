@@ -9,6 +9,7 @@ import type { DashboardData, DashboardEvent, DashboardSection } from './types';
 /** 快照里提到的本空间页面（项目、待决定的 page，链接的 page，以及和项目 id 同名的事项）。只列得到的，键是快照里的写法。 */
 export interface DashboardPageRef {
   id: string;
+  slug: string | null;
   title: string;
   type: PageType;
   status: PageStatusDTO;

@@ -54,11 +54,16 @@ export function mergeEvents(fresh: readonly DashboardEvent[], old: readonly Dash
   return [...fresh, ...old.filter((e) => !ids.has(e.id))].sort(byAtDesc);
 }
 
-/** 最前一段更新了：和手上的接得上就并进去；接不上（中间漏了一截）就只留新的，从它往下重新翻。 */
+/**
+ * 最前一段更新了：和手上的接得上就并进去；接不上（中间漏了一截）就只留新的，从它往下重新翻。
+ * 新的一段覆盖到的时间里，手上有、它却没有的，是更正之后不再符合条件（换了种类、项目）或者挪到了别的时间，去掉。
+ */
 export function refreshHead(kept: EventPage, head: EventPage): EventPage {
   const ids = new Set(kept.events.map((e) => e.id));
   if (!head.events.some((e) => ids.has(e.id))) return head;
-  return { events: mergeEvents(head.events, kept.events), cursor: kept.cursor, refs: { ...kept.refs, ...head.refs } };
+  const last = head.events.at(-1)!;
+  const older = head.cursor === null ? [] : kept.events.filter((e) => byAtDesc(last, e) < 0);
+  return { events: mergeEvents(head.events, older), cursor: kept.cursor, refs: { ...kept.refs, ...head.refs } };
 }
 
 export interface FeedState {

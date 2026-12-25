@@ -5,7 +5,7 @@
  */
 import { Fragment } from 'react';
 import { Link } from 'react-router';
-import { blockedText, brokenSources, isOpenTask, projectKey, taskGroup, waitingText, type Ask, type ProjectLead, type ProjectModel } from '../../shared/dashboard/model';
+import { blockedText, brokenSources, ownerProject, projectKey, taskGroup, waitingText, type Ask, type ProjectLead, type ProjectModel } from '../../shared/dashboard/model';
 import { TASK_STATE_LABEL, type DashboardTask } from '../../shared/dashboard/types';
 import { IconCaretRight, IconDashboard, IconSparkle } from '../components/icons';
 import { EmptyState } from '../components/EmptyState';
@@ -213,17 +213,21 @@ function Changes() {
   );
 }
 
-/** 一处变化点了去哪：有任务的去看任务，等你定的、日程、代办去各自的那一块，其余去项目。 */
-function changeHref(c: Change, href: DashboardContextValue['href']): string {
+/**
+ * 一处变化点了去哪：有任务的去看任务，等你定的、日程、代办去各自的那一块，其余去项目。
+ * 动态是历史，提到的任务、项目可能已经从清单里去掉了：任务不在就去项目，项目也不在就去独立事项。
+ */
+function changeHref(c: Change, { model, href }: DashboardContextValue): string {
   if (c.section === 'decisions') return href({ view: 'decisions' });
-  if (c.taskId !== null) return href({ view: 'tasks', task: c.taskId });
+  if (c.taskId !== null && model.tasks.has(c.taskId)) return href({ view: 'tasks', task: c.taskId });
   if (c.section === 'commitments' || c.section === 'agenda') return href({ view: 'schedule' });
   if (c.section === 'actions') return href({ view: 'actions' });
-  return projectHref(href, c.projectId);
+  return projectHref(href, ownerProject({ project_id: c.projectId }, model.byId));
 }
 
 function ChangeRow({ change: c, isNew }: { change: Change; isNew: boolean }) {
-  const { model, href } = useDashboard();
+  const ctx = useDashboard();
+  const { model } = ctx;
   const project = c.projectId !== null && c.section !== 'projects' ? model.byId.get(c.projectId) : undefined;
   return (
     <li className={`db-change${isNew ? ' is-new' : ''}`}>
@@ -233,7 +237,7 @@ function ChangeRow({ change: c, isNew }: { change: Change; isNew: boolean }) {
         <Time at={c.at} className="db-change-at" />
       </p>
       <p className="db-change-title">
-        <Link to={changeHref(c, href)}>{c.title}</Link>
+        <Link to={changeHref(c, ctx)}>{c.title}</Link>
       </p>
       {c.detail ? <p className="db-change-detail">{c.detail}</p> : null}
     </li>
@@ -394,12 +398,13 @@ function WorkRow({ task }: { task: DashboardTask }) {
 /** 没动作的项目压成一行：名字、阶段、现在怎样、最近一次更新。 */
 function QuietRow({ project: p }: { project: ProjectModel }) {
   const { href } = useDashboard();
-  const open = p.tasks.filter(isOpenTask).length;
+  const { todo, paused } = p.groups;
+  const rest = [todo.length > 0 ? `${todo.length} 件还没开始` : null, paused.length > 0 ? `${paused.length} 件已暂停` : null].filter(Boolean).join('，');
   return (
     <li>
       <Link to={projectHref(href, p.id)}>{p.name}</Link>
       {p.project?.stage ? <span className="chip">{p.project.stage}</span> : null}
-      <span className="db-quiet-sum">{p.project?.summary ?? (open > 0 ? `${open} 件还没开始` : '没有要做的事')}</span>
+      <span className="db-quiet-sum">{p.project?.summary ?? (rest || '没有要做的事')}</span>
       <UnreadMark section="projects" id={p.id!} />
       <Time at={p.lastAt} />
     </li>

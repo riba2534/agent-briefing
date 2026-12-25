@@ -125,9 +125,9 @@ describe('网页数据', () => {
     await publishSnapshot(t, alice, 0, '02:00', data);
     const v = await view(t, alice);
     expect(v.refs).toEqual({
-      'photo-storage': { id: storage.id, title: storage.title, type: 'plan', status: 'pending' },
-      'blog-redesign': { id: blog.id, title: blog.title, type: 'item', status: 'collected' },
-      [report.id]: { id: report.id, title: report.title, type: 'report', status: 'archived' },
+      'photo-storage': { id: storage.id, slug: 'photo-storage', title: storage.title, type: 'plan', status: 'pending' },
+      'blog-redesign': { id: blog.id, slug: 'blog-redesign', title: blog.title, type: 'item', status: 'collected' },
+      [report.id]: { id: report.id, slug: REPORT_SLUG, title: report.title, type: 'report', status: 'archived' },
     });
     // 从快照里消失的旧动态：翻到它的那一页自己带着页面解析，别的空间的照样不给
     data.events = [event('old', '2026-01-01T01:00:00Z', { links: [{ label: '方案', page: 'photo-storage' }, { label: '别人的', page: 'bob-plan' }] })];

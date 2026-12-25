@@ -225,7 +225,13 @@ export function DashboardView({ spaceId, state, now, error, onRefresh, onMarkRea
               ) : (
                 <span>还没有核对过</span>
               )}
-              {state.read === null ? null : unread > 0 ? (
+              {arrived > 0 ? (
+                <span role="status">
+                  <button type="button" className="db-head-arrived" onClick={showChanges}>
+                    有 {arrived} 处新变化
+                  </button>
+                </span>
+              ) : state.read === null ? null : unread > 0 ? (
                 <span className="db-head-new">上次看过之后有 {unread} 处变化</span>
               ) : (
                 <span>上次看过之后没有新变化</span>
@@ -284,7 +290,7 @@ export function DashboardView({ spaceId, state, now, error, onRefresh, onMarkRea
           </HoldScroll>
         </div>
 
-        {arrived > 0 ? (
+        {arrived > 0 && away ? (
           <div className="db-arrived" role="status">
             <button type="button" className="db-arrived-go" onClick={showChanges}>
               <IconArrowUp />有 {arrived} 处新变化

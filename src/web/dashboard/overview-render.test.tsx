@@ -47,7 +47,7 @@ function render(s: DashboardState, { now = NOW, error = null as unknown, search 
 const text = (html: string) => html.replace(/<[^>]+>/g, '');
 /** 从 marker 到下一个 end 之间的一段。 */
 const cut = (html: string, marker: string, end: string) => html.slice(html.indexOf(marker), html.indexOf(end, html.indexOf(marker)));
-const REFS: DashboardState['refs'] = { 'photo-storage': { id: 'pg_storage', title: '旧硬盘', type: 'plan', status: 'pending' } };
+const REFS: DashboardState['refs'] = { 'photo-storage': { id: 'pg_storage', slug: null, title: '旧硬盘', type: 'plan', status: 'pending' } };
 
 describe('概览：一句话和等你定的事', () => {
   it('几件等你定、在做、受阻、等外部', () => {
@@ -135,6 +135,13 @@ describe('概览：项目', () => {
     expect(quiet).toContain('还没开始。');
   });
 
+  it('没动作、没写现状的项目：还没开始和已暂停的分开说', () => {
+    const raw = { ...EMPTY, projects: [{ id: 'p', name: '慢慢来' }], tasks: [{ id: 'a', state: 'paused' }, { id: 'b', state: 'paused' }, { id: 'c', state: 'discovered' }].map((t) => ({ ...t, project_id: 'p', title: t.id })) };
+    expect(text(render(state(raw)))).toContain('1 件还没开始，2 件已暂停');
+    raw.tasks = raw.tasks.slice(0, 2);
+    expect(text(render(state(raw)))).not.toContain('还没开始');
+  });
+
   it('任务多时只列几行，其余写件数、链接到项目；没列出来的状态写各有几件', () => {
     const raw = full();
     raw.decisions = [];
@@ -185,6 +192,17 @@ describe('概览：最近的变化', () => {
     expect(list.indexOf('2020 年的照片搬完')).toBeGreaterThan(seen);
     expect([...list.matchAll(/is-new/g)]).toHaveLength(2);
     expect([...list.matchAll(/目录在横屏时仍挡住标题/g)]).toHaveLength(1);
+  });
+
+  it('旧动态提到的任务已经不在清单里就去项目，项目也不在就去独立事项', () => {
+    const raw = full();
+    raw.tasks = raw.tasks.filter((t: Json) => t.id !== 'photo-copy' && t.id !== 'garden-probe');
+    raw.projects = raw.projects.filter((p: Json) => p.id !== 'garden-sensor');
+    const list = cut(render(state(raw)), 'id="changes"', '</ol>');
+    const link = (title: string) => new RegExp(`href="([^"]+)"[^>]*>${title}<`).exec(list)![1];
+    expect(link('目录在横屏时仍挡住标题')).toContain('?view=tasks&amp;task=blog-toc');
+    expect(link('2020 年的照片搬完')).toMatch(/\?project=photo-archive$/);
+    expect(link('湿度探头已下单')).toMatch(/\?project=-$/);
   });
 
   it('从没标过已读：只列最近的动态，不标新', () => {

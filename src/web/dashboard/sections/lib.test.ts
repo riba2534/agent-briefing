@@ -183,7 +183,7 @@ it('材料按地址去重、写明各处出处；同一页的不同写法算一�
     decisions: [{ id: 'd', project_id: 'p', title: '定过的', state: 'decided', at: '2026-01-14T09:00:00+08:00', links: [{ label: '方案', page: 'pg_a' }] }],
     events: [{ id: 'e', project_id: 'gone', title: '别处的', at: '2026-01-15T09:00:00+08:00', links: [{ label: '别处', url: 'https://example.com/b' }] }],
   });
-  const refs: Record<string, DashboardPageRef> = { 'plan-a': { id: 'pg_a', title: 't', type: 'plan', status: 'pending' } };
+  const refs: Record<string, DashboardPageRef> = { 'plan-a': { id: 'pg_a', slug: null, title: 't', type: 'plan', status: 'pending' } };
   const m = buildModel(d, refs);
   expect(projectMaterials(m.byId.get('p')!, d, m, refs).map((x) => [x.key, x.from, x.at])).toEqual([
     [`url:${same}`, ['项目说明', '任务「任务一」的证据'], '2026-01-15T01:00:00.000Z'],

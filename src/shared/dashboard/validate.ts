@@ -97,6 +97,9 @@ const API_KEY_RE = /abk_[0-9a-z]{8}_[0-9A-Za-z]{43}/;
 
 const isRecord = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/** 没写、写 null 或空白都算没写。 */
+const blank = (v: unknown): boolean => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
+
 class Reader {
   readonly issues: SnapshotIssue[] = [];
   readonly warnings: SnapshotWarning[] = [];
@@ -164,7 +167,7 @@ class Reader {
       }
       const url = this.url(raw, p);
       const page = this.text(raw, 'page', p, SHORT_MAX);
-      if (raw.url === undefined && page === null) this.bad(p, '要写 url，或者用 page 写本空间页面的 slug');
+      if (blank(raw.url) && page === null) this.bad(p, '要写 url，或者用 page 写本空间页面的 slug');
       const label = this.text(raw, 'label', p, TITLE_MAX);
       return [{ label: label ?? page ?? (url ? new URL(url).host : ''), url, page }];
     });

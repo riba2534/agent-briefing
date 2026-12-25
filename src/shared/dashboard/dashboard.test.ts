@@ -13,7 +13,7 @@ const issuesOf = (raw: unknown) => {
   const r = validateSnapshot(raw);
   return r.ok ? [] : r.issues;
 };
-const page = (id: string, over: Partial<DashboardPageRef> = {}): DashboardPageRef => ({ id, title: id, type: 'plan', status: 'pending', ...over });
+const page = (id: string, over: Partial<DashboardPageRef> = {}): DashboardPageRef => ({ id, slug: null, title: id, type: 'plan', status: 'pending', ...over });
 
 describe('快照校验', () => {
   it('最小示例和完整示例都零问题、零提醒；没写的字段补成 null 或空列表', () => {
@@ -55,6 +55,14 @@ describe('快照校验', () => {
     raw.tasks[0].links = [{ label: '方案', page: 'photo-storage' }];
     const r = validateSnapshot(raw);
     expect(r.ok && r.data.tasks[0]!.links).toEqual([{ label: '方案', url: null, page: 'photo-storage' }]);
+  });
+
+  it('链接的 url 写成 null 或空白、又没写 page：和没写一样报错', () => {
+    for (const url of [null, '', '  ', undefined]) {
+      const raw = clone();
+      raw.tasks[0].links = [{ label: '报告', url }];
+      expect(issuesOf(raw), String(url)).toMatchObject([{ code: 'invalid_snapshot', field: 'data.tasks[0].links[0]' }]);
+    }
   });
 
   it('本站的 API key 不能混进快照，放在不认识的字段里也不行', () => {
@@ -155,6 +163,15 @@ describe('视图模型', () => {
     expect(m.totals.needsYou).toBe(4);
   });
 
+  it('项目的 page 写成事项的 id 时，挂在这件事项下的方案和汇报照样归到这个项目', () => {
+    const d = structuredClone(data);
+    d.projects[1]!.page = 'pg_item';
+    const q = (type: 'plan' | 'report'): DashboardPendingPage => ({ id: `pg_${type}`, slug: null, title: type, type, item: 'site-item', approval: null });
+    const p = buildModel(d, { pg_item: page('pg_item', { slug: 'site-item', type: 'item', status: 'collected' }) }, [q('plan'), q('report')]).byId.get('blog-redesign')!;
+    expect(p.asks.map((a) => a.id)).toEqual(['pg_plan']);
+    expect(p.reports.map((r) => r.id)).toEqual(['pg_report']);
+  });
+
   it('批过的待决定不再算等你定，单独列着等 Agent 更新；快照说已了结、页面却还没批的，照样算', () => {
     const plan: DashboardPendingPage = { id: 'pg_1', slug: 'photo-storage', title: '方案', type: 'plan', item: 'photo-archive', approval: null };
     const project = (status: DashboardPageRef['status'], state: string, pending: DashboardPendingPage[]) => {
@@ -239,6 +256,9 @@ describe('视图模型', () => {
     expect(at({ links: [link('item')] })?.id).toBe('pg_3');
     expect(at({ links: [link('item'), link('pick-font')] })?.id).toBe('pg_9');
     expect(at({ page: 'nowhere' })).toBeNull();
+    // 链接里那份已经批过：不再当成去处，也不当成这件事办完了；还有别的页面就用别的
+    expect(at({ links: [link('old')] })).toBeNull();
+    expect(at({ links: [link('old'), link('item')] })?.id).toBe('pg_3');
   });
 
   it('更新时间、材料变了不算实质变化，状态变了算', () => {

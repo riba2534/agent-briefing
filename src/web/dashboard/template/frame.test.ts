@@ -52,7 +52,7 @@ function fakeClock() {
   };
 }
 
-const REF: DashboardPageRef = { id: 'pg_secret1', title: '旧硬盘上的照片要不要删', type: 'plan', status: 'pending' };
+const REF: DashboardPageRef = { id: 'pg_secret1', slug: null, title: '旧硬盘上的照片要不要删', type: 'plan', status: 'pending' };
 const state = (over: Partial<DashboardState> = {}): DashboardState => ({
   slug: 'work-progress',
   revision: 7,

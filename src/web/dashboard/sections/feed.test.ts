@@ -6,7 +6,7 @@ import type { DashboardPageRef } from '../../../shared/dashboard/web';
 import { emptyFeed, eventsPath, feedReducer, matchEvent, mergeEvents, refreshHead, type EventPage, type FeedState } from './feed';
 import { EMPTY, snapshot } from './test-fixtures';
 
-const ref = (id: string): DashboardPageRef => ({ id, title: id, type: 'plan', status: 'pending' });
+const ref = (id: string): DashboardPageRef => ({ id, slug: null, title: id, type: 'plan', status: 'pending' });
 /** 第 n 分钟的一条。 */
 const ev = (n: number, title = `第 ${n} 条`): DashboardEvent =>
   snapshot({ ...EMPTY, events: [{ id: `e${n}`, title, at: new Date(Date.UTC(2026, 0, 15, 0, n)).toISOString() }] }).events[0]!;
@@ -45,6 +45,12 @@ describe('并进新来的', () => {
     expect(ids(r)).toEqual(['e4', 'e3', 'e2', 'e1']);
     expect(r.cursor).toBe('c1');
     expect(Object.keys(r.refs).sort()).toEqual(['fresh', 'old']);
+  });
+
+  it('更正之后不再符合条件的去掉：新的一段覆盖到的时间里没有它；比那一段更早的留着', () => {
+    expect(ids(refreshHead(page([5, 4, 3, 2, 1], 'c1'), page([5, 3], 'c3')))).toEqual(['e5', 'e3', 'e2', 'e1']);
+    // 新的一段已经到底了：手上多出来的都是不再符合的
+    expect(ids(refreshHead(page([5, 4, 3], null), page([5, 3], null)))).toEqual(['e5', 'e3']);
   });
 
   it('接不上（中间漏了一截）：只留新的一段，从它往下重新翻', () => {

@@ -59,7 +59,7 @@ export function useTabScroll(key: string, content: RefObject<HTMLElement | null>
     current.current = key;
     if (hold) return;
     const el = content.current;
-    const top = el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY - parseFloat(getComputedStyle(el).scrollMarginTop)) : 0;
+    const top = el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY - parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)) : 0;
     if (first && type !== 'POP') saved.clear();
     const back = saved.get(key);
     return scrollWhenTall(back ?? (first ? 0 : Math.min(window.scrollY, top)));

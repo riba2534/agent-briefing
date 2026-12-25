@@ -332,7 +332,7 @@ describe('说明文档：自定义视图', () => {
 /** 示例要的数据：完整的合成快照，有一个对得上的页面、一条没看过的、一节用的是上次的内容。 */
 function viewInput() {
   const data = normalizeSnapshot(FULL_SNAPSHOT);
-  const refs: Record<string, DashboardPageRef> = { 'photo-storage': { id: 'pg_1', title: '旧硬盘上的照片怎么处理', type: 'plan', status: 'pending' } };
+  const refs: Record<string, DashboardPageRef> = { 'photo-storage': { id: 'pg_1', slug: null, title: '旧硬盘上的照片怎么处理', type: 'plan', status: 'pending' } };
   const meta = bridgeMeta({
     revision: 12,
     updatedAt: '2026-01-15T01:40:03.000Z',
