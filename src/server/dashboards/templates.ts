@@ -65,7 +65,7 @@ export const templateVersionField = (field: string) =>
 export function templateTooLarge(deps: AppDeps, bytes?: number): ApiError {
   return new ApiError(413, 'too_large', `模板超过 ${TEMPLATE_MAX_BYTES / 1024} KiB 上限（html、css、js 合计${bytes === undefined ? '' : `，现在 ${bytes} 字节`}）`, {
     hint: '内联图片先压缩或去掉；图表用 /box-lib/echarts.min.js，不要把整个库贴进来',
-    docs: guideUrl(deps, 'dashboard'),
+    docs: guideUrl(deps, 'dashboard-template'),
   });
 }
 
@@ -75,7 +75,7 @@ function sourceBytes(deps: AppDeps, t: DashboardTemplateSource): number {
   if (!t.html.trim() && !t.css.trim() && !t.js.trim()) {
     throw badRequest('empty_template', 'html、css、js 都是空的', {
       hint: '至少写一段；想用回默认视图时不用存空模板，把发布的版本换成 null',
-      docs: guideUrl(deps, 'dashboard'),
+      docs: guideUrl(deps, 'dashboard-template'),
     });
   }
   return bytes;
@@ -145,7 +145,7 @@ export function templateNotFound(deps: AppDeps, slug: string, version: number | 
   return notFound('template_not_found', version === null ? '版本号必须是正整数' : `工作台 ${slug} 没有第 ${version} 版模板`, {
     field: 'version',
     hint: `用 GET /api/v1/dashboards/${slug}/templates 看有哪几版；每个工作台只留最近的 ${TEMPLATE_VERSIONS_MAX} 版`,
-    docs: guideUrl(deps, 'dashboard'),
+    docs: guideUrl(deps, 'dashboard-template'),
   });
 }
 
@@ -283,7 +283,7 @@ export function publishTemplate(
       const name = (v: number | null) => (v === null ? '默认视图' : `第 ${v} 版`);
       throw conflict('template_conflict', `现在用的是${name(current)}，不是${name(expected)}：别处刚换过`, {
         hint: '先看清现在用的是哪一版，确定还要换，再按 current.version 重新提交',
-        docs: guideUrl(deps, 'dashboard'),
+        docs: guideUrl(deps, 'dashboard-template'),
         extra: { current: { version: current } },
       });
     }
