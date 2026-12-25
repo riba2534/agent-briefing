@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { FULL_SNAPSHOT } from '../../shared/dashboard/fixture';
 import { allowTarget, BRIDGE_TYPE, bridgeMeta, DASHBOARD_VIEWS, readBridgeRequest, type BridgeRequest, type BridgeTarget } from '../../shared/dashboard/bridge';
 import { DASHBOARD_SECTIONS, isOpenEntry, TASK_STATE_LABEL, type DashboardData } from '../../shared/dashboard/types';
-import { normalizeSnapshot } from '../../shared/dashboard/validate';
+import { LINKS_MAX, normalizeSnapshot, validateSnapshot } from '../../shared/dashboard/validate';
 import type { DashboardPageRef, DashboardTemplateSource } from '../../shared/dashboard/web';
 import { dashboardDocument } from '../box/dashboard-document';
 import { rawElements } from '../box/test-html';
@@ -218,6 +218,10 @@ describe('说明文档：工作台快照', () => {
 
     expect(SNAPSHOT_MAX_BYTES).toBe(1024 * 1024);
     expect(snapshotDoc).toContain('整个请求体最大 1 MiB');
+    // 上限写进文档的数字和校验真的一致
+    expect(snapshotDoc).toContain(`各最多 ${LINKS_MAX} 个`);
+    const links = (n: number) => validateSnapshot({ ...FULL_SNAPSHOT, agenda: [{ id: 'a', title: 'a', links: Array(n).fill({ label: 'x', url: 'https://example.com/' }) }] }).ok;
+    expect([links(LINKS_MAX), links(LINKS_MAX + 1)]).toEqual([true, false]);
     expect(snapshotDoc).toContain(`每个工作台最多留 ${EVENTS_KEEP_MAX} 条`);
     expect(overview).toContain(`一个空间最多 ${DASHBOARDS_PER_SPACE_MAX} 个工作台`);
     expect(templateDoc).toContain(`合计最大 ${TEMPLATE_MAX_BYTES / 1024} KiB`);
