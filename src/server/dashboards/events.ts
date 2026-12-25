@@ -1,5 +1,5 @@
 /**
- * 工作台的动态：每份快照只带最近的一段，库里按 id 累积成完整的历史（见 parts.ts 的 trackItems），这里按时间倒着翻。
+ * 工作台的动态：每份快照只带最近的一段，库里按 id 累积成完整的历史（见 parts.ts 的 trackChange），这里按时间倒着翻。
  */
 import type { AppDeps } from '../context';
 import { guideUrl } from '../context';
@@ -58,7 +58,7 @@ export function parseEventsQuery(deps: AppDeps, q: Partial<Record<'before' | 'pr
 }
 
 /** 一页动态（新的在前）和更早的游标。 */
-export function pageOfEvents(db: Db, dashboardId: string, page: EventsPage): DashboardEventsResponse {
+export function pageOfEvents(db: Db, dashboardId: string, page: EventsPage): Pick<DashboardEventsResponse, 'events' | 'nextCursor'> {
   const where = [`e.dashboard_id = ?`, `e.section = 'events'`];
   const params: SqlParam[] = [dashboardId];
   if (page.before) {

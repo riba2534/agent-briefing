@@ -129,6 +129,10 @@ describe('网页数据', () => {
       'blog-redesign': { id: blog.id, title: blog.title, type: 'item', status: 'collected' },
       [report.id]: { id: report.id, title: report.title, type: 'report', status: 'archived' },
     });
+    // 从快照里消失的旧动态：翻到它的那一页自己带着页面解析，别的空间的照样不给
+    data.events = [event('old', '2026-01-01T01:00:00Z', { links: [{ label: '方案', page: 'photo-storage' }, { label: '别人的', page: 'bob-plan' }] })];
+    await publishSnapshot(t, alice, 1, '02:10', data);
+    expect((await events(t, alice, '?q=old')).refs).toEqual({ 'photo-storage': v.refs['photo-storage'] });
     // 待处理的方案和汇报原样列出来；归档的汇报不在里面
     expect(v.pending.map((p) => [p.slug, p.type, p.item])).toEqual([
       ['photo-storage', 'plan', null],

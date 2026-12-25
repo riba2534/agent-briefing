@@ -5,7 +5,7 @@ import type { PageRow } from '../auth/rows';
 import { effectiveStatus } from '../pages/common';
 import { pendingQueue } from '../pages/live';
 import { currentPageType } from '../pages/page-type';
-import { DASHBOARD_PARTS, DASHBOARD_SECTIONS, type DashboardData, type DashboardPart } from '../../shared/dashboard/types';
+import { DASHBOARD_PARTS, DASHBOARD_SECTIONS, type DashboardLists, type DashboardPart } from '../../shared/dashboard/types';
 import { normalizeSnapshot } from '../../shared/dashboard/validate';
 import type { DashboardPageRef, DashboardResponse } from '../../shared/dashboard/web';
 import { shownData } from './parts';
@@ -41,16 +41,16 @@ function changedParts(db: Db, dashboardId: string, since: number): DashboardPart
   return db.all<{ part: DashboardPart }>('SELECT part FROM dashboard_parts WHERE dashboard_id = ? AND changed_revision > ?', dashboardId, since).map((r) => r.part);
 }
 
-/** 显示的内容里提到的本空间页面（slug 或 pg_ id），以及和项目 id 同名的事项；已归档的也给，找不到的不列。 */
-function pageRefs(db: Db, spaceId: string, data: DashboardData): Record<string, DashboardPageRef> {
+/** 这些内容里提到的本空间页面（slug 或 pg_ id），以及和项目 id 同名的事项；已归档的也给，找不到的不列。 */
+export function pageRefs(db: Db, spaceId: string, data: Partial<DashboardLists>): Record<string, DashboardPageRef> {
   const named = new Set<string>();
   for (const section of DASHBOARD_SECTIONS) {
-    for (const item of data[section]) {
+    for (const item of data[section] ?? []) {
       if ('page' in item && item.page) named.add(item.page);
       for (const link of [...item.links, ...item.evidence]) if (link.page) named.add(link.page);
     }
   }
-  const projects = new Set(data.projects.map((p) => p.id));
+  const projects = new Set(data.projects?.map((p) => p.id));
   const keys = JSON.stringify([...new Set([...named, ...projects])]);
   const refs: Record<string, DashboardPageRef> = {};
   for (const row of db.all<Pick<PageRow, 'id' | 'slug' | 'title' | 'status' | 'archived_at' | 'current_version'>>(

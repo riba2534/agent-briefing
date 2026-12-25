@@ -7,7 +7,7 @@ import { currentUser, requireUser } from '../auth/session';
 import { pageOfEvents, parseEventsQuery } from '../dashboards/events';
 import { markRead } from '../dashboards/reads';
 import { dashboardNotFound, findDashboard, type DashboardRow } from '../dashboards/store';
-import { dashboardForWeb } from '../dashboards/view';
+import { dashboardForWeb, pageRefs } from '../dashboards/view';
 import { badRequest } from '../lib/errors';
 import { bodyObject, readJson } from '../lib/validate';
 import type { DashboardEventsResponse, DashboardResponse, MarkDashboardReadResponse } from '../../shared/dashboard/web';
@@ -35,7 +35,8 @@ export function webDashboardRoutes(deps: AppDeps): Hono<AppEnv> {
 
   app.get(`${base}/events`, requireUser, (c) => {
     const dashboard = ownedDashboard(c);
-    return c.json<DashboardEventsResponse>(pageOfEvents(deps.db, dashboard.id, parseEventsQuery(deps, c.req.query())));
+    const page = pageOfEvents(deps.db, dashboard.id, parseEventsQuery(deps, c.req.query()));
+    return c.json<DashboardEventsResponse>({ ...page, refs: pageRefs(deps.db, dashboard.space_id, page) });
   });
 
   // 本人点「都看过了」：只记看到哪里，取数据（刷新、自动更新）不会标已读
