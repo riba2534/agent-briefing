@@ -628,6 +628,40 @@ test('别人空间的工作台和不存在的空间一样打不开；没有工�
   expect(touch || (await page.locator('.side-link', { hasText: '工作台' }).isVisible())).toBe(true);
 });
 
+test('每个文字字段都写到上限（中文长句、不带空格的英文）：哪一块都没有横向溢出', async ({ page, touch, space }) => {
+  /** 协议给的上限（src/shared/dashboard/validate.ts）；标题和正文够长就行，不用真写满。 */
+  const max: Record<string, number> = {
+    title: 120, name: 120, summary: 200, next: 200, detail: 200, recommendation: 200, impact: 200, authority: 200, object: 120, waiting_for: 200, label: 120, value: 200,
+    stage: 200, owner: 200, actor: 200, kind: 40, state: 40,
+  };
+  const fill = (v: unknown, unit: string, path = ''): void => {
+    if (typeof v !== 'object' || v === null) return;
+    for (const [k, x] of Object.entries(v)) {
+      // 任务和来源的 state 只能是固定的几种
+      if (k === 'state' && /^\.(tasks|health)/.test(path)) continue;
+      if (k in max && (typeof x === 'string' || typeof x === 'number')) (v as Record<string, unknown>)[k] = `${x}${unit.repeat(max[k]!)}`.slice(0, max[k]);
+      else fill(x, unit, `${path}.${k}`);
+    }
+  };
+  for (const unit of ['很长的说法', 'Supercalifragilistic']) {
+    const data = snapshot();
+    fill(data, unit);
+    data.health.issues = [unit.repeat(20)];
+    await seed(space, data);
+    for (const query of [...VIEWS.map((v) => `?view=${v.view}`), '?project=photo-archive', '?project=-', '?task=blog-toc']) {
+      await openDashboard(page, touch, space, query);
+      await page.evaluate(() => document.querySelectorAll('.db-content details').forEach((d) => d.setAttribute('open', '')));
+      const wide = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('.db-page *')]
+          .filter((el) => el.getClientRects().length > 0 && !el.closest('.db-tabs') && el.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5)
+          .map((el) => `${el.tagName.toLowerCase()}.${el.className}`),
+      );
+      expect.soft([...new Set(wide)], `${query} 伸出屏幕右边的元素（${unit}）`).toEqual([]);
+      expect.soft(await overflowX(page), `${query} 横向溢出（px）`).toBeLessThanOrEqual(0);
+    }
+  }
+});
+
 test('快照文字里的 <img onerror>、<script> 原样显示成文字，没有执行', async ({ page, touch, space }) => {
   const evil = '<img src=x onerror="window.__pwned=1"><script>window.__pwned=1</script>';
   const data = snapshot();

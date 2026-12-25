@@ -14,6 +14,8 @@
 .db-k{margin-right:6px;color:var(--ink-3);font-size:var(--fs-xs);font-weight:600}
 .db-new{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:var(--r-pill);background:var(--accent-weak);color:var(--accent-ink);font-size:var(--fs-xs);font-weight:600;white-space:nowrap}
 .db-links{display:flex;flex-wrap:wrap;gap:4px 12px;margin:0;font-size:var(--fs-sm);overflow-wrap:anywhere}
+/* 阶段、状态词由快照写，可能很长：放不下就换行，不把页面撑宽 */
+.db-content .chip{min-width:0;max-width:100%;height:auto;min-height:22px;padding-block:3px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
 .db-due{font-size:var(--fs-xs);font-weight:560;color:var(--ink-2);white-space:nowrap}
 .db-due.soon{color:var(--orange-ink)}
 .db-due.over{color:var(--red-ink)}
