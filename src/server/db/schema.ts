@@ -236,6 +236,86 @@ CREATE TABLE IF NOT EXISTS review_batches (
 -- 删 key 时外键置空要按这一列找行
 CREATE INDEX IF NOT EXISTS review_batches_key ON review_batches(collected_by_key_id) WHERE collected_by_key_id IS NOT NULL;
 `,
+  /*
+   * 5：工作台（Agent 定时发的项目进展快照、个人已读、自定义视图的模板）。
+   * 只加五张新表和它们的索引，不动已有的表和列，上一版程序可以照常在迁移后的库上运行（回滚只换容器）：上一版不读这些表。
+   * 删空间、删用户时由外键级联删除，key 被删时 key_id 置空。语句都带 IF NOT EXISTS，可以重复执行。
+   * 快照、模板、个人已读各有各的版本，互不影响：发快照不动模板，换模板不动数据，标已读两样都不动。
+   */ `
+CREATE TABLE IF NOT EXISTS dashboards (
+  id TEXT PRIMARY KEY,                 -- db_
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+  slug TEXT NOT NULL,                  -- 地址里的标识，例如 work-progress
+  created_at TEXT NOT NULL,
+  template_version INTEGER,            -- 现在用的自定义视图是第几版；NULL 用默认视图
+  revision INTEGER NOT NULL DEFAULT 0, -- 内容变化的次数；0 表示还没有快照
+  content_hash TEXT,                   -- data 按键名排序的紧凑 JSON 的 SHA-256（hex）
+  checked_at TEXT,                     -- 来源最近一次核对的时间（内容没变也更新，只增不减）
+  updated_at TEXT,                     -- 内容最近一次变化的时间
+  key_id TEXT REFERENCES api_keys(id) ON DELETE SET NULL,
+  key_name TEXT,                       -- 冗余，key 被删后仍能显示来源
+  data TEXT,                           -- 快照原文（JSON），放在最后：它可能很长
+  UNIQUE (space_id, slug)
+);
+CREATE INDEX IF NOT EXISTS dashboards_key ON dashboards(key_id) WHERE key_id IS NOT NULL;
+
+-- 快照的每一节（projects、tasks……、health）：第几次变化时变的，以及来源正常时最近一次的内容（来源取不到时拿它顶上）
+CREATE TABLE IF NOT EXISTS dashboard_parts (
+  dashboard_id TEXT NOT NULL REFERENCES dashboards(id) ON DELETE CASCADE,
+  part TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  changed_revision INTEGER NOT NULL,
+  good_checked_at TEXT,
+  good_data TEXT,                      -- JSON 列表
+  PRIMARY KEY (dashboard_id, part)
+);
+
+-- 快照里的每一条：第几次变化时变的（和个人已读比，得出「看过之后又变了」）。
+-- 动态（events）另存时间和内容，从快照里消失后仍然保留，就是完整的历史；别的节消失了就删掉
+CREATE TABLE IF NOT EXISTS dashboard_items (
+  dashboard_id TEXT NOT NULL REFERENCES dashboards(id) ON DELETE CASCADE,
+  section TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  facts TEXT NOT NULL,                 -- 算得上实质变化的部分的 SHA-256（hex）
+  changed_revision INTEGER NOT NULL,
+  at TEXT,                             -- 下面几列只有 events 有
+  project_id TEXT,
+  kind TEXT,
+  data TEXT,                           -- JSON
+  PRIMARY KEY (dashboard_id, section, item_id)
+);
+CREATE INDEX IF NOT EXISTS dashboard_items_events ON dashboard_items(dashboard_id, at, item_id) WHERE section = 'events';
+CREATE INDEX IF NOT EXISTS dashboard_items_changed ON dashboard_items(dashboard_id, changed_revision);
+
+-- 自定义视图：每版只插入不修改
+CREATE TABLE IF NOT EXISTS dashboard_templates (
+  dashboard_id TEXT NOT NULL REFERENCES dashboards(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  bytes INTEGER NOT NULL,
+  content_hash TEXT NOT NULL,
+  key_id TEXT REFERENCES api_keys(id) ON DELETE SET NULL,   -- Agent 建的
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,     -- 机主在网页上建的
+  author TEXT NOT NULL,                -- 冗余：key 名或用户名
+  created_at TEXT NOT NULL,
+  html TEXT NOT NULL,
+  css TEXT NOT NULL,
+  js TEXT NOT NULL,
+  PRIMARY KEY (dashboard_id, version)
+);
+CREATE INDEX IF NOT EXISTS dashboard_templates_key ON dashboard_templates(key_id) WHERE key_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS dashboard_templates_user ON dashboard_templates(user_id) WHERE user_id IS NOT NULL;
+
+-- 每个人在每个工作台上看到第几次变化，跨设备共用
+CREATE TABLE IF NOT EXISTS dashboard_reads (
+  dashboard_id TEXT NOT NULL REFERENCES dashboards(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL,
+  read_at TEXT NOT NULL,
+  PRIMARY KEY (dashboard_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS dashboard_reads_user ON dashboard_reads(user_id);
+`,
 ];
 
 /**

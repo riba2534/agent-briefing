@@ -1,0 +1,17 @@
+/*
+  工作台（/s/:spaceId/dashboard/:slug）。颜色只用 base.css 的设计变量；琥珀色只表示「等你」，强调色「新」是上次看过之后的变化。
+  这个文件是共用的小部件和页面骨架；各块自己的样式在 dashboard-sections.css，自定义视图的在 dashboard-template.css。
+*/
+.db-block{min-width:0}
+.db-block-head{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-3);margin:0 0 var(--s-3)}
+.db-block-head h2{margin:0;font-size:var(--fs-md);letter-spacing:var(--tracking-tight)}
+.db-block-head .n{margin-left:8px;color:var(--ink-3);font-size:var(--fs-sm);font-weight:560;font-variant-numeric:tabular-nums}
+.db-nothing,.db-block-failed,.db-source-notice{margin:0;color:var(--ink-3);font-size:var(--fs-sm);line-height:1.7}
+.db-source-notice{margin-bottom:var(--s-3);color:var(--orange-ink)}
+.db-block-failed .link-btn{margin-left:8px}
+.db-k{margin-right:6px;color:var(--ink-3);font-size:var(--fs-xs);font-weight:600}
+.db-new{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:var(--r-pill);background:var(--accent-weak);color:var(--accent-ink);font-size:var(--fs-xs);font-weight:600;white-space:nowrap}
+.db-links{display:flex;flex-wrap:wrap;gap:4px 12px;margin:0;font-size:var(--fs-sm);overflow-wrap:anywhere}
+.db-due{font-size:var(--fs-xs);font-weight:560;color:var(--ink-2)}
+.db-due.soon{color:var(--orange-ink)}
+.db-due.over{color:var(--red-ink)}

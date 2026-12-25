@@ -24,6 +24,8 @@ import { isMinor } from '../../shared/briefing/answers';
 import { decisionsOfVersion, handedOver, latestBatchNo, listBatches } from '../pages/batches';
 import { reviewVerdict } from '../pages/verdict';
 import { MAX_WAIT_SECONDS, ReviewWaiters } from '../pages/wait';
+import { agentDashboardRoutes } from './agent-dashboards';
+import { agentDashboardTemplateRoutes } from './agent-dashboard-templates';
 
 export const WRITE_LIMIT_PER_MINUTE = 60;
 /**
@@ -48,7 +50,7 @@ function versionNotFound(deps: AppDeps, page: PageRow, version: number | null): 
 }
 
 /** 查询参数里的布尔值：true/1/yes 为真，false/0/no 或不传为假。 */
-function boolParam(deps: AppDeps, name: string, value: string | undefined, fallback: boolean): boolean {
+export function boolParam(deps: AppDeps, name: string, value: string | undefined, fallback: boolean): boolean {
   if (value === undefined || value === '') return fallback;
   const v = value.toLowerCase();
   if (v === 'true' || v === '1' || v === 'yes') return true;
@@ -506,6 +508,10 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const space = db.get<SpaceRow>('SELECT * FROM spaces WHERE id = ?', key.spaceId)!;
     return c.json({ space: { id: space.id, name: space.name }, ...boardForAgent(deps, key.spaceId) });
   });
+
+  // 工作台：快照、自定义视图的模板。鉴权和写操作限速和上面共用一份
+  app.route('/dashboards', agentDashboardRoutes(deps, { auth, writeLimit }));
+  app.route('/dashboards', agentDashboardTemplateRoutes(deps, { auth, writeLimit }));
 
   return app;
 }
