@@ -227,7 +227,7 @@ export interface ViewHeight {
  * 样式里写了比窗口还高的 100vh（例如 height: 110vh）时，窗口越高内容越高，跟下去没有尽头；折叠段的展开动画也会一路变高，但那要跟到底。
  * 两者的区别是我们停手不改高度时，动画还会接着报，自己撑高的只在刚改完时报一下就不动了。所以一路变高到一定次数就停手一会儿（pause）：
  * 像刚改完那一下的，用上新的高度再停手看一次，每次都这样才不再跟（stopped）；别的都是真实的变化，照常跟。
- * 不再跟之后窗口的高度不变，再报新的高度就是内容真的变了：变矮了重新开始跟，变高了用上它再看一次。onStop：不再跟的那一刻调用。
+ * 不再跟之后窗口的高度不变，再报高度就是内容真的变了：没有变高就重新开始跟，变高了用上它再看一次。onStop：不再跟的那一刻调用。
  */
 export function createViewHeight(apply: (height: number) => void, clock: FollowerClock, onStop?: () => void): ViewHeight {
   let shown = false;
@@ -292,7 +292,7 @@ export function createViewHeight(apply: (height: number) => void, clock: Followe
       } else if (mode === 'follow') {
         clock.clearTimeout(timer);
         follower.report(height);
-      } else if (height < last) follow(height);
+      } else if (height <= last) follow(height);
       else {
         mode = 'pause';
         follower.report(height);

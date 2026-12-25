@@ -56,7 +56,9 @@ describe('并进新来的', () => {
   it('更正之后不再符合条件的去掉：新的一段覆盖到的时间里没有它；比那一段更早的留着', () => {
     expect(ids(refreshHead(page([5, 4, 3, 2, 1], 'c1'), page([5, 3], 'c3')))).toEqual(['e5', 'e3', 'e2', 'e1']);
     // 新的一段已经到底了：手上多出来的都是不再符合的
-    expect(ids(refreshHead(page([5, 4, 3], null), page([5, 3], null)))).toEqual(['e5', 'e3']);
+    const all = refreshHead(page([5, 4, 3], 'c3'), page([5, 3], null));
+    expect(ids(all)).toEqual(['e5', 'e3']);
+    expect(all.cursor).toBeNull();
   });
 
   it('接不上（中间漏了一截）：只留新的一段，从它往下重新翻', () => {

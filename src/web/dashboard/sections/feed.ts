@@ -64,7 +64,7 @@ export function refreshHead(kept: EventPage, head: EventPage): EventPage {
   if (!head.events.some((e) => places.has(`${e.at} ${e.id}`))) return head;
   const last = head.events.at(-1)!;
   const older = head.cursor === null ? [] : kept.events.filter((e) => byAtDesc(last, e) < 0);
-  return { events: mergeEvents(head.events, older), cursor: kept.cursor, refs: { ...kept.refs, ...head.refs } };
+  return { events: mergeEvents(head.events, older), cursor: head.cursor && kept.cursor, refs: { ...kept.refs, ...head.refs } };
 }
 
 export interface FeedState {

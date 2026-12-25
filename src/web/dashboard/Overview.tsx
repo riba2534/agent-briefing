@@ -399,7 +399,7 @@ function WorkRow({ task }: { task: DashboardTask }) {
 function QuietRow({ project: p }: { project: ProjectModel }) {
   const { href } = useDashboard();
   const { todo, paused } = p.groups;
-  const rest = [todo.length > 0 ? `${todo.length} 件还没开始` : null, paused.length > 0 ? `${paused.length} 件已暂停` : null].filter(Boolean).join('，');
+  const rest = [p.answered.length > 0 ? '你已处理，等 Agent 更新' : null, todo.length > 0 ? `${todo.length} 件还没开始` : null, paused.length > 0 ? `${paused.length} 件已暂停` : null].filter(Boolean).join('，');
   return (
     <li>
       <Link to={projectHref(href, p.id)}>{p.name}</Link>

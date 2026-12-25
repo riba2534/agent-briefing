@@ -178,6 +178,10 @@ describe('视图模型', () => {
     const p = buildModel(d, { pg_item: page('pg_item', { slug: 'site-item', type: 'item', status: 'collected' }) }, [q('plan'), q('report')]).byId.get('blog-redesign')!;
     expect(p.asks.map((a) => a.id)).toEqual(['pg_plan']);
     expect(p.reports.map((r) => r.id)).toEqual(['pg_report']);
+    // 两个项目关联同一件事项：只算一次，归前一个
+    d.projects[2]!.page = 'site-item';
+    const both = buildModel(d, { pg_item: page('pg_item', { slug: 'site-item', type: 'item', status: 'collected' }) }, [q('plan')]);
+    expect(both.projects.flatMap((x) => x.asks.filter((a) => a.kind === 'plan').map((a) => [x.id, a.id]))).toEqual([['blog-redesign', 'pg_plan']]);
   });
 
   it('批过的待决定不再算等你定，单独列着等 Agent 更新；快照说已了结、页面却还没批的，照样算', () => {

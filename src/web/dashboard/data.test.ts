@@ -82,6 +82,9 @@ describe('合并响应', () => {
     other.hashes.tasks = '别的内容';
     expect(mergeResponse(a, other)).toBeNull();
     expect(mergeResponse(null, response({ parts: {} }))).toBeNull();
+    // 因为对不上才重新取的整份：已读、未读照服务器的，哪怕比手上的旧
+    const marked = applyRead(a, { revision: 9, at: '2026-01-15T02:03:00.000Z' });
+    expect(mergeResponse(marked, response({ revision: 9 }), true)).toMatchObject({ read: { revision: 2 }, unread: { tasks: ['blog-toc'] } });
     // 带上了那一节就接得上
     expect(mergeResponse(a, { ...other, parts: { tasks: [] } })!.data.tasks).toEqual([]);
   });
@@ -219,7 +222,8 @@ describe('什么时候取、结果用不用', () => {
     expect(feed.view().state!.data.tasks).toEqual(tasks);
     expect(calls).toHaveLength(4);
     expect(calls[3]!.query).toBe('');
-    await calls[3]!.ok(response({ revision: 6, parts: { ...clone(DATA), tasks } }));
+    await calls[3]!.ok(response({ revision: 6, parts: { ...clone(DATA), tasks }, read: { revision: 1, at: '2026-01-14T00:00:00.000Z' } }));
+    expect(feed.view().state!.read!.revision).toBe(1);
     expect(feed.view().state).toMatchObject({ revision: 6, data: { tasks } });
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(calls[4]!.query).toBe('?since=6');

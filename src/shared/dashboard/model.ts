@@ -202,7 +202,8 @@ export function buildModel(
     const page = project ? (pageRef(refs, project.page) ?? pageRef(refs, project.id)) : null;
     // 方案、汇报用事项的 slug 挂上来；项目里写的可能是 slug，也可能是 id
     const keys = project ? [project.id, project.page, page?.slug].filter((x): x is string => !!x) : [];
-    const attached = project ? queue.filter((p) => p.item !== null && keys.includes(p.item)) : queue.filter((p) => !claimed.has(p.id));
+    // 两个项目关联同一件事项时归前一个，不列两遍；没被任何项目认领的归独立事项
+    const attached = queue.filter((p) => !claimed.has(p.id) && (!project || (p.item !== null && keys.includes(p.item))));
     for (const p of attached) claimed.add(p.id);
 
     const groups = Object.fromEntries(TASK_GROUPS.map((g) => [g, []])) as unknown as Record<TaskGroup, DashboardTask[]>;
