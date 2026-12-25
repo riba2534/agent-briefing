@@ -106,7 +106,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
       '关键数字块写错（invalid_metrics）、内联图片不合格（invalid_image）、图块写错（invalid_svg、invalid_chart、invalid_flow、invalid_timeline）、盒子写错（invalid_box、invalid_echarts）不拒收，只出现在成功响应的 warnings 里；' +
       'project、approval 里写错的子字段（ignored_field、unknown_field）和硬边界动作写了 executor: agent（owner_only）同样只是警告；' +
       '篇幅提醒（long_page、long_lead、many_decisions、long_decision、no_visual，见说明文档 #writing）同样只是警告。' +
-      '工作台：快照写错 invalid_snapshot、unsupported_schema_version、unsafe_link、credential_in_data（field 是出错的位置，例如 data.tasks[3].state），' +
+      '工作台：快照写错 invalid_snapshot、unsupported_schema_version、unsafe_link、credential_in_data（field 是出错的位置，例如 checked_at、data.tasks[3].state），' +
       '核对时间比服务器晚 5 分钟以上 checked_at_in_future，自定义视图三段都是空的 empty_template',
     401: '缺少 key（missing_key）、key 无效（invalid_key）或已吊销（key_revoked）',
     404:
@@ -405,7 +405,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           operationId: 'getDashboardTemplate',
           summary: '取自定义视图某一版的源码',
           parameters: [dashboardParam, { name: 'version', in: 'path', required: true, description: '第几版', schema: { type: 'integer', minimum: 1 } }],
-          responses: { '200': json(ref('DashboardTemplateDetailResponse'), '这一版的信息和三段源码'), ...errors(400, 401, 404) },
+          responses: { '200': json(ref('DashboardTemplateDetailResponse'), '这一版的信息和三段源码'), ...errors(401, 404) },
         },
       },
       '/api/v1/dashboards/{slug}/template': {
@@ -417,8 +417,8 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           requestBody: { required: true, content: { 'application/json': { schema: ref('PublishDashboardTemplateRequest') } } },
           responses: {
             '200': json(ref('PublishDashboardTemplateResponse'), '已换好，或 dry_run 校验通过'),
-            ...errors(400, 401, 404, 415, 429),
-            '409': json(ref('TemplateConflictResponse'), 'template_conflict：现在用着的不是 expected_version 那一版，current 是现在的情况'),
+            ...errors(400, 401, 404, 413, 415, 429),
+            '409': json(ref('TemplateConflictResponse'), 'template_conflict：现在用着的不是 expected_version 那一版，current 是现在用着的'),
           },
         },
       },
@@ -1042,8 +1042,10 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
                   id: str(),
                   label: str('页面上显示的名字'),
                   state: { type: 'string', enum: [...HEALTH_STATES, 'partial', 'off'], description: 'partial 按 warn 显示，off 不显示' },
-                  at: snapTime('这个来源上次成功的时间，只给取不到的来源写（也可以写成 checked_at）'),
-                  error: snapText('取不到的原因（也可以写成 detail）'),
+                  at: snapTime('这个来源上次成功的时间，只给取不到的来源写'),
+                  checked_at: snapTime('同 at，两种写法都收'),
+                  error: snapText('取不到的原因'),
+                  detail: snapText('同 error，两种写法都收'),
                   sections: { type: 'array', items: { type: 'string', enum: [...DASHBOARD_SECTIONS] }, description: '它负责哪几节；不写时 id 正好是某一节的名字就算负责那一节' },
                 },
               },
@@ -1108,8 +1110,8 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
               properties: {
                 current: {
                   type: 'object',
-                  description: '线上现在的版本',
-                  properties: { revision: { type: 'integer' }, content_hash: str(), checked_at: str(), updated_at: str() },
+                  description: '线上现在的版本；还没有快照时 revision 是 0，其余为 null',
+                  properties: { revision: { type: 'integer' }, content_hash: nullable(str()), checked_at: nullable(str()), updated_at: nullable(str()) },
                 },
               },
             },
@@ -1145,7 +1147,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           type: 'object',
           properties: {
             template: nullable({ ...ref('DashboardTemplate'), description: 'dry_run 时为 null' }),
-            warnings: { type: 'array', items: ref('ErrorItem'), description: '用了沙箱里用不了的写法（外部脚本、fetch、localStorage……）：照样能存，但那一部分不起作用' },
+            warnings: { type: 'array', items: ref('ErrorItem'), description: '沙箱里不起作用的写法，照样能存：external_resource 外部的脚本、样式、图片，external_css 外部样式，blocked_api 联网和存储的接口' },
             replayed: { type: 'boolean', description: '内容和最新一版相同，没有重复存' },
             dry_run: { type: 'boolean' },
             next,
@@ -1175,7 +1177,15 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
           properties: { published: nullable({ type: 'integer', description: '现在用的是第几版；null 是默认视图' }), dry_run: { type: 'boolean' }, next },
         },
         TemplateConflictResponse: {
-          allOf: [ref('ErrorResponse'), { type: 'object', properties: { current: { description: '现在用着的是哪一版' } } }],
+          allOf: [
+            ref('ErrorResponse'),
+            {
+              type: 'object',
+              properties: {
+                current: { type: 'object', properties: { version: nullable({ type: 'integer', description: '现在用着的是第几版；null 是默认视图' }) } },
+              },
+            },
+          ],
         },
       },
     },

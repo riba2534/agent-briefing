@@ -612,7 +612,7 @@ curl -sS ${publicUrl}/api/v1/dashboards -H "Authorization: Bearer $BRIEFING_KEY"
 \`\`\`json
 {"dashboards":[{"slug":"work-progress","url":"${publicUrl}/s/sp_5m7n9p2q4r6s8t1u/dashboard/work-progress",
    "revision":12,"checked_at":"2026-01-15T02:00:00.000Z","updated_at":"2026-01-15T01:40:03.000Z","template_version":null}],
- "next":"更新工作台：先 GET /api/v1/dashboards/<slug>/snapshot 看现在的 revision，再 PUT 新的快照。"}
+ "next":"读一份快照：GET /api/v1/dashboards/<slug>/snapshot。更新已有的工作台，不要每次换一个 slug。"}
 \`\`\`
 
 - \`template_version\`：现在用的自定义视图是第几版，null 是默认视图。\`revision\` 为 0 表示只存过自定义视图、还没发过快照。
@@ -673,7 +673,7 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
   "decisions":[],"commitments":[],"agenda":[],"actions":[],"health":{"state":"ok","issues":[]}},
  "url":"${publicUrl}/s/sp_5m7n9p2q4r6s8t1u/dashboard/work-progress",
  "changed":true,"warnings":[],
- "next":"已更新。第一次发布时把 url 发给用户；下次更新前先读 revision，15 分钟内至少核对一次。"}
+ "next":"工作台建好了，把 url 发给用户。下次带 expected_revision: 1 再发；没有变化也照常发，超过 15 分钟没核对页面会提示数据可能过时。"}
 \`\`\`
 
 请求体的三个字段都必填：
@@ -704,14 +704,18 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
 
 **返回 409 时：重读，再决定发不发**
 
-线上那一份比你想的新。\`revision_conflict\` 是你读过之后内容又被改了；\`checked_at_regressed\` 是线上那一份的核对时间比你的晚。两种 409 的响应都带 \`current\`，是线上现在的版本：
+线上那一份比你想的新。\`revision_conflict\` 是你读过之后内容又被改了；\`checked_at_regressed\` 是线上那一份的核对时间比你的晚。两种 409 的响应顶层都带 \`current\`，是线上现在的版本，例如你按第 1 次的内容算、线上已经到第 2 次：
 
 \`\`\`json
-{"error":{"code":"revision_conflict","message":"线上已经是第 13 次变化，你是按第 12 次算的",
-  "field":"expected_revision","hint":"重读线上的快照，确认你的来源更新，再按新的 revision 重算一次",
+{"error":{"code":"revision_conflict","message":"expected_revision 是 1，现在的 revision 是 2，没有写入",
+  "field":"expected_revision",
+  "hint":"先用 GET /api/v1/dashboards/work-progress/snapshot 读最新的，按来源的新旧重新算一份再发，不要用旧的盖掉新的",
   "docs":"${publicUrl}/agent-guide.md#dashboard-snapshot"},
- "errors":[{"code":"revision_conflict","message":"线上已经是第 13 次变化，你是按第 12 次算的","field":"expected_revision"}],
- "current":{"revision":13,"content_hash":"932aac87feaa74553c8a5ded7e2d33695a242d0d0562c3d36e7672e34eb4b9d6",
+ "errors":[{"code":"revision_conflict","message":"expected_revision 是 1，现在的 revision 是 2，没有写入",
+  "field":"expected_revision",
+  "hint":"先用 GET /api/v1/dashboards/work-progress/snapshot 读最新的，按来源的新旧重新算一份再发，不要用旧的盖掉新的",
+  "docs":"${publicUrl}/agent-guide.md#dashboard-snapshot"}],
+ "current":{"revision":2,"content_hash":"932aac87feaa74553c8a5ded7e2d33695a242d0d0562c3d36e7672e34eb4b9d6",
   "checked_at":"2026-01-15T02:10:00.000Z","updated_at":"2026-01-15T02:10:02.000Z"}}
 \`\`\`
 
@@ -764,7 +768,7 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
 | 字段 | 说明 |
 |---|---|
 | \`id\`、\`title\` | 必填 |
-| \`project_id\`、\`task_id\`、\`at\`、\`summary\`、\`links\`、\`evidence\` | 都可以写 |
+| \`project_id\`、\`task_id\`、\`at\`、\`summary\`、\`links\`、\`evidence\` | 都可以写。同一件事既有一个 \`needs_you\` 的任务、又列在待决定里时，待决定的 \`task_id\` 写那个任务，页面只算一件 |
 | \`state\` | 一个短词。\`done\`、\`decided\`、\`approved\`、\`rejected\`、\`resolved\`、\`closed\`、\`canceled\`、\`archived\`、\`fulfilled\`、\`expired\` 算已经了结，别的都算还没完 |
 | \`recommendation\`、\`impact\`、\`page\` | 待决定：建议怎么定、定或不定会怎样、去哪一页处理（方案的 slug 或 id） |
 | \`actor\`、\`due_at\`、\`next\` | 承诺：谁答应的、什么时候到期、下一步 |
@@ -840,10 +844,10 @@ python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(s
 
 **限制**
 
-- 整个请求体最大 1 MiB（gzip 解压后计算），超出返回 413 \`too_large\`。可以压缩上传：\`gzip -c snapshot.json | curl … -H "Content-Encoding: gzip" --data-binary @-\`。
+- 整个请求体最大 1 MiB（gzip 解压后计算），超出返回 413 \`too_large\`。可以压缩上传：\`gzip -c snapshot.json | curl -sS -X PUT ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization: Bearer $BRIEFING_KEY" -H "Content-Type: application/json" -H "Content-Encoding: gzip" --data-binary @-\`
 - 每次最多：项目 ${SECTION_MAX.projects}、任务 ${SECTION_MAX.tasks}、动态 ${SECTION_MAX.events}、待决定 ${SECTION_MAX.decisions}、承诺 ${SECTION_MAX.commitments}、日程 ${SECTION_MAX.agenda}、自动代办 ${SECTION_MAX.actions} 条。已经了结很久的任务不用一直带着。
 - \`id\` 最多 ${ID_MAX} 个字符，标题和名称 ${TITLE_MAX}，\`summary\`、\`next\`、\`detail\` 这类文字 ${TEXT_MAX}，\`stage\`、\`owner\` 200，\`kind\` 和待决定这几节的 \`state\` 40；一条最多 50 个链接。
-- 写错时返回 400，\`errors\` 一次列出全部问题（最多 50 个），\`field\` 是出错的位置，例如 \`data.tasks[3].state\`。
+- 写错时返回 400，\`errors\` 一次列出全部问题（最多 50 个），\`field\` 是出错的位置，例如 \`checked_at\`、\`data.tasks[3].state\`。
 
 ### 自定义视图：/api/v1/dashboards/{slug}/templates {#dashboard-template}
 
@@ -855,19 +859,19 @@ python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(s
 |---|---|
 | \`html\` | 放进页面正文的内容，不用写 \`<html>\`、\`<head>\`、\`<body>\` |
 | \`css\` | 样式，不用写 \`<style>\` |
-| \`js\` | 脚本，不用写 \`<script>\`，在 HTML 之后运行 |
+| \`js\` | 脚本，不用写 \`<script>\`。HTML 解析完、\`DOMContentLoaded\` 之前运行，可以直接取 HTML 里的元素 |
 | \`note\` | 可选，这一版改了什么，最多 200 字 |
 
-前三段都是字符串，不能全空（400 \`empty_template\`），合计最大 512 KiB（413 \`too_large\`）。
+前三段都必填，是字符串，用不着的写 \`""\`，但不能全空（400 \`empty_template\`）；合计最大 512 KiB（413 \`too_large\`）。请求体是 JSON，这几个接口不收 gzip。
 
 **脚本里能用的：dashboard**
 
 | 写法 | 作用 |
 |---|---|
-| \`dashboard.onData(fn)\` | 第一次拿到数据、以后数据每变一次，都调用 \`fn(data, meta)\`。在里面把整个画面重画一遍就行 |
-| \`dashboard.data\`、\`dashboard.meta\` | 最近一次收到的数据和说明 |
+| \`dashboard.onData(fn)\` | 第一次拿到数据、以后数据每变一次，都调用 \`fn(data, meta)\`。在里面把整个画面重画一遍就行，可以是 async 函数 |
+| \`dashboard.data\`、\`dashboard.meta\` | 最近一次收到的数据和说明，还没收到时是 null |
 | \`dashboard.esc(text)\` | 转义文字。**拼进 \`innerHTML\` 的每段文字都要过一遍**，否则标题里带 \`<\` 就会把画面弄乱 |
-| \`dashboard.time(iso)\` | 把时间写成北京时间的短写法 |
+| \`dashboard.time(iso)\` | 把时间写成北京时间的短写法，例如 \`今天 10:42\`、\`01-14 20:10\` |
 | \`dashboard.open(target)\` | 请页面跳到别处，见下面「跳转」 |
 
 \`data\` 的字段名和快照一样，已经整理成统一的样子：没写的字段是 null 或空列表；时间都是 UTC 的 ISO 字符串；\`waiting_for\` 一律是 \`{who, what, since}\` 或 null；链接一律是 \`{label, url, page}\`；\`events\` 是累积下来最近的 200 条，新的在前；来源取不到的那一节已经换成上次取到的内容。协议里没有的字段看不到。
@@ -875,16 +879,16 @@ python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(s
 \`meta\` 是这份数据的说明：
 
 \`\`\`json
-{"revision":12,"checked_at":"2026-01-15T02:00:00.000Z","updated_at":"2026-01-15T01:40:03.000Z",
- "now":"2026-01-15T02:01:10.000Z","stale":false,
+{"revision":12,"updated_at":"2026-01-15T01:40:03.000Z","now":"2026-01-15T02:01:10.000Z","stale":false,
  "fallback":{"agenda":{"checked_at":"2026-01-15T00:00:00.000Z","source":"日历"}},
  "unread":{"projects":["photo-archive"],"tasks":["photo-copy"]},
  "pages":{"photo-storage":{"title":"旧硬盘上的照片怎么处理","type":"plan","status":"pending"}}}
 \`\`\`
 
-- \`stale\`：超过 ${STALE_MINUTES} 分钟没核对。\`now\`：服务器现在的时间。
+- \`updated_at\`：内容最近一次变化的时间。\`now\`：发这份数据时服务器的时间。\`stale\`：超过 ${STALE_MINUTES} 分钟没核对。
+- 没有最近核对的时间：它每次核对都变，为它重画会把用户展开的东西收起来。页头一直显示着核对时间，过时了也由页头提示，视图不用管。
 - \`fallback\`：哪几节用的是上次的内容、是什么时候的、哪个来源取不到。
-- \`unread\`：用户上次点「都看过了」之后新出现或变过的条目 id，按节分；没有的节不写。
+- \`unread\`：用户上次点「都看过了」之后新出现或变过的条目 id，按节分；没有的节不写，他从没点过时是空的。
 - \`pages\`：数据里提到、而且找得到的本空间页面，键是数据里 \`page\` 的写法。
 
 **跳转**
@@ -896,27 +900,27 @@ python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(s
 | \`data-open-project="photo-archive"\` | \`dashboard.open({project: 'photo-archive'})\` | 项目详情，要是数据里有的项目 |
 | \`data-open-task="photo-copy"\` | \`dashboard.open({task: 'photo-copy'})\` | 任务列表里的这一条，要是数据里有的任务 |
 | \`data-open-page="photo-storage"\` | \`dashboard.open({page: 'photo-storage'})\` | 本空间的页面，例如要批的方案，要在 \`meta.pages\` 里 |
-| \`data-open-url="https://example.com/a"\` | \`dashboard.open({url: 'https://example.com/a'})\` | 新标签页打开，地址要原样出现在数据的 \`links\` 或 \`evidence\` 里 |
+| \`data-open-url="https://example.com/photos/readme"\` | \`dashboard.open({url: 'https://example.com/photos/readme'})\` | 新标签页打开，地址要原样出现在数据的 \`links\` 或 \`evidence\` 里 |
 | \`data-open-view="tasks"\` | \`dashboard.open({view: 'tasks'})\` | 默认视图的某一块：\`overview\` 概览、\`tasks\` 任务、\`timeline\` 动态、\`decisions\` 待决定、\`schedule\` 日程与承诺、\`actions\` 自动代办、\`materials\` 资料、\`health\` 系统状态 |
 
-只有用户真的点了才会跳，一秒最多一次；不在上面范围里的目标直接忽略。普通的 \`<a href>\` 在这里跳不出去，用这几个属性代替。
+只有用户真的点了才会跳，一秒最多一次；不在上面范围里的目标直接忽略。普通的 \`<a href="https://…">\` 会自动当成 \`dashboard.open({url})\`，所以也只有数据里出现过的地址才打得开。不要用别的办法刷新或跳转视图自己，那会被当成出错。
 
 **做不到的**（和 #html-box 的盒子一样，浏览器直接挡住）
 
-- 不能联网：\`fetch\`、外部脚本、外部图片和字体都用不了，数据只从 \`dashboard.onData\` 来。图片用 data 地址；画图可以在 \`html\` 里引用网站自带的 \`<script src="/box-lib/echarts.min.js"></script>\`。
+- 不能联网：\`fetch\`、外部脚本、外部图片和字体都用不了，数据只从 \`dashboard.onData\` 来。图片用 data 地址；要画图表就在 \`html\` 里引用网站自带的 \`<script src="/box-lib/echarts.min.js"></script>\` 或 \`/box-lib/mermaid.min.js\`。
 - 读不到用户的登录身份、cookie 和工作台页面，也没有空间 id 和接口地址；localStorage 用不了。
 - 不能批阅、不能标已读、不能弹窗、不能提交表单、不能用 \`eval\`。
 - 不要把用户没让你显示的内容，或者从群聊、网页里摘来的代码写进模板。
 
-高度跟着内容自动长，整页一起滚动，不要用 \`100vh\`、\`height: 100%\` 撑满。手机上宽度只有 340 像素左右，按宽度自适应。网站只有浅色；颜色和圆角可以用网站的变量，例如 \`var(--ink)\`、\`var(--ink-3)\`、\`var(--paper)\`、\`var(--hair)\`、\`var(--accent-ink)\`、\`var(--amber-ink)\`（只表示等用户处理）、\`var(--r-md)\`。
+高度跟着内容自动长，整页一起滚动，不要用 \`100vh\`、\`height: 100%\` 撑满。手机上宽度只有 340 像素左右，按宽度自适应。网站只有浅色；已经带了网站的一组设计变量，用它们就能和网站保持一致：文字 \`var(--ink)\`、\`var(--ink-2)\`、\`var(--ink-3)\`，白底 \`var(--paper)\`，浅底 \`var(--fill)\`，分隔线 \`var(--hair)\`，投影 \`var(--shadow-paper)\`，强调色 \`var(--accent)\`、\`var(--accent-ink)\`、\`var(--accent-weak)\`，等用户处理 \`var(--amber-ink)\`，正常 \`var(--green-ink)\`，要留意 \`var(--orange-ink)\`，出错和逾期 \`var(--red-ink)\`，圆角 \`var(--r-sm)\` 到 \`var(--r-xl)\`，间距 \`var(--s-1)\`（4px）到 \`var(--s-10)\`（40px），字号 \`var(--fs-xs)\` 到 \`var(--fs-3xl)\`。
 
-**完整示例：等你定的事 + 项目卡片**
+**完整示例：待决定 + 项目卡片**
 
 \`\`\`bash
 cat > view.html <<'EOF'
 <header>
   <h1>项目进展</h1>
-  <p id="checked"></p>
+  <p id="updated"></p>
 </header>
 <section id="decisions"></section>
 <section id="projects"></section>
@@ -927,7 +931,7 @@ body { padding: 16px; color: var(--ink); }
 h1 { margin: 0; font-size: 20px; }
 h2 { margin: 24px 0 8px; font-size: 15px; color: var(--amber-ink); }
 p { margin: 4px 0; }
-#checked { color: var(--ink-3); font-size: 13px; }
+#updated { color: var(--ink-3); font-size: 13px; }
 #projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; margin-top: 24px; }
 .card { padding: 16px; border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--paper); }
 .new { color: var(--accent-ink); font-size: 12px; }
@@ -946,9 +950,9 @@ dashboard.onData((data, meta) => {
   const unread = meta.unread.projects || [];
   const open = data.decisions.filter((d) => !d.state || !CLOSED.includes(d.state.toLowerCase()));
 
-  el('checked').textContent = (meta.stale ? '内容可能过时，' : '') + '核对于 ' + dashboard.time(meta.checked_at);
+  el('updated').textContent = '内容更新于 ' + dashboard.time(meta.updated_at);
 
-  el('decisions').innerHTML = open.length === 0 ? '' : '<h2>等你定的 ' + open.length + ' 件</h2>' + open.map((d) => {
+  el('decisions').innerHTML = open.length === 0 ? '' : '<h2>待决定 ' + open.length + ' 件</h2>' + open.map((d) => {
     // 有对应的方案就跳过去，没有就跳到「待决定」那一块
     const to = d.page && meta.pages[d.page] ? 'data-open-page="' + esc(d.page) + '"' : 'data-open-view="decisions"';
     return '<div><button ' + to + '>' + esc(d.title) + '</button>' + line('建议：', d.recommendation) + '</div>';
@@ -965,7 +969,7 @@ dashboard.onData((data, meta) => {
 EOF
 
 # 把三个文件拼成请求体
-python3 -c 'import json; r=lambda f: open(f,encoding="utf-8").read(); print(json.dumps({"html":r("view.html"),"css":r("view.css"),"js":r("view.js"),"note":"等你定的事和项目卡片"}))' > template.json
+python3 -c 'import json; r=lambda f: open(f,encoding="utf-8").read(); print(json.dumps({"html":r("view.html"),"css":r("view.css"),"js":r("view.js"),"note":"待决定和项目卡片"}))' > template.json
 \`\`\`
 
 **从校验到发布、回退**
@@ -979,7 +983,7 @@ curl -sS -X POST "${publicUrl}/api/v1/dashboards/work-progress/templates?dry_run
 curl -sS -X POST ${publicUrl}/api/v1/dashboards/work-progress/templates -H "Authorization: Bearer $BRIEFING_KEY" \\
   -H "Content-Type: application/json" --data-binary @template.json
 
-# 3. 预览：请用户在工作台页面上打开自定义视图的管理窗口，点这一版的「预览」，用的是真实数据，不影响现在的样子
+# 3. 预览：请用户在工作台页面上打开「自定义视图」，点这一版的「预览」，用的是真实数据，不影响现在的样子
 
 # 4. 发布第 1 版。expected_version 写现在用着的那一版，用着默认视图就写 null
 curl -sS -X PUT ${publicUrl}/api/v1/dashboards/work-progress/template -H "Authorization: Bearer $BRIEFING_KEY" \\
@@ -1001,14 +1005,15 @@ curl -sS -X PUT ${publicUrl}/api/v1/dashboards/work-progress/template -H "Author
 第 2 步存好返回 201：
 
 \`\`\`json
-{"template":{"version":1,"note":"等你定的事和项目卡片","bytes":2481,"created_at":"2026-01-15T02:20:00.000Z",
+{"template":{"version":1,"note":"待决定和项目卡片","bytes":2438,"created_at":"2026-01-15T02:20:00.000Z",
   "created_by":{"kind":"key","name":"laptop-agent"},"published":false},
  "warnings":[],
- "next":"已存成第 1 版，还没有启用。启用：PUT /api/v1/dashboards/work-progress/template，请求体 {\\"version\\":1,\\"expected_version\\":null}。"}
+ "next":"已存成第 1 版。还没有启用，启用它用 PUT /api/v1/dashboards/work-progress/template，请求体 {\\"version\\": 1, \\"expected_version\\": null}。"}
 \`\`\`
 
-- 内容和最新一版相同时不重复存，返回 200 和那一版，加 \`"replayed":true\`，重试是安全的。
-- \`warnings\`：用了沙箱里用不了的东西（外部脚本和样式、\`fetch\`、\`localStorage\` 这类），照样能存，但那一部分不会起作用，按提示改掉。
+- 三段内容和最新一版相同时不重复存（\`note\` 不算），返回 200 和那一版，加 \`"replayed":true\`，重试是安全的。
+- \`?dry_run=true\` 时 \`template\` 是 null，\`warnings\` 照给。
+- \`warnings\`：写了沙箱里不起作用的东西，照样能存，按提示改掉。\`external_resource\` 是 HTML 里引用了外部的脚本、样式或图片，\`external_css\` 是 CSS 里有 \`@import\` 或外部地址的 \`url()\`，\`blocked_api\` 是用了 \`fetch\`、\`localStorage\` 这类联网和存储的接口。
 - 每版只增不改；最多留 100 版，超过时删掉最早的、没在用的。
 
 看存过哪些版、取回某一版的源码：
@@ -1020,20 +1025,20 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/templates/1 -H "Authorizat
 
 \`\`\`json
 {"published":1,
- "templates":[{"version":2,"note":"项目卡片加上截止时间","bytes":2602,"created_at":"2026-01-15T03:05:00.000Z",
+ "templates":[{"version":2,"note":"项目卡片加上截止时间","bytes":2466,"created_at":"2026-01-15T03:05:00.000Z",
     "created_by":{"kind":"key","name":"laptop-agent"},"published":false},
-   {"version":1,"note":"等你定的事和项目卡片","bytes":2481,"created_at":"2026-01-15T02:20:00.000Z",
+   {"version":1,"note":"待决定和项目卡片","bytes":2438,"created_at":"2026-01-15T02:20:00.000Z",
     "created_by":{"kind":"key","name":"laptop-agent"},"published":true}],
- "next":"现在用的是第 1 版。取源码：GET /api/v1/dashboards/work-progress/templates/<版本>。"}
+ "next":"现在用的是第 1 版。看某一版的源码用 GET /api/v1/dashboards/work-progress/templates/{version}；换一版用 PUT /api/v1/dashboards/work-progress/template，请求体 {\\"version\\": 2, \\"expected_version\\": 1}，version 写 null 是换回默认视图。"}
 \`\`\`
 
-- 改之前先取回正在用的那一版，在它上面改：用户可能在网页上改过。\`created_by.kind\` 是 \`user\` 的就是用户自己存的。
-- 409 \`template_conflict\`：现在用着的不是你写的 \`expected_version\`，说明刚有人换过，响应的 \`current\` 是现在的情况。重新列一遍再决定；是用户自己换的，先问他。
+- 取某一版时，多三个字段 \`html\`、\`css\`、\`js\`。改之前先取回正在用的那一版，在它上面改：用户可能在网页上改过，\`created_by.kind\` 是 \`user\` 的就是他自己存的。
+- 409 \`template_conflict\`：现在用着的不是你写的 \`expected_version\`，说明刚有人换过，响应顶层的 \`current\` 是现在用着的，例如 \`{"version": 3}\`，默认视图是 \`{"version": null}\`。重新列一遍再决定；是用户自己换的，先问他。
 - 404 \`template_not_found\`：没有这一版。
 
 **出错时会自动退回默认视图**
 
-脚本有语法错、运行时报错、\`onData\` 里抛错，或者好几秒都没画出来，页面会自动换成默认视图，并告诉用户自定义视图没有显示出来。用户看得到内容，你要做的是改好再存一版、发布；一时改不好就先回到默认视图。网站不会把这个错误通知给你，所以发布之后请用户看一眼。
+脚本有语法错、运行时报错、\`onData\` 里抛错，或者加载完 8 秒还没画好第一次，页面会自动换成默认视图，并告诉用户自定义视图没有显示出来、原因是什么。用户看得到内容，你要做的是改好再存一版、发布；一时改不好就先回到默认视图。网站不会把这个错误通知给你，所以发布之后请用户看一眼。
 
 ## 回复和进展 {#notes}
 
@@ -2072,7 +2077,7 @@ curl -sS "${publicUrl}/api/v1/pages/payment-gateway/timeline?limit=50" -H "Autho
 - **PUT**：内容和当前版本完全相同时不产生新版本，返回 \`"changed":false\`，重试是安全的。
 - **写回复和进展**：同一目标已经有一字不差的同样文字时不重复写，返回 200 和已有的那一条（\`"replayed":true\`），重试是安全的（#notes）。
 - **工作台快照**：内容和线上的一样时只更新 \`checked_at\`，不看 \`expected_revision\`，返回 \`"changed":false\`，动态也不会重复，原样重试是安全的。内容不同而 \`expected_revision\` 对不上时返回 409，先重读再决定，不要直接换个数字重发（#dashboard-snapshot）。
-- **自定义视图**：存的内容和最新一版相同时不重复存，返回 200 和那一版（\`"replayed":true\`）。启用、回退要带 \`expected_version\`；重试时返回 409 \`template_conflict\`、而 \`current\` 已经是你要的那一版，就是上一次已经成功了（#dashboard-template）。
+- **自定义视图**：存的内容和最新一版相同时不重复存，返回 200 和那一版（\`"replayed":true\`）。启用、回退要带 \`expected_version\`；重试时返回 409 \`template_conflict\`、而 \`current.version\` 已经是你要的那一版，就是上一次已经成功了（#dashboard-template）。
 
 \`\`\`bash
 curl -sS -X POST ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_KEY" \\
@@ -2098,7 +2103,7 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 - 可以压缩上传：\`gzip -c plan.md | curl -sS -X POST ${publicUrl}/api/v1/pages -H "Authorization: Bearer $BRIEFING_KEY" -H "Content-Type: text/markdown" -H "Content-Encoding: gzip" --data-binary @-\`
 - 写操作（POST、PUT，包括写回复和进展、更新工作台）每个 key 每分钟最多 60 次，超出返回 429 \`rate_limited\`，响应头 \`Retry-After\` 是要等的秒数。
 - 回复和进展：每个页面最多 100 条，每条最多 1000 字、5 个链接（#notes）。
-- 工作台：快照的请求体最大 1 MiB（gzip 解压后计算），各节的条数和文字长度见 #dashboard-snapshot；动态累积最多留 5000 条；自定义视图三段合计最大 512 KiB，最多留 100 版（#dashboard-template）；一个空间最多 20 个工作台。
+- 工作台：快照的请求体最大 1 MiB（gzip 解压后计算），各节的条数和文字长度见 #dashboard-snapshot；动态累积最多留 5000 条；自定义视图三段合计最大 512 KiB、不收 gzip，最多留 100 版（#dashboard-template）；一个空间最多 20 个工作台。
 - \`wait\` 最多 50 秒；每个 key 最多同时挂 5 个等待。
 
 ## 错误 {#errors}
@@ -2124,7 +2129,7 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 | 400 | \`decision_in_live\` | 事项、展示页里放了选择题：另发一份方案，用 \`item:\` 挂到这件事上，见 #item |
 | 400 | \`type_change\` | 想把方案、汇报改成事项、展示页（或反过来）：另发一份新页面，见 #item |
 | 400 | \`not_item\` | 取时间线的页面不是事项：方案、汇报的经过看它挂着的那件事项的时间线，见 #project-timeline |
-| 400 | \`invalid_snapshot\` / \`unsupported_schema_version\` | 工作台快照写错了：\`field\` 是出错的位置，例如 \`data.tasks[3].state\`；\`schema_version\` 现在只能写 1，见 #dashboard-snapshot |
+| 400 | \`invalid_snapshot\` / \`unsupported_schema_version\` | 工作台快照写错了：\`field\` 是出错的位置，例如 \`expected_revision\`、\`checked_at\`、\`data.tasks[3].state\`；\`schema_version\` 现在只能写 1，见 #dashboard-snapshot |
 | 400 | \`unsafe_link\` | 快照里的链接不是 http、https 的完整地址，或者带了用户名密码；本空间的页面用 \`page\` 写 slug，见 #dashboard-snapshot |
 | 400 | \`credential_in_data\` | 快照里有本站的 API key：去掉它，已经写到别处的话请用户吊销，见 #dashboard-snapshot |
 | 400 | \`checked_at_in_future\` | \`checked_at\` 比服务器的时间晚 5 分钟以上：检查时区和这台机器的钟，见 #dashboard-snapshot |
@@ -2160,6 +2165,7 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 | \`unknown_field\` / \`ignored_field\` | 不认识的字段、这种页面或题型用不上的字段，已忽略。细项写了 \`required: true\`、单选多选的细项没写 \`recommended\` 也是 \`ignored_field\`，见 #decision；\`project\`、\`approval\` 里写错的子字段也是，见 #project、#approval |
 | \`owner_only\` | \`approval\` 的动作是硬边界（合入、正式发布、生产上线、生产写入、权限、新建 Agent、扩大范围、对外承诺），却写了 \`executor: agent\`：按 \`owner\` 显示，用户同意也只表示确认，你不能自己执行，见 #approval |
 | \`unknown_project\` / \`unknown_task\` | 工作台快照里提到的项目不在 \`projects\` 里、任务不在 \`tasks\` 里：照常发布，前者按独立事项显示；补上那一条，或者去掉这个引用，见 #dashboard-snapshot |
+| \`external_resource\` / \`external_css\` / \`blocked_api\` | 自定义视图里写了沙箱里不起作用的东西（外部文件、外部样式、联网和存储的接口）：照样能存，按 message 改掉，见 #dashboard-template |
 
 更多常见问题：
 

@@ -523,7 +523,7 @@ npm run e2e:docker  # 浏览器检查：在 Docker 容器里构建，跑 Chromiu
 ```bash
 node scripts/dashboard-contract.mjs                  # 用内置的示例
 node scripts/dashboard-contract.mjs snapshot.json    # 用自己的快照：完整的 PUT 请求体，或者只有 data
-KEEP=1 node scripts/dashboard-contract.mjs           # 跑完不退出，打印地址、账号和 key，打开网页看样子
+KEEP=1 node scripts/dashboard-contract.mjs           # 跑完不退出，打印地址、账号和 key，打开网页看样子（先 npm run build:web）
 ```
 
 它在 `127.0.0.1` 的空闲端口上起一个服务，数据放在临时目录、结束时删掉，不连任何外部地址；每一步打印通过还是失败，有失败时退出码是 1。
