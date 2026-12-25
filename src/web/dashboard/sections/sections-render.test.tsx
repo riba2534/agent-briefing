@@ -11,6 +11,7 @@ import { DecisionsView } from './DecisionsView';
 import { HealthView } from './HealthView';
 import { MaterialsView, ReportList } from './MaterialsView';
 import { ProjectDetail } from './ProjectDetail';
+import { EventDays } from './rows';
 import { ScheduleView } from './ScheduleView';
 import { bigSnapshot, dashboardValue, EMPTY, render, snapshot, type ValueOptions } from './test-fixtures';
 import { TasksView } from './TasksView';
@@ -231,6 +232,9 @@ describe('动态', () => {
     const html = view({ state: { refs: REFS } }, d);
     expect(html).toContain('<a href="/p/pg_storage" data-discover="true">方案</a>');
     expect(html).toContain('<span>没了的</span>');
+    // 翻出来的旧动态：整份工作台里没有这一页，用接口跟着那一页给的
+    const old = render(<EventDays events={d.events} refs={{ gone: { id: 'pg_old', title: '旧方案', type: 'plan', status: 'archived' } }} />, d);
+    expect(old).toMatch(/href="\/p\/pg_old"[^>]*>没了的/);
   });
 });
 
