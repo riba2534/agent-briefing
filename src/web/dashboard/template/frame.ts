@@ -29,9 +29,19 @@ export const REQUEST_GAP_MS = 1000;
 export const VIEW_HEIGHT_MAX = 20_000;
 /** ready 之后等这么久还没有新的高度，就用画之前报的那个：画完的高度比 ready 晚一帧到，先用旧的页面会跳一下。 */
 export const HEIGHT_SETTLE_MS = 200;
-/** 这段时间里一直变高、超过 RISE_MAX 次，就不再跟：样式里写了比窗口还高的 100vh 时，窗口越高内容越高，没有尽头。 */
-export const RISE_WINDOW_MS = 3000;
+/** 连着变高（两次相隔不超过 RISE_GAP_MS）超过 RISE_MAX 次，就停手看一看是不是自己把自己撑高的，见 createViewHeight。 */
+export const RISE_GAP_MS = 500;
 export const RISE_MAX = 10;
+/**
+ * 停手多久；停手快结束时（最后 MOVING_MS 里）还在报新的高度，就是内容自己在变。
+ * 要比常见的过渡动画（0.5 秒以内）长：自己撑高的带着过渡时，停手后还会把这一次的过渡走完。
+ */
+export const PAUSE_MS = 800;
+export const MOVING_MS = 200;
+/** 自己撑高的一改完马上就报新的高度：改完这么久以后才第一次报的，是内容自己变了。 */
+export const ECHO_WITHIN_MS = 150;
+/** 改一次马上又高一次，连着超过这么多次就不再跟。 */
+export const ECHO_MAX = 2;
 
 /** 同一个工作台的同一版共用一个窗口；地址里的令牌每次取数都换，不算进来。 */
 export function frameKey(spaceId: string, slug: string, version: number): string {
@@ -213,47 +223,90 @@ export interface ViewHeight {
   dispose: () => void;
 }
 
-export function createViewHeight(apply: (height: number) => void, clock: FollowerClock): ViewHeight {
+/**
+ * 样式里写了比窗口还高的 100vh（例如 height: 110vh）时，窗口越高内容越高，跟下去没有尽头；折叠段的展开动画也会一路变高，但那要跟到底。
+ * 两者的区别是我们停手不改高度时，动画还会接着报，自己撑高的只在刚改完时报一下就不动了。所以一路变高到一定次数就停手一会儿（pause）：
+ * 像刚改完那一下的，用上新的高度再停手看一次，每次都这样才不再跟（stopped）；别的都是真实的变化，照常跟。
+ * 不再跟之后窗口的高度不变，再报新的高度就是内容真的变了：变矮了重新开始跟，变高了用上它再看一次。onStop：不再跟的那一刻调用。
+ */
+export function createViewHeight(apply: (height: number) => void, clock: FollowerClock, onStop?: () => void): ViewHeight {
   let shown = false;
   let held: number | null = null;
-  let settle: unknown;
+  let mode: 'follow' | 'pause' | 'stopped' = 'follow';
+  /** 现在用的高度，和用上它的时间。 */
   let last = 0;
-  let endless = false;
-  const rises: number[] = [];
+  let lastAt = Number.NEGATIVE_INFINITY;
+  let rises = 0;
+  let echoes = 0;
+  /** 停手期间最新报的高度，和第一次、最近一次报的时间。 */
+  let latest = 0;
+  let firstAt: number | null = null;
+  let latestAt = 0;
+  /** 等画完的高度、停手，两个不会同时有。 */
+  let timer: unknown;
+
   const follower = createHeightFollower(
     (height) => {
-      if (height > last) {
-        const now = clock.now();
-        rises.push(now);
-        while (rises[0]! <= now - RISE_WINDOW_MS) rises.shift();
-        endless = rises.length > RISE_MAX;
-      } else rises.length = 0;
+      const now = clock.now();
+      rises = height > last && now - lastAt <= RISE_GAP_MS ? rises + 1 : 0;
       last = height;
+      lastAt = now;
       apply(height);
+      if (mode === 'pause' || rises > RISE_MAX) pause();
     },
     clock,
     undefined,
     VIEW_HEIGHT_MAX,
   );
+
+  function follow(height: number): void {
+    mode = 'follow';
+    rises = 0;
+    echoes = 0;
+    follower.report(height);
+  }
+
+  function pause(): void {
+    mode = 'pause';
+    latest = last;
+    firstAt = null;
+    const since = clock.now();
+    timer = clock.setTimeout(() => {
+      const echo = latest > last && firstAt !== null && firstAt - since <= ECHO_WITHIN_MS && clock.now() - latestAt >= MOVING_MS;
+      if (!echo) follow(latest);
+      else if (++echoes <= ECHO_MAX) follower.report(latest);
+      else {
+        mode = 'stopped';
+        onStop?.();
+      }
+    }, PAUSE_MS);
+  }
+
   return {
     report(height) {
-      if (endless) return;
-      if (!shown) {
-        held = height;
-        return;
+      if (!shown) held = height;
+      else if (mode === 'pause') {
+        latest = Math.min(VIEW_HEIGHT_MAX, height);
+        latestAt = clock.now();
+        firstAt ??= latestAt;
+      } else if (mode === 'follow') {
+        clock.clearTimeout(timer);
+        follower.report(height);
+      } else if (height < last) follow(height);
+      else {
+        mode = 'pause';
+        follower.report(height);
       }
-      clock.clearTimeout(settle);
-      follower.report(height);
     },
     show() {
       if (shown) return;
       shown = true;
       if (held === null) return;
       const before = held;
-      settle = clock.setTimeout(() => follower.report(before), HEIGHT_SETTLE_MS);
+      timer = clock.setTimeout(() => follower.report(before), HEIGHT_SETTLE_MS);
     },
     dispose() {
-      clock.clearTimeout(settle);
+      clock.clearTimeout(timer);
       follower.dispose();
     },
   };
