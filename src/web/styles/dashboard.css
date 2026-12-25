@@ -1,7 +1,9 @@
 /*
   工作台（/s/:spaceId/dashboard/:slug）。颜色只用 base.css 的设计变量；琥珀色只表示「等你」，强调色「新」是上次看过之后的变化。
-  这个文件是共用的小部件和页面骨架；各块自己的样式在 dashboard-sections.css，自定义视图的在 dashboard-template.css。
+  这个文件是共用的小部件、页面骨架和概览；各块自己的样式在 dashboard-sections.css，自定义视图的在 dashboard-template.css。
 */
+
+/* ---------- 共用的小部件（parts.tsx） ---------- */
 .db-block{min-width:0}
 .db-block-head{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-3);margin:0 0 var(--s-3)}
 .db-block-head h2{margin:0;font-size:var(--fs-md);letter-spacing:var(--tracking-tight)}
@@ -12,6 +14,212 @@
 .db-k{margin-right:6px;color:var(--ink-3);font-size:var(--fs-xs);font-weight:600}
 .db-new{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:var(--r-pill);background:var(--accent-weak);color:var(--accent-ink);font-size:var(--fs-xs);font-weight:600;white-space:nowrap}
 .db-links{display:flex;flex-wrap:wrap;gap:4px 12px;margin:0;font-size:var(--fs-sm);overflow-wrap:anywhere}
-.db-due{font-size:var(--fs-xs);font-weight:560;color:var(--ink-2)}
+.db-due{font-size:var(--fs-xs);font-weight:560;color:var(--ink-2);white-space:nowrap}
 .db-due.soon{color:var(--orange-ink)}
 .db-due.over{color:var(--red-ink)}
+
+/* ---------- 页面骨架：页头 › 分块导航（粘顶）› 当前这一块 ---------- */
+.db-page{
+  --db-pad:max(var(--s-8), env(safe-area-inset-right, 0px), env(safe-area-inset-left, 0px));
+  --db-nav-h:52px;
+  max-width:1680px;margin:0 auto;padding:var(--s-6) var(--db-pad) var(--s-16)
+}
+.db-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:var(--s-3) var(--s-6);margin-bottom:var(--s-3)}
+.db-head-text{min-width:0}
+.db-head h1{margin:0;font-size:30px;line-height:var(--lh-tight);letter-spacing:-.02em;overflow-wrap:anywhere}
+.db-head-meta{display:flex;flex-wrap:wrap;gap:2px 0;margin:8px 0 0;color:var(--ink-3);font-size:var(--fs-sm)}
+.db-head-meta>span+span::before{content:"·";margin:0 8px;color:var(--ink-3);font-weight:400}
+.db-head-meta .is-stale{color:var(--orange-ink);font-weight:560}
+.db-head-new{color:var(--accent-ink);font-weight:560}
+.db-head-acts{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.db-head-btns{display:flex;gap:6px}
+.db-head-hint{margin:0;text-wrap:balance;color:var(--ink-3);font-size:var(--fs-xs)}
+
+/* 导航条：和页面一样的背板加颗粒，停在原处时看不出是一条；左右铺满内容区（含页边），滚动时内容从下面过去 */
+.db-nav{
+  position:sticky;top:var(--topbar-total);z-index:40;display:flex;align-items:center;gap:var(--s-4);height:var(--db-nav-h);
+  margin:0 calc(var(--db-pad) * -1) var(--s-4);padding:0 var(--db-pad);
+  background:url(../assets/grain.png) 0 0 / 64px 64px, var(--backboard)
+}
+.db-tabs{position:relative;min-width:0;overscroll-behavior-x:contain}
+.db-tabs .mark{transform:scale(.86)}
+.db-tab-project span{max-width:14em;overflow:hidden;text-overflow:ellipsis}
+.db-nav-note{margin:0 0 0 auto;color:var(--orange-ink);font-size:var(--fs-xs);font-weight:560;white-space:nowrap}
+/* 锚点和「第一次换到一块」停在导航条下面 */
+.db-content,.db-content :is(section,article,li)[id]{scroll-margin-top:calc(var(--topbar-total) + var(--db-nav-h) + var(--s-3))}
+.db-content{min-height:60vh}
+.db-content>.banner{margin-bottom:var(--s-4)}
+
+/* 看的时候来了新变化：浮在导航条下面，不占地方、不推内容 */
+.db-arrived{position:fixed;left:50%;top:calc(var(--topbar-total) + var(--db-nav-h) + 10px);z-index:45;display:inline-flex;align-items:center;transform:translateX(-50%);border-radius:var(--r-pill);background:var(--accent);color:var(--paper);box-shadow:var(--shadow-raise);animation:db-arrive var(--t-mid) var(--ease) both}
+.db-arrived button{display:inline-flex;align-items:center;gap:6px;height:36px;border:0;background:none;color:inherit;font-size:var(--fs-sm);font-weight:600;white-space:nowrap}
+.db-arrived-go{padding:0 4px 0 16px}
+.db-arrived-close{padding:0 12px 0 8px;opacity:.8}
+.db-arrived-close:hover{opacity:1}
+.db-arrived .svg-ico{width:14px;height:14px}
+.db-arrived button:focus-visible{outline-color:var(--paper);outline-offset:-4px;border-radius:var(--r-pill)}
+@keyframes db-arrive{from{opacity:0;transform:translate(-50%, -8px)}}
+
+/* ---------- 概览 ---------- */
+.db-overview{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-6)}
+.db-main{display:flex;flex-direction:column;gap:var(--s-6);min-width:0}
+.db-overview :is(ul,ol){margin:0;padding:0;list-style:none}
+.db-go{display:inline-flex;align-items:center;gap:3px;color:var(--ink-2);font-size:var(--fs-sm);font-weight:560;white-space:nowrap}
+.db-go:hover{color:var(--ink)}
+.db-go .svg-ico{width:12px;height:12px}
+.db-more{padding:12px 20px;font-size:var(--fs-sm);font-weight:560}
+
+/* 一句话和等你定的事：整页唯一的色板 */
+.db-lead{display:flex;flex-direction:column;gap:var(--s-4);padding:var(--s-5) var(--s-5)}
+.db-says{margin:0;padding:0 4px;font-size:var(--fs-xl);line-height:1.5;letter-spacing:var(--tracking-tight);color:var(--ink-2)}
+.db-say{display:inline-block;color:var(--ink);font-weight:560;white-space:nowrap}
+.db-say-needs{white-space:nowrap}
+.db-say:hover{text-decoration:underline;text-underline-offset:5px;text-decoration-thickness:1px}
+.db-say b{font-size:var(--fs-2xl);font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.db-say-needs .mark{margin-right:10px;vertical-align:2px;transform:scale(1.25)}
+.db-say-none{color:var(--ink-3)}
+.db-say-sep{color:var(--ink-3)}
+.db-needs .db-block-head{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.db-need{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 20px}
+.db-needs li+li{border-top:1px solid var(--hair)}
+.db-need p{margin:0;overflow-wrap:anywhere}
+.db-need h3{margin:3px 0 0;font-size:var(--fs-md);line-height:1.45;letter-spacing:var(--tracking-tight);overflow-wrap:anywhere}
+.db-need-from{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;font-size:var(--fs-xs);font-weight:560}
+.db-need-from a{color:var(--ink-3)}
+.db-need-from a:hover{color:var(--ink)}
+.db-need-sum,.db-need-impact{color:var(--ink-2);font-size:var(--fs-sm);line-height:1.65}
+.db-need-sum{margin-top:3px!important}
+.db-need-advice{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
+.db-need-advice:empty{display:none}
+.db-need-rec{font-size:var(--fs-base);line-height:1.6;color:var(--ink)}
+.db-rec-k{display:inline-flex;align-items:center;gap:4px;margin-right:8px;color:var(--accent-ink);font-size:var(--fs-xs);font-weight:600}
+.db-rec-k .svg-ico{width:12px;height:12px}
+.db-need-go{font-size:var(--fs-sm)}
+
+/* 最近的变化。点了新变化的提示，焦点落在这里，闪一下告诉人在哪 */
+.db-changes:focus{outline:none}
+.db-changes:focus>.paper{animation:db-flash 1.6s var(--ease)}
+@keyframes db-flash{0%,60%{box-shadow:0 0 0 3px var(--accent-ring), var(--shadow-paper)}}
+.db-change-list{padding:6px 0}
+/* 变化、任务、没动作的项目：整行可点（标题链接铺满这一行），时间叠在上面，悬停能看完整时间 */
+:is(.db-change,.db-work,.db-quiet li){position:relative}
+:is(.db-change-title,.db-work-title,.db-quiet li)>a::after{content:"";position:absolute;inset:0;border-radius:var(--r-sm)}
+:is(.db-change,.db-work,.db-quiet li) :is(time,.db-due){position:relative;z-index:1}
+.db-change{padding:9px 18px}
+.db-change p{margin:0;overflow-wrap:anywhere}
+.db-change-top{display:flex;align-items:center;gap:8px;min-width:0;color:var(--ink-3);font-size:var(--fs-xs);line-height:1.6}
+.db-change-word{flex:none;color:var(--ink-2);font-weight:600}
+.db-change.is-new .db-change-word{color:var(--accent-ink)}
+.db-change-from{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-change-at{flex:none;margin-left:auto;font-variant-numeric:tabular-nums}
+.db-change-title{margin-top:1px!important;font-size:var(--fs-base);font-weight:560;line-height:1.5}
+.db-change-title a{color:var(--ink)}
+.db-change-title a:hover{color:var(--accent-ink)}
+.db-change-detail{color:var(--ink-2);font-size:var(--fs-sm);line-height:1.6;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.db-seen{display:flex;align-items:center;gap:10px;padding:6px 18px;color:var(--ink-3);font-size:var(--fs-xs)}
+.db-seen::before,.db-seen::after{content:"";flex:1;height:1px;background:var(--edge)}
+
+/* 项目：一件一张纸，左边现在怎样和下一步，右边谁在做什么；没动作的合成一张，每个一行 */
+.db-projects{container-type:inline-size}
+.db-projects>*+*{margin-top:var(--s-3)}
+.db-projects>.db-block-head{margin-bottom:0}
+.db-project{display:grid;grid-template-columns:minmax(0,1fr);gap:10px var(--s-8);padding:14px 20px 14px}
+.db-project p{margin:0;overflow-wrap:anywhere}
+.db-project-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-width:0}
+.db-project-head h3{min-width:0;margin:0;font-size:var(--fs-lg);line-height:1.4;letter-spacing:var(--tracking-tight);overflow-wrap:anywhere}
+.db-project-head h3 a{color:var(--ink)}
+.db-project-head h3 a:hover{color:var(--accent-ink)}
+.db-project-head .status{margin-left:auto}
+.db-project-sum{font-size:var(--fs-base);line-height:1.65;color:var(--ink);text-wrap:pretty}
+.db-project-next{margin-top:6px!important;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.65}
+.db-project-work{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
+.db-project-work ul{width:100%}
+.db-work{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:baseline;gap:2px 12px;padding:7px 0;font-size:var(--fs-sm);line-height:1.55}
+.db-work-meta{grid-column:2;display:flex;flex-wrap:wrap;gap:0 10px}
+.db-work-meta:empty{display:none}
+.db-work+.db-work{border-top:1px solid var(--hair)}
+.db-work:first-child{padding-top:1px}
+.db-work .status{font-size:var(--fs-xs)}
+.db-work-title{min-width:0;font-weight:560;overflow-wrap:anywhere}
+.db-work-title>a{color:var(--ink)}
+.db-work-title>a:hover{color:var(--accent-ink)}
+.db-work-title .db-new{margin-left:8px}
+.db-work-why{color:var(--ink-2);font-size:var(--fs-xs);font-weight:400;line-height:1.6}
+.db-owner{color:var(--ink-3);font-size:var(--fs-xs);white-space:nowrap}
+.db-project-last{margin-top:8px!important;color:var(--ink-3);font-size:var(--fs-xs);line-height:1.6}
+.db-project-last time{margin-right:4px;font-variant-numeric:tabular-nums}
+.db-rest{display:flex;flex-wrap:wrap;align-items:center;gap:2px 14px;color:var(--ink-3);font-size:var(--fs-xs);line-height:1.7}
+.db-rest .db-go{font-size:var(--fs-xs)}
+.db-quiet{padding:14px 20px 8px}
+.db-quiet h3{margin:0 0 4px;color:var(--ink-3);font-size:var(--fs-xs);font-weight:600}
+.db-quiet li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:2px 12px;padding:8px 0;font-size:var(--fs-sm);line-height:1.55}
+.db-quiet li+li{border-top:1px solid var(--hair)}
+.db-quiet li>a{color:var(--ink);font-weight:560;overflow-wrap:anywhere}
+.db-quiet li>a:hover{color:var(--accent-ink)}
+.db-quiet .chip{justify-self:end}
+.db-quiet-sum{color:var(--ink-2);overflow-wrap:anywhere}
+.db-quiet time{color:var(--ink-3);font-size:var(--fs-xs);white-space:nowrap}
+
+@container (min-width:640px){
+  .db-project{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
+  .db-project-head{grid-column:1 / -1}
+  .db-work{grid-template-columns:76px minmax(0,1fr) auto}
+  .db-work-meta{grid-column:3;justify-content:flex-end;max-width:12em}
+  .db-rest{padding-left:88px}
+  /* 独立事项没有左边那一半 */
+  .db-project>.db-project-work:first-child{grid-column:1 / -1}
+  .db-quiet li{grid-template-columns:minmax(0,14em) auto minmax(0,1fr) auto auto}
+  .db-quiet-sum{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}
+
+@media (min-width:600px){
+  .db-need{grid-template-columns:minmax(0,1fr) auto;column-gap:var(--s-6)}
+  .db-need-go{grid-column:2;grid-row:1}
+}
+@media (min-width:900px){
+  .db-need{grid-template-columns:minmax(0,5fr) minmax(0,6fr) auto;gap:var(--s-3) var(--s-8);align-items:center}
+  .db-need-go{grid-column:3}
+}
+/* 宽屏两栏：右边一栏是最近的变化，跟着停在视口里 */
+@media (min-width:1180px){
+  .db-overview{grid-template-columns:minmax(0,1fr) clamp(320px, 25vw, 420px);gap:var(--s-6) var(--s-8);align-items:start}
+  .db-lead{grid-column:1 / -1}
+  .db-main{grid-column:1;grid-row:2}
+  .db-changes{grid-column:2;grid-row:2}
+}
+/* 单栏时变化排在项目前面，只留前 5 处，其余在「全部动态」里 */
+@media (max-width:1179px){
+  .db-change-list>li:nth-child(n + 6),.db-change-list>.db-seen:nth-child(5){display:none}
+}
+@media (min-width:1180px) and (min-height:820px){
+  .db-changes{position:sticky;top:calc(var(--topbar-total) + var(--db-nav-h) + var(--s-3))}
+}
+
+/* ---------- 窄屏 ---------- */
+@media (max-width:760px){
+  .db-page{--db-pad:max(var(--s-4), env(safe-area-inset-right, 0px), env(safe-area-inset-left, 0px));padding-top:var(--s-4)}
+  .db-head h1{font-size:26px}
+  .db-head-acts{flex-direction:row;flex-wrap:wrap;align-items:center;width:100%}
+  .db-nav-note{display:none}
+  .db-lead{margin:0 -6px;padding:var(--s-4) 10px 10px;border-radius:var(--r-xl)}
+  .db-says{padding:0 6px;font-size:var(--fs-lg)}
+  .db-say b{font-size:var(--fs-xl)}
+  .db-need{padding:14px 16px}
+  .db-project{padding:14px 16px 12px}
+  .db-quiet{padding:12px 16px 6px}
+  .db-change{padding:9px 16px}
+}
+
+/* 手机上导航条一屏放不下：右边顶到屏幕边，看得出还能往右滑 */
+@media (max-width:640px){
+  .db-nav{padding-right:0}
+  .db-tabs{border-radius:var(--r-pill) 0 0 var(--r-pill);padding-right:var(--db-pad)}
+}
+
+/* 触屏：能点的至少 44px 高。行内的标题链接把点击区域撑开，外观不变 */
+html[data-input="touch"] .db-page{--db-nav-h:60px}
+html[data-input="touch"] .db-arrived button{height:44px}
+html[data-input="touch"] :is(.db-work,.db-quiet li){padding-block:12px}
+html[data-input="touch"] .db-project-work{margin-top:-11px}
+html[data-input="touch"] :is(.db-say,.db-go,.db-need-from a,.db-project-head h3 a,.db-more a){position:relative}
+html[data-input="touch"] :is(.db-say,.db-go,.db-need-from a,.db-project-head h3 a,.db-more a)::after{content:"";position:absolute;left:50%;top:50%;width:max(100%, 44px);height:max(100%, 44px);transform:translate(-50%, -50%)}
