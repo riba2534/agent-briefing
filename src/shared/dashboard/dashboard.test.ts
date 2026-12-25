@@ -152,6 +152,16 @@ describe('视图模型', () => {
     expect(m.projects.at(-1)!.pending.map((p) => p.id)).toEqual(['pg_3']);
   });
 
+  it('等你的任务已经有没定的待决定指着它时只算一次；那条决定了结后任务重新算进来', () => {
+    const both = structuredClone(data);
+    both.decisions[0]!.task_id = 'loose-domain';
+    expect(buildModel(both).totals.needsYou).toBe(1);
+    expect(buildModel(both).projects.flatMap((p) => p.needsYou)).toEqual([]);
+    both.decisions[0]!.state = 'done';
+    expect(buildModel(both).totals.needsYou).toBe(1);
+    expect(buildModel(both).projects.flatMap((p) => p.needsYou.map((t) => t.id))).toEqual(['loose-domain']);
+  });
+
   it('更新时间、材料变了不算实质变化，状态变了算', () => {
     const t = data.tasks[0]!;
     const facts = materialFacts('tasks', t);
@@ -216,7 +226,7 @@ describe('自定义视图的消息', () => {
   });
 
   it('随数据给的说明里没有页面 id 之类能用来调接口的东西', () => {
-    const meta = bridgeMeta({ revision: 3, checkedAt: null, updatedAt: null, now: new Date(0), stale: false, fallback: {}, unread: {}, refs: { 'photo-storage': page('pg_1', { title: '旧硬盘' }) } });
+    const meta = bridgeMeta({ revision: 3, updatedAt: null, now: new Date(0), stale: false, fallback: {}, unread: {}, refs: { 'photo-storage': page('pg_1', { title: '旧硬盘' }) } });
     expect(meta.pages).toEqual({ 'photo-storage': { title: '旧硬盘', type: 'plan', status: 'pending' } });
     expect(JSON.stringify(meta)).not.toContain('pg_1');
   });

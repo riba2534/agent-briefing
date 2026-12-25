@@ -37,8 +37,8 @@ export interface HeightFollower {
   dispose(): void;
 }
 
-/** apply：真正改高度；onLock：停止跟随的那一刻调用一次。 */
-export function createHeightFollower(apply: (height: number) => void, clock: FollowerClock, onLock?: () => void): HeightFollower {
+/** apply：真正改高度；onLock：停止跟随的那一刻调用一次；max：高度上限，工作台的自定义视图整页显示，放得比盒子高。 */
+export function createHeightFollower(apply: (height: number) => void, clock: FollowerClock, onLock?: () => void, max = BOX_AUTO_HEIGHT_MAX): HeightFollower {
   let last: number | null = null;
   let lastAt = Number.NEGATIVE_INFINITY;
   let direction = 0;
@@ -71,7 +71,7 @@ export function createHeightFollower(apply: (height: number) => void, clock: Fol
   return {
     report(raw) {
       if (locked) return;
-      const height = Math.min(BOX_AUTO_HEIGHT_MAX, Math.max(BOX_AUTO_HEIGHT_MIN, Math.ceil(raw)));
+      const height = Math.min(max, Math.max(BOX_AUTO_HEIGHT_MIN, Math.ceil(raw)));
       const wait = lastAt + HEIGHT_THROTTLE_MS - clock.now();
       if (wait <= 0 && timer === undefined) {
         commit(height);

@@ -9,7 +9,7 @@ import { bjDateTime, bjRelative, dueLabel } from '../../shared/dashboard/time';
 import { TASK_STATE_LABEL, type DashboardLink, type DashboardSection, type TaskState } from '../../shared/dashboard/types';
 import { pageHref } from '../pages/lib/space-view';
 import { MarkLabel, type MarkKind } from '../ui/StatusChip';
-import { useDashboard } from './context';
+import { useDashboard, type DashboardState } from './context';
 import '../styles/dashboard.css';
 
 /** 一块内容渲染出错时只换掉这一块，别的照常显示；数据变了（resetKey 变了）再试一次。 */
@@ -114,21 +114,22 @@ export function UnreadMark({ section, id }: { section: DashboardSection; id: str
   return isUnread(section, id) ? <span className="db-new">新</span> : null;
 }
 
-/** 本空间的页面：解析得到就是站内链接，解析不到只显示文字。 */
-export function PageLink({ page, children }: { page: string | null; children: ReactNode }) {
+/** 本空间的页面：解析得到就是站内链接，解析不到只显示文字。refs 不传时用整份工作台的；翻出来的旧动态用那一页自己带的。 */
+export function PageLink({ page, refs, children }: { page: string | null; refs?: DashboardState['refs']; children: ReactNode }) {
   const { state } = useDashboard();
-  const ref = page !== null && Object.hasOwn(state.refs, page) ? state.refs[page] : undefined;
+  const known = refs ?? state.refs;
+  const ref = page !== null && Object.hasOwn(known, page) ? known[page] : undefined;
   return ref ? <Link to={pageHref(ref.id)}>{children}</Link> : <span>{children}</span>;
 }
 
-export function Links({ links, label }: { links: readonly DashboardLink[]; label?: string }) {
+export function Links({ links, label, refs }: { links: readonly DashboardLink[]; label?: string; refs?: DashboardState['refs'] }) {
   if (links.length === 0) return null;
   return (
     <p className="db-links">
       {label ? <span className="db-k">{label}</span> : null}
       {links.map((l, i) =>
         l.page !== null || l.url === null ? (
-          <PageLink key={i} page={l.page}>
+          <PageLink key={i} page={l.page} refs={refs}>
             {l.label}
           </PageLink>
         ) : (
