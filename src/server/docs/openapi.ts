@@ -1,7 +1,9 @@
 /**
  * /openapi.json：OpenAPI 3.1 描述 Agent API 的各个接口、Bearer 鉴权和统一的错误格式；页面分方案和汇报两类，
- * Agent 不发新版本时可以写回复和进展（notes）。
+ * Agent 不发新版本时可以写回复和进展（notes）。工作台（dashboards）另有快照和自定义视图的接口，枚举和条数上限取自 shared/dashboard。
  */
+import { DASHBOARD_SCHEMA_VERSION, DASHBOARD_SECTIONS, HEALTH_STATES, TASK_STATES } from '../../shared/dashboard/types';
+import { ID_MAX, SECTION_MAX, TEXT_MAX, TITLE_MAX } from '../../shared/dashboard/validate';
 
 type Schema = Record<string, unknown>;
 
@@ -19,6 +21,35 @@ const verdictText =
 const batchProp = {
   type: 'integer',
   description: '只在这一版用户按题提交过时出现：这一版的第几批（整页结论算最后一批），每次有新的可取结果都会变；定时扫列表时按 slug + version + batch 去重（说明文档 #many-pages）',
+};
+
+/** 快照里的文字、时间；都可以不写或写 null。 */
+const snapText = (description: string, max: number = TEXT_MAX): Schema => nullable({ type: 'string', maxLength: max, description });
+const snapTime = (description: string): Schema => nullable({ type: 'string', format: 'date-time', description: `${description}，要带时区` });
+const snapId: Schema = { type: 'string', minLength: 1, maxLength: ID_MAX, description: '稳定的编号，同一节里不能重复，前后不能有空白' };
+const snapTitle: Schema = { type: 'string', minLength: 1, maxLength: TITLE_MAX };
+const snapLinks = { links: { type: 'array', maxItems: 50, items: ref('DashboardLink') }, evidence: { type: 'array', maxItems: 50, items: ref('DashboardLink') } };
+/** 待决定、承诺、日程、自动代办共用的字段。 */
+const snapEntry = {
+  id: snapId,
+  title: snapTitle,
+  project_id: snapText('属于哪个项目；不写是独立事项', ID_MAX),
+  task_id: snapText('相关的任务', ID_MAX),
+  at: snapTime('什么时候的事'),
+  summary: snapText('补充说明'),
+  state: snapText('一个短词；done、decided、approved、rejected、resolved、closed、canceled、archived、fulfilled、expired 算已经了结', 40),
+  next: snapText('下一步'),
+  actor: snapText('谁做的、谁答应的', 200),
+  due_at: snapTime('截止时间'),
+  recommendation: snapText('待决定：建议怎么定'),
+  impact: snapText('待决定：定或不定会怎样'),
+  page: snapText('待决定：去哪一页处理（本空间页面的 slug 或 id）', 200),
+  starts_at: snapTime('日程：开始时间'),
+  ends_at: snapTime('日程：结束时间'),
+  kind: snapText('自动代办：类型，例如「回复留言」', 40),
+  object: snapText('自动代办：对什么做的', TITLE_MAX),
+  authority: snapText('自动代办：依据哪条授权'),
+  ...snapLinks,
 };
 
 function json(schema: Schema, description: string) {
@@ -48,6 +79,13 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
     description: 'true 时只校验，不写库',
     schema: { type: 'boolean', default: false },
   };
+  const dashboardParam = {
+    name: 'slug',
+    in: 'path',
+    required: true,
+    description: '工作台的标识；没有特别要求就用 work-progress',
+    schema: { type: 'string', default: 'work-progress' },
+  };
   const publishBody = {
     required: true,
     description:
@@ -67,15 +105,17 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
       'decision_in_live（事项、展示页里放了选择题）、type_change（方案、汇报和事项、展示页之间互换）、invalid_request；取时间线的页面不是事项：not_item。' +
       '关键数字块写错（invalid_metrics）、内联图片不合格（invalid_image）、图块写错（invalid_svg、invalid_chart、invalid_flow、invalid_timeline）、盒子写错（invalid_box、invalid_echarts）不拒收，只出现在成功响应的 warnings 里；' +
       'project、approval 里写错的子字段（ignored_field、unknown_field）和硬边界动作写了 executor: agent（owner_only）同样只是警告；' +
-      '篇幅提醒（long_page、long_lead、many_decisions、long_decision、no_visual，见说明文档 #writing）同样只是警告',
+      '篇幅提醒（long_page、long_lead、many_decisions、long_decision、no_visual，见说明文档 #writing）同样只是警告。' +
+      '工作台：快照写错 invalid_snapshot、unsupported_schema_version、unsafe_link、credential_in_data（field 是出错的位置，例如 checked_at、data.tasks[3].state），' +
+      '核对时间比服务器晚 5 分钟以上 checked_at_in_future，自定义视图三段都是空的 empty_template',
     401: '缺少 key（missing_key）、key 无效（invalid_key）或已吊销（key_revoked）',
     404:
       '页面或版本不存在（page_not_found / version_not_found）；不属于这个 key 所在空间的页面也是 404。' +
-      '写回复时要回复的总评或批注不存在：reply_target_not_found',
-    409: 'slug_taken、idempotency_conflict；事项、展示页已被用户归档时 PUT 返回 page_archived；回复和进展已满 100 条（too_many_notes），或要回复的总评、批注所在那一版的批阅还没取走（review_not_collected）',
-    413: 'too_large：内容超过 1 MiB（按解压后计算，内联图片也算在内；有内联图片时错误信息里写图片张数、合计大小，line 指向最大的一张）',
-    415: 'unsupported_media_type：不支持的 Content-Type 或 Content-Encoding（写回复和进展只接受 application/json）',
-    429: 'rate_limited（写操作每个 key 每分钟 60 次，含写回复和进展）或 too_many_waits（每个 key 同时最多 5 个等待）；带 Retry-After',
+      '写回复时要回复的总评或批注不存在：reply_target_not_found。没有这个工作台或还没发过快照：dashboard_not_found；自定义视图没有这一版：template_not_found',
+    409: 'slug_taken、idempotency_conflict；事项、展示页已被用户归档时 PUT 返回 page_archived；回复和进展已满 100 条（too_many_notes），或要回复的总评、批注所在那一版的批阅还没取走（review_not_collected）；一个空间的工作台满 20 个（too_many_dashboards）',
+    413: 'too_large：内容超过 1 MiB（按解压后计算，内联图片也算在内；有内联图片时错误信息里写图片张数、合计大小，line 指向最大的一张）；工作台快照同样是 1 MiB，自定义视图三段合计 512 KiB',
+    415: 'unsupported_media_type：不支持的 Content-Type 或 Content-Encoding（写回复和进展、更新工作台只接受 application/json）',
+    429: 'rate_limited（写操作每个 key 每分钟 60 次，含写回复和进展、更新工作台）或 too_many_waits（每个 key 同时最多 5 个等待）；带 Retry-After',
   };
   const errors = (...codes: number[]) => Object.fromEntries(codes.map((c) => [String(c), { $ref: `#/components/responses/E${c}` }]));
 
@@ -87,7 +127,8 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
       description:
         'Agent 用 API key 把 Markdown 发布成网页，用户在网页上批阅，Agent 再取回结果。页面分四类：方案（默认）由用户作答并给出结论；' +
         '汇报（front matter 写 type: report）用户看完点「已阅」，Agent 发完不用等；事项（type: item）和展示页（type: display）显示在空间的看板上，' +
-        `Agent 用同一个 slug 原地更新，不批阅。每个成功响应都带 next 字段。完整说明：${guide}`,
+        'Agent 用同一个 slug 原地更新，不批阅。另有工作台（dashboards）：Agent 定时发一份所有项目进展的 JSON 快照，只展示、不批阅。' +
+        `每个成功响应都带 next 字段。完整说明：${guide}`,
     },
     servers: [{ url: publicUrl }],
     externalDocs: { description: '给 Agent 的使用说明', url: guide },
@@ -301,6 +342,84 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             { name: 'before', in: 'query', required: false, description: '上一页响应里的 next_cursor，取更早的记录', schema: { type: 'string' } },
           ],
           responses: { '200': json(ref('TimelineResponse'), '时间线'), ...errors(400, 401, 404) },
+        },
+      },
+      '/api/v1/dashboards': {
+        get: {
+          operationId: 'listDashboards',
+          summary: '这个 key 所在空间的工作台',
+          description: `工作台是一个网页，展示所有项目的最新进展；看过不等于批准。见 ${guide}#dashboard`,
+          responses: { '200': json(ref('DashboardsResponse'), '工作台列表'), ...errors(401) },
+        },
+      },
+      '/api/v1/dashboards/{slug}/snapshot': {
+        get: {
+          operationId: 'getDashboardSnapshot',
+          summary: '读回工作台现在的快照（data 是上次发布的原文）',
+          parameters: [dashboardParam],
+          responses: { '200': json(ref('SnapshotResponse'), '现在的快照'), ...errors(401, 404) },
+        },
+        put: {
+          operationId: 'putDashboardSnapshot',
+          summary: '发布工作台快照（或 dry_run 只校验）；第一次发布时自动建好工作台',
+          description:
+            '每次发完整的一份。内容和线上的相同时不看 expected_revision，只更新 checked_at（changed: false，revision 和 updated_at 不变），原样重试是安全的。' +
+            '409 时先重读，只有自己的来源更新时才重算、带新的 revision 再发，不要用旧数据盖掉新的。动态（events）按 id 去重、累积保存。' +
+            `可以用 Content-Encoding: gzip，解压后最多 1 MiB。见 ${guide}#dashboard-snapshot`,
+          parameters: [dashboardParam, dryRunParam],
+          requestBody: { required: true, content: { 'application/json': { schema: ref('SnapshotRequest') } } },
+          responses: {
+            '200': json(ref('PublishSnapshotResponse'), '已发布、内容没变，或 dry_run 校验通过'),
+            ...errors(400, 401, 413, 415, 429),
+            '409': json(
+              ref('SnapshotConflictResponse'),
+              'revision_conflict：你读过之后内容又被改了；checked_at_regressed：线上那一份核对得更晚；too_many_dashboards：这个空间的工作台满 20 个（没有 current）',
+            ),
+          },
+        },
+      },
+      '/api/v1/dashboards/{slug}/templates': {
+        get: {
+          operationId: 'listDashboardTemplates',
+          summary: '列出自定义视图的各版（新的在前）',
+          parameters: [dashboardParam],
+          responses: { '200': json(ref('DashboardTemplatesResponse'), '各版和现在用的是哪一版'), ...errors(401, 404) },
+        },
+        post: {
+          operationId: 'createDashboardTemplate',
+          summary: '存一版自定义视图，不启用（或 dry_run 只校验）',
+          description:
+            'HTML、CSS、JS 三段在隔离的窗口里运行：不能联网、读不到用户的登录身份、不能批阅，数据从 dashboard.onData(fn) 来。' +
+            `内容和最新一版相同时不重复存（200，replayed: true）。见 ${guide}#dashboard-template`,
+          parameters: [dashboardParam, dryRunParam],
+          requestBody: { required: true, content: { 'application/json': { schema: ref('DashboardTemplateRequest') } } },
+          responses: {
+            '201': json(ref('CreateDashboardTemplateResponse'), '已存成新的一版，还没有启用'),
+            '200': json(ref('CreateDashboardTemplateResponse'), 'dry_run 校验通过，或内容和最新一版相同（replayed: true）'),
+            ...errors(400, 401, 409, 413, 415, 429),
+          },
+        },
+      },
+      '/api/v1/dashboards/{slug}/templates/{version}': {
+        get: {
+          operationId: 'getDashboardTemplate',
+          summary: '取自定义视图某一版的源码',
+          parameters: [dashboardParam, { name: 'version', in: 'path', required: true, description: '第几版', schema: { type: 'integer', minimum: 1 } }],
+          responses: { '200': json(ref('DashboardTemplateDetailResponse'), '这一版的信息和三段源码'), ...errors(401, 404) },
+        },
+      },
+      '/api/v1/dashboards/{slug}/template': {
+        put: {
+          operationId: 'publishDashboardTemplate',
+          summary: '启用某一版、回退到旧版，或回到默认视图（或 dry_run 只校验）',
+          description: `只换展示，不改快照的 revision 和数据。见 ${guide}#dashboard-template`,
+          parameters: [dashboardParam, dryRunParam],
+          requestBody: { required: true, content: { 'application/json': { schema: ref('PublishDashboardTemplateRequest') } } },
+          responses: {
+            '200': json(ref('PublishDashboardTemplateResponse'), '已换好，或 dry_run 校验通过'),
+            ...errors(400, 401, 404, 413, 415, 429),
+            '409': json(ref('TemplateConflictResponse'), 'template_conflict：现在用着的不是 expected_version 那一版，current 是现在用着的'),
+          },
         },
       },
     },
@@ -811,6 +930,262 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
         ArchiveResponse: {
           type: 'object',
           properties: { page: { type: 'object', properties: { id: str(), status: { type: 'string', enum: ['archived'] } } }, next },
+        },
+        DashboardsResponse: {
+          type: 'object',
+          properties: {
+            dashboards: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  slug: str(),
+                  url: str('给用户打开的链接，以后不变'),
+                  revision: { type: 'integer', description: '内容变过几次；0 表示还没发过快照' },
+                  checked_at: nullable(str('最近一次核对的时间')),
+                  updated_at: nullable(str('内容最近一次变化的时间')),
+                  template_version: nullable({ type: 'integer', description: '现在用的自定义视图是第几版；null 是默认视图' }),
+                },
+              },
+            },
+            next,
+          },
+        },
+        DashboardLink: {
+          type: 'object',
+          description: 'url 和 page 至少写一个，都写时先用 page',
+          properties: {
+            label: snapText('显示的文字', TITLE_MAX),
+            url: snapText('http、https 的完整地址，不能带用户名密码', 2000),
+            page: snapText('本空间页面的 slug 或 id；找不到时只显示文字', 200),
+          },
+        },
+        DashboardProject: {
+          type: 'object',
+          required: ['id', 'name'],
+          properties: {
+            id: snapId,
+            name: snapTitle,
+            stage: snapText('现在的阶段，一个短词', 200),
+            summary: snapText('现在怎样'),
+            next: snapText('下一步'),
+            owner: snapText('谁在负责', 200),
+            due_at: snapTime('截止时间'),
+            updated_at: snapTime('最近更新的时间'),
+            page: snapText('关联的事项；不写时按 id 找同名 slug 的事项', 200),
+            ...snapLinks,
+          },
+        },
+        DashboardTask: {
+          type: 'object',
+          required: ['id', 'title', 'state'],
+          properties: {
+            id: snapId,
+            title: snapTitle,
+            state: { type: 'string', enum: [...TASK_STATES] },
+            project_id: snapText('属于哪个项目；不写或 null 是独立事项', ID_MAX),
+            summary: snapText('现在怎样'),
+            next: snapText('下一步'),
+            owner: snapText('谁在做', 200),
+            updated_at: snapTime('最近更新的时间'),
+            due_at: snapTime('截止时间'),
+            next_check_at: snapTime('下次什么时候再去看'),
+            blocked_by: nullable({ ...strArray, maxItems: 50, description: '被哪些任务挡住：任务 id 的列表' }),
+            waiting_for: {
+              description: '在等什么：一句话，或 { who, what, since }',
+              anyOf: [
+                { type: 'string', maxLength: TEXT_MAX },
+                { type: 'object', properties: { who: snapText('等谁', TITLE_MAX), what: snapText('等什么'), since: snapTime('从什么时候开始等') } },
+                { type: 'null' },
+              ],
+            },
+            ...snapLinks,
+          },
+        },
+        DashboardEvent: {
+          type: 'object',
+          required: ['id', 'at', 'title'],
+          properties: {
+            id: { ...snapId, description: '稳定的去重键：同一个 id 只算一条，内容改了就换成新的' },
+            at: { type: 'string', format: 'date-time', description: '发生的时间，要带时区' },
+            title: snapTitle,
+            kind: snapText('progress 进展（不写时按它）、result 结果、decision 决定、blocker 受阻、correction 更正；别的值照收', 40),
+            project_id: snapText('属于哪个项目', ID_MAX),
+            task_id: snapText('相关的任务', ID_MAX),
+            detail: snapText('补充说明'),
+            ...snapLinks,
+          },
+        },
+        DashboardEntry: {
+          type: 'object',
+          description: '待决定、承诺、日程、自动代办共用一套字段，各写用得上的',
+          required: ['id', 'title'],
+          properties: snapEntry,
+        },
+        DashboardHealth: {
+          type: 'object',
+          required: ['state'],
+          properties: {
+            state: { type: 'string', enum: [...HEALTH_STATES] },
+            issues: { ...strArray, maxItems: 100, description: '现在有什么问题，简短文字' },
+            metrics: {
+              type: 'array',
+              description: '可选的几个数字',
+              items: { type: 'object', properties: { label: str(), value: { type: ['string', 'number', 'boolean'] } } },
+            },
+            sources: {
+              type: 'array',
+              description: '各个数据来源的状态。一个来源取不到（error、unknown）、而它负责的那一节是空的时，页面沿用上次取到的内容并标明时间',
+              items: {
+                type: 'object',
+                properties: {
+                  id: str(),
+                  label: str('页面上显示的名字'),
+                  state: { type: 'string', enum: [...HEALTH_STATES, 'partial', 'off'], description: 'partial 按 warn 显示，off 不显示' },
+                  at: snapTime('这个来源上次成功的时间，只给取不到的来源写'),
+                  checked_at: snapTime('同 at，两种写法都收'),
+                  error: snapText('取不到的原因'),
+                  detail: snapText('同 error，两种写法都收'),
+                  sections: { type: 'array', items: { type: 'string', enum: [...DASHBOARD_SECTIONS] }, description: '它负责哪几节；不写时 id 正好是某一节的名字就算负责那一节' },
+                },
+              },
+            },
+          },
+        },
+        DashboardData: {
+          type: 'object',
+          description: '快照的内容：七个列表和 health 都要写，没有内容写 []。协议里没有的字段照收、读回时照样返回，但页面上看不到。不要放密钥和私人内容',
+          required: ['schema_version', ...DASHBOARD_SECTIONS, 'health'],
+          properties: {
+            schema_version: { type: 'integer', enum: [DASHBOARD_SCHEMA_VERSION] },
+            projects: { type: 'array', maxItems: SECTION_MAX.projects, items: ref('DashboardProject') },
+            tasks: { type: 'array', maxItems: SECTION_MAX.tasks, items: ref('DashboardTask') },
+            events: { type: 'array', maxItems: SECTION_MAX.events, items: ref('DashboardEvent'), description: '动态：按 id 去重、累积保存，每次带最近的一批就行' },
+            decisions: { type: 'array', maxItems: SECTION_MAX.decisions, items: ref('DashboardEntry'), description: '待决定：只列出来、跳到 page 去处理' },
+            commitments: { type: 'array', maxItems: SECTION_MAX.commitments, items: ref('DashboardEntry'), description: '承诺' },
+            agenda: { type: 'array', maxItems: SECTION_MAX.agenda, items: ref('DashboardEntry'), description: '日程' },
+            actions: { type: 'array', maxItems: SECTION_MAX.actions, items: ref('DashboardEntry'), description: '自动代办：Agent 替用户办了的事' },
+            health: ref('DashboardHealth'),
+          },
+        },
+        SnapshotRequest: {
+          type: 'object',
+          required: ['expected_revision', 'checked_at', 'data'],
+          properties: {
+            expected_revision: { type: 'integer', minimum: 0, description: '开始算这份数据之前读到的 revision；还没有快照时写 0' },
+            checked_at: { type: 'string', format: 'date-time', description: '这次核对来源的时间，要带时区；不能比线上的早，不能比服务器的时间晚 5 分钟以上' },
+            data: ref('DashboardData'),
+          },
+        },
+        SnapshotResponse: {
+          type: 'object',
+          properties: {
+            revision: { type: 'integer', description: '内容变过几次，从 1 开始' },
+            content_hash: str('data 按键名排序、不留空格的 JSON 的 SHA-256（hex）；算法见说明文档 #dashboard-snapshot'),
+            checked_at: str('最近一次核对的时间'),
+            updated_at: str('内容最近一次变化的时间'),
+            data: { ...ref('DashboardData'), description: '上次发布的原文，含协议里没有的字段' },
+            url: str('给用户打开的链接，以后不变'),
+            next,
+          },
+        },
+        PublishSnapshotResponse: {
+          allOf: [
+            ref('SnapshotResponse'),
+            {
+              type: 'object',
+              properties: {
+                changed: { type: 'boolean', description: '这次内容有没有变；false 时只更新了 checked_at' },
+                warnings: { type: 'array', items: ref('ErrorItem'), description: 'unknown_project、unknown_task：提到的项目、任务不在这份快照里' },
+                dry_run: { type: 'boolean' },
+              },
+            },
+          ],
+        },
+        SnapshotConflictResponse: {
+          allOf: [
+            ref('ErrorResponse'),
+            {
+              type: 'object',
+              properties: {
+                current: {
+                  type: 'object',
+                  description: '线上现在的版本；还没有快照时 revision 是 0，其余为 null',
+                  properties: { revision: { type: 'integer' }, content_hash: nullable(str()), checked_at: nullable(str()), updated_at: nullable(str()) },
+                },
+              },
+            },
+          ],
+        },
+        DashboardTemplate: {
+          type: 'object',
+          properties: {
+            version: { type: 'integer' },
+            note: str(),
+            bytes: { type: 'integer', description: '三段合计多少字节' },
+            created_at: str(),
+            created_by: {
+              type: 'object',
+              description: '谁存的：key 是 Agent，user 是用户自己在网页上存的',
+              properties: { kind: { type: 'string', enum: ['key', 'user'] }, name: str() },
+            },
+            published: { type: 'boolean', description: '现在用的是不是这一版' },
+          },
+        },
+        DashboardTemplateRequest: {
+          type: 'object',
+          description: '三段不能全空，合计最多 512 KiB',
+          required: ['html', 'css', 'js'],
+          properties: {
+            html: str('放进页面正文的内容，不用写 <html>、<body>'),
+            css: str('样式，不用写 <style>'),
+            js: str('脚本，不用写 <script>；数据用 dashboard.onData(fn) 取'),
+            note: { type: 'string', maxLength: 200, description: '这一版改了什么' },
+          },
+        },
+        CreateDashboardTemplateResponse: {
+          type: 'object',
+          properties: {
+            template: nullable({ ...ref('DashboardTemplate'), description: 'dry_run 时为 null' }),
+            warnings: { type: 'array', items: ref('ErrorItem'), description: '沙箱里不起作用的写法，照样能存：external_resource 外部的脚本、样式、图片，external_css 外部样式，blocked_api 联网和存储的接口' },
+            replayed: { type: 'boolean', description: '内容和最新一版相同，没有重复存' },
+            dry_run: { type: 'boolean' },
+            next,
+          },
+        },
+        DashboardTemplatesResponse: {
+          type: 'object',
+          properties: {
+            published: nullable({ type: 'integer', description: '现在用的是第几版；null 是默认视图' }),
+            templates: { type: 'array', items: ref('DashboardTemplate'), description: '新的在前' },
+            next,
+          },
+        },
+        DashboardTemplateDetailResponse: {
+          allOf: [ref('DashboardTemplate'), { type: 'object', properties: { html: str(), css: str(), js: str(), next } }],
+        },
+        PublishDashboardTemplateRequest: {
+          type: 'object',
+          required: ['version', 'expected_version'],
+          properties: {
+            version: nullable({ type: 'integer', minimum: 1, description: '换成第几版；null 是回到默认视图' }),
+            expected_version: nullable({ type: 'integer', minimum: 1, description: '你以为现在用着的那一版；用着默认视图时写 null' }),
+          },
+        },
+        PublishDashboardTemplateResponse: {
+          type: 'object',
+          properties: { published: nullable({ type: 'integer', description: '现在用的是第几版；null 是默认视图' }), dry_run: { type: 'boolean' }, next },
+        },
+        TemplateConflictResponse: {
+          allOf: [
+            ref('ErrorResponse'),
+            {
+              type: 'object',
+              properties: {
+                current: { type: 'object', properties: { version: nullable({ type: 'integer', description: '现在用着的是第几版；null 是默认视图' }) } },
+              },
+            },
+          ],
         },
       },
     },

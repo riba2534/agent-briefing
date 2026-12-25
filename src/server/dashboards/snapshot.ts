@@ -37,7 +37,7 @@ export interface SnapshotInput {
 
 /** 读 JSON 请求体，支持 gzip。 */
 export async function readSnapshotBody(deps: AppDeps, c: Context<AppEnv>): Promise<unknown> {
-  const docs = guideUrl(deps, 'dashboard');
+  const docs = guideUrl(deps, 'dashboard-snapshot');
   const unsupported = (message: string) =>
     new ApiError(415, 'unsupported_media_type', message, { hint: `发 JSON：-H "Content-Type: application/json" --data-binary @snapshot.json，内容例如 ${EXAMPLE}`, docs });
   const tooLarge = () =>
@@ -88,7 +88,7 @@ export function parseSnapshotInput(deps: AppDeps, body: unknown): SnapshotInput 
   const result = validateSnapshot(o.data);
   if (!result.ok) errors.push(...result.issues);
   if (errors.length > 0 || checkedAt === null || !result.ok) {
-    const docs = guideUrl(deps, 'dashboard');
+    const docs = guideUrl(deps, 'dashboard-snapshot');
     const { code, message, ...rest } = errors[0]!;
     throw new ApiError(400, code, message, { ...rest, docs, errors: errors.map((e) => ({ ...e, docs })) });
   }
@@ -100,7 +100,7 @@ export function publishSnapshot(deps: AppDeps, key: ApiKeyContext, slug: string,
   const { db } = deps;
   const run = () => {
     const found = findDashboard(db, key.spaceId, slug);
-    const docs = guideUrl(deps, 'dashboard');
+    const docs = guideUrl(deps, 'dashboard-snapshot');
     const extra = { current: stamp(found) };
     if (found?.checked_at && input.checkedAt < found.checked_at) {
       throw conflict('checked_at_regressed', `checked_at 比已有的（${found.checked_at}）早：这份是旧的，没有写入`, {
