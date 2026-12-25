@@ -142,6 +142,7 @@ export function dashboardValue(data: DashboardData, { search = '', state: over =
     refs: {},
     pending: [],
     eventsCursor: null,
+    hashes: {},
     template: null,
     ...over,
   };

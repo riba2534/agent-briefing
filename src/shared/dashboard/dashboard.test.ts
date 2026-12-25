@@ -57,6 +57,14 @@ describe('快照校验', () => {
     expect(r.ok && r.data.tasks[0]!.links).toEqual([{ label: '方案', url: null, page: 'photo-storage' }]);
   });
 
+  it('链接的长度按编码以后的算：汉字编码后会变成九倍长', () => {
+    const raw = clone();
+    raw.tasks[0].links = [{ label: 'x', url: `https://example.com/${'长'.repeat(230)}` }];
+    expect(issuesOf(raw)).toMatchObject([{ code: 'unsafe_link' }]);
+    raw.tasks[0].links[0].url = `https://example.com/${'长'.repeat(200)}`;
+    expect(issuesOf(raw)).toEqual([]);
+  });
+
   it('链接的 url 写成 null 或空白、又没写 page：和没写一样报错', () => {
     for (const url of [null, '', '  ', undefined]) {
       const raw = clone();

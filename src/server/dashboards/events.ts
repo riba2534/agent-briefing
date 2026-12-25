@@ -12,6 +12,8 @@ import { decodeCursor, encodeCursor } from '../pages/listing';
 
 /** 每个工作台最多留多少条动态，超了删最早的。 */
 export const EVENTS_KEEP_MAX = 5000;
+/** 一页动态合计最多多大：每条都很长时少给几条，其余往下翻。 */
+export const EVENTS_PAGE_BYTES = 2 * 1024 * 1024;
 /** 不传 limit 时一页几条。 */
 const EVENTS_PAGE_DEFAULT = 50;
 
@@ -63,9 +65,9 @@ export function pageOfEvents(db: Db, dashboardId: string, page: EventsPage): Pic
     params.push(page.kind);
   }
   if (page.q) {
-    const like = `%${page.q.replace(/[\\%_]/g, '\\$&')}%`;
-    where.push(`(json_extract(e.data, '$.title') LIKE ? ESCAPE '\\' OR json_extract(e.data, '$.detail') LIKE ? ESCAPE '\\')`);
-    params.push(like, like);
+    // 不用 LIKE：遇到大段重复的文字它会反复回头比，一次能卡住好几秒
+    where.push(`(instr(lower(json_extract(e.data, '$.title')), lower(?)) > 0 OR instr(lower(json_extract(e.data, '$.detail')), lower(?)) > 0)`);
+    params.push(page.q, page.q);
   }
   // 多取一条，用来判断后面还有没有
   const rows = db.all<{ at: string; id: string; data: string }>(
@@ -73,10 +75,11 @@ export function pageOfEvents(db: Db, dashboardId: string, page: EventsPage): Pic
     ...params,
     page.limit + 1,
   );
-  const slice = rows.slice(0, page.limit);
+  let bytes = 0;
+  const slice = rows.slice(0, page.limit).filter((r, i) => i === 0 || (bytes += r.data.length) <= EVENTS_PAGE_BYTES);
   return {
     events: slice.map((r) => JSON.parse(r.data) as DashboardEvent),
-    nextCursor: rows.length > page.limit ? encodeCursor(slice.at(-1)!.at, slice.at(-1)!.id) : null,
+    nextCursor: rows.length > slice.length ? encodeCursor(slice.at(-1)!.at, slice.at(-1)!.id) : null,
   };
 }
 

@@ -259,7 +259,7 @@ CREATE TABLE IF NOT EXISTS dashboards (
 );
 CREATE INDEX IF NOT EXISTS dashboards_key ON dashboards(key_id) WHERE key_id IS NOT NULL;
 
--- 快照的每一节（projects、tasks……、health）：第几次变化时变的，以及来源正常时最近一次的内容（来源取不到时拿它顶上）
+-- 快照的每一节（projects、tasks……、health）：第几次变化时变的，以及最近一次显示的内容和它的核对时间（来源取不到、这一节变成空的时拿它顶上）
 CREATE TABLE IF NOT EXISTS dashboard_parts (
   dashboard_id TEXT NOT NULL REFERENCES dashboards(id) ON DELETE CASCADE,
   part TEXT NOT NULL,

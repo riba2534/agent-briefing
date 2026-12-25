@@ -4,7 +4,7 @@
  */
 import type { ApprovalInfo, PageType } from '../briefing/types';
 import type { PageStatusDTO } from '../web-api';
-import type { DashboardData, DashboardEvent, DashboardSection } from './types';
+import type { DashboardData, DashboardEvent, DashboardPart, DashboardSection } from './types';
 
 /** 快照里提到的本空间页面（项目、待决定的 page，链接的 page，以及和项目 id 同名的事项）。只列得到的，键是快照里的写法。 */
 export interface DashboardPageRef {
@@ -63,6 +63,8 @@ export interface DashboardResponse {
   updatedAt: string | null;
   /** events 是累积下来的最近 200 条（新的在前），比快照里的多；更早的用 events 接口翻。 */
   parts: Partial<DashboardData>;
+  /** 每一节现在内容的指纹，每次都全带。合并之后和手上的对不上（请求乱序、服务器恢复过备份），就不带 since 重新取整份。 */
+  hashes: Partial<Record<DashboardPart, string>>;
   fallback: Partial<Record<DashboardSection, DashboardFallback>>;
   /** 已读之后变过或新出现的条目 id；从没标过已读时为空（界面显示最近的变化）。 */
   unread: Partial<Record<DashboardSection, string[]>>;

@@ -2,7 +2,7 @@
  * 快照的校验和规范化。validateSnapshot 一次列出全部问题（field 用点号路径），通过后返回规范化的数据；
  * 协议里没有的字段原样留在库里、读回时照样返回，但不进规范化的结果，所以界面和模板永远看不到它们。
  */
-import { isSafeWebUrl } from '../safe-url';
+import { relatedLinkUrl } from '../briefing/front-matter';
 import {
   DASHBOARD_SCHEMA_VERSION,
   DASHBOARD_SECTIONS,
@@ -53,7 +53,8 @@ export const ID_MAX = 200;
 export const TITLE_MAX = 300;
 export const TEXT_MAX = 4000;
 const SHORT_MAX = 200;
-const LINKS_MAX = 50;
+const LINKS_MAX = 20;
+const BLOCKERS_MAX = 50;
 const URL_MAX = 2000;
 /** 一次最多列出这么多个问题，免得一份全错的快照返回几兆的错误。 */
 const ISSUES_MAX = 50;
@@ -176,17 +177,11 @@ class Reader {
   private url(o: Raw, at: string): string | null {
     const v = this.text(o, 'url', at, URL_MAX);
     if (v === null) return null;
-    let url: URL | null = null;
-    try {
-      url = new URL(v);
-    } catch {
-      /* 下面统一报 */
+    const url = relatedLinkUrl(v);
+    if (url === null) {
+      this.add('unsafe_link', `${at}.url`, `只能是 http 或 https 的完整地址，不能带用户名密码，编码后最多 ${URL_MAX} 个字符`, '本空间的页面用 page 写 slug，不用拼地址');
     }
-    if (!url || !isSafeWebUrl(url)) {
-      this.add('unsafe_link', `${at}.url`, '只能是 http 或 https 的完整地址，不能带用户名密码', '本空间的页面用 page 写 slug，不用拼地址');
-      return null;
-    }
-    return url.href;
+    return url;
   }
 
   ids(o: Raw, key: string, at: string): string[] {
@@ -196,8 +191,8 @@ class Reader {
       this.bad(`${at}.${key}`, '必须是任务 id 的列表');
       return [];
     }
-    if (v.length > LINKS_MAX) this.bad(`${at}.${key}`, `最多 ${LINKS_MAX} 个`);
-    return [...new Set(v as string[])].slice(0, LINKS_MAX);
+    if (v.length > BLOCKERS_MAX) this.bad(`${at}.${key}`, `最多 ${BLOCKERS_MAX} 个`);
+    return [...new Set(v as string[])].slice(0, BLOCKERS_MAX);
   }
 }
 

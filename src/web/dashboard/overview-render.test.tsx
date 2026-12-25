@@ -32,6 +32,7 @@ function state(raw: unknown, over: Partial<DashboardState> = {}): DashboardState
     refs: {},
     pending: [],
     eventsCursor: null,
+    hashes: {},
     template: null,
     ...over,
   };

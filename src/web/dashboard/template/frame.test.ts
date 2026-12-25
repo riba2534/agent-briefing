@@ -54,6 +54,7 @@ function fakeClock() {
 
 const REF: DashboardPageRef = { id: 'pg_secret1', slug: null, title: '旧硬盘上的照片要不要删', type: 'plan', status: 'pending' };
 const state = (over: Partial<DashboardState> = {}): DashboardState => ({
+  hashes: {},
   slug: 'work-progress',
   revision: 7,
   checkedAt: '2026-01-15T02:00:00.000Z',

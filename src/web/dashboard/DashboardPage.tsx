@@ -188,12 +188,14 @@ export function DashboardView({ spaceId, state, now, error, onRefresh, onMarkRea
     if (shown !== 'overview') navigate(value.href({ view: 'overview' }));
   };
 
-  // 页头滚出去以后，过时、没取到的提醒改在导航条上说
-  const head = useRef<HTMLElement>(null);
+  // 页头那一行滚出去以后，过时、没取到、有新变化改在导航条上说
+  const meta = useRef<HTMLParagraphElement>(null);
   const [away, setAway] = useState(false);
   useEffect(() => {
-    const watch = new IntersectionObserver(([e]) => setAway(!e!.isIntersecting));
-    watch.observe(head.current!);
+    // 顶栏盖住的不算看得见
+    const covered = document.querySelector<HTMLElement>('.topbar')?.offsetHeight ?? 0;
+    const watch = new IntersectionObserver(([e]) => setAway(!e!.isIntersecting), { rootMargin: `-${covered}px 0px 0px 0px` });
+    watch.observe(meta.current!);
     return () => watch.disconnect();
   }, []);
 
@@ -214,10 +216,10 @@ export function DashboardView({ spaceId, state, now, error, onRefresh, onMarkRea
   return (
     <DashboardProvider value={value}>
       <div className="db-page">
-        <header className="db-head" ref={head}>
+        <header className="db-head">
           <div className="db-head-text">
             <h1>{dashboardName(slug)}</h1>
-            <p className="db-head-meta">
+            <p className="db-head-meta" ref={meta}>
               {state.checkedAt ? (
                 <span className={stale ? 'is-stale' : undefined} title={`${bjDateTime(state.checkedAt)}（北京时间）`}>
                   {spaced(bjRelative(state.checkedAt, now))}核对
@@ -260,7 +262,18 @@ export function DashboardView({ spaceId, state, now, error, onRefresh, onMarkRea
           shown={shown}
           onCustom={retryCustom}
           note={!away ? null : stale ? `已经 ${ageText(state, now)}没有核对` : error ? '没能取到新的内容' : null}
-        />
+        >
+          {arrived > 0 && away ? (
+            <div className="db-arrived" role="status">
+              <button type="button" className="db-arrived-go" onClick={showChanges}>
+                <IconArrowUp />有 {arrived} 处新变化
+              </button>
+              <button type="button" className="db-arrived-close" aria-label="不看这个提示" onClick={() => setBaseline(state)}>
+                <IconClose />
+              </button>
+            </div>
+          ) : null}
+        </DashboardNav>
 
         <div className="db-content" ref={content}>
           <HoldScroll view={key} stamp={`${state.revision} ${stale} ${Boolean(error)}`}>
@@ -289,17 +302,6 @@ export function DashboardView({ spaceId, state, now, error, onRefresh, onMarkRea
             )}
           </HoldScroll>
         </div>
-
-        {arrived > 0 && away ? (
-          <div className="db-arrived" role="status">
-            <button type="button" className="db-arrived-go" onClick={showChanges}>
-              <IconArrowUp />有 {arrived} 处新变化
-            </button>
-            <button type="button" className="db-arrived-close" aria-label="不看这个提示" onClick={() => setBaseline(state)}>
-              <IconClose />
-            </button>
-          </div>
-        ) : null}
       </div>
       {managing ? <TemplateManager onClose={() => setManaging(false)} onChanged={onRefresh} /> : null}
     </DashboardProvider>
