@@ -207,6 +207,7 @@ setTimeout(() => {
   const active = navigator.userActivation?.isActive;
   dashboard.open({ project: 'photo-archive' });
   n.textContent = '自己调过 open 了，' + (active ? '刚有人操作过' : '没有人操作');
+  console.log(n.textContent);
 }, ${UNTOUCHED_MS});`,
 };
 
@@ -222,9 +223,11 @@ test('视图里点项目、任务、页面跳到对应的地方；没人点就�
   await putSnapshot(space, snapshot());
   await use(space, LINKS);
 
-  // 没有人点，视图自己调 open：不跳。这段时间里不能查页面（见 UNTOUCHED_MS），只能干等
+  // 没有人点，视图自己调 open：不跳。它调过之前不能查页面（见 UNTOUCHED_MS），所以等它在控制台里说一声，不去轮询
+  const called = page.waitForEvent('console', { predicate: (m) => m.text().startsWith('自己调过 open 了'), timeout: 40_000 });
   await openPage(page, root(space));
-  await page.waitForTimeout(UNTOUCHED_MS + 2000);
+  await called;
+  await page.waitForTimeout(500); // 要是真跳了，这时已经换过去了
   const view = await viewReady(page);
   await expect(view.locator('#n')).toHaveText('自己调过 open 了，没有人操作');
   expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(root(space));
