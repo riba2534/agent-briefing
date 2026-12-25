@@ -1,1 +1,12 @@
 /* 自定义视图：沙箱 iframe 和模板管理。颜色只用 base.css 的设计变量。 */
+
+/* ---------- 沙箱窗口（TemplateFrame） ---------- */
+/* 不加边框和底色：视图就是这一页的内容。高度跟着内容走，页面整体滚动；还没报高度时先占一屏的样子 */
+.tpl{min-width:0}
+.tpl-frame{position:relative}
+.tpl-iframe{display:block;width:100%;height:min(70vh, 640px);border:0;background:transparent;transition:opacity var(--t-mid) var(--ease)}
+.tpl[data-tpl-state="loading"] .tpl-iframe{opacity:0;pointer-events:none}
+/* 加载通常很快，过一会儿还没好才出现这句话 */
+.tpl-state{position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:var(--s-4);max-height:min(70vh, 640px);color:var(--ink-3);font-size:var(--fs-sm);text-align:center;animation:ab-fade var(--t-mid) var(--ease) 400ms both}
+.tpl[data-tpl-state="offline"] .tpl-state{position:static;height:min(40vh, 320px);animation:none}
+.tpl-note{margin:var(--s-3) 0 0;color:var(--ink-3);font-size:var(--fs-xs);text-align:center}
