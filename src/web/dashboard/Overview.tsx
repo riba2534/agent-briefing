@@ -25,6 +25,8 @@ const NEEDS_SHOWN = 5;
 /** 一个项目里最多列几行（等你定的 + 任务）。 */
 const ROWS_SHOWN = 4;
 const CHANGES_SHOWN = 8;
+/** 变化排在项目前面的窄屏上只列这么多条，不把项目挤下去（dashboard.css 按同一个数收起）。 */
+const CHANGES_NARROW = 3;
 
 export function Overview() {
   const { state } = useDashboard();
@@ -207,6 +209,11 @@ function Changes() {
             </li>
           ) : null}
           {older.map((c) => row(c, false))}
+          {fresh.length + older.length > CHANGES_NARROW ? (
+            <li className="db-more db-more-narrow">
+              <Link to={href({ view: 'timeline' })}>看全部动态</Link>
+            </li>
+          ) : null}
         </ol>
       )}
     </Block>

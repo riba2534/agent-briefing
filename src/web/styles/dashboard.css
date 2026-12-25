@@ -186,12 +186,13 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
 @media (min-width:1180px){
   .db-overview{grid-template-columns:minmax(0,1fr) clamp(320px, 25vw, 420px);gap:var(--s-6) var(--s-8);align-items:start}
   .db-lead{grid-column:1 / -1}
+  .db-more-narrow{display:none}
   .db-main{grid-column:1;grid-row:2}
   .db-changes{grid-column:2;grid-row:2}
 }
-/* 单栏时变化排在项目前面，只留前 5 处，其余在「全部动态」里 */
+/* 单栏时变化排在项目前面，只留前 3 处（Overview.tsx 的 CHANGES_NARROW），其余在「看全部动态」里，不把项目挤下去 */
 @media (max-width:1179px){
-  .db-change-list>li:nth-child(n + 6),.db-change-list>.db-seen:nth-child(5){display:none}
+  .db-change-list>li:nth-child(n + 4):not(.db-more-narrow),.db-change-list>.db-seen:nth-child(3){display:none}
 }
 @media (min-width:1180px) and (min-height:820px){
   .db-changes{position:sticky;top:calc(var(--topbar-total) + var(--db-nav-h) + var(--s-3))}
