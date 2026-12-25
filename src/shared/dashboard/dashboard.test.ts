@@ -226,7 +226,7 @@ describe('自定义视图的消息', () => {
   });
 
   it('随数据给的说明里没有页面 id 之类能用来调接口的东西', () => {
-    const meta = bridgeMeta({ revision: 3, checkedAt: null, updatedAt: null, now: new Date(0), stale: false, fallback: {}, unread: {}, refs: { 'photo-storage': page('pg_1', { title: '旧硬盘' }) } });
+    const meta = bridgeMeta({ revision: 3, updatedAt: null, now: new Date(0), stale: false, fallback: {}, unread: {}, refs: { 'photo-storage': page('pg_1', { title: '旧硬盘' }) } });
     expect(meta.pages).toEqual({ 'photo-storage': { title: '旧硬盘', type: 'plan', status: 'pending' } });
     expect(JSON.stringify(meta)).not.toContain('pg_1');
   });

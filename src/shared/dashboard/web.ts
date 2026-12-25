@@ -77,6 +77,8 @@ export interface DashboardResponse {
 export interface DashboardEventsResponse {
   events: DashboardEvent[];
   nextCursor: string | null;
+  /** 这一页动态提到的本空间页面，写法同 DashboardResponse.refs。 */
+  refs: Record<string, DashboardPageRef>;
 }
 
 /** POST …/dashboards/:slug/read：标为已读到 revision（页面上正显示的那一次），之后才到的仍算没看过。 */

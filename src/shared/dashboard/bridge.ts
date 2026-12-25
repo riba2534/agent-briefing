@@ -15,12 +15,14 @@ export const BRIDGE_TYPE = 'ab-dashboard';
 export const DASHBOARD_VIEWS = ['overview', 'tasks', 'timeline', 'decisions', 'schedule', 'actions', 'materials', 'health'] as const;
 export type DashboardViewName = (typeof DASHBOARD_VIEWS)[number];
 
-/** 随数据一起给视图的说明，字段名和快照一样用 snake_case。没有空间 id、用户、令牌和任何接口地址。 */
+/**
+ * 随数据一起给视图的说明，字段名和快照一样用 snake_case。没有空间 id、用户、令牌和任何接口地址。
+ * 不给最近核对时间：它每次核对都变，为它重画会把视图里展开的东西收起来，不重画又会显示旧的；页头一直写着，视图不用管。
+ */
 export interface BridgeMeta {
   revision: number;
-  checked_at: string | null;
   updated_at: string | null;
-  /** 服务器现在的时间。 */
+  /** 发这份数据时服务器的时间。 */
   now: string;
   /** 超过 15 分钟没核对。 */
   stale: boolean;
@@ -106,7 +108,6 @@ export function allowTarget(t: BridgeTarget, data: DashboardData, refs: Readonly
 
 export function bridgeMeta(input: {
   revision: number;
-  checkedAt: string | null;
   updatedAt: string | null;
   now: Date;
   stale: boolean;
@@ -116,7 +117,6 @@ export function bridgeMeta(input: {
 }): BridgeMeta {
   return {
     revision: input.revision,
-    checked_at: input.checkedAt,
     updated_at: input.updatedAt,
     now: input.now.toISOString(),
     stale: input.stale,
