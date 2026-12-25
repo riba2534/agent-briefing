@@ -47,6 +47,12 @@ describe('并进新来的', () => {
     expect(Object.keys(r.refs).sort()).toEqual(['fresh', 'old']);
   });
 
+  it('只有一条因为更正了时间、从旧处挪上来的不算接上：中间漏的那一截要重新翻', () => {
+    const moved = { ...ev(2), at: ev(9).at };
+    const head = { ...page([8, 7], 'c7'), events: [moved, ev(8), ev(7)] };
+    expect(refreshHead(page([3, 2, 1], 'c1'), head)).toBe(head);
+  });
+
   it('更正之后不再符合条件的去掉：新的一段覆盖到的时间里没有它；比那一段更早的留着', () => {
     expect(ids(refreshHead(page([5, 4, 3, 2, 1], 'c1'), page([5, 3], 'c3')))).toEqual(['e5', 'e3', 'e2', 'e1']);
     // 新的一段已经到底了：手上多出来的都是不再符合的
@@ -68,6 +74,12 @@ describe('翻页的状态', () => {
     expect(feedReducer(b, { type: 'head', key: 'A', page: page([1], null) })).toBe(b);
     expect(feedReducer(b, { type: 'more', key: 'A', before: 'c4', page: page([1], null) })).toBe(b);
     expect(feedReducer(b, { type: 'fail', key: 'A', at: 'head', text: '坏了' })).toBe(b);
+  });
+
+  it('往下翻回来的里面有手上已有的一条：用刚取回的（可能更正过）', () => {
+    const s = feedReducer(open, { type: 'start', key: 'A', at: 'more', base: open.page! });
+    const r = feedReducer(s, { type: 'more', key: 'A', before: 'c4', page: { ...page([3], null), events: [ev(4, '更正过'), ev(3)] } });
+    expect(r.page!.events.map((e) => e.title)).toEqual(['第 5 条', '更正过', '第 3 条']);
   });
 
   it('往下翻一页：接在后面，游标往前走，页面解析攒着', () => {

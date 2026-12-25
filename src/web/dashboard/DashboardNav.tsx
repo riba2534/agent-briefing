@@ -26,9 +26,11 @@ export interface DashboardNavProps {
   onCustom: () => void;
   /** 右边的一句提醒（很久没核对、没取到新的）；宽屏才显示。 */
   note?: ReactNode;
+  /** 浮在导航条下面的东西。 */
+  children?: ReactNode;
 }
 
-export function DashboardNav({ shown, onCustom, note }: DashboardNavProps) {
+export function DashboardNav({ shown, onCustom, note, children }: DashboardNavProps) {
   const { state, model, query, href } = useDashboard();
   const bar = useRef<HTMLDivElement>(null);
   const project = shown === 'project' ? (model.projects.find((p) => projectKey(p.id) === query.project)?.name ?? '项目') : null;
@@ -75,6 +77,7 @@ export function DashboardNav({ shown, onCustom, note }: DashboardNavProps) {
         ])}
       </div>
       {note ? <p className="db-nav-note">{note}</p> : null}
+      {children}
     </nav>
   );
 }

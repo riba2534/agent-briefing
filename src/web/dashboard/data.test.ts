@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FULL_SNAPSHOT } from '../../shared/dashboard/fixture';
-import type { DashboardData } from '../../shared/dashboard/types';
+import { DASHBOARD_PARTS, type DashboardData } from '../../shared/dashboard/types';
 import { normalizeSnapshot } from '../../shared/dashboard/validate';
 import type { DashboardResponse } from '../../shared/dashboard/web';
 import { ApiRequestError } from '../api';
+import type { DashboardState } from './context';
 import { applyRead, createFeed, mergeResponse, nextDelay, POLL_MS, serverTime, sinceQuery, TIMEOUT_MS, TimeoutError, type Feed } from './data';
 
 const DATA = normalizeSnapshot(FULL_SNAPSHOT) as DashboardData;
 const clone = <T,>(v: T): T => structuredClone(v);
 
+/** hashes 按 DATA 加上这次带的节算：没带的节和 DATA 一样。 */
 function response(over: Partial<DashboardResponse> = {}): DashboardResponse {
+  const now = { ...DATA, ...over.parts };
   return {
+    hashes: Object.fromEntries(DASHBOARD_PARTS.map((k) => [k, JSON.stringify(now[k])])),
     slug: 'work-progress',
     serverNow: '2026-01-15T02:03:00.000Z',
     revision: 3,
@@ -28,9 +32,12 @@ function response(over: Partial<DashboardResponse> = {}): DashboardResponse {
   };
 }
 
+/** 接得上的合并。 */
+const merge = (prev: DashboardState | null, res: DashboardResponse): DashboardState => mergeResponse(prev, res)!;
+
 describe('合并响应', () => {
   it('第一份整份用上；没带的节补成空列表', () => {
-    const s = mergeResponse(null, response({ parts: { projects: clone(DATA.projects) } }));
+    const s = merge(null, response({ parts: { projects: clone(DATA.projects) }, hashes: { projects: 'x' } }));
     expect(s.data.projects).toEqual(DATA.projects);
     expect(s.data.tasks).toEqual([]);
     expect(s.data.health.state).toBe('unknown');
@@ -38,10 +45,10 @@ describe('合并响应', () => {
   });
 
   it('只换变过的节，没变的节、refs、待处理、未读都保持同一个对象', () => {
-    const a = mergeResponse(null, response());
+    const a = merge(null, response());
     const tasks = clone(DATA.tasks);
     tasks[0]!.state = 'done';
-    const b = mergeResponse(a, response({ revision: 4, parts: { tasks, events: clone(DATA.events) } }));
+    const b = merge(a, response({ revision: 4, parts: { tasks, events: clone(DATA.events) } }));
     expect(b.data).not.toBe(a.data);
     expect(b.data.tasks[0]!.state).toBe('done');
     // 带了、但内容一样的节也不换
@@ -51,34 +58,44 @@ describe('合并响应', () => {
   });
 
   it('只有核对时间变了：data 是同一个对象，界面不重算', () => {
-    const a = mergeResponse(null, response());
-    const b = mergeResponse(a, response({ checkedAt: '2026-01-15T02:05:00.000Z', parts: {} }));
+    const a = merge(null, response());
+    const b = merge(a, response({ checkedAt: '2026-01-15T02:05:00.000Z', parts: {} }));
     expect(b.checkedAt).toBe('2026-01-15T02:05:00.000Z');
     expect(b.data).toBe(a.data);
   });
 
   it('什么都没变：返回同一个对象', () => {
-    const a = mergeResponse(null, response());
-    expect(mergeResponse(a, clone(response({ parts: {} })))).toBe(a);
+    const a = merge(null, response());
+    expect(merge(a, clone(response({ parts: {} })))).toBe(a);
   });
 
   it('服务器恢复了更早的备份（revision 变小）：整份换成服务器上的，已读也按它的', () => {
-    const a = applyRead(mergeResponse(null, response({ revision: 5 })), { revision: 5, at: '2026-01-15T02:03:00.000Z' });
-    const b = mergeResponse(a, response({ revision: 4 }));
-    expect(b).toEqual(mergeResponse(null, response({ revision: 4 })));
+    const a = applyRead(merge(null, response({ revision: 5 })), { revision: 5, at: '2026-01-15T02:03:00.000Z' });
+    const b = merge(a, response({ revision: 4 }));
+    expect(b).toEqual(merge(null, response({ revision: 4 })));
     expect(b.read!.revision).toBe(2);
   });
 
+  it('没带的节和手上的对不上：不合并，要重新取整份', () => {
+    const a = merge(null, response());
+    const other = response({ revision: 3, parts: {} });
+    other.hashes.tasks = '别的内容';
+    expect(mergeResponse(a, other)).toBeNull();
+    expect(mergeResponse(null, response({ parts: {} }))).toBeNull();
+    // 带上了那一节就接得上
+    expect(mergeResponse(a, { ...other, parts: { tasks: [] } })!.data.tasks).toEqual([]);
+  });
+
   it('已读只增不减：带着旧游标晚到的响应不会让看过的又变成没看过', () => {
-    const marked = applyRead(mergeResponse(null, response()), { revision: 3, at: '2026-01-15T02:03:00.000Z' });
+    const marked = applyRead(merge(null, response()), { revision: 3, at: '2026-01-15T02:03:00.000Z' });
     expect(marked.unread).toEqual({});
-    const late = mergeResponse(marked, response({ parts: {} }));
+    const late = merge(marked, response({ parts: {} }));
     expect(late.read!.revision).toBe(3);
     expect(late.unread).toEqual({});
   });
 
   it('标已读期间又来了新的：没看过的先留着，等下一次取数', () => {
-    const s = mergeResponse(null, response({ revision: 4 }));
+    const s = merge(null, response({ revision: 4 }));
     expect(applyRead(s, { revision: 3, at: '2026-01-15T02:03:00.000Z' }).unread).toEqual({ tasks: ['blog-toc'] });
   });
 });
@@ -86,8 +103,8 @@ describe('合并响应', () => {
 describe('since、退避、服务器时间', () => {
   it('手上没有数据、或还没有快照（revision 0）时取整份，否则带 since', () => {
     expect(sinceQuery(null)).toBe('');
-    expect(sinceQuery(mergeResponse(null, response({ revision: 0, parts: {} })))).toBe('');
-    expect(sinceQuery(mergeResponse(null, response({ revision: 7 })))).toBe('?since=7');
+    expect(sinceQuery(merge(null, response({ revision: 0, parts: {}, hashes: {} })))).toBe('');
+    expect(sinceQuery(merge(null, response({ revision: 7 })))).toBe('?since=7');
   });
 
   it('正常 20 秒一次；失败从 5 秒起翻倍，最长 1 分钟', () => {
@@ -189,6 +206,23 @@ describe('什么时候取、结果用不用', () => {
     // 超时的那一次这时才回来：已经有更新的结果，丢掉
     await calls[1]!.ok(response({ revision: 9 }));
     expect(feed.view().state!.revision).toBe(4);
+  });
+
+  it('请求乱序：先发的带回新内容，后发的带回旧的增量，不会把页面变空，马上不带 since 重新取整份', async () => {
+    await calls[0]!.ok(response({ revision: 5 }));
+    await vi.advanceTimersByTimeAsync(POLL_MS + TIMEOUT_MS + 5_000);
+    expect(calls.map((c) => c.query)).toEqual(['', '?since=5', '?since=5']);
+    const tasks = clone(DATA.tasks).slice(1);
+    await calls[1]!.ok(response({ revision: 6, parts: { tasks } }));
+    // 这一次是在第 6 次变化之前处理的：说自己是第 5 次、什么都没变
+    await calls[2]!.ok(response({ revision: 5, parts: {} }));
+    expect(feed.view().state!.data.tasks).toEqual(tasks);
+    expect(calls).toHaveLength(4);
+    expect(calls[3]!.query).toBe('');
+    await calls[3]!.ok(response({ revision: 6, parts: { ...clone(DATA), tasks } }));
+    expect(feed.view().state).toMatchObject({ revision: 6, data: { tasks } });
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(calls[4]!.query).toBe('?since=6');
   });
 
   it('超时之后才回来、这期间没有更新的结果：照样用上', async () => {

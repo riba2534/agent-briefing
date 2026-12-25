@@ -36,11 +36,11 @@ function keep<T>(prev: T, next: T): T {
 
 /**
  * 把一次响应合并进手上这一份：只换响应里带了、而且内容真的不同的节，其余保持同一个对象。
- * 晚到的旧响应由请求的先后挡住（createFeed 的 guard），到这里 revision 还比手上小，只能是服务器恢复了更早的备份：
- * 这时响应里带的是全部各节，整份换掉。什么都没变时返回原来那个对象，页面不用重画。已读只增不减：标完已读之后才到、却还带着旧游标的响应不能把它退回去。
+ * 合并之后有哪一节和服务器说的指纹对不上，说明增量不是接着手上这一份的（请求乱序、服务器恢复过备份），返回 null，要重新取整份。
+ * 什么都没变时返回原来那个对象，页面不用重画。已读只增不减：标完已读之后才到、却还带着旧游标的响应不能把它退回去。
  */
-export function mergeResponse(prev: DashboardState | null, res: DashboardResponse): DashboardState {
-  if (prev && res.revision < prev.revision) return mergeResponse(null, res);
+export function mergeResponse(prev: DashboardState | null, res: DashboardResponse): DashboardState | null {
+  if (DASHBOARD_PARTS.some((k) => res.parts[k] === undefined && res.hashes[k] !== prev?.hashes[k])) return null;
   const base = prev?.data ?? EMPTY_DATA;
   const parts = DASHBOARD_PARTS.flatMap((k) => {
     const next = res.parts[k];
@@ -49,10 +49,12 @@ export function mergeResponse(prev: DashboardState | null, res: DashboardRespons
   const data = parts.length === 0 ? base : { ...base, ...(Object.fromEntries(parts) as Partial<DashboardData>) };
   const { serverNow: _now, parts: _parts, ...rest } = res;
   if (!prev) return { ...rest, data };
-  const oldRead = prev.read !== null && (res.read === null || res.read.revision < prev.read.revision);
+  // 恢复了更早的备份时，已读也照服务器的
+  const oldRead = res.revision >= prev.revision && prev.read !== null && (res.read === null || res.read.revision < prev.read.revision);
   const next: DashboardState = {
     ...rest,
     data,
+    hashes: keep(prev.hashes, res.hashes),
     fallback: keep(prev.fallback, res.fallback),
     unread: oldRead ? prev.unread : keep(prev.unread, res.unread),
     read: oldRead ? prev.read : keep(prev.read, res.read),
@@ -132,6 +134,8 @@ export function createFeed(env: FeedEnv): Feed {
   let visible = true;
   let busy = false;
   let again = false;
+  /** 下一次不带 since，取整份。 */
+  let whole = false;
   let failures = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const guard = new LatestOnly();
@@ -172,13 +176,15 @@ export function createFeed(env: FeedEnv): Feed {
     };
     // 超时后不再等它，照常安排重试；它要是后来还是回来了、这期间又没有更新的结果，照样用上，慢网络不至于一直显示失败
     const deadline = setTimeout(() => settle(new TimeoutError()), TIMEOUT_MS);
-    env.load(sinceQuery(view.state)).then(
+    env.load(whole ? '' : sinceQuery(view.state)).then(
       (res) => {
         if (guard.accept(token)) {
           failures = 0;
           const state = mergeResponse(view.state, res);
+          whole = state === null;
+          if (state === null) again = true;
           // 什么都没变：不惊动页面，时间照旧每分钟自己走（useServerNow）
-          if (state !== view.state || view.error !== null) set({ state, clock: { serverNow: Date.parse(res.serverNow), receivedAt: env.now() }, error: null });
+          else if (state !== view.state || view.error !== null) set({ state, clock: { serverNow: Date.parse(res.serverNow), receivedAt: env.now() }, error: null });
         }
         settle(null);
       },

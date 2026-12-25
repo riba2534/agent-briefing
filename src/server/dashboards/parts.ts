@@ -1,5 +1,5 @@
 /**
- * 快照按节、按条记账：每一节、每一条是第几次变化时变的，以及来源正常时最近一次的内容。
+ * 快照按节、按条记账：每一节、每一条是第几次变化时变的，以及最近一次显示的内容。
  * 网页据此只取变过的节、标出看过之后又变的条目，来源取不到时用上次好的内容顶上。
  *
  * 节按「网页上显示的样子」算变没变，不按快照里写的算：来源取不到、这一节变成空的时，网页上还是原来那些内容，不算变化；
@@ -63,7 +63,7 @@ export function trackChange(db: Db, dashboardId: string, snapshot: DashboardData
   const { data } = shownData(db, dashboardId, snapshot);
   for (const part of DASHBOARD_PARTS) {
     const json = JSON.stringify(data[part]);
-    const good = isGood(snapshot, part);
+    const good = isGood(snapshot, part) || changedPartial(db, dashboardId, snapshot, part, json);
     db.run(
       `INSERT INTO dashboard_parts (dashboard_id, part, hash, changed_revision, good_checked_at, good_data) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (dashboard_id, part) DO UPDATE SET
@@ -79,6 +79,15 @@ export function trackChange(db: Db, dashboardId: string, snapshot: DashboardData
       good && part !== 'events' ? json : null,
     );
   }
+}
+
+/**
+ * 来源不全、但还读到一部分，而且和上次显示的不一样：这份已经给人看过了，之后再取不到时用它，不能退回更早的内容。
+ * 和上次一样的不算又核对过一次，时间留着原来的。
+ */
+function changedPartial(db: Db, dashboardId: string, snapshot: DashboardData, part: DashboardPart, json: string): boolean {
+  if (part === 'health' || part === 'events' || snapshot[part].length === 0) return false;
+  return db.get<{ good_data: string | null }>('SELECT good_data FROM dashboard_parts WHERE dashboard_id = ? AND part = ?', dashboardId, part)?.good_data !== json;
 }
 
 /** 内容没变、又核对了一次：来源正常的几节，「上次好的内容」的核对时间跟着往后走。 */

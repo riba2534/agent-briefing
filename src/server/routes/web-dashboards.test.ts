@@ -8,7 +8,7 @@ import { DASHBOARD_PARTS } from '../../shared/dashboard/types';
 import { normalizeSnapshot } from '../../shared/dashboard/validate';
 import { EVENTS_PAGE_MAX, type DashboardEventsResponse } from '../../shared/dashboard/web';
 import type { SpaceDTO } from '../../shared/web-api';
-import { EVENTS_KEEP_MAX } from '../dashboards/events';
+import { EVENTS_KEEP_MAX, EVENTS_PAGE_BYTES } from '../dashboards/events';
 import { SLUG, dump, publishSnapshot, put, snapshot, view, webPath } from '../dashboards/test-fixtures';
 import { EXAMPLE_MD, REPORT_MD, REPORT_SLUG, agentRequest, call, publish, setup, webRequest, withSlug, type Actor, type Json } from '../pages/test-fixtures';
 import { sessionFor, type TestContext } from '../test/helpers';
@@ -101,6 +101,7 @@ describe('网页数据', () => {
       refs: {},
       pending: [],
       eventsCursor: null,
+      hashes: expect.any(Object),
       template: null,
     });
     expect(parts).toEqual(normalizeSnapshot(FULL_SNAPSHOT));
@@ -208,6 +209,17 @@ describe('来源取不到', () => {
     expect(await shown(t, alice)).toEqual([[], {}]);
   });
 
+  it('每次都带各节的指纹：增量合并到手上那份之后，和整份的一致；换了内容指纹就变', async () => {
+    const { t, alice } = await setup();
+    await publishSnapshot(t, alice, 0, '02:00', snapshot({ agenda, health: source('ok', ['agenda']) }));
+    const one = await view(t, alice);
+    expect(Object.keys(one.hashes).sort()).toEqual([...DASHBOARD_PARTS].sort());
+    await publishSnapshot(t, alice, 1, '02:10', snapshot({ agenda, tasks: [task('a')], health: source('ok', ['agenda']) }));
+    const two = await view(t, alice, '?since=1');
+    expect(two.hashes).toEqual({ ...one.hashes, tasks: two.hashes.tasks });
+    expect(two.hashes.tasks).not.toBe(one.hashes.tasks);
+  });
+
   it('since：顶上来的内容没变就不重发；恢复后确实是空的，要把空的发下去', async () => {
     const { t, alice } = await setup();
     await publishSnapshot(t, alice, 0, '02:00', snapshot({ agenda, health: source('ok', ['agenda']) }));
@@ -221,17 +233,21 @@ describe('来源取不到', () => {
     expect(cleared.fallback).toEqual({});
   });
 
-  it('来源坏了但这一节还有内容：按快照里写的显示；只读到一部分的内容不当成上次好的', async () => {
+  it('来源坏了但这一节还有内容：按快照里写的显示；之后一条都取不到时用这一份，不退回更早的内容', async () => {
     const { t, alice } = await setup();
     const two = [entry('ag-1'), entry('ag-2')];
     await publishSnapshot(t, alice, 0, '02:00', snapshot({ agenda: two, health: source('ok', ['agenda']) }));
     await publishSnapshot(t, alice, 1, '02:10', snapshot({ agenda: [entry('ag-1')], health: source('error', ['agenda']) }));
     expect(await shown(t, alice)).toEqual([['ag-1'], {}]);
     await publishSnapshot(t, alice, 2, '02:20', snapshot({ health: source('error', ['agenda']) }));
-    expect(await shown(t, alice)).toEqual([['ag-1', 'ag-2'], { agenda: { checkedAt: '2026-01-15T02:00:00.000Z', source: '日历' } }]);
+    expect(await shown(t, alice)).toEqual([['ag-1'], { agenda: { checkedAt: '2026-01-15T02:10:00.000Z', source: '日历' } }]);
+    // 还是只读到这一部分：不算又核对过一次，时间不往后走
+    await publishSnapshot(t, alice, 3, '02:25', snapshot({ agenda: [entry('ag-1')], health: source('error', ['agenda']) }));
+    await publishSnapshot(t, alice, 4, '02:27', snapshot({ health: source('error', ['agenda']) }));
+    expect((await shown(t, alice))[1]).toEqual({ agenda: { checkedAt: '2026-01-15T02:10:00.000Z', source: '日历' } });
     // 恢复后 ag-2 回来了：它一直没变过，不算新的
-    await markRead(t, alice, 3);
-    await publishSnapshot(t, alice, 3, '02:30', snapshot({ agenda: two, health: source('ok', ['agenda']) }));
+    await markRead(t, alice, 5);
+    await publishSnapshot(t, alice, 5, '02:30', snapshot({ agenda: two, health: source('ok', ['agenda']) }));
     expect((await view(t, alice)).unread).toEqual({});
   });
 
@@ -329,6 +345,40 @@ describe('动态', () => {
     const page = await events(t, alice, '?project=-&limit=1');
     expect(page.events.map((e) => e.id)).toEqual(['d']);
     expect(await events(t, alice, `?project=-&limit=1&before=${page.nextCursor}`)).toMatchObject({ events: [{ id: 'c' }], nextCursor: null });
+  });
+
+  it('每条都很长时一页按总大小截断，接着游标翻完不漏不重', async () => {
+    const { t, alice } = await setup();
+    const link = { label: 'x', url: `https://example.com/${'a'.repeat(1900)}` };
+    const long = (i: number) => event(`e${i}`, new Date(Date.UTC(2026, 0, 15, 0, 0, i)).toISOString(), { detail: '长'.repeat(4000), links: Array(20).fill(link), evidence: Array(20).fill(link) });
+    for (let batch = 0; batch < 4; batch++) await publishSnapshot(t, alice, batch, `02:0${batch}`, snapshot({ events: Array.from({ length: 10 }, (_, i) => long(batch * 10 + i)) }));
+    const first = await view(t, alice);
+    expect(JSON.stringify(first.parts.events).length).toBeLessThan(EVENTS_PAGE_BYTES + 100_000);
+    const seen = first.parts.events!.map((e) => e.id);
+    expect(seen.length).toBeLessThan(40);
+    for (let cursor = first.eventsCursor; cursor !== null; ) {
+      const page = await events(t, alice, `?limit=${EVENTS_PAGE_MAX}&before=${cursor}`);
+      expect(page.events.length).toBeGreaterThan(0);
+      seen.push(...page.events.map((e) => e.id));
+      cursor = page.nextCursor;
+    }
+    expect(seen).toEqual(Array.from({ length: 40 }, (_, i) => `e${39 - i}`));
+  });
+
+  it('搜索大段重复的文字也很快：不会一次卡住整个服务', async () => {
+    const { t, alice } = await setup();
+    await publishSnapshot(t, alice, 0, '02:00', snapshot({ events: [event('e', '2026-01-15T01:00:00Z')] }));
+    const dashboard = t.deps.db.get<{ id: string }>('SELECT id FROM dashboards')!.id;
+    const data = JSON.stringify(event('x', '2026-01-15T01:00:00.000Z', { title: 'a'.repeat(300), detail: 'a'.repeat(4000) }));
+    t.deps.db.tx(() => {
+      for (let i = 0; i < EVENTS_KEEP_MAX; i++) {
+        t.deps.db.run(`INSERT INTO dashboard_items (dashboard_id, section, item_id, facts, changed_revision, at, data) VALUES (?, 'events', ?, 'h', 1, '2026-01-15T01:00:00.000Z', ?)`, dashboard, `x${i}`, data);
+      }
+    });
+    const started = performance.now();
+    expect((await events(t, alice, `?q=${'a'.repeat(199)}b`)).events).toEqual([]);
+    // 原来要八秒多；放宽到两秒，免得机器忙时误报
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   it('参数写错 400；游标不认识也是 400', async () => {

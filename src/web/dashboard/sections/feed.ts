@@ -59,8 +59,9 @@ export function mergeEvents(fresh: readonly DashboardEvent[], old: readonly Dash
  * 新的一段覆盖到的时间里，手上有、它却没有的，是更正之后不再符合条件（换了种类、项目）或者挪到了别的时间，去掉。
  */
 export function refreshHead(kept: EventPage, head: EventPage): EventPage {
-  const ids = new Set(kept.events.map((e) => e.id));
-  if (!head.events.some((e) => ids.has(e.id))) return head;
+  // 位置没动的同一条才算接上：更正时间、从旧处挪上来的不算
+  const places = new Set(kept.events.map((e) => `${e.at} ${e.id}`));
+  if (!head.events.some((e) => places.has(`${e.at} ${e.id}`))) return head;
   const last = head.events.at(-1)!;
   const older = head.cursor === null ? [] : kept.events.filter((e) => byAtDesc(last, e) < 0);
   return { events: mergeEvents(head.events, older), cursor: kept.cursor, refs: { ...kept.refs, ...head.refs } };
@@ -101,7 +102,7 @@ export function feedReducer(s: FeedState, a: FeedAction): FeedState {
     case 'more':
       // 等的时候最前一段换过、游标对不上了：这一页接不上，不要
       if (s.page?.cursor !== a.before) return { ...s, busy: null };
-      return { ...s, busy: null, page: { events: mergeEvents(s.page.events, a.page.events), cursor: a.page.cursor, refs: { ...a.page.refs, ...s.page.refs } } };
+      return { ...s, busy: null, page: { events: mergeEvents(a.page.events, s.page.events), cursor: a.page.cursor, refs: { ...s.page.refs, ...a.page.refs } } };
     case 'fail':
       // 悄悄取的没取到不打扰人，下一次数据变化会再取
       return a.at === 'head' && s.page ? s : { ...s, busy: null, error: { at: a.at, text: a.text } };

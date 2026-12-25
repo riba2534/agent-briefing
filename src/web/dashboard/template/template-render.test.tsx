@@ -46,6 +46,7 @@ function render(node: ReactNode): string {
       refs: {},
       pending: [],
       eventsCursor: null,
+    hashes: {},
       template: null,
     },
     model: buildModel(data),

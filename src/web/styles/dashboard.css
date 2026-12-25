@@ -21,7 +21,7 @@
 /* ---------- 页面骨架：页头 › 分块导航（粘顶）› 当前这一块 ---------- */
 /* 跳到某一条、Tab 走到某个控件时停在导航条下面，不被盖住。焦点在顶栏、导航条自己里面时不留：它们本来就在那一段里，留了页面会跟着跳 */
 html:has(.db-page){--db-nav-h:52px;scroll-padding-top:calc(var(--topbar-total) + var(--db-nav-h) + var(--s-3))}
-html:has(.db-page):has(:is(.topbar, .db-nav, .db-arrived):focus-within){scroll-padding-top:0}
+html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
 .db-page{
   --db-pad:max(var(--s-8), env(safe-area-inset-right, 0px), env(safe-area-inset-left, 0px));
   max-width:1680px;margin:0 auto;padding:var(--s-6) var(--db-pad) var(--s-16)
@@ -53,7 +53,7 @@ html:has(.db-page):has(:is(.topbar, .db-nav, .db-arrived):focus-within){scroll-p
 /* 看的时候来了新变化：页头还看得见时写在页头那一行里，滚下去以后浮在导航条下面。都不占地方、不推内容 */
 .db-head-arrived{border:0;padding:0;background:none;color:var(--accent-ink);font:inherit;font-weight:600;cursor:pointer}
 .db-head-arrived:hover{text-decoration:underline;text-underline-offset:3px}
-.db-arrived{position:fixed;left:50%;top:calc(var(--topbar-total) + var(--db-nav-h) + 10px);z-index:45;display:inline-flex;align-items:center;transform:translateX(-50%);border-radius:var(--r-pill);background:var(--accent);color:var(--paper);box-shadow:var(--shadow-raise);animation:db-arrive var(--t-mid) var(--ease) both}
+.db-arrived{position:absolute;left:50%;top:calc(100% + 10px);display:inline-flex;align-items:center;transform:translateX(-50%);border-radius:var(--r-pill);background:var(--accent);color:var(--paper);box-shadow:var(--shadow-raise);animation:db-arrive var(--t-mid) var(--ease) both}
 .db-arrived button{display:inline-flex;align-items:center;gap:6px;height:36px;border:0;background:none;color:inherit;font-size:var(--fs-sm);font-weight:600;white-space:nowrap}
 .db-arrived-go{padding:0 4px 0 16px}
 .db-arrived-close{padding:0 12px 0 8px;opacity:.8}

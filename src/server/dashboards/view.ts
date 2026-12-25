@@ -33,7 +33,8 @@ export function dashboardForWeb(deps: AppDeps, dashboard: DashboardRow, userId: 
   const { db } = deps;
   const { id, space_id: spaceId, revision, template_version: version } = dashboard;
   const { data, fallback, eventsCursor } = shownOf(db, dashboard);
-  const parts = since === undefined || since > revision ? DASHBOARD_PARTS : changedParts(db, id, since);
+  const saved = db.all<{ part: DashboardPart; hash: string; changed_revision: number }>('SELECT part, hash, changed_revision FROM dashboard_parts WHERE dashboard_id = ?', id);
+  const parts = since === undefined || since > revision ? DASHBOARD_PARTS : saved.filter((p) => p.changed_revision > since).map((p) => p.part);
   const read = readOf(db, id, userId);
   return {
     slug: dashboard.slug,
@@ -42,6 +43,7 @@ export function dashboardForWeb(deps: AppDeps, dashboard: DashboardRow, userId: 
     checkedAt: dashboard.checked_at,
     updatedAt: dashboard.updated_at,
     parts: Object.fromEntries(parts.map((p) => [p, data[p]])),
+    hashes: Object.fromEntries(saved.map((p) => [p.part, p.hash.slice(0, 16)])),
     fallback,
     unread: unreadOf(db, id, read),
     read,
@@ -50,10 +52,6 @@ export function dashboardForWeb(deps: AppDeps, dashboard: DashboardRow, userId: 
     eventsCursor,
     template: version === null ? null : { version, url: issueDashboardUrl(deps, id, version) },
   };
-}
-
-function changedParts(db: Db, dashboardId: string, since: number): DashboardPart[] {
-  return db.all<{ part: DashboardPart }>('SELECT part FROM dashboard_parts WHERE dashboard_id = ? AND changed_revision > ?', dashboardId, since).map((r) => r.part);
 }
 
 /** 这些内容里提到的本空间页面（slug 或 pg_ id），以及和项目 id 同名的事项；已归档的也给，找不到的不列。 */

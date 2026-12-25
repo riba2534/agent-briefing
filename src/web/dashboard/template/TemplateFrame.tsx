@@ -65,10 +65,15 @@ function FrameView({ id, template, onFailed, onOpen }: SandboxFrameProps & { id:
   // 用 layout effect：iframe 一放上去就开始听，不会漏掉它的第一条消息
   useLayoutEffect(() => {
     if (waiting) return;
-    const heights = createViewHeight((h) => {
-      lastHeights.set(id, h);
-      setHeight(h);
-    }, browserClock);
+    const heights = createViewHeight(
+      (h) => {
+        lastHeights.set(id, h);
+        setHeight(h);
+      },
+      browserClock,
+      // 自己把自己撑高的不记：下次从这个高度开始又会再撑高一截
+      () => lastHeights.delete(id),
+    );
     const s = createFrameSession({
       clock: browserClock,
       // 目标源只能写 '*'：沙箱文档是不透明源，写不出它的源。能这样写是因为：只在这个窗口从 "null" 源打过招呼之后才发；

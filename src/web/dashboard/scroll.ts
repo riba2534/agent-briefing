@@ -59,7 +59,10 @@ export function useTabScroll(key: string, content: RefObject<HTMLElement | null>
     current.current = key;
     if (hold) return;
     const el = content.current;
-    const top = el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY - parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)) : 0;
+    // 按导航条粘住以后的下沿算。不读 scroll-padding：点导航时焦点在导航条里，那时它是 0（见 dashboard.css）
+    const nav = document.querySelector<HTMLElement>('.db-nav');
+    const edge = nav ? parseFloat(getComputedStyle(nav).top) + nav.offsetHeight + parseFloat(getComputedStyle(nav).marginBottom) : 0;
+    const top = el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY - edge) : 0;
     if (first && type !== 'POP') saved.clear();
     const back = saved.get(key);
     return scrollWhenTall(back ?? (first ? 0 : Math.min(window.scrollY, top)));
