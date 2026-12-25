@@ -62,7 +62,7 @@ const BASE_STYLE = `:root{color-scheme:light}html,body{margin:0;padding:0}body{f
  * 目标源写 '*'：消息里只有一个数字，页面按来源窗口核对；写成 PUBLIC_URL 的源时，页面的源和它不一样（开发时、
  * 用 127.0.0.1 和 localhost 混着访问）消息就被丢掉，盒子一律显示成加载失败。
  */
-const REPORTER_SCRIPT = `(function(){var t=${scriptJson(BOX_MESSAGE_TYPE)},last=-1;
+export const REPORTER_SCRIPT = `(function(){var t=${scriptJson(BOX_MESSAGE_TYPE)},last=-1;
 function post(h){try{parent.postMessage({type:t,height:h},'*')}catch(e){}}
 function send(){var d=document.documentElement,b=document.body;var h=Math.ceil(Math.max(d.getBoundingClientRect().height,b?b.scrollHeight:0));if(h!==last){last=h;post(h)}}
 post(null);
@@ -90,13 +90,14 @@ const NO_WEBRTC_SCRIPT = `(function(){var w=window;${scriptJson(WEBRTC_GLOBALS)}
 /**
  * 每个盒子文档开头的固定部分。顺序要紧：关掉 DNS 预解析的 meta、去掉 WebRTC 的脚本排在最前面，
  * 完整文档写法的 html-box 也是先放这一段、再放 Agent 自己的内容（见 boxDocument）。
+ * 工作台的自定义视图也用它（dashboard-document.ts），只把报高度的脚本换成包过一层的。
  */
-function head(extraStyle = ''): string {
+export function head(extraStyle = '', reporter = REPORTER_SCRIPT): string {
   return (
     '<meta charset="utf-8"><meta http-equiv="x-dns-prefetch-control" content="off">' +
     `<script>${NO_WEBRTC_SCRIPT}</script>` +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-    `<style>${BASE_STYLE}${extraStyle}</style><script>${REPORTER_SCRIPT}</script>`
+    `<style>${BASE_STYLE}${extraStyle}</style><script>${reporter}</script>`
   );
 }
 

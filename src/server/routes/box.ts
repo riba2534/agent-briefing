@@ -1,12 +1,16 @@
 /**
- * GET /api/box/<令牌>/<块 id>：一个盒子（```html-box、```mermaid、```echarts）的 HTML 文档，给页面里的
- * <iframe sandbox="allow-scripts"> 加载。只认令牌（server/box/token.ts），不读 cookie、不看会话。
+ * 沙箱里的 HTML 文档，给页面里的 <iframe sandbox="allow-scripts"> 加载。只认令牌，不读 cookie、不看会话。
+ * - GET /api/box/<令牌>/<块 id>：一个盒子（```html-box、```mermaid、```echarts），令牌见 server/box/token.ts；
+ * - GET /api/box/<令牌>/view：工作台的一版自定义视图，令牌见 server/box/dashboard-token.ts。
  * 响应头（盒子自己的 CSP，不带 X-Frame-Options）由 app.ts 的全局中间件按路径设；隔离的三层见 server/box/document.ts。
  */
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import type { AppDeps, AppEnv } from '../context';
 import { VersionCache } from '../lib/version-cache';
 import { getPageVersion } from '../pages/common';
+import { templateForBox } from '../dashboards/templates';
+import { dashboardDocument } from '../box/dashboard-document';
+import { verifyDashboardToken } from '../box/dashboard-token';
 import { boxDocument } from '../box/document';
 import type { BoxLibFiles } from '../box/libs';
 import { verifyBoxToken } from '../box/token';
@@ -57,7 +61,9 @@ function pageVisible(deps: AppDeps, pageId: string): boolean {
 /** libs：内置库的实际文件名（带内容哈希，见 server/box/libs.ts），模板里的 <script src> 用它。 */
 export function boxRoutes(deps: AppDeps, libs: BoxLibFiles): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
-  r.get('/:token/:block', (c) => {
+
+  /** 两种文档共用：地址要是字面写法，而且只给 iframe。 */
+  const frameOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
     // 不是字面上的 /api/box/…：和别的不存在的接口一样返回 JSON 的 404，不给 HTML
     if (!isLiteralBoxPath(c.req.raw.url)) {
       const item = { code: 'not_found', message: `没有这个接口：${c.req.method} ${c.req.path}` };
@@ -66,14 +72,29 @@ export function boxRoutes(deps: AppDeps, libs: BoxLibFiles): Hono<AppEnv> {
     // 只给 iframe：直接在地址栏、新标签页打开（Sec-Fetch-Dest: document）拿不到 HTML。不带这个头的旧浏览器靠 CSP 的 sandbox 兜底
     const dest = c.req.header('sec-fetch-dest');
     if (dest !== undefined && dest !== 'iframe') return c.text('这个地址只能在 Agent Briefing 的页面里显示', 403);
+    return next();
+  };
+  const EXPIRED = '链接已过期或不对：回到页面点「重新加载」';
+  const HTML = { 'Content-Type': 'text/html; charset=utf-8' };
+
+  // 块 id 都是 b 加数字，不会和 view 撞上；两种令牌的前缀和签名都不同，拿错了地址只会 403
+  r.get('/:token/view', frameOnly, (c) => {
+    const claims = verifyDashboardToken(deps, c.req.param('token'));
+    if (!claims) return c.text(EXPIRED, 403);
+    const template = templateForBox(deps.db, claims.dashboardId, claims.version);
+    if (!template) return c.text('没有这一版自定义视图', 404);
+    return c.body(dashboardDocument(template), 200, HTML);
+  });
+
+  r.get('/:token/:block', frameOnly, (c) => {
     // 令牌绑定了块 id：一个盒子的令牌取不到同一版的别的盒子
     const claims = verifyBoxToken(deps, c.req.param('token'), c.req.param('block'));
-    if (!claims) return c.text('链接已过期或不对：回到页面点「重新加载」', 403);
+    if (!claims) return c.text(EXPIRED, 403);
     // 页面已经不在了（空间被删）、主人被停用时不再给，哪怕缓存里还有
     const box = pageVisible(deps, claims.pageId) ? boxesOf(deps, claims.pageId, claims.version)?.get(claims.blockId) : undefined;
     if (!box) return c.text('没有这个盒子', 404);
     const html = boxDocument({ kind: box.spec.kind, libs, content: box.content, height: box.spec.height });
-    return c.body(html, 200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return c.body(html, 200, HTML);
   });
   return r;
 }
