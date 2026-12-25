@@ -1,17 +1,17 @@
 /** 任务：谁在做什么、做到哪一步，可以筛选和搜索。 */
-import { Link } from 'react-router';
+import { projectKey } from '../../../shared/dashboard/model';
 import { TASK_STATE_LABEL, type TaskState } from '../../../shared/dashboard/types';
 import { useDashboard } from '../context';
 import { Block, Nothing } from '../parts';
 import type { DashboardQuery } from '../url';
-import { filterTasks, projectKey, stateCounts, taskOwners } from './lib';
-import { Choices, Fold, NoMatch, ownerLabel, Pick, ProjectPick, SearchBox, TaskList, useTaskRows, type Choice } from './rows';
+import { filterTasks, findProject, NO_OWNER, stateCounts, taskOwners } from './lib';
+import { Choices, Fold, NoMatch, ownerLabel, Pick, ProjectGroup, ProjectPick, SearchBox, TaskList, useTaskRows, type Choice } from './rows';
 
 /** 状态那一排的先后：等你的最前，再按事情往下走的顺序。 */
 const STATE_ORDER = ['needs_you', 'running', 'preparing', 'reviewing', 'rework', 'verifying', 'delivered', 'waiting', 'paused', 'discovered', 'done', 'canceled'] as const satisfies readonly TaskState[];
 
 export function TasksView() {
-  const { state, model, query, setQuery, href } = useDashboard();
+  const { state, model, query, setQuery } = useDashboard();
   const rows = useTaskRows();
   const groups = filterTasks(model, query);
   const counts = stateCounts(model, query);
@@ -33,7 +33,7 @@ export function TasksView() {
     { value: null, label: '没做完的', count: counts.open },
     ...STATE_ORDER.filter((s) => (counts.by[s] ?? 0) > 0 || s === picked).map((s) => ({ value: s, label: TASK_STATE_LABEL[s], count: counts.by[s] ?? 0 })),
   ];
-  const projectName = model.projects.find((p) => projectKey(p.id) === query.project)?.name ?? query.project;
+  const projectName = findProject(model, query.project)?.name ?? query.project;
   return (
     <Block title="任务" count={shown} sections={['tasks']} className="ds-view">
       <div className="ds-filter" role="search">
@@ -52,24 +52,17 @@ export function TasksView() {
       {groups.length === 0 ? (
         <NoMatch
           what="任务"
-          by={[picked && `状态是${TASK_STATE_LABEL[picked]}`, query.project && `项目是${projectName}`, query.owner && (query.owner === '-' ? '没写谁在做' : `${query.owner}在做`), query.q && `文字里有「${query.q}」`]}
+          by={[picked && `状态是${TASK_STATE_LABEL[picked]}`, query.project && `项目是${projectName}`, query.owner && (query.owner === NO_OWNER ? '没写谁在做' : `${query.owner}在做`), query.q && `文字里有「${query.q}」`]}
           onClear={clear}
         />
       ) : null}
       {groups.map(({ project: p, tasks, finished }) => (
-        <section key={projectKey(p.id)} className="ds-group" aria-label={p.name}>
-          <header className="ds-group-head">
-            <h3>
-              <Link to={href({ project: projectKey(p.id) })}>{p.name}</Link>
-            </h3>
-            {p.project?.stage ? <span className="chip">{p.project.stage}</span> : null}
-            <span className="ds-quiet">{tasks.length > 0 ? `${tasks.length} 件` : '没有没做完的'}</span>
-          </header>
+        <ProjectGroup key={projectKey(p.id)} project={p} count={tasks.length > 0 ? `${tasks.length} 件` : '没有没做完的'} stage>
           {tasks.length > 0 ? <TaskList tasks={tasks} rows={rows} /> : null}
           <Fold label="已完成、已取消" count={finished.length} open={query.q !== '' || finished.some((t) => t.id === query.task)}>
             <TaskList tasks={finished} rows={rows} />
           </Fold>
-        </section>
+        </ProjectGroup>
       ))}
     </Block>
   );

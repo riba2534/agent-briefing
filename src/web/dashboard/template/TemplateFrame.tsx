@@ -8,8 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { BridgeTarget } from '../../../shared/dashboard/bridge';
 import type { DashboardTemplateRef } from '../../../shared/dashboard/web';
-import { BOX_SANDBOX } from '../../review/blocks/Box';
-import type { FollowerClock } from '../../review/blocks/box-height';
+import { BOX_SANDBOX, browserClock } from '../../review/blocks/Box';
 import { useOnline } from '../../ui/network';
 import { useDashboard } from '../context';
 import { createFrameSession, createViewHeight, frameKey, frameSrc, openAction, receive, viewData, type FrameSession } from './frame';
@@ -31,12 +30,6 @@ export function TemplateFrame({ template, onFailed }: TemplateFrameProps) {
   };
   return <SandboxFrame template={template} onFailed={onFailed} onOpen={open} />;
 }
-
-const browserClock: FollowerClock = {
-  now: () => performance.now(),
-  setTimeout: (fn, ms) => window.setTimeout(fn, ms),
-  clearTimeout: (handle) => window.clearTimeout(handle as number),
-};
 
 /** 每个视图上一次的高度：切到别的块再回来时先占住这么高，滚动位置不丢。 */
 const lastHeights = new Map<string, number>();

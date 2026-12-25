@@ -6,7 +6,7 @@
  * 之后数据每变一次，页面再发一次 data。视图没有办法提交批阅、标已读、调接口：消息里根本没有这些动作。
  */
 import { isSafeWebUrl } from '../safe-url';
-import type { DashboardData, DashboardLink, DashboardSection } from './types';
+import { DASHBOARD_SECTIONS, type DashboardData, type DashboardLink, type DashboardSection } from './types';
 import type { DashboardFallback, DashboardPageRef } from './web';
 
 export const BRIDGE_TYPE = 'ab-dashboard';
@@ -51,7 +51,8 @@ export type BridgeTarget =
 /** 视图 → 页面。 */
 export type BridgeRequest = { op: 'hello' } | { op: 'ready' } | { op: 'error'; message: string } | { op: 'open'; target: BridgeTarget };
 
-const TARGET_KINDS = ['view', 'project', 'task', 'page', 'url'] as const;
+/** 能请页面打开的几种东西，也是模板里 data-open-* 属性的后半截；一次写了几种时按这个先后取第一种。 */
+export const BRIDGE_TARGET_KINDS: readonly BridgeTarget['kind'][] = ['project', 'task', 'view', 'page', 'url'];
 
 /** 从 message 事件的 data 里读出视图的请求；格式不对返回 null。 */
 export function readBridgeRequest(data: unknown): BridgeRequest | null {
@@ -63,7 +64,7 @@ export function readBridgeRequest(data: unknown): BridgeRequest | null {
   if (m.op !== 'open' || typeof m.target !== 'object' || m.target === null) return null;
   const { kind, id } = m.target as Record<string, unknown>;
   if (typeof id !== 'string' || id === '' || id.length > 2000) return null;
-  if (!(TARGET_KINDS as readonly unknown[]).includes(kind)) return null;
+  if (!(BRIDGE_TARGET_KINDS as readonly unknown[]).includes(kind)) return null;
   if (kind === 'view' && !(DASHBOARD_VIEWS as readonly string[]).includes(id)) return null;
   return { op: 'open', target: { kind, id } as BridgeTarget };
 }
@@ -74,8 +75,8 @@ function dataUrls(data: DashboardData): Set<string> {
   const add = (links: readonly DashboardLink[]) => {
     for (const l of links) if (l.url) out.add(l.url);
   };
-  for (const list of [data.projects, data.tasks, data.events, data.decisions, data.commitments, data.agenda, data.actions]) {
-    for (const item of list) {
+  for (const section of DASHBOARD_SECTIONS) {
+    for (const item of data[section]) {
       add(item.links);
       add(item.evidence);
     }

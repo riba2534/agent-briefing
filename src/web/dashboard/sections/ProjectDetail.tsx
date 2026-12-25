@@ -1,19 +1,16 @@
 /** 项目详情：现状、下一步、任务分解、待决定、承诺、动态和材料。 */
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { brokenSources, PROJECT_LEAD_LABEL, type ProjectLead, type ProjectModel } from '../../../shared/dashboard/model';
+import { brokenSources, NO_PROJECT, type ProjectModel } from '../../../shared/dashboard/model';
 import type { DashboardSection } from '../../../shared/dashboard/types';
 import { IconCaretRight } from '../../components/icons';
 import { pageHref } from '../../pages/lib/space-view';
-import { MarkLabel, type MarkKind } from '../../ui/StatusChip';
 import { useDashboard } from '../context';
-import { Block, Due, Nothing, Time, UnreadMark } from '../parts';
+import { Block, Due, LeadMark, Nothing, Time, UnreadMark } from '../parts';
 import { useEventFeed } from './feed';
-import { askCount, NONE, pendingReports, projectKey, projectMaterials, sortCommitments, sortTasks, TASK_GROUPS, TASK_GROUP_LABEL, taskGroup } from './lib';
+import { BREAKDOWN, findProject, projectMaterials, sortCommitments, sortTasks } from './lib';
 import { AskList, EventDays, FeedFoot, Fold, MaterialList, ReportsLine, TaskList, useTaskRows, type TaskRows } from './rows';
 import { AgendaList, CommitmentList } from './ScheduleView';
-
-const LEAD_MARK: Record<ProjectLead, MarkKind> = { needs_you: 'needs', blocked: 'conflict', active: 'halo', waiting: 'idle', quiet: 'hold' };
 
 /** 动态先列最近几条。 */
 const EVENTS_FIRST = 8;
@@ -33,9 +30,7 @@ function Head({ p }: { p: ProjectModel }) {
         {it ? <UnreadMark section="projects" id={it.id} /> : null}
       </div>
       <div className="ds-meta">
-        <MarkLabel kind={LEAD_MARK[p.lead]} tone={p.lead === 'needs_you' ? 'pending' : undefined}>
-          {PROJECT_LEAD_LABEL[p.lead]}
-        </MarkLabel>
+        <LeadMark lead={p.lead} />
         {it?.stage ? <span>阶段：{it.stage}</span> : null}
         {it?.owner ? <span>负责：{it.owner}</span> : null}
         <Due at={it?.due_at ?? null} />
@@ -68,30 +63,30 @@ function Head({ p }: { p: ProjectModel }) {
 /** 任务分解：在做、等你、受阻和等外部、还没开始；做完的收起。 */
 function Breakdown({ p, rows }: { p: ProjectModel; rows: TaskRows }) {
   const { model, query } = useDashboard();
-  const sorted = sortTasks(p.tasks, model.tasks);
   // 等你的任务上面「等你定的事」已经列了，这里只说有几件，不再列一遍
-  const above = new Set(p.needsYou.map((t) => t.id));
-  const groups = TASK_GROUPS.map((g) => ({ g, tasks: sorted.filter((t) => taskGroup(t, model.tasks) === g) }));
+  const above = new Set(p.asks.flatMap((a) => (a.kind === 'task' ? [a.id] : [])));
+  const { closed } = p.groups;
   if (p.tasks.length === 0) return <Nothing>还没有拆出任务。</Nothing>;
   return (
     <>
-      {groups.map(({ g, tasks }) =>
-        g === 'finished' ? (
-          <Fold key={g} label="已完成、已取消" count={tasks.length} open={tasks.some((t) => t.id === query.task)}>
-            <TaskList tasks={tasks} rows={rows} />
-          </Fold>
-        ) : tasks.length > 0 ? (
-          <section key={g} className="ds-group" aria-label={TASK_GROUP_LABEL[g]}>
+      {BREAKDOWN.map(({ label, groups }) => {
+        const tasks = sortTasks(groups.flatMap((g) => p.groups[g]), model.tasks);
+        const listed = tasks.filter((t) => !above.has(t.id));
+        return tasks.length > 0 ? (
+          <section key={label} className="ds-group" aria-label={label}>
             <header className="ds-group-head">
-              <h3>{TASK_GROUP_LABEL[g]}</h3>
+              <h3>{label}</h3>
               <span className="ds-quiet">
-                {tasks.length} 件{tasks.some((t) => above.has(t.id)) ? '，在上面「等你定的事」里' : ''}
+                {tasks.length} 件{listed.length < tasks.length ? '，在上面「等你定的事」里' : ''}
               </span>
             </header>
-            {tasks.every((t) => above.has(t.id)) ? null : <TaskList tasks={tasks.filter((t) => !above.has(t.id))} rows={rows} />}
+            {listed.length > 0 ? <TaskList tasks={listed} rows={rows} /> : null}
           </section>
-        ) : null,
-      )}
+        ) : null;
+      })}
+      <Fold label="已完成、已取消" count={closed.length} open={closed.some((t) => t.id === query.task)}>
+        <TaskList tasks={sortTasks(closed, model.tasks)} rows={rows} />
+      </Fold>
     </>
   );
 }
@@ -127,20 +122,19 @@ function Events({ project }: { project: string }) {
 export function ProjectDetail() {
   const { state, model, query, href } = useDashboard();
   const rows = useTaskRows();
-  const key = query.project ?? NONE;
-  const p = model.projects.find((x) => projectKey(x.id) === key);
+  const key = query.project ?? NO_PROJECT;
+  const p = findProject(model, key);
   if (!p) {
     return (
       <Block title="项目" sections={['projects']} className="ds-view">
         <Nothing>
-          {key === NONE ? '现在没有独立事项。' : '没有找到这个项目，可能已经从清单里去掉了。'}
+          {key === NO_PROJECT ? '现在没有独立事项。' : '没有找到这个项目，可能已经从清单里去掉了。'}
           <Link to={href({ view: 'overview' })}>回到概览</Link>
         </Nothing>
       </Block>
     );
   }
   const materials = projectMaterials(p, state.data, model, state.refs);
-  const reports = pendingReports(p);
   // 没有内容的块不占地方；来源取不到时留着，说明在标题下面
   const show = (n: number, s: DashboardSection) => n > 0 || brokenSources(state.data, s).length > 0;
   return (
@@ -148,9 +142,12 @@ export function ProjectDetail() {
       <Head p={p} />
       <div className="ds-split">
         <div className="ds-stack">
-          <Block title="等你定的事" count={askCount(p)} sections={['decisions']}>
-            {askCount(p) > 0 ? <AskList project={p} rows={rows} /> : <Nothing>没有等你定的事。</Nothing>}
-            <ReportsLine reports={reports} />
+          <Block title="等你定的事" count={p.asks.length} sections={['decisions']}>
+            {p.asks.length > 0 ? <AskList asks={p.asks} rows={rows} /> : <Nothing>没有等你定的事。</Nothing>}
+            <ReportsLine reports={p.reports} />
+            <Fold label="你已处理，等 Agent 更新" count={p.answered.length}>
+              <AskList asks={p.answered} rows={rows} />
+            </Fold>
           </Block>
           <Block title="任务" count={p.tasks.length} sections={['tasks']}>
             <Breakdown p={p} rows={rows} />

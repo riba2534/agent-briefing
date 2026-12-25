@@ -3,11 +3,12 @@
  * 一版存下来就不再改，改动都是另存一版；存了不会自动启用，换在用的版本要机主自己点。
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type {
-  CreateDashboardTemplateResponse,
-  DashboardTemplateDetailResponse,
-  DashboardTemplateDTO,
-  DashboardTemplatesResponse,
+import {
+  TEMPLATE_NOTE_MAX_CHARS,
+  type CreateDashboardTemplateResponse,
+  type DashboardTemplateDetailResponse,
+  type DashboardTemplateDTO,
+  type DashboardTemplatesResponse,
 } from '../../../shared/dashboard/web';
 import { api, errorMessage } from '../../api';
 import { CancelButton } from '../../components/dialogs';
@@ -17,14 +18,13 @@ import { EmptyState, LoadError, Loading } from '../../components/StateViews';
 import { Modal } from '../../ui/Modal';
 import { useToast } from '../../ui/toast';
 import { useDashboard } from '../context';
+import { dashboardApiPath } from '../data';
 import { Time } from '../parts';
 import {
   authorText,
   checkFailed,
   checkPassed,
-  dashboardApi,
   isDirty,
-  NOTE_MAX,
   savedText,
   sizeText,
   switchVersion,
@@ -51,7 +51,7 @@ const WIDTH: Record<View['kind'], number> = { list: 720, edit: 1040, preview: 12
 
 export function TemplateManager({ onClose, onChanged }: TemplateManagerProps) {
   const { spaceId, slug } = useDashboard();
-  const root = dashboardApi(spaceId, slug);
+  const root = dashboardApiPath(spaceId, slug);
   const list = useApiGet<DashboardTemplatesResponse>(`${root}/templates`);
   const toast = useToast();
   const [view, setView] = useState<View>({ kind: 'list' });
@@ -365,7 +365,7 @@ export function TemplateEditor({
         <input
           className={`input${wrong.has('note') ? ' invalid' : ''}`}
           value={draft.note}
-          maxLength={NOTE_MAX}
+          maxLength={TEMPLATE_NOTE_MAX_CHARS}
           placeholder="这一版改了什么"
           disabled={disabled}
           onChange={(e) => onChange({ note: e.target.value })}

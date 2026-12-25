@@ -3,19 +3,18 @@
  * 每个项目现在怎样、下一步、谁在做什么、卡在哪（没动作的压成一行）› 独立事项；宽屏右边一栏是最近的变化。
  * 说法都来自快照，不算百分比；等你定的事只给去原页面的链接，这里没有批准按钮。
  */
-import { Fragment, type ReactNode } from 'react';
+import { Fragment } from 'react';
 import { Link } from 'react-router';
-import { brokenSources, isOpenTask, openBlockers, PROJECT_LEAD_LABEL, type ProjectLead, type ProjectModel } from '../../shared/dashboard/model';
-import { TASK_STATE_LABEL, type DashboardTask, type DashboardWaiting, type TaskState } from '../../shared/dashboard/types';
-import type { DashboardPendingPage } from '../../shared/dashboard/web';
+import { blockedText, brokenSources, isOpenTask, projectKey, taskGroup, waitingText, type Ask, type ProjectLead, type ProjectModel } from '../../shared/dashboard/model';
+import { TASK_STATE_LABEL, type DashboardTask } from '../../shared/dashboard/types';
 import { IconCaretRight, IconDashboard, IconSparkle } from '../components/icons';
 import { EmptyState } from '../components/EmptyState';
 import { ApprovalChips } from '../live/project';
 import { pageHref } from '../pages/lib/space-view';
-import { MarkLabel, StatusMark, type MarkKind } from '../ui/StatusChip';
+import { MarkLabel, StatusMark } from '../ui/StatusChip';
 import { eventChange, foldChanges, type Change } from './changes';
 import { useDashboard, type DashboardContextValue } from './context';
-import { Block, Due, Nothing, TaskStateMark, Time, UnreadMark } from './parts';
+import { Block, Due, LeadMark, Nothing, TaskStateMark, Time, UnreadMark } from './parts';
 import '../styles/board.css';
 import '../styles/dashboard.css';
 
@@ -52,7 +51,7 @@ function Lead() {
   const { state, model, href } = useDashboard();
   const { needsYou, active, blocked, waiting } = model.totals;
   // 快到期的在前，没写截止的照快照的顺序
-  const needs = model.projects.flatMap(needsOf).sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999'));
+  const needs = model.projects.flatMap((p) => p.asks.map((ask) => ({ ask, project: p }))).sort((a, b) => (askDue(a.ask) ?? '9999').localeCompare(askDue(b.ask) ?? '9999'));
   const unsure = brokenSources(state.data, 'decisions').length > 0 || state.fallback.decisions !== undefined;
   const say = (n: number, text: string, view: 'decisions' | 'tasks' | 'schedule') => (
     <Link to={href({ view })} className="db-say">
@@ -86,8 +85,8 @@ function Lead() {
         <Block title="等你定的事" sections={['decisions']} className="db-needs">
           {needs.length > 0 ? (
             <ul className="paper">
-              {needs.slice(0, NEEDS_SHOWN).map((n) => (
-                <NeedRow key={n.key} need={n} />
+              {needs.slice(0, NEEDS_SHOWN).map(({ ask, project }) => (
+                <NeedRow key={`${ask.kind}:${ask.id}`} ask={ask} project={project} />
               ))}
               {needs.length > NEEDS_SHOWN ? (
                 <li className="db-more">
@@ -104,103 +103,61 @@ function Lead() {
   );
 }
 
-/** 等你定的一件事：待决定、等你的任务、还没批的方案三种来源，样子一样。 */
-interface Need {
-  key: string;
-  project: ProjectModel;
-  title: string;
-  summary: string | null;
-  recommendation: string | null;
-  impact: string | null;
-  due: string | null;
-  /** 去原来的批阅页处理；没有页面为 null。 */
-  page: string | null;
-  task: DashboardTask | null;
-  pending: DashboardPendingPage | null;
-  unread: { section: 'decisions' | 'tasks'; id: string } | null;
+function askDue(a: Ask): string | null {
+  return a.kind === 'decision' ? a.entry.due_at : a.kind === 'task' ? a.task.due_at : null;
 }
 
-/** 数法和 model.totals.needsYou 一致：没了结的待决定 + 等你的任务 + 待批的方案。 */
-function needsOf(project: ProjectModel): Need[] {
-  const none = { summary: null, recommendation: null, impact: null, due: null, page: null, task: null, pending: null, unread: null };
-  return [
-    ...project.decisions.map(
-      (d): Need => ({
-        ...none,
-        key: `decision:${d.id}`,
-        project,
-        title: d.title,
-        summary: d.summary,
-        recommendation: d.recommendation,
-        impact: d.impact,
-        due: d.due_at,
-        page: d.page ?? d.links.find((l) => l.page !== null)?.page ?? null,
-        unread: { section: 'decisions', id: d.id },
-      }),
-    ),
-    ...project.needsYou.map(
-      (t): Need => ({
-        ...none,
-        key: `task:${t.id}`,
-        project,
-        title: t.title,
-        summary: t.summary ?? t.next,
-        due: t.due_at,
-        page: t.links.find((l) => l.page !== null)?.page ?? null,
-        task: t,
-        unread: { section: 'tasks', id: t.id },
-      }),
-    ),
-    ...project.pending.filter((p) => p.type === 'plan').map((p): Need => ({ ...none, key: `page:${p.id}`, project, title: p.title, pending: p })),
-  ];
+function askTitle(a: Ask): string {
+  return a.kind === 'decision' ? a.entry.title : a.kind === 'task' ? a.task.title : a.plan.title;
 }
 
-const projectHref = (href: DashboardContextValue['href'], id: string | null) => href({ project: id ?? '-' });
+const projectHref = (href: DashboardContextValue['href'], id: string | null) => href({ project: projectKey(id) });
 
 /** 这件事去哪里处理：批阅页；没有页面的任务去看任务；都没有为 null。 */
-function needTarget(need: Need, { state, href }: DashboardContextValue): { to: string; page: boolean } | null {
-  if (need.pending) return { to: pageHref(need.pending.id), page: true };
-  const ref = need.page !== null && Object.hasOwn(state.refs, need.page) ? state.refs[need.page] : undefined;
-  if (ref) return { to: pageHref(ref.id), page: true };
-  return need.task ? { to: href({ view: 'tasks', task: need.task.id }), page: false } : null;
+function askHref(a: Ask, href: DashboardContextValue['href']): string | null {
+  if (a.target) return pageHref(a.target.id);
+  return a.kind === 'task' ? href({ view: 'tasks', task: a.id }) : null;
 }
 
-function NeedRow({ need }: { need: Need }) {
-  const ctx = useDashboard();
-  const target = needTarget(need, ctx);
+/** 等你定的一件事：待决定、等你的任务、还没批的方案三种来源，样子一样。 */
+function NeedRow({ ask, project }: { ask: Ask; project: ProjectModel }) {
+  const { href } = useDashboard();
+  const to = askHref(ask, href);
+  const entry = ask.kind === 'decision' ? ask.entry : null;
+  const summary = entry ? entry.summary : ask.kind === 'task' ? (ask.task.summary ?? ask.task.next) : null;
   return (
     <li className="db-need">
-      <div className="db-need-what">
+      <div>
         <p className="db-need-from">
-          <Link to={projectHref(ctx.href, need.project.id)}>{need.project.name}</Link>
-          <Due at={need.due} />
-          {need.unread ? <UnreadMark {...need.unread} /> : null}
+          <Link to={projectHref(href, project.id)}>{project.name}</Link>
+          <Due at={askDue(ask)} />
+          {ask.kind === 'plan' ? null : <UnreadMark section={ask.kind === 'decision' ? 'decisions' : 'tasks'} id={ask.id} />}
         </p>
-        <h3>{need.title}</h3>
-        {need.summary ? <p className="db-need-sum">{need.summary}</p> : null}
+        <h3>{askTitle(ask)}</h3>
+        {summary ? <p className="db-need-sum">{summary}</p> : null}
       </div>
       <div className="db-need-advice">
-        {need.recommendation ? (
+        {entry?.recommendation ? (
           <p className="db-need-rec">
             <span className="db-rec-k">
               <IconSparkle />
               建议
             </span>
-            {need.recommendation}
+            {entry.recommendation}
           </p>
         ) : null}
-        {need.impact ? (
+        {entry?.impact ? (
           <p className="db-need-impact">
             <span className="db-k">影响</span>
-            {need.impact}
+            {entry.impact}
           </p>
         ) : null}
-        {need.pending?.approval ? <ApprovalChips approval={need.pending.approval} /> : null}
+        {ask.kind === 'plan' && ask.plan.approval ? <ApprovalChips approval={ask.plan.approval} /> : null}
       </div>
       <div className="db-need-go">
-        {target ? (
-          <Link className={target.page ? 'btn sm primary' : 'btn sm'} to={target.to}>
-            {target.page ? '去处理' : '看这件事'}
+        {to ? (
+          <Link className={ask.target ? 'btn sm primary' : 'btn sm'} to={to}>
+            {ask.target ? '去处理' : '看这件事'}
           </Link>
         ) : (
           <span className="faint">在和 Agent 的对话里告诉它</span>
@@ -285,15 +242,14 @@ function ChangeRow({ change: c, isNew }: { change: Change; isNew: boolean }) {
 
 /* ---------------- 项目 ---------------- */
 
-const LEAD_ORDER: Record<ProjectLead, number> = { needs_you: 0, blocked: 1, active: 2, waiting: 3, quiet: 4 };
-const LEAD_MARK: Record<ProjectLead, MarkKind> = { needs_you: 'needs', blocked: 'conflict', active: 'halo', waiting: 'idle', quiet: 'hold' };
+const LEAD_ORDER: readonly ProjectLead[] = ['needs_you', 'blocked', 'active', 'waiting', 'delivered', 'quiet'];
 
 function Projects() {
   const { model } = useDashboard();
   const projects = model.projects.filter((p) => p.id !== null);
   const loose = model.projects.find((p) => p.id === null);
-  // 有动作的在前（等你 › 受阻 › 在做 › 等外部），同一档照快照的顺序；没动作的每个一行
-  const busy = projects.filter((p) => p.lead !== 'quiet').sort((a, b) => LEAD_ORDER[a.lead] - LEAD_ORDER[b.lead]);
+  // 有动作的在前（等你 › 受阻 › 在做 › 等外部 › 已交付），同一档照快照的顺序；没动作的每个一行
+  const busy = projects.filter((p) => p.lead !== 'quiet').sort((a, b) => LEAD_ORDER.indexOf(a.lead) - LEAD_ORDER.indexOf(b.lead));
   const quiet = projects.filter((p) => p.lead === 'quiet');
   const looseRows = loose ? rowsOf(loose) : [];
   return (
@@ -338,11 +294,9 @@ function ProjectCard({ project: p }: { project: ProjectModel }) {
         {project.stage ? <span className="chip">{project.stage}</span> : null}
         <Due at={project.due_at} />
         <UnreadMark section="projects" id={project.id} />
-        <MarkLabel kind={LEAD_MARK[p.lead]} tone={p.lead === 'needs_you' ? 'pending' : undefined}>
-          {PROJECT_LEAD_LABEL[p.lead]}
-        </MarkLabel>
+        <LeadMark lead={p.lead} />
       </header>
-      <div className="db-project-now">
+      <div>
         {project.summary ? <p className="db-project-sum">{project.summary}</p> : null}
         {project.next ? (
           <p className="db-project-next">
@@ -365,16 +319,16 @@ function ProjectCard({ project: p }: { project: ProjectModel }) {
 function ProjectWork({ project: p, rows }: { project: ProjectModel; rows: Row[] }) {
   const { href } = useDashboard();
   const hidden = rows.length - ROWS_SHOWN;
-  const count = (state: TaskState) => p.tasks.filter((t) => t.state === state && !p.blocked.includes(t)).length;
+  const { todo, paused, delivered, closed } = p.groups;
   const rest = [
-    [count('discovered'), '还没开始'],
-    [count('paused'), TASK_STATE_LABEL.paused],
-    [count('delivered'), TASK_STATE_LABEL.delivered],
-    [count('done'), TASK_STATE_LABEL.done],
+    [todo.length, '还没开始'],
+    [paused.length, TASK_STATE_LABEL.paused],
+    [delivered.length, TASK_STATE_LABEL.delivered],
+    [closed.filter((t) => t.state === 'done').length, TASK_STATE_LABEL.done],
   ].flatMap(([n, word]) => (n ? [`${word} ${n} 件`] : []));
   return (
     <div className="db-project-work">
-      <ul>{rows.slice(0, ROWS_SHOWN).map((r) => ('need' in r ? <DecidedRow key={r.need.key} need={r.need} /> : <WorkRow key={r.task.id} work={r} />))}</ul>
+      <ul>{rows.slice(0, ROWS_SHOWN).map((r) => ('ask' in r ? <AskedRow key={`${r.ask.kind}:${r.ask.id}`} ask={r.ask} /> : <WorkRow key={r.task.id} task={r.task} />))}</ul>
       {hidden > 0 || rest.length > 0 ? (
         <p className="db-rest">
           {hidden > 0 ? (
@@ -391,67 +345,39 @@ function ProjectWork({ project: p, rows }: { project: ProjectModel; rows: Row[] 
 }
 
 /** 项目里等你定的事只写标题，详细的在最上面。 */
-function DecidedRow({ need }: { need: Need }) {
-  const ctx = useDashboard();
-  const target = needTarget(need, ctx);
+function AskedRow({ ask }: { ask: Ask }) {
+  const { href } = useDashboard();
+  const to = askHref(ask, href);
   return (
     <li className="db-work is-needs">
       <MarkLabel kind="needs" tone="pending">
         等你定
       </MarkLabel>
-      <p className="db-work-title">{target ? <Link to={target.to}>{need.title}</Link> : need.title}</p>
+      <p className="db-work-title">{to ? <Link to={to}>{askTitle(ask)}</Link> : askTitle(ask)}</p>
       <span className="db-work-meta">
-        <Due at={need.due} />
+        <Due at={askDue(ask)} />
       </span>
     </li>
   );
 }
 
-interface Work {
-  task: DashboardTask;
-  /** 卡在哪、等什么；没卡着为 null。 */
-  why: ReactNode;
-  blocked: boolean;
-}
+type Row = { task: DashboardTask } | { ask: Ask };
 
-/** 等谁、等什么、从什么时候开始等，拼成一句。 */
-function waitingText(w: DashboardWaiting | null): string {
-  if (!w) return '等外部，没写在等什么';
-  return w.who && w.what ? `等${w.who}：${w.what}` : `等${w.who ?? w.what ?? '外部'}`;
-}
-
-type Row = Work | { need: Need };
-
-/** 一个项目要列出来的几行：等你定的（任务以外的）› 等你的任务 › 受阻的 › 在做的 › 等外部的，每件只出现一次。 */
+/** 一个项目要列出来的几行：等你定的 › 等你的任务 › 受阻的 › 在做的 › 等外部的，每件只出现一次。 */
 function rowsOf(p: ProjectModel): Row[] {
-  const seen = new Set<string>();
-  const out: Row[] = needsOf(p).flatMap((need) => (need.task ? [] : [{ need }]));
-  const add = (tasks: readonly DashboardTask[], blocked: boolean, why: (t: DashboardTask) => ReactNode) => {
-    for (const task of tasks) {
-      if (seen.has(task.id)) continue;
-      seen.add(task.id);
-      out.push({ task, blocked, why: why(task) });
-    }
-  };
-  add(p.needsYou, false, () => null);
-  add(p.blocked, true, (t) => <BlockedBy task={t} />);
-  add(p.active, false, (t) => (t.state === 'rework' ? t.summary : null));
-  add(p.waiting, false, (t) => waitingText(t.waiting_for));
-  return out;
+  const { blocked, active, waiting } = p.groups;
+  const mine = p.asks.flatMap((a) => (a.kind === 'task' ? [a.task] : []));
+  return [...p.asks.filter((a) => a.kind !== 'task').map((ask) => ({ ask })), ...[...mine, ...blocked, ...active, ...waiting].map((task) => ({ task }))];
 }
 
-/** 要等哪几件做完；快照里没有的那件只能写编号。 */
-function BlockedBy({ task }: { task: DashboardTask }) {
-  const { model } = useDashboard();
-  const names = openBlockers(task, model.tasks).map((id) => `「${model.tasks.get(id)?.title ?? id}」`);
-  return <>要等{names.join('、')}做完</>;
-}
-
-function WorkRow({ work: { task, why, blocked } }: { work: Work }) {
-  const { href } = useDashboard();
+function WorkRow({ task }: { task: DashboardTask }) {
+  const { model, href } = useDashboard();
+  const group = taskGroup(task, model.tasks);
+  // 卡在哪、等什么；没卡着的只有返工时说一句现状
+  const why = group === 'blocked' ? blockedText(task, model.tasks) : group === 'waiting' ? waitingText(task) : task.state === 'rework' ? task.summary : null;
   return (
-    <li className={`db-work${task.state === 'needs_you' ? ' is-needs' : ''}`}>
-      {blocked ? <MarkLabel kind="conflict">受阻</MarkLabel> : <TaskStateMark state={task.state} />}
+    <li className={`db-work${group === 'needs_you' ? ' is-needs' : ''}`}>
+      {group === 'blocked' ? <MarkLabel kind="conflict">受阻</MarkLabel> : <TaskStateMark state={task.state} />}
       <div className="db-work-title">
         <Link to={href({ view: 'tasks', task: task.id })}>{task.title}</Link>
         <UnreadMark section="tasks" id={task.id} />

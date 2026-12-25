@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { FULL_SNAPSHOT, MINIMAL_SNAPSHOT } from './fixture';
 import { allowTarget, bridgeMeta, readBridgeRequest } from './bridge';
-import { brokenSources, buildModel, isDashboardStale, materialFacts } from './model';
+import { askTarget, blockedText, brokenSources, buildModel, isDashboardStale, materialFacts, taskGroup, waitingText } from './model';
+import type { DashboardData, DashboardEntry } from './types';
 import { bjDateTime, bjDayLabel, bjRelative, dueLabel } from './time';
 import { canonicalJson, normalizeSnapshot, parseTime, validateSnapshot } from './validate';
 import type { DashboardPageRef, DashboardPendingPage } from './web';
@@ -103,7 +104,7 @@ describe('快照校验', () => {
     expect(r.ok && r.data.health.metrics).toEqual([{ label: '今天核对', value: '3' }, { label: '回复', value: '合计 2、结论 1' }]);
     expect(r.ok && r.data.health.sources).toMatchObject([
       { id: 'calendar', state: 'error', sections: [] },
-      { id: 'agenda', state: 'error', checked_at: '2026-01-15T01:30:00.000Z', detail: '超时', sections: ['agenda'] },
+      { id: 'agenda', label: '日程', state: 'error', checked_at: '2026-01-15T01:30:00.000Z', detail: '超时', sections: ['agenda'] },
       { id: 'mail', state: 'warn', sections: ['tasks'] },
     ]);
   });
@@ -138,28 +139,106 @@ describe('视图模型', () => {
       ['独立事项', 'needs_you'],
     ]);
     expect(m.totals).toEqual({ needsYou: 2, active: 2, blocked: 1, waiting: 1 });
-    expect(m.byId.get('photo-archive')!.blocked.map((t) => t.id)).toEqual(['photo-verify']);
+    expect(m.byId.get('photo-archive')!.groups.blocked.map((t) => t.id)).toEqual(['photo-verify']);
   });
 
   it('待处理的方案挂到关联的项目上；待决定已经写明页面的不重复；没人认领的归独立事项', () => {
     const q = (id: string, item: string | null): DashboardPendingPage => ({ id, slug: id, title: id, type: 'plan', item, approval: null });
     const refs = { 'photo-storage': page('pg_1'), 'blog-redesign': page('pg_item', { type: 'item', status: 'collected' }) };
     const m = buildModel(data, refs, [q('pg_1', 'photo-archive'), q('pg_2', 'blog-redesign'), q('pg_3', null)]);
-    expect(m.byId.get('photo-archive')!.pending).toEqual([]);
-    expect(m.byId.get('blog-redesign')!.pending.map((p) => p.id)).toEqual(['pg_2']);
+    const asks = (id: string | null) => (id === null ? m.projects.at(-1)! : m.byId.get(id)!).asks.map((a) => [a.kind, a.target?.id]);
+    expect(asks('photo-archive')).toEqual([['decision', 'pg_1']]);
+    expect(asks('blog-redesign')).toEqual([['plan', 'pg_2']]);
     expect(m.byId.get('blog-redesign')!.page?.id).toBe('pg_item');
     expect(m.byId.get('blog-redesign')!.lead).toBe('needs_you');
-    expect(m.projects.at(-1)!.pending.map((p) => p.id)).toEqual(['pg_3']);
+    expect(asks(null)).toEqual([['task', undefined], ['plan', 'pg_3']]);
+    expect(m.totals.needsYou).toBe(4);
+  });
+
+  it('批过的待决定不再算等你定，单独列着等 Agent 更新；快照说已了结、页面却还没批的，照样算', () => {
+    const plan: DashboardPendingPage = { id: 'pg_1', slug: 'photo-storage', title: '方案', type: 'plan', item: 'photo-archive', approval: null };
+    const project = (status: DashboardPageRef['status'], state: string, pending: DashboardPendingPage[]) => {
+      const d = structuredClone(data);
+      d.decisions[0]!.state = state;
+      return buildModel(d, { 'photo-storage': page('pg_1', { status }) }, pending).byId.get('photo-archive')!;
+    };
+    expect(project('reviewed', 'open', [])).toMatchObject({ asks: [], answered: [{ id: 'dc-storage', target: { id: 'pg_1', answered: true } }], lead: 'blocked' });
+    expect(project('pending', 'decided', [plan])).toMatchObject({ asks: [{ kind: 'plan', id: 'pg_1' }], answered: [], lead: 'needs_you' });
+    expect(project('pending', 'open', [plan]).asks).toHaveLength(1);
+  });
+
+  it('待决定、等你的任务用链接指着的方案，不再从待处理队列里单列一条', () => {
+    const plan = (slug: string): DashboardPendingPage => ({ id: `pg_${slug}`, slug, title: slug, type: 'plan', item: null, approval: null });
+    const d = structuredClone(data);
+    d.decisions[0] = { ...d.decisions[0]!, page: null, links: [{ label: '方案', url: null, page: 'x' }] };
+    d.tasks.find((t) => t.id === 'loose-domain')!.links = [{ label: '方案', url: null, page: 'y' }];
+    const m = buildModel(d, {}, [plan('x'), plan('y')]);
+    expect(m.projects.flatMap((p) => p.asks.map((a) => [a.kind, a.target?.id]))).toEqual([['decision', 'pg_x'], ['task', 'pg_y']]);
   });
 
   it('等你的任务已经有没定的待决定指着它时只算一次；那条决定了结后任务重新算进来', () => {
     const both = structuredClone(data);
     both.decisions[0]!.task_id = 'loose-domain';
+    const tasks = () => buildModel(both).projects.flatMap((p) => p.asks.flatMap((a) => (a.kind === 'task' ? [a.id] : [])));
     expect(buildModel(both).totals.needsYou).toBe(1);
-    expect(buildModel(both).projects.flatMap((p) => p.needsYou)).toEqual([]);
+    expect(tasks()).toEqual([]);
     both.decisions[0]!.state = 'done';
     expect(buildModel(both).totals.needsYou).toBe(1);
-    expect(buildModel(both).projects.flatMap((p) => p.needsYou.map((t) => t.id))).toEqual(['loose-domain']);
+    expect(tasks()).toEqual(['loose-domain']);
+  });
+
+  it('每条任务只归一组：被挡住的写着在做也算受阻，写明在等外面的谁时算等外部；件数就是各组的条数', () => {
+    const { data: d } = validateSnapshot({
+      ...MINIMAL_SNAPSHOT,
+      tasks: [
+        { id: 'a', title: 'a', state: 'running' },
+        { id: 'b', title: 'b', state: 'running', blocked_by: ['a'] },
+        { id: 'c', title: 'c', state: 'running', blocked_by: ['z'] },
+        { id: 'd', title: 'd', state: 'needs_you', blocked_by: ['a'] },
+        { id: 'e', title: 'e', state: 'discovered' },
+        { id: 'f', title: 'f', state: 'delivered' },
+        { id: 'g', title: 'g', state: 'paused' },
+        { id: 'h', title: 'h', state: 'waiting', blocked_by: ['a'] },
+        { id: 'i', title: 'i', state: 'waiting', blocked_by: ['a'], waiting_for: '卖家发货' },
+        { id: 'z', title: 'z', state: 'done', blocked_by: ['a'] },
+      ],
+      events: [],
+    }) as { data: DashboardData };
+    const m = buildModel(d);
+    expect(d.tasks.map((t) => taskGroup(t, m.tasks))).toEqual(['active', 'blocked', 'active', 'needs_you', 'todo', 'delivered', 'paused', 'blocked', 'waiting', 'closed']);
+    expect(m.totals).toEqual({ needsYou: 1, active: 2, blocked: 2, waiting: 1 });
+    expect(blockedText(d.tasks[1]!, m.tasks)).toBe('要等「a」做完');
+    expect(blockedText(d.tasks[0]!, m.tasks)).toBeNull();
+  });
+
+  it('只有已交付的任务时，项目写「已交付」，不写「暂无动作」', () => {
+    const d = structuredClone(data);
+    d.tasks = d.tasks.filter((t) => t.id === 'garden-probe').map((t) => ({ ...t, state: 'delivered' as const }));
+    expect(buildModel(d).byId.get('garden-sensor')!.lead).toBe('delivered');
+  });
+
+  it('等谁、等什么：只写了一个时只说那一个；什么都没写时说一声', () => {
+    const say = (state: 'waiting' | 'running', who: string | null, what: string | null) => waitingText({ state, waiting_for: { who, what, since: null } });
+    expect(say('waiting', '卖家', '发货')).toBe('等卖家：发货');
+    expect(say('running', null, '发货')).toBe('等发货');
+    expect(say('waiting', null, null)).toBe('等外部，没写在等什么');
+    expect(waitingText({ state: 'running', waiting_for: null })).toBeNull();
+  });
+
+  it('去哪里处理：先认 page，再认链接里或同名的待批方案，再认链接里的页面；汇报不算待批；都没有为 null', () => {
+    const refs = { 'photo-storage': page('pg_1'), old: page('pg_2', { status: 'collected' }), item: page('pg_3', { type: 'item', status: 'collected' }) };
+    const plan: DashboardPendingPage = { id: 'pg_9', slug: 'pick-font', title: 't', type: 'plan', item: null, approval: null };
+    const link = (p: string) => ({ label: p, url: null, page: p });
+    const at = (over: Partial<DashboardEntry>, r: Record<string, DashboardPageRef> = refs, q = [plan]) => askTarget({ ...data.decisions[0]!, page: null, ...over }, r, q);
+    expect(at({ page: 'photo-storage' })).toEqual({ id: 'pg_1', answered: false });
+    expect(at({ page: 'old' })).toEqual({ id: 'pg_2', answered: true });
+    expect(at({ page: 'item' })).toEqual({ id: 'pg_3', answered: false });
+    expect(at({ links: [link('pick-font')] }, {})?.id).toBe('pg_9');
+    expect(at({ id: 'pick-font' }, {})?.id).toBe('pg_9');
+    expect(at({ id: 'pick-font' }, {}, [{ ...plan, type: 'report' }])).toBeNull();
+    expect(at({ links: [link('item')] })?.id).toBe('pg_3');
+    expect(at({ links: [link('item'), link('pick-font')] })?.id).toBe('pg_9');
+    expect(at({ page: 'nowhere' })).toBeNull();
   });
 
   it('更新时间、材料变了不算实质变化，状态变了算', () => {

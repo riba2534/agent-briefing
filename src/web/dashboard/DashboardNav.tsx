@@ -1,9 +1,11 @@
 /** 工作台的分块导航：粘在顶栏下面，窄屏横着滑，当前这一块自动露出来。 */
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import type { HealthState } from '../../shared/dashboard/types';
+import { projectKey } from '../../shared/dashboard/model';
+import { HEALTH_LABEL } from '../../shared/dashboard/types';
 import { StatusMark } from '../ui/StatusChip';
 import { useDashboard } from './context';
+import { HEALTH_MARK } from './parts';
 import type { DashboardTab } from './url';
 
 const TABS: readonly { tab: Exclude<DashboardTab, 'custom' | 'project'>; label: string }[] = [
@@ -17,8 +19,6 @@ const TABS: readonly { tab: Exclude<DashboardTab, 'custom' | 'project'>; label: 
   { tab: 'health', label: '系统状态' },
 ];
 
-const HEALTH_WORD: Record<Exclude<HealthState, 'ok'>, string> = { warn: '有提醒', error: '有问题', unknown: '状态不明' };
-
 export interface DashboardNavProps {
   /** 正在显示的这一块。 */
   shown: DashboardTab;
@@ -31,7 +31,7 @@ export interface DashboardNavProps {
 export function DashboardNav({ shown, onCustom, note }: DashboardNavProps) {
   const { state, model, query, href } = useDashboard();
   const bar = useRef<HTMLDivElement>(null);
-  const project = shown === 'project' ? (model.projects.find((p) => (p.id ?? '-') === query.project)?.name ?? '项目') : null;
+  const project = shown === 'project' ? (model.projects.find((p) => projectKey(p.id) === query.project)?.name ?? '项目') : null;
 
   useLayoutEffect(() => {
     const el = bar.current;
@@ -62,8 +62,8 @@ export function DashboardNav({ shown, onCustom, note }: DashboardNavProps) {
             ) : null}
             {tab === 'health' && health ? (
               <>
-                <StatusMark kind={health === 'error' ? 'reject' : 'conflict'} />
-                <span className="sr-only">{HEALTH_WORD[health]}</span>
+                <StatusMark kind={HEALTH_MARK[health]} />
+                <span className="sr-only">{HEALTH_LABEL[health]}</span>
               </>
             ) : null}
           </Link>,

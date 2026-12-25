@@ -106,7 +106,7 @@
 .ds-ask .ds-facts,.ds-next.is-only{margin-bottom:5px}
 .ds-tell{color:var(--ink-2);font-size:var(--fs-xs);line-height:1.6}
 .ds-tell a{margin-left:8px;font-weight:560}
-.ds-reports{display:flex;flex-wrap:wrap;gap:4px 10px;margin:10px 2px 0;color:var(--ink-3);font-size:var(--fs-sm)}
+.ds-reports{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:10px 2px 0;color:var(--ink-3);font-size:var(--fs-sm)}
 .ds-group + .ds-reports{margin-top:var(--s-5)}
 
 /* ---------- 动态 ---------- */

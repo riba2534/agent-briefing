@@ -159,11 +159,11 @@ describe('发数据', () => {
     expect(JSON.stringify(log.posts[0])).not.toMatch(/secret|sp_1|\/api\/|token/);
   });
 
-  it('内容没变不重复发：换成内容一样的新对象、只是时间走了或又核对了一次，都不发', () => {
+  it('内容没变不重复发：只是时间走了、又核对了一次，不发', () => {
     const { ctx, log, session } = setup();
     session.request(hello);
     session.changed();
-    ctx.state = { ...state(), checkedAt: '2026-01-15T02:05:00.000Z' };
+    ctx.state = { ...ctx.state, checkedAt: '2026-01-15T02:05:00.000Z' };
     ctx.now = new Date('2026-01-15T02:05:30Z');
     session.changed();
     expect(log.posts).toHaveLength(1);

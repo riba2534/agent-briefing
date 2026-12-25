@@ -4,24 +4,11 @@
 import { createContext, useContext } from 'react';
 import type { DashboardModel } from '../../shared/dashboard/model';
 import type { DashboardData, DashboardSection } from '../../shared/dashboard/types';
-import type { DashboardFallback, DashboardPageRef, DashboardPendingPage, DashboardRead, DashboardTemplateRef } from '../../shared/dashboard/web';
+import type { DashboardResponse } from '../../shared/dashboard/web';
 import type { DashboardQuery } from './url';
 
-/** 合并好的工作台：增量更新时没变的节保持同一个对象，界面不用重画。 */
-export interface DashboardState {
-  slug: string;
-  revision: number;
-  checkedAt: string | null;
-  updatedAt: string | null;
-  data: DashboardData;
-  fallback: Partial<Record<DashboardSection, DashboardFallback>>;
-  unread: Partial<Record<DashboardSection, string[]>>;
-  read: DashboardRead | null;
-  refs: Record<string, DashboardPageRef>;
-  pending: DashboardPendingPage[];
-  eventsCursor: string | null;
-  template: DashboardTemplateRef | null;
-}
+/** 合并好的工作台：字段同 DashboardResponse，各节合成整份的 data；增量更新时没变的节保持同一个对象，界面不用重画。 */
+export type DashboardState = Omit<DashboardResponse, 'serverNow' | 'parts'> & { data: DashboardData };
 
 export interface DashboardContextValue {
   spaceId: string;

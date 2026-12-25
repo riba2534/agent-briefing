@@ -1,13 +1,14 @@
 /** 自动代办：按类型列出对象、依据和证据。 */
+import { ownerProject } from '../../../shared/dashboard/model';
 import { entryWord, isOpenEntry, type DashboardEntry } from '../../../shared/dashboard/types';
 import { useDashboard } from '../context';
 import { Block, Links, Nothing, Time, UnreadMark } from '../parts';
-import { groupActions, ownerProject } from './lib';
+import { groupActions } from './lib';
 import { Choices, Fact, More, NoMatch, ProjectName } from './rows';
 
 function ActionRow({ action: a }: { action: DashboardEntry }) {
   const { model } = useDashboard();
-  const project = ownerProject(a, model);
+  const project = ownerProject(a, model.byId);
   return (
     <li className="ds-action" data-action={a.id}>
       <div className="ds-main">
@@ -69,15 +70,7 @@ export function ActionsView() {
             <h3>{g.kind}</h3>
             <span className="ds-quiet">{g.items.length} 件</span>
           </header>
-          <More items={g.items} first={20}>
-            {(items) => (
-              <ul className="ds-list">
-                {items.map((a) => (
-                  <ActionRow key={a.id} action={a} />
-                ))}
-              </ul>
-            )}
-          </More>
+          <More items={g.items} first={20} row={(a) => <ActionRow key={a.id} action={a} />} />
         </section>
       ))}
     </Block>

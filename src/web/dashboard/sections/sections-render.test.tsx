@@ -288,7 +288,11 @@ describe('待决定', () => {
     const none = item(view({ state: {} }), 'data-ask="dc-storage"');
     expect(none).toContain('在和 Agent 的对话里告诉它');
     expect(none).not.toContain('去处理');
-    const done = item(view({ state: { refs: { 'photo-storage': { ...REFS['photo-storage']!, status: 'reviewed' } } } }), 'data-ask="dc-storage"');
+    const reviewed = view({ state: { refs: { 'photo-storage': { ...REFS['photo-storage']!, status: 'reviewed' } } } });
+    // 不算在件数里，收在下面
+    expect(reviewed.indexOf('你已处理，等 Agent 更新')).toBeLessThan(reviewed.indexOf('data-ask="dc-storage"'));
+    const done = item(reviewed, 'data-ask="dc-storage"');
+    expect(done).toContain('已处理');
     expect(done).toContain('你已经处理过，等 Agent 更新');
     expect(done).not.toContain('去处理');
   });

@@ -4,22 +4,20 @@ import { z } from 'zod';
 import type { AppDeps, AppEnv } from '../context';
 import { getOwnedSpace } from '../auth/access';
 import { currentUser, requireUser } from '../auth/session';
-import type { DashboardRow } from '../dashboards/store';
 import {
   createTemplate,
   issueDashboardUrl,
   listTemplates,
   publishTemplate,
-  requireDashboard,
   requireTemplate,
   templateInputSchema,
   templateVersionField,
   templateWarnings,
   type TemplateRow,
 } from '../dashboards/templates';
-import { bodyObject, readJson } from '../lib/validate';
+import { requireDashboard, type DashboardRow } from '../dashboards/store';
+import { bodyObject, boolParam, readJson } from '../lib/validate';
 import { parsePositiveInt } from '../pages/common';
-import { boolParam } from './agent-api';
 import type {
   CreateDashboardTemplateResponse,
   DashboardTemplateDetailResponse,

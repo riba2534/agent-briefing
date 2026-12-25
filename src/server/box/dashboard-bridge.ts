@@ -20,18 +20,15 @@
  *
  * 这是放进 <script> 里的源码，不能出现 </script 和 <!--。
  */
-import { BRIDGE_TYPE, type BridgeTarget } from '../../shared/dashboard/bridge';
+import { BRIDGE_TARGET_KINDS, BRIDGE_TYPE } from '../../shared/dashboard/bridge';
 import { scriptJson } from './document';
 
-/** 能请页面打开的几种东西，也是 data-open-* 属性的后半截。 */
-const OPEN_KINDS: readonly BridgeTarget['kind'][] = ['project', 'task', 'view', 'page', 'url'];
-
 /** 带 data-open-* 属性的元素。 */
-export const OPEN_SELECTOR = OPEN_KINDS.map((k) => `[data-open-${k}]`).join(',');
+export const OPEN_SELECTOR = BRIDGE_TARGET_KINDS.map((k) => `[data-open-${k}]`).join(',');
 
 export const DASHBOARD_BRIDGE_SCRIPT = String.raw`(function(){
 'use strict';
-var TYPE=${scriptJson(BRIDGE_TYPE)},KINDS=${scriptJson(OPEN_KINDS)},OPEN=${scriptJson(OPEN_SELECTOR)};
+var TYPE=${scriptJson(BRIDGE_TYPE)},KINDS=${scriptJson(BRIDGE_TARGET_KINDS)},OPEN=${scriptJson(OPEN_SELECTOR)};
 var host=window.parent,fns=[],skew=0,running=0,ready=false,failed=false;
 function post(m){m.type=TYPE;host.postMessage(m,'*')}
 function done(){if(!ready&&!failed){ready=true;post({op:'ready'})}}

@@ -7,7 +7,6 @@ import {
   createTemplate,
   listTemplates,
   publishTemplate,
-  requireDashboard,
   requireTemplate,
   TEMPLATE_MAX_BYTES,
   templateInputSchema,
@@ -16,11 +15,11 @@ import {
   templateWarnings,
   type TemplateRow,
 } from '../dashboards/templates';
+import { requireDashboard } from '../dashboards/store';
 import { ApiError, badRequest } from '../lib/errors';
-import { bodyObject } from '../lib/validate';
+import { bodyObject, boolParam } from '../lib/validate';
 import { decodeUtf8, readCapped, requestContentType, requestEncoding } from '../pages/body';
 import { assertKeyActive, parsePositiveInt } from '../pages/common';
-import { boolParam } from './agent-api';
 import type { AgentGuards } from './agent-dashboards';
 
 /** 请求体的上限：模板放进 JSON 要转义（引号、换行，有的库把 < 写成 \u003c），给到正文上限的 4 倍；正文本身另按 512 KiB 检查。 */

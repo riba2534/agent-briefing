@@ -33,17 +33,23 @@ function dayGap(a: string, b: string): number {
   return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
 }
 
-/** 一天的说法：今天、明天、昨天；别的写「1 月 15 日 周四」，不是今年的带年份。 */
-export function bjDayLabel(day: string, now: Date): string {
+/** 一天的两种说法：word 是今天、明天、昨天，别的日子为 null；date 是「1 月 15 日 周四」，不是今年的带年份。 */
+export function bjDayParts(day: string, now: Date): { word: string | null; date: string } {
   const today = bjDay(now.toISOString());
   const gap = dayGap(today, day);
-  if (Number.isNaN(gap)) return day;
-  if (gap === 0) return '今天';
-  if (gap === 1) return '明天';
-  if (gap === -1) return '昨天';
+  if (Number.isNaN(gap)) return { word: null, date: day };
   const d = new Date(`${day}T00:00:00Z`);
   const year = day.slice(0, 4) === today.slice(0, 4) ? '' : `${d.getUTCFullYear()} 年 `;
-  return `${year}${d.getUTCMonth() + 1} 月 ${d.getUTCDate()} 日 ${WEEKDAY[d.getUTCDay()]}`;
+  return {
+    word: gap === 0 ? '今天' : gap === 1 ? '明天' : gap === -1 ? '昨天' : null,
+    date: `${year}${d.getUTCMonth() + 1} 月 ${d.getUTCDate()} 日 ${WEEKDAY[d.getUTCDay()]}`,
+  };
+}
+
+/** 一天的说法：今天、明天、昨天；别的写日期。 */
+export function bjDayLabel(day: string, now: Date): string {
+  const { word, date } = bjDayParts(day, now);
+  return word ?? date;
 }
 
 /** 刚刚、n 分钟前、今天 10:42、昨天 09:12、01-15 10:00、2025-11-20 10:00。将来的时间写日期加钟点。 */

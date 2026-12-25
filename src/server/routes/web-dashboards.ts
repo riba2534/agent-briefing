@@ -6,7 +6,7 @@ import { getOwnedSpace } from '../auth/access';
 import { currentUser, requireUser } from '../auth/session';
 import { pageOfEvents, parseEventsQuery } from '../dashboards/events';
 import { markRead } from '../dashboards/reads';
-import { dashboardNotFound, findDashboard, type DashboardRow } from '../dashboards/store';
+import { requireDashboard, type DashboardRow } from '../dashboards/store';
 import { dashboardForWeb, pageRefs } from '../dashboards/view';
 import { badRequest } from '../lib/errors';
 import { bodyObject, readJson } from '../lib/validate';
@@ -20,10 +20,7 @@ export function webDashboardRoutes(deps: AppDeps): Hono<AppEnv> {
 
   const ownedDashboard = (c: Context<AppEnv>): DashboardRow => {
     const space = getOwnedSpace(deps.db, currentUser(c), c.req.param('spaceId') ?? '');
-    const slug = c.req.param('slug') ?? '';
-    const row = findDashboard(deps.db, space.id, slug);
-    if (!row) throw dashboardNotFound(deps, slug);
-    return row;
+    return requireDashboard(deps, space.id, c.req.param('slug') ?? '');
   };
 
   app.get(base, requireUser, (c) => {

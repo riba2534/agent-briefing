@@ -57,6 +57,11 @@ describe('合并响应', () => {
     expect(b.data).toBe(a.data);
   });
 
+  it('什么都没变：返回同一个对象', () => {
+    const a = mergeResponse(null, response());
+    expect(mergeResponse(a, clone(response({ parts: {} })))).toBe(a);
+  });
+
   it('服务器恢复了更早的备份（revision 变小）：整份换成服务器上的，已读也按它的', () => {
     const a = applyRead(mergeResponse(null, response({ revision: 5 })), { revision: 5, at: '2026-01-15T02:03:00.000Z' });
     const b = mergeResponse(a, response({ revision: 4 }));
@@ -137,6 +142,18 @@ describe('什么时候取、结果用不用', () => {
     expect(calls.map((c) => c.query)).toEqual(['', '?since=3']);
     await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 1);
     expect(calls).toHaveLength(2);
+  });
+
+  it('取回来什么都没变：不通知页面，界面不重画；核对时间变了才通知', async () => {
+    await calls[0]!.ok(response());
+    const heard = vi.fn();
+    feed.subscribe(heard);
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await calls[1]!.ok(response({ parts: {}, serverNow: '2026-01-15T02:03:20.000Z' }));
+    expect(heard).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await calls[2]!.ok(response({ parts: {}, checkedAt: '2026-01-15T02:03:30.000Z' }));
+    expect(heard).toHaveBeenCalledTimes(1);
   });
 
   it('页面看不见时停，看得见了接着走', async () => {

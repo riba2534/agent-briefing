@@ -79,6 +79,20 @@ export class Db {
     }
   }
 
+  /** 在事务里跑完 fn，然后整个退掉，返回它的结果：只校验（dry_run）和真写走同一段代码，库里什么都不留。 */
+  rehearse<T>(fn: () => T): T {
+    const undo: { result?: T } = {};
+    try {
+      this.tx(() => {
+        undo.result = fn();
+        throw undo;
+      });
+    } catch (err) {
+      if (err !== undo) throw err;
+    }
+    return undo.result as T;
+  }
+
   close(): void {
     this.statements.clear();
     this.raw.close();

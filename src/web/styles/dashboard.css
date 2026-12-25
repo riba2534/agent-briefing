@@ -218,6 +218,8 @@
 
 /* 触屏：能点的至少 44px 高。行内的标题链接把点击区域撑开，外观不变 */
 html[data-input="touch"] .db-page{--db-nav-h:60px}
+/* 这句话折成两行时，上下两行的点击区域不能叠在一起 */
+html[data-input="touch"] .db-says{line-height:44px}
 html[data-input="touch"] .db-arrived button{height:44px}
 html[data-input="touch"] :is(.db-work,.db-quiet li){padding-block:12px}
 html[data-input="touch"] .db-project-work{margin-top:-11px}

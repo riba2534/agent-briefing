@@ -134,7 +134,7 @@ export function createFrameSession(host: FrameHost): FrameSession {
   let ready = false;
   let greetedAt = Number.NEGATIVE_INFINITY;
   let openedAt = Number.NEGATIVE_INFINITY;
-  let sent: { data: DashboardData; dataText: string; metaText: string } | null = null;
+  let sent: { data: DashboardData; metaText: string } | null = null;
 
   const fail = (reason: string) => {
     if (over) return;
@@ -150,9 +150,9 @@ export function createFrameSession(host: FrameHost): FrameSession {
     // now 一直在变，内容没变时不为它重画；过没过时看 stale，它变了会发
     const { now: _now, ...rest } = meta;
     const metaText = JSON.stringify(rest);
-    const dataText = sent?.data === data ? sent.dataText : JSON.stringify(data);
-    const same = sent !== null && sent.metaText === metaText && sent.dataText === dataText;
-    sent = { data, dataText, metaText };
+    // 内容没变的节、整份数据都保持同一个对象（data.ts 的 mergeResponse），比引用就够
+    const same = sent !== null && sent.metaText === metaText && sent.data === data;
+    sent = { data, metaText };
     if (force || !same) host.post({ type: BRIDGE_TYPE, op: 'data', data, meta });
   };
 

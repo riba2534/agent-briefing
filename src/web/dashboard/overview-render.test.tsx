@@ -79,6 +79,13 @@ describe('概览：一句话和等你定的事', () => {
     expect(needs).toMatch(/href="\/s\/sp_1\/dashboard\/work-progress\?view=tasks&amp;task=loose-domain"[^>]*>看这件事</);
   });
 
+  it('那一页已经批过：不再算等你定，数字、列表、项目里都没有它', () => {
+    const html = render(state(FULL_SNAPSHOT, { refs: { 'photo-storage': { ...REFS['photo-storage']!, status: 'reviewed' } } }));
+    expect(text(cut(html, '<p class="db-says"', '</p>'))).toMatch(/^1 件等你定/);
+    expect(html).not.toContain('旧硬盘上的照片要不要删');
+    expect(cut(html, 'data-lead="blocked"', '</article>')).toContain('家庭照片归档');
+  });
+
   it('页面解析不到时不给死链接，说在对话里告诉 Agent；待批的方案也列，汇报不列', () => {
     const s = state(FULL_SNAPSHOT, {
       pending: [

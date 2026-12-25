@@ -12,7 +12,6 @@ export interface DashboardRow {
   id: string;
   space_id: string;
   slug: string;
-  created_at: string;
   /** 现在用的自定义视图是第几版；null 用默认视图。 */
   template_version: number | null;
   /** 内容变化的次数；0 表示还没有快照。 */
@@ -20,15 +19,13 @@ export interface DashboardRow {
   content_hash: string | null;
   checked_at: string | null;
   updated_at: string | null;
-  key_id: string | null;
-  key_name: string | null;
 }
 
 /** 一个空间最多几个工作台。 */
 export const DASHBOARDS_PER_SPACE_MAX = 20;
 
 /** 不读 data：它可能有 1 MiB，要用时再单独取（见 readSnapshotData）。 */
-const COLUMNS = 'id, space_id, slug, created_at, template_version, revision, content_hash, checked_at, updated_at, key_id, key_name';
+const COLUMNS = 'id, space_id, slug, template_version, revision, content_hash, checked_at, updated_at';
 
 export function findDashboard(db: Db, spaceId: string, slug: string): DashboardRow | undefined {
   return db.get<DashboardRow>(`SELECT ${COLUMNS} FROM dashboards WHERE space_id = ? AND slug = ?`, spaceId, slug);
@@ -49,6 +46,13 @@ export function dashboardNotFound(deps: AppDeps, slug: string): ApiError {
     hint: `用 PUT /api/v1/dashboards/${SLUG_RE.test(slug) ? slug : '<slug>'}/snapshot 发第一份快照就会建好`,
     docs: guideUrl(deps, 'dashboard'),
   });
+}
+
+/** 这个空间里的工作台；没有时 404。 */
+export function requireDashboard(deps: AppDeps, spaceId: string, slug: string): DashboardRow {
+  const dashboard = findDashboard(deps.db, spaceId, slug);
+  if (!dashboard) throw dashboardNotFound(deps, slug);
+  return dashboard;
 }
 
 export function assertDashboardSlug(deps: AppDeps, slug: string): void {

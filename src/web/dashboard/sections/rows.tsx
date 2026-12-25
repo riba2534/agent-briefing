@@ -4,10 +4,10 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { isOpenTask, openBlockers, type ProjectModel } from '../../../shared/dashboard/model';
-import { bjClock, bjDateTime, bjDayLabel, elapsedText } from '../../../shared/dashboard/time';
-import { entryWord, isOpenEntry, type DashboardEntry, type DashboardEvent, type DashboardTask } from '../../../shared/dashboard/types';
-import type { DashboardPendingPage } from '../../../shared/dashboard/web';
+import { blockedText, isOpenTask, ownerProject, pageRef, projectKey, waitingText, type Ask, type AskTarget, type ProjectModel } from '../../../shared/dashboard/model';
+import { bjClock, bjDateTime, bjDayLabel, bjDayParts, elapsedText } from '../../../shared/dashboard/time';
+import { entryWord, EVENT_KIND_LABEL, isOpenEntry, type DashboardEntry, type DashboardEvent, type DashboardTask } from '../../../shared/dashboard/types';
+import { EVENTS_QUERY_MAX, type DashboardPendingPage } from '../../../shared/dashboard/web';
 import { IconCaretDown, IconCaretRight, IconSearch, IconSparkle } from '../../components/icons';
 import { ApprovalChips } from '../../live/project';
 import { pageHref, spaceHref } from '../../pages/lib/space-view';
@@ -16,7 +16,7 @@ import { eventChange } from '../changes';
 import { useDashboard } from '../context';
 import { Due, Links, PageLink, TaskStateMark, Time, UnreadMark } from '../parts';
 import type { EventFeed } from './feed';
-import { askTarget, dayDate, groupByDay, NONE, ownerProject, pendingPlans, projectKey, waitingText, type AgendaSlot, type Material } from './lib';
+import { groupByDay, NO_OWNER, type AgendaSlot, type Material } from './lib';
 import '../../styles/dashboard-sections.css';
 
 /* ---------------- 小部件 ---------------- */
@@ -47,19 +47,50 @@ export function Fold({ label, count, open = false, children }: { label: string; 
   );
 }
 
-/** 先显示几条，剩下的点一下再看。 */
-export function More<T>({ items, first, step = 30, children }: { items: readonly T[]; first: number; step?: number; children: (shown: readonly T[]) => ReactNode }) {
+/** 每次再看几条。 */
+const MORE_STEP = 30;
+
+/** 一列内容，先显示 first 条，剩下的点一下再看。 */
+export function More<T>({ items, first, row }: { items: readonly T[]; first: number; row: (item: T) => ReactNode }) {
   const [shown, setShown] = useState(first);
   const rest = items.length - shown;
   return (
     <>
-      {children(items.slice(0, shown))}
+      <ul className="ds-list">{items.slice(0, shown).map(row)}</ul>
       {rest > 0 ? (
-        <button type="button" className="btn sm ds-more" onClick={() => setShown(shown + step)}>
-          再看 {Math.min(step, rest)} 条
-          {rest > step ? <span className="n">还有 {rest} 条</span> : null}
+        <button type="button" className="btn sm ds-more" onClick={() => setShown(shown + MORE_STEP)}>
+          再看 {Math.min(MORE_STEP, rest)} 条
+          {rest > MORE_STEP ? <span className="n">还有 {rest} 条</span> : null}
         </button>
       ) : null}
+    </>
+  );
+}
+
+/** 一块里按项目分出来的一组：项目名链接到详情，旁边写有几件。 */
+export function ProjectGroup({ project: p, count, stage = false, children }: { project: ProjectModel; count: string; stage?: boolean; children: ReactNode }) {
+  const { href } = useDashboard();
+  return (
+    <section className="ds-group" aria-label={p.name}>
+      <header className="ds-group-head">
+        <h3>
+          <Link to={href({ project: projectKey(p.id) })}>{p.name}</Link>
+        </h3>
+        {stage && p.project?.stage ? <span className="chip">{p.project.stage}</span> : null}
+        <span className="ds-quiet">{count}</span>
+      </header>
+      {children}
+    </section>
+  );
+}
+
+/** 一天的标题：「今天 12 月 26 日 周六」「12 月 28 日 周一」。 */
+export function DayName({ day }: { day: string }) {
+  const { word, date } = bjDayParts(day, useDashboard().now);
+  return (
+    <>
+      {word ?? date}
+      {word ? <span className="ds-quiet">{date}</span> : null}
     </>
   );
 }
@@ -79,8 +110,6 @@ export function ProjectName({ id }: { id: string | null }) {
 
 /** 输入停这么久再查。 */
 const SEARCH_PAUSE_MS = 300;
-/** 动态接口的 q 最多这么长。 */
-const SEARCH_MAX = 200;
 
 /** 搜索框：停一会儿才写进地址；中文输入法选字的过程中不查。 */
 export function SearchBox({ label, value, onChange }: { label: string; value: string; onChange: (q: string) => void }) {
@@ -115,7 +144,7 @@ export function SearchBox({ label, value, onChange }: { label: string; value: st
         className="input"
         aria-label={label}
         placeholder={label}
-        maxLength={SEARCH_MAX}
+        maxLength={EVENTS_QUERY_MAX}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onCompositionStart={() => setComposing(true)}
@@ -251,21 +280,20 @@ function Blocker({ id }: { id: string }) {
 
 /** 收起时就要看到的一句：被谁挡住，或者在等谁、等了多久、下次什么时候问。 */
 function HoldLine({ task }: { task: DashboardTask }) {
-  const { state, model, now } = useDashboard();
+  const { model, now } = useDashboard();
   if (!isOpenTask(task)) return null;
-  const blockers = openBlockers(task, model.tasks);
-  const waiting = blockers.length > 0 && !task.waiting_for ? null : waitingText(task);
+  const blocked = blockedText(task, model.tasks);
+  const waiting = blocked && !task.waiting_for ? null : waitingText(task);
   const since = task.waiting_for?.since ?? null;
   const next = task.next_check_at;
-  const mine = task.state === 'needs_you';
-  if (blockers.length === 0 && !waiting && !since && !mine && !(task.state === 'waiting' && next)) return null;
+  if (!blocked && !waiting && !since && !(task.state === 'waiting' && next)) return null;
   const late = next !== null && Date.parse(next) < now.getTime();
   return (
     <span className="ds-hold">
-      {blockers.length > 0 ? (
+      {blocked ? (
         <span>
           <span className="db-k">受阻</span>
-          要等{blockers.map((id) => `「${model.tasks.get(id)?.title ?? id}」`).join('、')}做完
+          {blocked}
         </span>
       ) : null}
       {waiting ? <span>{waiting}</span> : null}
@@ -276,14 +304,14 @@ function HoldLine({ task }: { task: DashboardTask }) {
           <Time at={next} />
         </span>
       ) : null}
-      {mine ? <span className="ds-quiet">{askTarget(task, state.refs, state.pending) ? '有页面可以处理，展开看' : '在和 Agent 的对话里告诉它'}</span> : null}
     </span>
   );
 }
 
 /** 一条任务：收起时看得到状态、现在怎样、卡在哪、谁在做、多久前更新；展开看下一步、依赖和证据。 */
 export function TaskRow({ task, rows, showProject = false }: { task: DashboardTask; rows: TaskRows; showProject?: boolean }) {
-  const { state, model } = useDashboard();
+  const { model } = useDashboard();
+  const ask = task.state === 'needs_you' ? model.projects.flatMap((p) => p.asks).find((a) => a.kind === 'task' && a.id === task.id) : undefined;
   return (
     <li className={`ds-task${rows.flash === task.id ? ' is-target' : ''}`} id={taskDomId(task.id)} data-task={task.id} tabIndex={-1}>
       <details open={rows.isOpen(task.id)} onToggle={(e) => rows.toggle(task.id, e.currentTarget.open)}>
@@ -298,6 +326,7 @@ export function TaskRow({ task, rows, showProject = false }: { task: DashboardTa
             </span>
             {task.summary ? <span className="ds-line">{task.summary}</span> : null}
             <HoldLine task={task} />
+            {ask ? <span className="ds-quiet">{ask.target ? '有页面可以处理，展开看' : TELL_AGENT}</span> : null}
           </span>
           {/* 够宽时单独一列；窄了只在没写现状时显示，其余在展开以后的「下一步」里 */}
           {task.next ? (
@@ -331,7 +360,7 @@ export function TaskRow({ task, rows, showProject = false }: { task: DashboardTa
             ) : null}
             {showProject ? (
               <Fact label="项目">
-                <ProjectName id={ownerProject(task, model)} />
+                <ProjectName id={ownerProject(task, model.byId)} />
               </Fact>
             ) : null}
             <Fact label="谁在做">{task.owner ?? <span className="ds-quiet">没写</span>}</Fact>
@@ -348,9 +377,9 @@ export function TaskRow({ task, rows, showProject = false }: { task: DashboardTa
                 <Links links={task.links} />
               </Fact>
             ) : null}
-            {task.state === 'needs_you' && askTarget(task, state.refs, state.pending) ? (
+            {ask?.target ? (
               <Fact label="怎么处理">
-                <AskWhere ask={task} />
+                <AskWhere target={ask.target} />
               </Fact>
             ) : null}
           </dl>
@@ -372,11 +401,12 @@ export function TaskList({ tasks, rows, showProject }: { tasks: readonly Dashboa
 
 /* ---------------- 等你定的 ---------------- */
 
+/** 没有页面可去的事在哪里答复。 */
+const TELL_AGENT = '在和 Agent 的对话里告诉它';
+
 /** 去处理的地方。没有页面可去时说清楚在哪里答复；网站上没有任何同意、执行的按钮。 */
-function AskWhere({ ask }: { ask: DashboardEntry | DashboardTask }) {
-  const { state } = useDashboard();
-  const target = askTarget(ask, state.refs, state.pending);
-  if (!target) return <span className="ds-tell">在和 Agent 的对话里告诉它</span>;
+function AskWhere({ target }: { target: AskTarget | null }) {
+  if (!target) return <span className="ds-tell">{TELL_AGENT}</span>;
   if (target.answered) {
     return (
       <span className="ds-tell">
@@ -393,15 +423,19 @@ function AskWhere({ ask }: { ask: DashboardEntry | DashboardTask }) {
 }
 
 /** 一条待决定：要定什么、建议、影响、依据、截止，去哪里处理。 */
-export function DecisionRow({ decision: d }: { decision: DashboardEntry }) {
+function DecisionRow({ ask: { entry: d, target } }: { ask: Extract<Ask, { kind: 'decision' }> }) {
   const { model, href } = useDashboard();
   const task = d.task_id === null ? undefined : model.tasks.get(d.task_id);
   return (
     <li className="ds-row ds-ask" data-ask={d.id}>
       <span className="ds-state">
-        <MarkLabel kind="needs" tone="pending">
-          等你定
-        </MarkLabel>
+        {target?.answered ? (
+          <MarkLabel kind="done">已处理</MarkLabel>
+        ) : (
+          <MarkLabel kind="needs" tone="pending">
+            等你定
+          </MarkLabel>
+        )}
       </span>
       <div className="ds-main">
         <h4 className="ds-title">
@@ -432,9 +466,9 @@ export function DecisionRow({ decision: d }: { decision: DashboardEntry }) {
           </Fact>
         ) : null}
       </dl>
-      <div className="ds-side ds-ask-side">
+      <div className="ds-side">
         <Due at={d.due_at} />
-        <AskWhere ask={d} />
+        <AskWhere target={target} />
       </div>
     </li>
   );
@@ -454,10 +488,8 @@ function PlanRow({ plan }: { plan: DashboardPendingPage }) {
         {plan.approval ? <ApprovalChips approval={plan.approval} /> : null}
         {plan.approval?.target ? <p className="ds-text">{plan.approval.target}</p> : null}
       </div>
-      <div className="ds-side ds-ask-side">
-        <Link className="btn sm primary" to={pageHref(plan.id)}>
-          去处理
-        </Link>
+      <div className="ds-side">
+        <AskWhere target={{ id: plan.id, answered: false }} />
       </div>
     </li>
   );
@@ -476,34 +508,27 @@ export function ReportsLine({ reports }: { reports: readonly DashboardPendingPag
   );
 }
 
-/** 一个项目里等你定的三类：没了结的待决定、待批的方案、等你的任务。条数和 totals.needsYou 对得上。 */
-export function AskList({ project, rows }: { project: ProjectModel; rows: TaskRows }) {
+/** 几件等你定的事：待决定、待批的方案、等你的任务，各用各的行。 */
+export function AskList({ asks, rows }: { asks: readonly Ask[]; rows: TaskRows }) {
   return (
-    <ul className="ds-list ds-asks">
-      {project.decisions.map((d) => (
-        <DecisionRow key={`d:${d.id}`} decision={d} />
-      ))}
-      {pendingPlans(project).map((p) => (
-        <PlanRow key={`p:${p.id}`} plan={p} />
-      ))}
-      {project.needsYou.map((t) => (
-        <TaskRow key={`t:${t.id}`} task={t} rows={rows} />
-      ))}
+    <ul className="ds-list">
+      {asks.map((a) => {
+        const key = `${a.kind}:${a.id}`;
+        if (a.kind === 'decision') return <DecisionRow key={key} ask={a} />;
+        return a.kind === 'plan' ? <PlanRow key={key} plan={a.plan} /> : <TaskRow key={key} task={a.task} rows={rows} />;
+      })}
     </ul>
   );
 }
 
 /* ---------------- 动态 ---------------- */
 
-/** 动态种类的圆点；别的种类用默认的灰点。 */
-const KIND_DOT = new Set(['progress', 'result', 'decision', 'blocker', 'correction']);
-
 function EventRow({ event: e, refs, showProject }: { event: DashboardEvent; refs: EventFeed['refs']; showProject: boolean }) {
   const { model, href } = useDashboard();
   const task = e.task_id === null ? undefined : model.tasks.get(e.task_id);
-  const project = ownerProject(e, model);
+  const project = ownerProject(e, model.byId);
   return (
-    <li className={`ds-event${KIND_DOT.has(e.kind) ? ` k-${e.kind}` : ''}`} data-event={e.id}>
+    <li className={`ds-event${Object.hasOwn(EVENT_KIND_LABEL, e.kind) ? ` k-${e.kind}` : ''}`} data-event={e.id}>
       <time className="ds-clock" dateTime={e.at} title={`${bjDateTime(e.at)}（北京时间）`}>
         {bjClock(e.at)}
       </time>
@@ -559,13 +584,11 @@ export function EventDays({ events, refs, divider = null, showProject = true }: 
             ))}
           </ol>
         );
-        const label = bjDayLabel(day, now);
         return (
-          <section key={day} className="ds-day" aria-label={label}>
+          <section key={day} className="ds-day" aria-label={bjDayLabel(day, now)}>
             {cut === 0 ? line : null}
             <h3 className="ds-day-name">
-              {label}
-              {label.includes('月') ? null : <span className="ds-quiet">{dayDate(day)}</span>}
+              <DayName day={day} />
             </h3>
             <div>
               {cut > 0 ? (
@@ -625,8 +648,8 @@ export function StateWord({ entry }: { entry: DashboardEntry }) {
 export function AgendaRow({ slot, showProject = true, withDay = false }: { slot: AgendaSlot; showProject?: boolean; withDay?: boolean }) {
   const { model, now } = useDashboard();
   const e = slot.entry;
-  const project = ownerProject(e, model);
-  const day = withDay && slot.day && !slot.when.includes('月') ? `${bjDayLabel(slot.day, now)} ` : '';
+  const project = ownerProject(e, model.byId);
+  const day = withDay && slot.day && !slot.dated ? `${bjDayLabel(slot.day, now)} ` : '';
   return (
     <li className={`ds-slot${slot.over ? ' is-over' : ''}`} data-agenda={e.id}>
       <p className="ds-slot-when">
@@ -654,7 +677,7 @@ export function AgendaRow({ slot, showProject = true, withDay = false }: { slot:
 export function CommitmentRow({ entry: c, showProject = true }: { entry: DashboardEntry; showProject?: boolean }) {
   const { model } = useDashboard();
   const open = isOpenEntry(c);
-  const project = ownerProject(c, model);
+  const project = ownerProject(c, model.byId);
   return (
     <li className={`ds-slot${open ? '' : ' is-over'}`} data-commitment={c.id}>
       <p className="ds-slot-when">
@@ -690,7 +713,7 @@ export function MaterialRow({ material: m }: { material: Material }) {
   const { state } = useDashboard();
   const { link } = m;
   const inner = link.page !== null || link.url === null;
-  const ref = link.page !== null && Object.hasOwn(state.refs, link.page) ? state.refs[link.page]! : null;
+  const ref = pageRef(state.refs, link.page);
   const where = inner ? (ref ? '本空间的页面' : '页面不在这个空间，打不开') : new URL(link.url!).host;
   const from = m.from.slice(0, 2).join('、') + (m.from.length > 2 ? ` 等 ${m.from.length} 处` : '');
   return (
@@ -716,19 +739,9 @@ export function MaterialRow({ material: m }: { material: Material }) {
   );
 }
 
-export function MaterialList({ materials, first = 8 }: { materials: readonly Material[]; first?: number }) {
-  return (
-    <More items={materials} first={first}>
-      {(shown) => (
-        <ul className="ds-list">
-          {shown.map((m) => (
-            <MaterialRow key={m.key} material={m} />
-          ))}
-        </ul>
-      )}
-    </More>
-  );
+export function MaterialList({ materials }: { materials: readonly Material[] }) {
+  return <More items={materials} first={8} row={(m) => <MaterialRow key={m.key} material={m} />} />;
 }
 
 /** 执行者在筛选里的名字。 */
-export const ownerLabel = (owner: string): string => (owner === NONE ? '没写谁在做' : owner);
+export const ownerLabel = (owner: string): string => (owner === NO_OWNER ? '没写谁在做' : owner);

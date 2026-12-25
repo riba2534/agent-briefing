@@ -3,12 +3,13 @@
  * 数据每 20 秒可能变一次：新来的并进手上的，已经翻出来的不丢、不重。
  */
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
-import { byAtDesc, type DashboardModel } from '../../../shared/dashboard/model';
+import { byAtDesc, ownerProject, projectKey, type DashboardModel } from '../../../shared/dashboard/model';
 import type { DashboardEvent } from '../../../shared/dashboard/types';
-import type { DashboardEventsResponse, DashboardPageRef } from '../../../shared/dashboard/web';
+import { EVENTS_PAGE_MAX, type DashboardEventsResponse, type DashboardPageRef } from '../../../shared/dashboard/web';
 import { api, errorMessage } from '../../api';
 import { useDashboard } from '../context';
-import { hasText, ownerProject, projectKey } from './lib';
+import { dashboardApiPath } from '../data';
+import { hasText } from './lib';
 
 export interface EventFilter {
   project: string | null;
@@ -26,8 +27,6 @@ export interface EventPage {
 
 const toPage = (r: DashboardEventsResponse): EventPage => ({ events: r.events, cursor: r.nextCursor, refs: r.refs });
 
-/** 有筛选时第一页取满：手上最多 200 条，取得少了会出现「点了看更早的却没多出来」。 */
-const FIRST_LIMIT = 200;
 const MORE_LIMIT = 50;
 
 /** 动态接口的地址。 */
@@ -37,13 +36,14 @@ export function eventsPath(spaceId: string, slug: string, f: EventFilter, before
   if (f.project) p.set('project', f.project);
   if (f.kind) p.set('kind', f.kind);
   if (f.q.trim()) p.set('q', f.q.trim());
-  p.set('limit', String(before ? MORE_LIMIT : FIRST_LIMIT));
-  return `/api/web/spaces/${encodeURIComponent(spaceId)}/dashboards/${encodeURIComponent(slug)}/events?${p.toString()}`;
+  // 第一页取满：手上最多就有这么多条，取得少了会出现「点了看更早的却没多出来」
+  p.set('limit', String(before ? MORE_LIMIT : EVENTS_PAGE_MAX));
+  return dashboardApiPath(spaceId, slug, `/events?${p.toString()}`);
 }
 
 /** 和接口同样的条件，在手上的动态里先找一遍：接口回来之前就有东西看，接口取不到时也还能看。 */
 export function matchEvent(e: DashboardEvent, f: EventFilter, model: Pick<DashboardModel, 'byId'>): boolean {
-  if (f.project && projectKey(ownerProject(e, model)) !== f.project) return false;
+  if (f.project && projectKey(ownerProject(e, model.byId)) !== f.project) return false;
   if (f.kind && e.kind !== f.kind) return false;
   return hasText(f.q, [e.title, e.detail]);
 }

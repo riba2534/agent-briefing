@@ -2,22 +2,37 @@
 import type { AppDeps } from '../context';
 import type { Db } from '../db/db';
 import type { PageRow } from '../auth/rows';
+import { VersionCache } from '../lib/version-cache';
 import { effectiveStatus } from '../pages/common';
 import { pendingQueue } from '../pages/live';
 import { currentPageType } from '../pages/page-type';
 import { DASHBOARD_PARTS, DASHBOARD_SECTIONS, type DashboardLists, type DashboardPart } from '../../shared/dashboard/types';
 import { normalizeSnapshot } from '../../shared/dashboard/validate';
 import type { DashboardPageRef, DashboardResponse } from '../../shared/dashboard/web';
-import { shownData } from './parts';
+import { shownData, type ShownData } from './parts';
 import { readOf, unreadOf } from './reads';
 import { readSnapshotData, type DashboardRow } from './store';
 import { issueDashboardUrl } from './templates';
+
+/**
+ * 解析好的快照，按（工作台，revision）缓存：开着的每个页面每 20 秒来取一次，绝大多数时候内容没变，不用每次把整份快照重新解析一遍。
+ * 同一个 revision 显示出来的东西不变（顶上来的旧内容只在来源恢复、也就是内容变了时才换）。一份可能有几 MB，只留最近几份。
+ */
+const shownCache = new VersionCache<ShownData>(8);
+
+function shownOf(db: Db, { id, revision }: DashboardRow): ShownData {
+  const cached = shownCache.get(db, id, revision);
+  if (cached) return cached;
+  const shown = shownData(db, id, normalizeSnapshot(readSnapshotData(db, id)));
+  shownCache.set(db, id, revision, shown);
+  return shown;
+}
 
 /** since 是对方手上那份的 revision：只带之后变过的节；不传、或者比现在的还大（库恢复过备份）时全带。 */
 export function dashboardForWeb(deps: AppDeps, dashboard: DashboardRow, userId: string, since: number | undefined): DashboardResponse {
   const { db } = deps;
   const { id, space_id: spaceId, revision, template_version: version } = dashboard;
-  const { data, fallback, eventsCursor } = shownData(db, id, normalizeSnapshot(readSnapshotData(db, id)));
+  const { data, fallback, eventsCursor } = shownOf(db, dashboard);
   const parts = since === undefined || since > revision ? DASHBOARD_PARTS : changedParts(db, id, since);
   const read = readOf(db, id, userId);
   return {

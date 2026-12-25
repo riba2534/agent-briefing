@@ -8,13 +8,6 @@ import type {
 } from '../../../shared/dashboard/web';
 import { ApiRequestError, errorCode, errorMessage, errorStatus } from '../../api';
 
-/** 备注最多几个字，和服务端一致。 */
-export const NOTE_MAX = 200;
-
-export function dashboardApi(spaceId: string, slug: string): string {
-  return `/api/web/spaces/${encodeURIComponent(spaceId)}/dashboards/${encodeURIComponent(slug)}`;
-}
-
 /** 正在写的一版。 */
 export type Draft = Required<CreateDashboardTemplateRequest>;
 

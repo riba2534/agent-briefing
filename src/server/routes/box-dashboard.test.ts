@@ -69,6 +69,18 @@ describe('GET /api/box/<令牌>/view', () => {
     expect((await get(t, url(), {})).status).toBe(200);
   });
 
+  it('一小时内给的是同一个地址（页面每 20 秒取一次数，不算有变化），之后换新的；有效期不少于 12 小时', async () => {
+    const { t, url } = await setupView();
+    t.clock.now = new Date('2026-12-04T02:10:00.000Z');
+    const first = url();
+    t.clock.now = new Date('2026-12-04T02:59:59.000Z');
+    expect(url()).toBe(first);
+    t.clock.now = new Date('2026-12-04T03:00:01.000Z');
+    expect(url()).not.toBe(first);
+    t.clock.now = new Date(Date.parse('2026-12-04T02:59:59.000Z') + BOX_TOKEN_TTL_MS);
+    expect((await get(t, first)).status).toBe(200);
+  });
+
   it('改过的令牌、换工作台、换版本、改过期时间、过期、进程重启：都拿不到', async () => {
     const { t, save, id, url } = await setupView();
     const other = save('other', '<p>别的</p>').dashboard.id;

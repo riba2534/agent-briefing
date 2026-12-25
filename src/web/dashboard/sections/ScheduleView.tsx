@@ -3,8 +3,8 @@ import { bjDay, bjDayLabel } from '../../../shared/dashboard/time';
 import type { DashboardEntry } from '../../../shared/dashboard/types';
 import { useDashboard } from '../context';
 import { Block, Nothing } from '../parts';
-import { dayDate, sortCommitments, sortWaiting, splitAgenda } from './lib';
-import { AgendaRow, CommitmentRow, Fold, More, TaskList, useTaskRows } from './rows';
+import { sortCommitments, sortWaiting, splitAgenda } from './lib';
+import { AgendaRow, CommitmentRow, DayName, Fold, More, TaskList, useTaskRows } from './rows';
 
 /** 日程：今天在最前，往后按天；没写时间的在后，过去的收起。 */
 export function AgendaList({ list, showProject = true }: { list: readonly DashboardEntry[]; showProject?: boolean }) {
@@ -15,12 +15,10 @@ export function AgendaList({ list, showProject = true }: { list: readonly Dashbo
     <div className="ds-agenda">
       {days[0]?.day === today ? null : <Nothing>今天没有日程。</Nothing>}
       {days.map(({ day, slots }) => {
-        const label = bjDayLabel(day, now);
         return (
-          <section key={day} aria-label={label}>
+          <section key={day} aria-label={bjDayLabel(day, now)}>
             <h3 className={`ds-day-name${day === today ? ' is-today' : ''}`}>
-              {label}
-              {label.includes('月') ? null : <span className="ds-quiet">{dayDate(day)}</span>}
+              <DayName day={day} />
             </h3>
             <ul className="ds-list">
               {slots.map((s) => (
@@ -41,15 +39,7 @@ export function AgendaList({ list, showProject = true }: { list: readonly Dashbo
         </section>
       ) : null}
       <Fold label="过去的" count={past.length}>
-        <More items={past} first={20}>
-          {(shown) => (
-            <ul className="ds-list">
-              {shown.map((s) => (
-                <AgendaRow key={s.entry.id} slot={s} showProject={showProject} withDay />
-              ))}
-            </ul>
-          )}
-        </More>
+        <More items={past} first={20} row={(s) => <AgendaRow key={s.entry.id} slot={s} showProject={showProject} withDay />} />
       </Fold>
     </div>
   );
@@ -70,15 +60,7 @@ export function CommitmentList({ list, showProject = true }: { list: readonly Da
         <Nothing>没有还没兑现的承诺。</Nothing>
       )}
       <Fold label="已了结的" count={closed.length}>
-        <More items={closed} first={20}>
-          {(shown) => (
-            <ul className="ds-list">
-              {shown.map((c) => (
-                <CommitmentRow key={c.id} entry={c} showProject={showProject} />
-              ))}
-            </ul>
-          )}
-        </More>
+        <More items={closed} first={20} row={(c) => <CommitmentRow key={c.id} entry={c} showProject={showProject} />} />
       </Fold>
     </>
   );
@@ -87,7 +69,7 @@ export function CommitmentList({ list, showProject = true }: { list: readonly Da
 export function ScheduleView() {
   const { state, model } = useDashboard();
   const rows = useTaskRows();
-  const waiting = sortWaiting(state.data.tasks.filter((t) => t.state === 'waiting'));
+  const waiting = sortWaiting(model.projects.flatMap((p) => p.groups.waiting));
   const { agenda, commitments } = state.data;
   return (
     <div className="ds-view ds-cols">

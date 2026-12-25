@@ -2,11 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { buildModel } from '../../../shared/dashboard/model';
 import type { DashboardData, DashboardEntry } from '../../../shared/dashboard/types';
-import type { DashboardPageRef, DashboardPendingPage } from '../../../shared/dashboard/web';
+import type { DashboardPageRef } from '../../../shared/dashboard/web';
 import { EMPTY_QUERY } from '../url';
 import {
   agendaSlot,
-  askTarget,
   checkData,
   dividerIndex,
   filterTasks,
@@ -17,9 +16,7 @@ import {
   sortWaiting,
   splitAgenda,
   stateCounts,
-  taskGroup,
   taskOwners,
-  waitingText,
 } from './lib';
 import { EMPTY, NOW, snapshot } from './test-fixtures';
 
@@ -30,24 +27,6 @@ const ids = (groups: ReturnType<typeof filterTasks>) => groups.flatMap((g) => g.
 const agenda = (...items: object[]): DashboardEntry[] => snapshot({ ...EMPTY, agenda: items.map((x, i) => ({ id: `a${i}`, title: `日程 ${i}`, ...x })) }).agenda;
 
 describe('任务', () => {
-  it('分组：等你 › 受阻和等外部 › 在做 › 还没开始；被没做完的任务挡住的，写着在做也算受阻', () => {
-    const d = snapshot({
-      ...EMPTY,
-      tasks: [
-        { id: 'a', title: 'a', state: 'running' },
-        { id: 'b', title: 'b', state: 'running', blocked_by: ['a'] },
-        { id: 'c', title: 'c', state: 'running', blocked_by: ['z'] },
-        { id: 'd', title: 'd', state: 'needs_you', blocked_by: ['a'] },
-        { id: 'e', title: 'e', state: 'discovered' },
-        { id: 'f', title: 'f', state: 'delivered' },
-        { id: 'g', title: 'g', state: 'paused' },
-        { id: 'z', title: 'z', state: 'done', blocked_by: ['a'] },
-      ],
-    });
-    const m = buildModel(d);
-    expect(d.tasks.map((t) => taskGroup(t, m.tasks))).toEqual(['doing', 'held', 'doing', 'needs_you', 'todo', 'doing', 'held', 'finished']);
-  });
-
   it('默认只有没做完的，做完的单独放；选了状态就只有那个状态', () => {
     const all = filterTasks(model, EMPTY_QUERY);
     expect(ids(all)).not.toContain('blog-home');
@@ -79,7 +58,7 @@ describe('任务', () => {
     expect(stateCounts(model, { ...EMPTY_QUERY, project: 'blog-redesign', state: 'done' })).toEqual({ open: 1, by: { rework: 1, done: 1 } });
   });
 
-  it('等外部：该问的在前，没写的在后；「谁：什么」只写了一个时只有那一个', () => {
+  it('等外部：该问的在前，没写的在后', () => {
     const d = snapshot({
       ...EMPTY,
       tasks: [
@@ -90,11 +69,6 @@ describe('任务', () => {
       ],
     });
     expect(sortWaiting(d.tasks).map((t) => t.id)).toEqual(['soon', 'late', 'since', 'none']);
-    const say = (state: 'waiting' | 'running', who: string | null, what: string | null) => waitingText({ state, waiting_for: { who, what, since: null } });
-    expect(say('waiting', '卖家', '发货')).toBe('等卖家：发货');
-    expect(say('running', null, '发货')).toBe('等发货');
-    expect(say('waiting', null, null)).toBe('等外部，没写在等什么');
-    expect(waitingText({ state: 'running', waiting_for: null })).toBeNull();
   });
 });
 
@@ -115,31 +89,6 @@ describe('动态', () => {
     expect(at()).toBeNull();
     expect(at('c')).toBeNull();
     expect(at('a', 'b', 'c', 'd')).toBeNull();
-  });
-});
-
-describe('待决定去哪里处理', () => {
-  const refs: Record<string, DashboardPageRef> = {
-    'photo-storage': { id: 'pg_1', title: 't', type: 'plan', status: 'pending' },
-    old: { id: 'pg_2', title: 't', type: 'plan', status: 'collected' },
-    item: { id: 'pg_3', title: 't', type: 'item', status: 'collected' },
-  };
-  const plan: DashboardPendingPage = { id: 'pg_9', slug: 'pick-font', title: 't', type: 'plan', item: null, approval: null };
-  const ask = (over: object) => snapshot({ ...EMPTY, decisions: [{ id: 'd', title: 't', ...over }] }).decisions[0]!;
-
-  it('先认 page；那一页批过了要说明；事项页没有批阅状态，照常去', () => {
-    expect(askTarget(ask({ page: 'photo-storage' }), refs, [])).toEqual({ id: 'pg_1', answered: false });
-    expect(askTarget(ask({ page: 'old' }), refs, [])).toEqual({ id: 'pg_2', answered: true });
-    expect(askTarget(ask({ page: 'item' }), refs, [])).toEqual({ id: 'pg_3', answered: false });
-  });
-
-  it('没写 page 时认链接里或同名的待批方案，再认链接里的页面；汇报不算待批；都没有为 null', () => {
-    expect(askTarget(ask({ links: [{ label: '方案', page: 'pick-font' }] }), {}, [plan])?.id).toBe('pg_9');
-    expect(askTarget(ask({ id: 'pick-font' }), {}, [plan])?.id).toBe('pg_9');
-    expect(askTarget(ask({ id: 'pick-font' }), {}, [{ ...plan, type: 'report' }])).toBeNull();
-    expect(askTarget(ask({ links: [{ label: '说明', page: 'item' }] }), refs, [plan])?.id).toBe('pg_3');
-    expect(askTarget(ask({ links: [{ label: '说明', page: 'item' }, { label: '方案', page: 'pick-font' }] }), refs, [plan])?.id).toBe('pg_9');
-    expect(askTarget(ask({ page: 'nowhere' }), refs, [plan])).toBeNull();
   });
 });
 

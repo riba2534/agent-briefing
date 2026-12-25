@@ -6,13 +6,12 @@ import { gunzipSync } from 'node:zlib';
 import type { Context } from 'hono';
 import type { ApiKeyContext, AppDeps, AppEnv } from '../context';
 import { guideUrl } from '../context';
-import type { Db } from '../db/db';
 import { ApiError, badRequest, conflict } from '../lib/errors';
 import { sha256Hex } from '../lib/ids';
 import { decodeUtf8, readCapped, requestContentType, requestEncoding } from '../pages/body';
 import type { ApiErrorItem } from '../../shared/api-error';
 import { DEFAULT_DASHBOARD_SLUG, type DashboardData } from '../../shared/dashboard/types';
-import { canonicalJson, parseTime, validateSnapshot, type SnapshotWarning } from '../../shared/dashboard/validate';
+import { parseTime, validateSnapshot, type SnapshotWarning } from '../../shared/dashboard/validate';
 import { trackChange, trackCheck } from './parts';
 import { dashboardNotFound, ensureDashboard, findDashboard, listDashboards, readSnapshotData, type DashboardRow } from './store';
 
@@ -92,7 +91,7 @@ export function parseSnapshotInput(deps: AppDeps, body: unknown): SnapshotInput 
     const { code, message, ...rest } = errors[0]!;
     throw new ApiError(400, code, message, { ...rest, docs, errors: errors.map((e) => ({ ...e, docs })) });
   }
-  return { expectedRevision, checkedAt, raw: o.data, data: result.data, hash: sha256Hex(canonicalJson(o.data)), warnings: result.warnings };
+  return { expectedRevision, checkedAt, raw: o.data, data: result.data, hash: sha256Hex(result.canonical), warnings: result.warnings };
 }
 
 /** 发布一份快照：判断和写入在同一个写事务里，两个请求同时来时只有一个能成。dryRun 时走完同一段再全部撤销。 */
@@ -141,7 +140,7 @@ export function publishSnapshot(deps: AppDeps, key: ApiKeyContext, slug: string,
     }
     return { row: findDashboard(db, key.spaceId, slug)!, changed: isChanged };
   };
-  const { row, changed } = opts.dryRun ? rehearse(db, run) : db.tx(run);
+  const { row, changed } = opts.dryRun ? db.rehearse(run) : db.tx(run);
   return {
     ...(opts.dryRun ? { dry_run: true } : {}),
     ...snapshotBody(deps, row, input.raw),
@@ -149,21 +148,6 @@ export function publishSnapshot(deps: AppDeps, key: ApiKeyContext, slug: string,
     warnings: input.warnings,
     next: publishNext(row, changed, opts.dryRun),
   };
-}
-
-/** 在事务里跑完 fn，然后回滚：dry_run 和真发走同一段代码，结果不会不一样，库里什么都不留。 */
-function rehearse<T>(db: Db, fn: () => T): T {
-  const undo = new Error('dry_run');
-  let result!: T;
-  try {
-    db.tx(() => {
-      result = fn();
-      throw undo;
-    });
-  } catch (err) {
-    if (err !== undo) throw err;
-  }
-  return result;
 }
 
 function publishNext(row: DashboardRow, changed: boolean, dryRun: boolean): string {

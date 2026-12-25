@@ -2,40 +2,27 @@
  * 工作台各块的纯函数：任务筛选和分组、动态按天、日程排到哪一天、材料归拢、数据核对。时间从参数传进来，一律按北京时间算。
  */
 import { bjClock, bjDay, bjDayLabel } from '../../../shared/dashboard/time';
-import { isActiveTask, isOpenTask, openBlockers, type DashboardModel, type ProjectModel } from '../../../shared/dashboard/model';
+import { isOpenTask, ownerProject, pageRef, projectKey, TASK_GROUPS, taskGroup, type DashboardModel, type ProjectModel, type TaskGroup } from '../../../shared/dashboard/model';
 import {
   DASHBOARD_SECTIONS,
   entryWord,
   isOpenEntry,
+  SECTION_LABEL,
   type DashboardData,
   type DashboardEntry,
   type DashboardLink,
-  type DashboardSection,
   type DashboardTask,
   type TaskState,
 } from '../../../shared/dashboard/types';
-import type { DashboardPageRef, DashboardPendingPage } from '../../../shared/dashboard/web';
+import type { DashboardPageRef } from '../../../shared/dashboard/web';
 import type { DashboardQuery } from '../url';
 
-export const SECTION_LABEL: Record<DashboardSection, string> = {
-  projects: '项目',
-  tasks: '任务',
-  events: '动态',
-  decisions: '待决定',
-  commitments: '承诺',
-  agenda: '日程',
-  actions: '自动代办',
-};
+/** 筛选里「没写执行者」的写法。 */
+export const NO_OWNER = '-';
 
-/** 地址里「不属于任何项目」「没写执行者」的写法。 */
-export const NONE = '-';
-
-/** 项目在地址里的写法。 */
-export const projectKey = (id: string | null): string => id ?? NONE;
-
-/** 一条内容归在哪个项目：没写、写的项目不在清单里，都算独立事项（和 buildModel 一致）。 */
-export function ownerProject(x: { project_id: string | null }, model: Pick<DashboardModel, 'byId'>): string | null {
-  return x.project_id !== null && model.byId.has(x.project_id) ? x.project_id : null;
+/** 按地址里的写法找项目。 */
+export function findProject(model: Pick<DashboardModel, 'projects'>, key: string | null): ProjectModel | undefined {
+  return model.projects.find((p) => projectKey(p.id) === key);
 }
 
 /** 搜索：不分大小写的子串，前后空白不算。 */
@@ -56,25 +43,14 @@ function byTime(a: string | null, b: string | null, dir: 1 | -1): number {
 
 /* ---------------- 任务 ---------------- */
 
-/** 任务分解的几组，按这个先后显示。 */
-export const TASK_GROUPS = ['doing', 'needs_you', 'held', 'todo', 'finished'] as const;
-export type TaskGroup = (typeof TASK_GROUPS)[number];
-
-export const TASK_GROUP_LABEL: Record<TaskGroup, string> = {
-  doing: '在做',
-  needs_you: '等你',
-  held: '受阻、等外部',
-  todo: '还没开始',
-  finished: '已完成',
-};
-
-/** 被别的任务挡住的一律算受阻，哪怕写着在做：和概览上「受阻」的件数是同一个口径。 */
-export function taskGroup(t: DashboardTask, tasks: ReadonlyMap<string, DashboardTask>): TaskGroup {
-  if (!isOpenTask(t)) return 'finished';
-  if (t.state === 'needs_you') return 'needs_you';
-  if (t.state === 'waiting' || t.state === 'paused' || openBlockers(t, tasks).length > 0) return 'held';
-  return isActiveTask(t) || t.state === 'delivered' ? 'doing' : 'todo';
-}
+/** 项目详情里任务分解的几段，按这个先后显示；一段可以合着几组。 */
+export const BREAKDOWN: readonly { label: string; groups: readonly TaskGroup[] }[] = [
+  { label: '在做', groups: ['active'] },
+  { label: '等你', groups: ['needs_you'] },
+  { label: '受阻、等外部', groups: ['blocked', 'waiting', 'paused'] },
+  { label: '已交付', groups: ['delivered'] },
+  { label: '还没开始', groups: ['todo'] },
+];
 
 /** 按组排，组内最近更新的在前。 */
 export function sortTasks(list: readonly DashboardTask[], tasks: ReadonlyMap<string, DashboardTask>): DashboardTask[] {
@@ -87,7 +63,7 @@ export type TaskFilter = Pick<DashboardQuery, 'q' | 'state' | 'owner' | 'project
 /** 除状态以外的条件（状态那一排的数字按它算）。 */
 export function matchTask(t: DashboardTask, project: string | null, f: TaskFilter): boolean {
   if (f.project && projectKey(project) !== f.project) return false;
-  if (f.owner && (t.owner ?? NONE) !== f.owner) return false;
+  if (f.owner && (t.owner ?? NO_OWNER) !== f.owner) return false;
   return hasText(f.q, [t.title, t.summary, t.next, t.waiting_for?.who, t.waiting_for?.what]);
 }
 
@@ -130,16 +106,9 @@ export function stateCounts(model: DashboardModel, f: TaskFilter): { open: numbe
 /** 出现过的执行者，按任务多少排；有没写的，最后加一个「没写」。 */
 export function taskOwners(tasks: Iterable<DashboardTask>): string[] {
   const n = new Map<string, number>();
-  for (const t of tasks) n.set(t.owner ?? NONE, (n.get(t.owner ?? NONE) ?? 0) + 1);
-  const names = [...n.keys()].filter((k) => k !== NONE).sort((a, b) => n.get(b)! - n.get(a)! || (a < b ? -1 : 1));
-  return n.has(NONE) ? [...names, NONE] : names;
-}
-
-/** 在等谁、等什么：「等卖家：发货」，和概览上的说法一样；没写的不提，等外部的任务什么都没写时说一声。 */
-export function waitingText(t: Pick<DashboardTask, 'state' | 'waiting_for'>): string | null {
-  const what = [t.waiting_for?.who, t.waiting_for?.what].filter(Boolean).join('：');
-  if (what) return `等${what}`;
-  return t.state === 'waiting' ? '等外部，没写在等什么' : null;
+  for (const t of tasks) n.set(t.owner ?? NO_OWNER, (n.get(t.owner ?? NO_OWNER) ?? 0) + 1);
+  const names = [...n.keys()].filter((k) => k !== NO_OWNER).sort((a, b) => n.get(b)! - n.get(a)! || (a < b ? -1 : 1));
+  return n.has(NO_OWNER) ? [...names, NO_OWNER] : names;
 }
 
 /** 等外部的：该问的在前，没写什么时候问的按等得久的在前。 */
@@ -170,47 +139,15 @@ export function dividerIndex<T extends { id: string }>(events: readonly T[], isN
   return i > 0 ? i : null;
 }
 
-/* ---------------- 待决定 ---------------- */
-
-/** 待决定去哪里处理。answered：那一页已经批过或归档了，只是快照还没跟上。 */
-export interface AskTarget {
-  id: string;
-  answered: boolean;
-}
-
-/** 先认它自己写的 page；没写时，看它的 id 或链接是不是指着一份还没批的方案，再看链接里有没有本空间的页面。都没有就只能在对话里说。 */
-export function askTarget(d: DashboardEntry | DashboardTask, refs: Readonly<Record<string, DashboardPageRef>>, pending: readonly DashboardPendingPage[]): AskTarget | null {
-  const page = 'page' in d ? d.page : null;
-  const ref = page !== null && Object.hasOwn(refs, page) ? refs[page]! : null;
-  if (ref) return { id: ref.id, answered: (ref.type === 'plan' || ref.type === 'report') && ref.status !== 'pending' };
-  const linked = d.links.flatMap((l) => l.page ?? []);
-  const names = new Set([d.id, ...linked]);
-  const plan = pending.find((p) => p.type === 'plan' && (names.has(p.id) || (p.slug !== null && names.has(p.slug))));
-  const first = linked.find((x) => Object.hasOwn(refs, x));
-  const id = plan?.id ?? (first === undefined ? undefined : refs[first]!.id);
-  return id === undefined ? null : { id, answered: false };
-}
-
-export const pendingPlans = (p: Pick<ProjectModel, 'pending'>): DashboardPendingPage[] => p.pending.filter((x) => x.type === 'plan');
-export const pendingReports = (p: Pick<ProjectModel, 'pending'>): DashboardPendingPage[] => p.pending.filter((x) => x.type === 'report');
-
-/** 这个项目等你定的有几件，和 totals.needsYou 同一个口径。 */
-export const askCount = (p: ProjectModel): number => p.decisions.length + p.needsYou.length + pendingPlans(p).length;
-
 /* ---------------- 日程、承诺 ---------------- */
-
-/** 1 月 15 日 周四，不写今天、明天。 */
-export function dayDate(day: string): string {
-  const d = new Date(`${day}T00:00:00Z`);
-  return Number.isNaN(d.getTime()) ? day : `${d.getUTCMonth() + 1} 月 ${d.getUTCDate()} 日 ${['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getUTCDay()]}`;
-}
 
 export interface AgendaSlot {
   entry: DashboardEntry;
   /** 排在哪一天；跨天、已经开始的排在今天。没写时间为空串。 */
   day: string;
-  /** 几点到几点；跨天的两头都带日期。 */
+  /** 几点到几点；跨天的两头都带日期（dated）。 */
   when: string;
+  dated: boolean;
   /** 开始了还没结束（写了结束时间才知道）。 */
   running: boolean;
   /** 结束了，或者只写了开始时间而那一天已经过去。 */
@@ -225,10 +162,10 @@ export function agendaSlot(entry: DashboardEntry, now: Date): AgendaSlot {
   const today = bjDay(now.toISOString());
   if (start === null) {
     const day = bjDay(end);
-    return { entry, day, when: end ? `到 ${bjClock(end)}` : '', running: false, over: end !== null && time(end) <= now.getTime(), start: end };
+    return { entry, day, when: end ? `到 ${bjClock(end)}` : '', dated: false, running: false, over: end !== null && time(end) <= now.getTime(), start: end };
   }
   const first = bjDay(start);
-  if (end === null) return { entry, day: first, when: bjClock(start), running: false, over: first < today, start };
+  if (end === null) return { entry, day: first, when: bjClock(start), dated: false, running: false, over: first < today, start };
   // 到 24:00（第二天零点整）为止的算前一天结束，不算跨天
   const midnight = bjClock(end) === '00:00';
   const last = midnight ? bjDay(new Date(time(end) - 1).toISOString()) : bjDay(end);
@@ -243,7 +180,7 @@ export function agendaSlot(entry: DashboardEntry, now: Date): AgendaSlot {
       : whole
         ? `${bjDayLabel(first, now)} – ${bjDayLabel(last, now)}，全天`
         : `${bjDayLabel(first, now)} ${bjClock(start)} – ${bjDayLabel(last, now)} ${endClock}`;
-  return { entry, day: first < today && last >= today ? today : first, when, running, over: time(end) <= now.getTime(), start };
+  return { entry, day: first < today && last >= today ? today : first, when, dated: first !== last, running, over: time(end) <= now.getTime(), start };
 }
 
 export interface AgendaDays {
@@ -313,7 +250,7 @@ export function projectMaterials(p: ProjectModel, data: DashboardData, model: Da
   const out = new Map<string, Material>();
   const add = (links: readonly DashboardLink[], from: string, at: string | null) => {
     for (const link of links) {
-      const page = link.page === null ? null : Object.hasOwn(refs, link.page) ? refs[link.page]!.id : link.page;
+      const page = pageRef(refs, link.page)?.id ?? link.page;
       const key = page === null ? `url:${link.url}` : `page:${page}`;
       const had = out.get(key);
       if (!had) out.set(key, { key, link, from: [from], at });
@@ -333,7 +270,7 @@ export function projectMaterials(p: ProjectModel, data: DashboardData, model: Da
   }
   for (const t of p.tasks) item(SECTION_LABEL.tasks, t, t.updated_at);
   for (const e of p.events) item(SECTION_LABEL.events, e, e.at);
-  for (const d of data.decisions) if (ownerProject(d, model) === p.id) item(SECTION_LABEL.decisions, d, d.at);
+  for (const d of data.decisions) if (ownerProject(d, model.byId) === p.id) item(SECTION_LABEL.decisions, d, d.at);
   for (const c of p.commitments) item(SECTION_LABEL.commitments, c, c.at);
   for (const a of p.agenda) item(SECTION_LABEL.agenda, a, a.starts_at ?? a.at);
   for (const a of p.actions) item(SECTION_LABEL.actions, a, a.at);

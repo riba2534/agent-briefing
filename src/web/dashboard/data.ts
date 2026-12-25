@@ -37,7 +37,7 @@ function keep<T>(prev: T, next: T): T {
 /**
  * 把一次响应合并进手上这一份：只换响应里带了、而且内容真的不同的节，其余保持同一个对象。
  * 晚到的旧响应由请求的先后挡住（createFeed 的 guard），到这里 revision 还比手上小，只能是服务器恢复了更早的备份：
- * 这时响应里带的是全部各节，整份换掉。已读只增不减：标完已读之后才到、却还带着旧游标的响应不能把它退回去。
+ * 这时响应里带的是全部各节，整份换掉。什么都没变时返回原来那个对象，页面不用重画。已读只增不减：标完已读之后才到、却还带着旧游标的响应不能把它退回去。
  */
 export function mergeResponse(prev: DashboardState | null, res: DashboardResponse): DashboardState {
   if (prev && res.revision < prev.revision) return mergeResponse(null, res);
@@ -47,25 +47,20 @@ export function mergeResponse(prev: DashboardState | null, res: DashboardRespons
     return next === undefined || keep<unknown>(base[k], next) === base[k] ? [] : [[k, next]];
   });
   const data = parts.length === 0 ? base : { ...base, ...(Object.fromEntries(parts) as Partial<DashboardData>) };
-  const next = {
-    slug: res.slug,
-    revision: res.revision,
-    checkedAt: res.checkedAt,
-    updatedAt: res.updatedAt,
-    data,
-    eventsCursor: res.eventsCursor,
-    template: res.template,
-  };
-  if (!prev) return { ...next, fallback: res.fallback, unread: res.unread, read: res.read, refs: res.refs, pending: res.pending };
+  const { serverNow: _now, parts: _parts, ...rest } = res;
+  if (!prev) return { ...rest, data };
   const oldRead = prev.read !== null && (res.read === null || res.read.revision < prev.read.revision);
-  return {
-    ...next,
+  const next: DashboardState = {
+    ...rest,
+    data,
     fallback: keep(prev.fallback, res.fallback),
     unread: oldRead ? prev.unread : keep(prev.unread, res.unread),
     read: oldRead ? prev.read : keep(prev.read, res.read),
     refs: keep(prev.refs, res.refs),
     pending: keep(prev.pending, res.pending),
+    template: keep(prev.template, res.template),
   };
+  return (Object.keys(next) as (keyof DashboardState)[]).every((k) => next[k] === prev[k]) ? prev : next;
 }
 
 /** 标完已读：手上这一份不比已读的新，就没有没看过的了；期间又来了新的，等下一次取数告诉我们还剩哪些。 */
@@ -181,7 +176,9 @@ export function createFeed(env: FeedEnv): Feed {
       (res) => {
         if (guard.accept(token)) {
           failures = 0;
-          set({ state: mergeResponse(view.state, res), clock: { serverNow: Date.parse(res.serverNow), receivedAt: env.now() }, error: null });
+          const state = mergeResponse(view.state, res);
+          // 什么都没变：不惊动页面，时间照旧每分钟自己走（useServerNow）
+          if (state !== view.state || view.error !== null) set({ state, clock: { serverNow: Date.parse(res.serverNow), receivedAt: env.now() }, error: null });
         }
         settle(null);
       },

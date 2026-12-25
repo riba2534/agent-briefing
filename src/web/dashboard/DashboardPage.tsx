@@ -3,7 +3,7 @@
  * 数据由 useDashboardFeed 每 20 秒增量更新；这里只负责把它放进 context、换块、提示，不改快照里的任何东西。
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Navigate, useLocation, useNavigate, useParams } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { buildModel, isDashboardStale } from '../../shared/dashboard/model';
 import { bjDateTime, bjRelative, elapsedText, spaced } from '../../shared/dashboard/time';
 import type { DashboardSection } from '../../shared/dashboard/types';
@@ -13,6 +13,7 @@ import { AppShell } from '../components/AppShell';
 import { useApiGet, usePageTitle } from '../components/hooks';
 import { IconAlert, IconArrowUp, IconCheck, IconClock, IconClose, IconDashboard } from '../components/icons';
 import { EmptyState, LoadError, Loading, SpaceNotReady } from '../components/StateViews';
+import { boardHref } from '../pages/lib/space-view';
 import { useSession } from '../session';
 import { useToast } from '../ui/toast';
 import { changedItems, foldChanges } from './changes';
@@ -233,6 +234,9 @@ export function DashboardView({ spaceId, state, now, error, onRefresh, onMarkRea
           </div>
           <div className="db-head-acts">
             <div className="db-head-btns">
+              <Link className="btn sm ghost" to={boardHref(spaceId)}>
+                看板
+              </Link>
               <button type="button" className="btn sm ghost" onClick={() => setManaging(true)}>
                 自定义视图
               </button>

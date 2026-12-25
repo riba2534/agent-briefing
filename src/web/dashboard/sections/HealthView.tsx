@@ -1,18 +1,9 @@
 /** 系统状态：来源、指标、问题和核对时间。 */
 import { bjDateTime, bjRelative, elapsedText, spaced } from '../../../shared/dashboard/time';
-import { DASHBOARD_SECTIONS, type DashboardSource, type HealthState } from '../../../shared/dashboard/types';
-import { MarkLabel, type MarkKind } from '../../ui/StatusChip';
+import { DASHBOARD_SECTIONS, SECTION_LABEL, type DashboardSource } from '../../../shared/dashboard/types';
 import { useDashboard } from '../context';
-import { Block, Time } from '../parts';
-import { checkData, SECTION_LABEL } from './lib';
-
-/** 和导航条上系统状态的说法一样。 */
-const STATE_TEXT: Record<HealthState, string> = { ok: '正常', warn: '有提醒', error: '有问题', unknown: '状态不明' };
-const STATE_MARK: Record<HealthState, MarkKind> = { ok: 'done', warn: 'conflict', error: 'reject', unknown: 'idle' };
-
-function HealthMark({ state }: { state: HealthState }) {
-  return <MarkLabel kind={STATE_MARK[state]}>{STATE_TEXT[state]}</MarkLabel>;
-}
+import { Block, HealthMark, Time } from '../parts';
+import { checkData } from './lib';
 
 /** 一个来源：管哪几块、上次成功是什么时候；取不到时说清那几块现在显示的是什么。 */
 function SourceRow({ source: s }: { source: DashboardSource }) {

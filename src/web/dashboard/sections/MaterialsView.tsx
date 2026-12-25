@@ -1,6 +1,7 @@
 /** 资料和历史报告。 */
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
+import { projectKey } from '../../../shared/dashboard/model';
 import { arrivedAt, type PageListItemDTO, type PageListResponse } from '../../../shared/web-api';
 import { useApiGet } from '../../components/hooks';
 import { Loading, LoadError } from '../../components/StateViews';
@@ -8,8 +9,8 @@ import { pageHref, pageListPath, spaceHref } from '../../pages/lib/space-view';
 import { StatusChip } from '../../ui/StatusChip';
 import { useDashboard } from '../context';
 import { Block, Nothing, Time } from '../parts';
-import { projectKey, projectMaterials } from './lib';
-import { MaterialList } from './rows';
+import { projectMaterials } from './lib';
+import { MaterialList, ProjectGroup } from './rows';
 
 /** 历史报告先列最近这么多份，其余去完整列表看。 */
 const REPORTS_SHOWN = 20;
@@ -62,22 +63,16 @@ function Reports() {
 }
 
 export function MaterialsView() {
-  const { state, model, href } = useDashboard();
+  const { state, model } = useDashboard();
   const groups = model.projects.map((p) => ({ p, list: projectMaterials(p, state.data, model, state.refs) })).filter((g) => g.list.length > 0);
   return (
     <div className="ds-view ds-split">
       <Block title="资料" count={groups.reduce((n, g) => n + g.list.length, 0)} sections={['projects', 'tasks', 'events', 'decisions', 'actions']}>
         {groups.length === 0 ? <Nothing>还没有附上任何链接。</Nothing> : null}
         {groups.map(({ p, list }) => (
-          <section key={projectKey(p.id)} className="ds-group" aria-label={p.name}>
-            <header className="ds-group-head">
-              <h3>
-                <Link to={href({ project: projectKey(p.id) })}>{p.name}</Link>
-              </h3>
-              <span className="ds-quiet">{list.length} 份</span>
-            </header>
+          <ProjectGroup key={projectKey(p.id)} project={p} count={`${list.length} 份`}>
             <MaterialList materials={list} />
-          </section>
+          </ProjectGroup>
         ))}
       </Block>
       <Reports />

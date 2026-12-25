@@ -21,9 +21,9 @@ function sign(key: Uint8Array, dashboardId: string, version: number, exp: number
   return createHmac('sha256', key).update(`ab-dash\0${dashboardId}\0${version}\0${exp}`).digest('base64url');
 }
 
-/** 给第 version 版模板发一个令牌，12 小时后过期。 */
+/** 给第 version 版模板发一个令牌，至少 12 小时后过期。过期时间取整点：页面每 20 秒取一次数，一小时内拿到的是同一个地址，不算有变化。 */
 export function issueDashboardToken(deps: Pick<AppDeps, 'boxKey' | 'now'>, dashboardId: string, version: number): string {
-  const exp = boxTokenExpiry(deps.now());
+  const exp = Math.ceil(boxTokenExpiry(deps.now()) / 3600) * 3600;
   return `${dashboardId}.${version}.${exp}.${sign(deps.boxKey, dashboardId, version, exp)}`;
 }
 

@@ -20,18 +20,85 @@ const CLOSED_TASKS: readonly TaskState[] = ['done', 'canceled'];
 const ACTIVE_TASKS: readonly TaskState[] = ['preparing', 'running', 'reviewing', 'rework', 'verifying'];
 
 export const isOpenTask = (t: Pick<DashboardTask, 'state'>): boolean => !CLOSED_TASKS.includes(t.state);
-export const isActiveTask = (t: Pick<DashboardTask, 'state'>): boolean => ACTIVE_TASKS.includes(t.state);
 
-/** 项目现在最该先说的一件事：等你 › 受阻 › 在做 › 等外部 › 没有动作。 */
-export type ProjectLead = 'needs_you' | 'blocked' | 'active' | 'waiting' | 'quiet';
+/** 任务归在哪一组，按该先看的先后排。每条任务只归一组，各处的件数、分组、项目现在怎样都由它得出。 */
+export const TASK_GROUPS = ['needs_you', 'blocked', 'active', 'waiting', 'paused', 'delivered', 'todo', 'closed'] as const;
+export type TaskGroup = (typeof TASK_GROUPS)[number];
+
+/** 任务被哪些还没完成的任务挡住；快照里找不到的也算（不知道就不能说已经解除）。 */
+export function openBlockers(t: DashboardTask, tasks: ReadonlyMap<string, DashboardTask>): string[] {
+  if (!isOpenTask(t)) return [];
+  return t.blocked_by.filter((id) => {
+    const b = tasks.get(id);
+    return !b || isOpenTask(b);
+  });
+}
+
+/** 被别的任务挡住的算受阻，哪怕写着在做；写明了在等外面的谁、等什么的，算等外部。 */
+export function taskGroup(t: DashboardTask, tasks: ReadonlyMap<string, DashboardTask>): TaskGroup {
+  if (!isOpenTask(t)) return 'closed';
+  if (t.state === 'needs_you') return 'needs_you';
+  if (t.state === 'waiting' && t.waiting_for !== null) return 'waiting';
+  if (openBlockers(t, tasks).length > 0) return 'blocked';
+  if (ACTIVE_TASKS.includes(t.state)) return 'active';
+  return t.state === 'waiting' || t.state === 'paused' || t.state === 'delivered' ? t.state : 'todo';
+}
+
+/** 在等谁、等什么：「等卖家：发货」；没写的不提，等外部的任务什么都没写时说一声。 */
+export function waitingText(t: Pick<DashboardTask, 'state' | 'waiting_for'>): string | null {
+  const what = [t.waiting_for?.who, t.waiting_for?.what].filter(Boolean).join('：');
+  if (what) return `等${what}`;
+  return t.state === 'waiting' ? '等外部，没写在等什么' : null;
+}
+
+/** 要等哪几件做完；没被挡住为 null。快照里没有的那件只能写编号。 */
+export function blockedText(t: DashboardTask, tasks: ReadonlyMap<string, DashboardTask>): string | null {
+  const names = openBlockers(t, tasks).map((id) => `「${tasks.get(id)?.title ?? id}」`);
+  return names.length > 0 ? `要等${names.join('、')}做完` : null;
+}
+
+/** 项目现在最该先说的一件事：等你 › 受阻 › 在做 › 等外部 › 已交付 › 没有动作。 */
+export type ProjectLead = 'needs_you' | 'blocked' | 'active' | 'waiting' | 'delivered' | 'quiet';
 
 export const PROJECT_LEAD_LABEL: Record<ProjectLead, string> = {
   needs_you: '等你决定',
   blocked: '受阻',
   active: '在做',
   waiting: '等外部',
+  delivered: '已交付',
   quiet: '暂无动作',
 };
+
+/** 去哪一页处理。answered：那一页已经批过或归档了，只是快照还没跟上。 */
+export interface AskTarget {
+  id: string;
+  answered: boolean;
+}
+
+/**
+ * 等你定的一件事：没了结的待决定、等你的任务、快照里没提到的待批方案。target 是去处理的页面，没有就只能在对话里说。
+ * 同一件事只有一条：待决定指着的任务、待决定或任务指着的方案，都不再单独列。
+ */
+export type Ask =
+  | { kind: 'decision'; id: string; entry: DashboardEntry; target: AskTarget | null }
+  | { kind: 'task'; id: string; task: DashboardTask; target: AskTarget | null }
+  | { kind: 'plan'; id: string; plan: DashboardPendingPage; target: AskTarget };
+
+/** 先认它自己写的 page；没写时，看它的 id 或链接是不是指着一份还没批的方案，再看链接里有没有本空间的页面。 */
+export function askTarget(d: DashboardEntry | DashboardTask, refs: Readonly<Record<string, DashboardPageRef>>, pending: readonly DashboardPendingPage[]): AskTarget | null {
+  const ref = 'page' in d ? pageRef(refs, d.page) : null;
+  if (ref) return { id: ref.id, answered: (ref.type === 'plan' || ref.type === 'report') && ref.status !== 'pending' };
+  const linked = d.links.flatMap((l) => l.page ?? []);
+  const names = new Set([d.id, ...linked]);
+  const plan = pending.find((p) => p.type === 'plan' && (names.has(p.id) || (p.slug !== null && names.has(p.slug))));
+  const id = plan?.id ?? linked.map((x) => pageRef(refs, x)?.id).find((x) => x !== undefined);
+  return id === undefined ? null : { id, answered: false };
+}
+
+/** 快照里写的页面（slug 或 id）解析到哪一页；没写、解析不到为 null。 */
+export function pageRef(refs: Readonly<Record<string, DashboardPageRef>>, page: string | null): DashboardPageRef | null {
+  return page !== null && Object.hasOwn(refs, page) ? refs[page]! : null;
+}
 
 export interface ProjectModel {
   /** 项目 id；不属于任何项目的归到 null 这一组。 */
@@ -39,22 +106,18 @@ export interface ProjectModel {
   project: DashboardProject | null;
   name: string;
   tasks: DashboardTask[];
-  /** 正在做的（准备、在做、复核、返工、验证）。 */
-  active: DashboardTask[];
-  /** 被还没完成的任务挡住的。 */
-  blocked: DashboardTask[];
-  waiting: DashboardTask[];
-  /** 等机主的任务；已经有一条没定的待决定指着它的不重复列。 */
-  needsYou: DashboardTask[];
-  /** 还没定的。 */
-  decisions: DashboardEntry[];
+  groups: Record<TaskGroup, DashboardTask[]>;
+  /** 等你定的，每件一条。 */
+  asks: Ask[];
+  /** 快照里还写着待决定，但那一页你已经处理过了，等 Agent 更新；不算等你定。 */
+  answered: Extract<Ask, { kind: 'decision' }>[];
+  /** 挂在这个项目关联的事项下、还没看的汇报：看过就行，不算等你定。 */
+  reports: DashboardPendingPage[];
   commitments: DashboardEntry[];
   agenda: DashboardEntry[];
   actions: DashboardEntry[];
   /** 新的在前。 */
   events: DashboardEvent[];
-  /** 挂在这个项目关联的事项下、还没处理的方案和汇报；已经写进 decisions 的不重复列。 */
-  pending: DashboardPendingPage[];
   /** 关联的已有页面。 */
   page: DashboardPageRef | null;
   lead: ProjectLead;
@@ -67,37 +130,28 @@ export interface DashboardModel {
   projects: ProjectModel[];
   byId: Map<string, ProjectModel>;
   tasks: Map<string, DashboardTask>;
-  /** needsYou 是各处「等你定」的唯一口径：没定的待决定 + 等你的任务 + 待批的方案，每件事只算一次。 */
+  /** 各处写件数都用它：needsYou 是 asks 的条数，其余是对应那一组任务的条数。 */
   totals: { needsYou: number; active: number; blocked: number; waiting: number };
 }
 
 export const LOOSE_NAME = '独立事项';
+
+/** 「不属于任何项目」在地址和接口参数里的写法。 */
+export const NO_PROJECT = '-';
+
+/** 项目在地址里的写法。 */
+export const projectKey = (id: string | null): string => id ?? NO_PROJECT;
+
+/** 一条内容归在哪个项目：没写、写的项目不在清单里，都算独立事项。 */
+export function ownerProject(x: { project_id: string | null }, projects: { has: (id: string) => boolean }): string | null {
+  return x.project_id !== null && projects.has(x.project_id) ? x.project_id : null;
+}
 
 /** 时间倒序（新的在前）；同一时刻按 id，顺序稳定。 */
 export function byAtDesc<T extends { at: string | null; id: string }>(a: T, b: T): number {
   const x = a.at ?? '';
   const y = b.at ?? '';
   return x === y ? (a.id < b.id ? 1 : -1) : x < y ? 1 : -1;
-}
-
-/** 任务被哪些还没完成的任务挡住；快照里找不到的也算（不知道就不能说已经解除）。 */
-export function openBlockers(t: DashboardTask, tasks: ReadonlyMap<string, DashboardTask>): string[] {
-  if (!isOpenTask(t)) return [];
-  return t.blocked_by.filter((id) => {
-    const b = tasks.get(id);
-    return !b || isOpenTask(b);
-  });
-}
-
-function group<T extends { project_id: string | null }>(items: readonly T[], known: ReadonlySet<string>): Map<string | null, T[]> {
-  const out = new Map<string | null, T[]>();
-  for (const x of items) {
-    const key = x.project_id !== null && known.has(x.project_id) ? x.project_id : null;
-    const list = out.get(key);
-    if (list) list.push(x);
-    else out.set(key, [x]);
-  }
-  return out;
 }
 
 export function buildModel(
@@ -107,60 +161,65 @@ export function buildModel(
 ): DashboardModel {
   const known = new Set(data.projects.map((p) => p.id));
   const tasks = new Map(data.tasks.map((t) => [t.id, t]));
-  const own = <K extends string>(o: Readonly<Record<K, DashboardPageRef>>, k: K | null): DashboardPageRef | null => (k !== null && Object.hasOwn(o, k) ? o[k] : null);
-  const by = {
-    tasks: group(data.tasks, known),
-    events: group([...data.events].sort(byAtDesc), known),
-    decisions: group(data.decisions.filter(isOpenEntry), known),
-    commitments: group(data.commitments, known),
-    agenda: group(data.agenda, known),
-    actions: group([...data.actions].sort(byAtDesc), known),
+  const byProject = <T extends { project_id: string | null }>(items: readonly T[]): Map<string | null, T[]> => {
+    const out = new Map<string | null, T[]>();
+    for (const x of items) {
+      const key = ownerProject(x, known);
+      const list = out.get(key);
+      if (list) list.push(x);
+      else out.set(key, [x]);
+    }
+    return out;
   };
-  // 待决定里已经写明去哪一页处理的，不再从待处理队列里列一遍
-  const covered = new Set(data.decisions.flatMap((d) => own(refs, d.page)?.id ?? []));
+
+  const decisions = data.decisions.filter(isOpenEntry).map((entry) => ({ kind: 'decision' as const, id: entry.id, project_id: entry.project_id, entry, target: askTarget(entry, refs, pending) }));
+  const told = new Set(decisions.flatMap((d) => d.entry.task_id ?? []));
+  const mine = data.tasks
+    .filter((t) => t.state === 'needs_you' && !told.has(t.id))
+    .map((task) => ({ kind: 'task' as const, id: task.id, project_id: task.project_id, task, target: askTarget(task, refs, pending) }));
+  const covered = new Set([...decisions, ...mine].flatMap((a) => a.target?.id ?? []));
   const queue = pending.filter((p) => !covered.has(p.id));
+
+  const by = {
+    tasks: byProject(data.tasks),
+    events: byProject([...data.events].sort(byAtDesc)),
+    asks: byProject<(typeof decisions)[number] | (typeof mine)[number]>([...decisions, ...mine]),
+    commitments: byProject(data.commitments),
+    agenda: byProject(data.agenda),
+    actions: byProject([...data.actions].sort(byAtDesc)),
+  };
   const claimed = new Set<string>();
-  // 同一件事既是等你的任务、又写了待决定：只算待决定那一条
-  const asked = new Set(data.decisions.filter(isOpenEntry).flatMap((d) => d.task_id ?? []));
 
   const make = (id: string | null, project: DashboardProject | null): ProjectModel => {
     const list = by.tasks.get(id) ?? [];
     const events = by.events.get(id) ?? [];
-    const decisions = by.decisions.get(id) ?? [];
-    const page = project ? (own(refs, project.page) ?? own(refs, project.id)) : null;
+    const page = project ? (pageRef(refs, project.page) ?? pageRef(refs, project.id)) : null;
     const keys = project ? [project.id, project.page, page?.id].filter((x): x is string => !!x) : [];
-    const mine = project ? queue.filter((p) => p.item !== null && keys.includes(p.item)) : queue.filter((p) => !claimed.has(p.id));
-    for (const p of mine) claimed.add(p.id);
-    const needsYou = list.filter((t) => t.state === 'needs_you' && !asked.has(t.id));
-    const blocked = list.filter((t) => openBlockers(t, tasks).length > 0);
-    const active = list.filter(isActiveTask);
-    const waiting = list.filter((t) => t.state === 'waiting');
-    const lead: ProjectLead =
-      needsYou.length + decisions.length + mine.filter((p) => p.type === 'plan').length > 0
-        ? 'needs_you'
-        : blocked.length > 0
-          ? 'blocked'
-          : active.length > 0
-            ? 'active'
-            : waiting.length > 0
-              ? 'waiting'
-              : 'quiet';
+    const attached = project ? queue.filter((p) => p.item !== null && keys.includes(p.item)) : queue.filter((p) => !claimed.has(p.id));
+    for (const p of attached) claimed.add(p.id);
+
+    const groups = Object.fromEntries(TASK_GROUPS.map((g) => [g, []])) as unknown as Record<TaskGroup, DashboardTask[]>;
+    for (const t of list) groups[taskGroup(t, tasks)].push(t);
+    const own = by.asks.get(id) ?? [];
+    const asks: Ask[] = [
+      ...own.filter((a) => !a.target?.answered),
+      ...attached.filter((p) => p.type === 'plan').map((plan): Ask => ({ kind: 'plan', id: plan.id, plan, target: { id: plan.id, answered: false } })),
+    ];
+    const lead: ProjectLead = asks.length > 0 ? 'needs_you' : ((['blocked', 'active', 'waiting', 'delivered'] as const).find((g) => groups[g].length > 0) ?? 'quiet');
     const times = [events[0]?.at, project?.updated_at, ...list.map((t) => t.updated_at)].filter((x): x is string => !!x).sort();
     return {
       id,
       project,
       name: project?.name ?? LOOSE_NAME,
       tasks: list,
-      active,
-      blocked,
-      waiting,
-      needsYou,
-      decisions,
+      groups,
+      asks,
+      answered: own.flatMap((a) => (a.kind === 'decision' && a.target?.answered ? [a] : [])),
+      reports: attached.filter((p) => p.type === 'report'),
       commitments: by.commitments.get(id) ?? [],
       agenda: by.agenda.get(id) ?? [],
       actions: by.actions.get(id) ?? [],
       events,
-      pending: mine,
       page,
       lead,
       lastAt: times.at(-1) ?? null,
@@ -170,7 +229,7 @@ export function buildModel(
   const projects = data.projects.map((p) => make(p.id, p));
   // 独立事项放最后算：没被任何项目认领的待处理页面归到这里
   const loose = make(null, null);
-  const any = [loose.tasks, loose.events, loose.decisions, loose.commitments, loose.agenda, loose.actions, loose.pending].some((l) => l.length > 0);
+  const any = [loose.tasks, loose.events, loose.asks, loose.answered, loose.reports, loose.commitments, loose.agenda, loose.actions].some((l) => l.length > 0);
   const all = any ? [...projects, loose] : projects;
   const sum = (f: (p: ProjectModel) => number) => all.reduce((n, p) => n + f(p), 0);
   return {
@@ -178,10 +237,10 @@ export function buildModel(
     byId: new Map(projects.map((p) => [p.id!, p])),
     tasks,
     totals: {
-      needsYou: sum((p) => p.decisions.length + p.needsYou.length + p.pending.filter((x) => x.type === 'plan').length),
-      active: sum((p) => p.active.length),
-      blocked: sum((p) => p.blocked.length),
-      waiting: sum((p) => p.waiting.length),
+      needsYou: sum((p) => p.asks.length),
+      active: sum((p) => p.groups.active.length),
+      blocked: sum((p) => p.groups.blocked.length),
+      waiting: sum((p) => p.groups.waiting.length),
     },
   };
 }

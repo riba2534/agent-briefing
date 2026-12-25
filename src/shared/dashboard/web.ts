@@ -73,6 +73,10 @@ export interface DashboardResponse {
   template: DashboardTemplateRef | null;
 }
 
+/** 动态接口一次最多给几条（limit 的上限，工作台首屏也带这么多），以及搜索的文字（q）最多多长。 */
+export const EVENTS_PAGE_MAX = 200;
+export const EVENTS_QUERY_MAX = 200;
+
 /** GET …/dashboards/:slug/events?before=&project=&kind=&q=&limit=：累积的动态，新的在前。project=- 表示不属于任何项目的。 */
 export interface DashboardEventsResponse {
   events: DashboardEvent[];
@@ -90,6 +94,9 @@ export interface MarkDashboardReadResponse {
 }
 
 /* ---------------- 自定义视图（模板） ---------------- */
+
+/** 模板的备注最多几个字。 */
+export const TEMPLATE_NOTE_MAX_CHARS = 200;
 
 /** 一版模板的三段内容。 */
 export interface DashboardTemplateSource {

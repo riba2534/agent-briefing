@@ -9,8 +9,8 @@ import type { Db } from '../db/db';
 import { sha256Hex } from '../lib/ids';
 import { brokenSources, materialFacts } from '../../shared/dashboard/model';
 import { DASHBOARD_PARTS, DASHBOARD_SECTIONS, type DashboardData, type DashboardEvent, type DashboardPart, type DashboardSection } from '../../shared/dashboard/types';
-import type { DashboardFallback } from '../../shared/dashboard/web';
-import { EVENTS_PAGE_MAX, pageOfEvents, trimEvents } from './events';
+import { EVENTS_PAGE_MAX, type DashboardFallback } from '../../shared/dashboard/web';
+import { pageOfEvents, trimEvents } from './events';
 
 /** 网页上显示的内容。 */
 export interface ShownData {

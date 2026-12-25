@@ -16,12 +16,11 @@ import { sha256Hex } from '../lib/ids';
 import { bodyObject } from '../lib/validate';
 import { BOX_LIB_PREFIX, BOX_PATH_PREFIX } from '../../shared/box';
 import { charCount } from '../../shared/briefing/issues';
-import type { CreateDashboardTemplateResponse, DashboardTemplateSource } from '../../shared/dashboard/web';
-import { assertDashboardSlug, dashboardNotFound, ensureDashboard, findDashboard, type DashboardRow } from './store';
+import { TEMPLATE_NOTE_MAX_CHARS, type CreateDashboardTemplateResponse, type DashboardTemplateSource } from '../../shared/dashboard/web';
+import { assertDashboardSlug, ensureDashboard, requireDashboard, type DashboardRow } from './store';
 
 /** html、css、js 合计最多多少字节（UTF-8）。 */
 export const TEMPLATE_MAX_BYTES = 512 * 1024;
-export const TEMPLATE_NOTE_MAX_CHARS = 200;
 /** 每个工作台最多留多少版：超过时删掉最早的、没在用的那版。 */
 export const TEMPLATE_VERSIONS_MAX = 100;
 
@@ -164,12 +163,6 @@ export function requireTemplate(deps: AppDeps, spaceId: string, slug: string, ve
   return { dashboard, template };
 }
 
-export function requireDashboard(deps: AppDeps, spaceId: string, slug: string): DashboardRow {
-  const dashboard = findDashboard(deps.db, spaceId, slug);
-  if (!dashboard) throw dashboardNotFound(deps, slug);
-  return dashboard;
-}
-
 /** 给沙箱文档用：这一版还在、空间的主人没被停用时返回三段源码。 */
 export function templateForBox(db: Db, dashboardId: string, version: number): DashboardTemplateSource | undefined {
   return db.get<DashboardTemplateSource>(
@@ -187,21 +180,6 @@ export function issueDashboardUrl(deps: AppDeps, dashboardId: string, version: n
 }
 
 /* ---------------- 写 ---------------- */
-
-/** 在写事务里执行 fn；dryRun 时照样走一遍再整个退掉：检查和真写完全一样，又什么都不留下。 */
-function write<T>(db: Db, dryRun: boolean, fn: () => T): T {
-  if (!dryRun) return db.tx(fn);
-  const undo: { result?: T } = {};
-  try {
-    db.tx(() => {
-      undo.result = fn();
-      throw undo;
-    });
-  } catch (err) {
-    if (err !== undo) throw err;
-  }
-  return undo.result as T;
-}
 
 export type TemplateAuthor = { key: ApiKeyContext } | { user: UserRow };
 
@@ -221,7 +199,7 @@ export function createTemplate(
   const { html, css, js, note } = input;
   const bytes = sourceBytes(deps, input);
   const hash = sha256Hex(JSON.stringify([html, css, js]));
-  return write(db, opts.dryRun, () => {
+  const run = () => {
     const dashboard = ensureDashboard(deps, spaceId, slug);
     const latest = db.get<TemplateRow & { content_hash: string }>(
       `SELECT ${COLUMNS}, content_hash FROM dashboard_templates WHERE dashboard_id = ? ORDER BY version DESC LIMIT 1`,
@@ -244,7 +222,8 @@ export function createTemplate(
     );
     prune(db, dashboard);
     return { dashboard, template, replayed: false };
-  });
+  };
+  return opts.dryRun ? db.rehearse(run) : db.tx(run);
 }
 
 /** 超过上限时删掉最早的、没在用的那版。每次只多存一版，所以删一版就够；最新一版不会被删，版本号不会重复用。 */
@@ -273,7 +252,7 @@ export function publishTemplate(
 ): number | null {
   const { db } = deps;
   const { version, expected } = input;
-  return write(db, opts.dryRun, () => {
+  const run = () => {
     const dashboard = requireDashboard(deps, spaceId, slug);
     if (version !== null && !db.get('SELECT 1 FROM dashboard_templates WHERE dashboard_id = ? AND version = ?', dashboard.id, version)) {
       throw templateNotFound(deps, slug, version);
@@ -289,5 +268,6 @@ export function publishTemplate(
     }
     db.run('UPDATE dashboards SET template_version = ? WHERE id = ?', version, dashboard.id);
     return version;
-  });
+  };
+  return opts.dryRun ? db.rehearse(run) : db.tx(run);
 }

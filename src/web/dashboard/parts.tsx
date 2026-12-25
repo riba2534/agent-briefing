@@ -4,9 +4,9 @@
  */
 import { Component, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { brokenSources } from '../../shared/dashboard/model';
+import { brokenSources, pageRef, PROJECT_LEAD_LABEL, type ProjectLead } from '../../shared/dashboard/model';
 import { bjDateTime, bjRelative, dueLabel, spaced } from '../../shared/dashboard/time';
-import { TASK_STATE_LABEL, type DashboardLink, type DashboardSection, type TaskState } from '../../shared/dashboard/types';
+import { HEALTH_LABEL, TASK_STATE_LABEL, type DashboardLink, type DashboardSection, type HealthState, type TaskState } from '../../shared/dashboard/types';
 import { pageHref } from '../pages/lib/space-view';
 import { MarkLabel, type MarkKind } from '../ui/StatusChip';
 import { useDashboard, type DashboardState } from './context';
@@ -108,6 +108,24 @@ export function TaskStateMark({ state }: { state: TaskState }) {
   );
 }
 
+const LEAD_MARK: Record<ProjectLead, MarkKind> = { needs_you: 'needs', blocked: 'conflict', active: 'halo', waiting: 'idle', delivered: 'done', quiet: 'hold' };
+
+/** 项目现在怎样：等你决定、受阻、在做…… */
+export function LeadMark({ lead }: { lead: ProjectLead }) {
+  return (
+    <MarkLabel kind={LEAD_MARK[lead]} tone={lead === 'needs_you' ? 'pending' : undefined}>
+      {PROJECT_LEAD_LABEL[lead]}
+    </MarkLabel>
+  );
+}
+
+/** 系统状态和来源状态的记号，文字见 HEALTH_LABEL。 */
+export const HEALTH_MARK: Record<HealthState, MarkKind> = { ok: 'done', warn: 'conflict', error: 'reject', unknown: 'idle' };
+
+export function HealthMark({ state }: { state: HealthState }) {
+  return <MarkLabel kind={HEALTH_MARK[state]}>{HEALTH_LABEL[state]}</MarkLabel>;
+}
+
 /** 上次标已读之后新出现或变过。 */
 export function UnreadMark({ section, id }: { section: DashboardSection; id: string }) {
   const { isUnread } = useDashboard();
@@ -117,16 +135,14 @@ export function UnreadMark({ section, id }: { section: DashboardSection; id: str
 /** 本空间的页面：解析得到就是站内链接，解析不到只显示文字。refs 不传时用整份工作台的；翻出来的旧动态用那一页自己带的。 */
 export function PageLink({ page, refs, children }: { page: string | null; refs?: DashboardState['refs']; children: ReactNode }) {
   const { state } = useDashboard();
-  const known = refs ?? state.refs;
-  const ref = page !== null && Object.hasOwn(known, page) ? known[page] : undefined;
+  const ref = pageRef(refs ?? state.refs, page);
   return ref ? <Link to={pageHref(ref.id)}>{children}</Link> : <span>{children}</span>;
 }
 
-export function Links({ links, label, refs }: { links: readonly DashboardLink[]; label?: string; refs?: DashboardState['refs'] }) {
+export function Links({ links, refs }: { links: readonly DashboardLink[]; refs?: DashboardState['refs'] }) {
   if (links.length === 0) return null;
   return (
     <p className="db-links">
-      {label ? <span className="db-k">{label}</span> : null}
       {links.map((l, i) =>
         l.page !== null || l.url === null ? (
           <PageLink key={i} page={l.page} refs={refs}>

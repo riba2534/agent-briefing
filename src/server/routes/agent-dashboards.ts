@@ -3,8 +3,8 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import type { AppDeps, AppEnv } from '../context';
 import { dashboardsForAgent, parseSnapshotInput, publishSnapshot, readSnapshot, readSnapshotBody } from '../dashboards/snapshot';
 import { assertDashboardSlug } from '../dashboards/store';
+import { boolParam } from '../lib/validate';
 import { assertKeyActive } from '../pages/common';
-import { boolParam } from './agent-api';
 
 export interface AgentGuards {
   auth: MiddlewareHandler<AppEnv>;

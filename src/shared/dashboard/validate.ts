@@ -7,12 +7,14 @@ import {
   DASHBOARD_SCHEMA_VERSION,
   DASHBOARD_SECTIONS,
   HEALTH_STATES,
+  SECTION_LABEL,
   TASK_STATES,
   type DashboardData,
   type DashboardEntry,
   type DashboardEvent,
   type DashboardHealth,
   type DashboardLink,
+  type DashboardLists,
   type DashboardMetric,
   type DashboardProject,
   type DashboardSection,
@@ -325,7 +327,7 @@ const SOURCE_STATE: Record<string, HealthState> = { ok: 'ok', warn: 'warn', part
 
 /**
  * sources：[{id, label?, state, checked_at?, detail?, sections?}] 或 {id: state | {...}}；checked_at 也可以写成 at，detail 也可以写成 error。
- * 没写 sections、而 id 正好是某一节的名字时，就算负责那一节。state 是 off（没启用）和看不懂的跳过。
+ * 没写 sections、而 id 正好是某一节的名字时，就算负责那一节，没写 label 也用那一节的中文名。state 是 off（没启用）和看不懂的跳过。
  */
 function sources(v: unknown): DashboardSource[] {
   return pairs(v)
@@ -339,7 +341,7 @@ function sources(v: unknown): DashboardSource[] {
       return [
         {
           id: clip(id, ID_MAX),
-          label: clip(scalar(o.label) ?? scalar(o.name) ?? id, SHORT_MAX),
+          label: clip(scalar(o.label) ?? scalar(o.name) ?? (Object.hasOwn(SECTION_LABEL, id) ? SECTION_LABEL[id as DashboardSection] : id), SHORT_MAX),
           state: Object.hasOwn(SOURCE_STATE, word) ? SOURCE_STATE[word]! : 'unknown',
           checked_at: parseTime(o.checked_at) ?? parseTime(o.at),
           detail: detail === null ? null : clip(detail, TEXT_MAX),
@@ -400,6 +402,11 @@ function section<K extends DashboardSection>(r: Reader, name: K, v: unknown): Da
   return out as DashboardData[K];
 }
 
+function readData(r: Reader, o: Raw): DashboardData {
+  const lists = Object.fromEntries(DASHBOARD_SECTIONS.map((k) => [k, section(r, k, o[k])])) as unknown as DashboardLists;
+  return { ...lists, health: health(r, o.health) };
+}
+
 /** 指向不存在的项目、任务：不算错（来源可能只取到一部分），提醒一句，界面按独立事项显示。 */
 function checkRefs(r: Reader, d: DashboardData): void {
   const projects = new Set(d.projects.map((p) => p.id));
@@ -420,7 +427,8 @@ function checkRefs(r: Reader, d: DashboardData): void {
   }
 }
 
-export type SnapshotResult = { ok: true; data: DashboardData; warnings: SnapshotWarning[] } | { ok: false; issues: SnapshotIssue[] };
+/** canonical 是 data 按键名排序的紧凑 JSON，算 content_hash 用。 */
+export type SnapshotResult = { ok: true; data: DashboardData; canonical: string; warnings: SnapshotWarning[] } | { ok: false; issues: SnapshotIssue[] };
 
 /** 校验 PUT 请求体里的 data。 */
 export function validateSnapshot(raw: unknown): SnapshotResult {
@@ -437,37 +445,21 @@ export function validateSnapshot(raw: unknown): SnapshotResult {
     r.add('unsupported_schema_version', 'data.schema_version', `现在只支持 ${DASHBOARD_SCHEMA_VERSION}`);
     return { ok: false, issues: r.issues };
   }
-  const data = {
-    projects: section(r, 'projects', raw.projects),
-    tasks: section(r, 'tasks', raw.tasks),
-    events: section(r, 'events', raw.events),
-    decisions: section(r, 'decisions', raw.decisions),
-    commitments: section(r, 'commitments', raw.commitments),
-    agenda: section(r, 'agenda', raw.agenda),
-    actions: section(r, 'actions', raw.actions),
-    health: health(r, raw.health),
-  } satisfies DashboardData;
-  if (API_KEY_RE.test(canonicalJson(raw))) r.add('credential_in_data', 'data', '里有本站的 API key，不能放进快照', '去掉它；这个 key 已经写进了别的地方的话，到空间设置里吊销');
+  const data = readData(r, raw);
+  const canonical = canonicalJson(raw);
+  if (API_KEY_RE.test(canonical)) r.add('credential_in_data', 'data', '里有本站的 API key，不能放进快照', '去掉它；这个 key 已经写进了别的地方的话，到空间设置里吊销');
   if (r.issues.length > 0) return { ok: false, issues: r.issues };
   checkRefs(r, data);
-  return { ok: true, data, warnings: r.warnings };
+  return { ok: true, data, canonical, warnings: r.warnings };
 }
 
 /** 从库里读出已经校验过的快照：同样的规范化，不看问题（以后协议收紧时，旧数据仍然能显示）。 */
 export function normalizeSnapshot(raw: unknown): DashboardData {
   const r = new Reader();
   const o = isRecord(raw) ? raw : {};
-  const list = <K extends DashboardSection>(k: K) => section(r, k, o[k]).filter((x) => x.id !== '') as DashboardData[K];
-  return {
-    projects: list('projects'),
-    tasks: list('tasks'),
-    events: list('events'),
-    decisions: list('decisions'),
-    commitments: list('commitments'),
-    agenda: list('agenda'),
-    actions: list('actions'),
-    health: health(r, o.health),
-  };
+  const data = readData(r, o);
+  for (const k of DASHBOARD_SECTIONS) Object.assign(data, { [k]: (data[k] as { id: string }[]).filter((x) => x.id !== '') });
+  return data;
 }
 
 /**

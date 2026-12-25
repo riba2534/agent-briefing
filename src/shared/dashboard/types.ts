@@ -18,6 +18,16 @@ export const DASHBOARD_STALE_MS = 15 * 60 * 1000;
 export const DASHBOARD_SECTIONS = ['projects', 'tasks', 'events', 'decisions', 'commitments', 'agenda', 'actions'] as const;
 export type DashboardSection = (typeof DASHBOARD_SECTIONS)[number];
 
+export const SECTION_LABEL: Record<DashboardSection, string> = {
+  projects: '项目',
+  tasks: '任务',
+  events: '动态',
+  decisions: '待决定',
+  commitments: '承诺',
+  agenda: '日程',
+  actions: '自动代办',
+};
+
 /** 任务状态。中文说法见 TASK_STATE_LABEL。 */
 export const TASK_STATES = [
   'discovered',
@@ -85,6 +95,8 @@ export function entryWord(v: string): string {
 
 export const HEALTH_STATES = ['ok', 'warn', 'error', 'unknown'] as const;
 export type HealthState = (typeof HEALTH_STATES)[number];
+
+export const HEALTH_LABEL: Record<HealthState, string> = { ok: '正常', warn: '有提醒', error: '有问题', unknown: '状态不明' };
 
 /**
  * 链接：url 是外部地址（只认 http、https，不能带用户名密码）；page 是本空间页面的 slug 或 id，由网站按权限换成站内地址，

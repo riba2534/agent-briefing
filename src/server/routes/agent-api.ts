@@ -6,6 +6,7 @@ import type { PageRow, PageVersionRow, ReviewRow, SpaceRow } from '../auth/rows'
 import type { Db } from '../db/db';
 import { ApiError, badRequest, notFound } from '../lib/errors';
 import { RateLimiter } from '../lib/rate-limit';
+import { boolParam } from '../lib/validate';
 import { normalizeFolderPath } from '../../shared/folder-path';
 import { isPageTypeFilter } from '../../shared/web-api';
 import { isLiveType, PAGE_TYPE_NOUN, type LivePageType, type PageType } from '../../shared/briefing/types';
@@ -46,19 +47,6 @@ function versionNotFound(deps: AppDeps, page: PageRow, version: number | null): 
     field: 'version',
     hint: `页面当前是第 ${page.current_version} 版；用 GET /api/v1/pages/${pageRef(page)} 查看。用法见 ${guideUrl(deps)}`,
     docs: guideUrl(deps, 'review'),
-  });
-}
-
-/** 查询参数里的布尔值：true/1/yes 为真，false/0/no 或不传为假。 */
-export function boolParam(deps: AppDeps, name: string, value: string | undefined, fallback: boolean): boolean {
-  if (value === undefined || value === '') return fallback;
-  const v = value.toLowerCase();
-  if (v === 'true' || v === '1' || v === 'yes') return true;
-  if (v === 'false' || v === '0' || v === 'no') return false;
-  throw badRequest('invalid_request', `${name} 只能是 true 或 false`, {
-    field: name,
-    hint: `写成 ${name}=true 或 ${name}=false`,
-    docs: guideUrl(deps, 'api'),
   });
 }
 

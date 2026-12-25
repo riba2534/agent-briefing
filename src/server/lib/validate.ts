@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import { z } from 'zod';
+import { guideUrl, type AppDeps } from '../context';
 import { ApiError, badRequest } from './errors';
 
 /** z.object 的第二个参数：请求体不是 JSON 对象时的错误信息。 */
@@ -37,4 +38,17 @@ export async function readJson<S extends z.ZodType>(c: Context, schema: S): Prom
     });
   }
   return result.data;
+}
+
+/** 查询参数里的布尔值：true/1/yes 为真，false/0/no 或不传为假。 */
+export function boolParam(deps: AppDeps, name: string, value: string | undefined, fallback: boolean): boolean {
+  if (value === undefined || value === '') return fallback;
+  const v = value.toLowerCase();
+  if (v === 'true' || v === '1' || v === 'yes') return true;
+  if (v === 'false' || v === '0' || v === 'no') return false;
+  throw badRequest('invalid_request', `${name} 只能是 true 或 false`, {
+    field: name,
+    hint: `写成 ${name}=true 或 ${name}=false`,
+    docs: guideUrl(deps, 'api'),
+  });
 }
