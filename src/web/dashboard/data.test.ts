@@ -57,9 +57,11 @@ describe('合并响应', () => {
     expect(b.data).toBe(a.data);
   });
 
-  it('revision 更小的旧响应不能盖掉新的', () => {
-    const a = mergeResponse(null, response({ revision: 5 }));
-    expect(mergeResponse(a, response({ revision: 4, parts: { tasks: [] } }))).toBe(a);
+  it('服务器恢复了更早的备份（revision 变小）：整份换成服务器上的，已读也按它的', () => {
+    const a = applyRead(mergeResponse(null, response({ revision: 5 })), { revision: 5, at: '2026-01-15T02:03:00.000Z' });
+    const b = mergeResponse(a, response({ revision: 4 }));
+    expect(b).toEqual(mergeResponse(null, response({ revision: 4 })));
+    expect(b.read!.revision).toBe(2);
   });
 
   it('已读只增不减：带着旧游标晚到的响应不会让看过的又变成没看过', () => {

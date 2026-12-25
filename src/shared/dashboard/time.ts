@@ -61,14 +61,19 @@ export function bjRelative(iso: string | null | undefined, now: Date): string {
   return `${date} ${bjClock(iso)}`;
 }
 
-/** 截止的说法：「今天 18:00 截止」「还有 3 天」「已逾期 2 天」；soon 表示一天内到期或已逾期。 */
+/** 时间放进句子里：数字和汉字之间留一个空格（「这里是 3 分钟前核对的」「今天 10:42 核对」）。 */
+export function spaced(text: string): string {
+  return text.replace(/^(?=\d)/, ' ').replace(/(?<=\d)$/, ' ');
+}
+
+/** 截止的说法：「今天 18:00 截止」「3 天后截止」「已逾期 2 天」；soon 表示一天内到期或已逾期。 */
 export function dueLabel(iso: string | null, now: Date): { text: string; soon: boolean; overdue: boolean } | null {
   if (!iso || Number.isNaN(Date.parse(iso))) return null;
   const late = now.getTime() - Date.parse(iso);
   const gap = dayGap(bjDay(now.toISOString()), bjDay(iso));
   if (late > 0) return { text: gap === 0 ? `已过 ${bjClock(iso)}` : `已逾期 ${-gap} 天`, soon: true, overdue: true };
   if (gap === 0) return { text: `今天 ${bjClock(iso)} 截止`, soon: true, overdue: false };
-  return { text: gap === 1 ? `明天 ${bjClock(iso)} 截止` : `还有 ${gap} 天`, soon: gap === 1, overdue: false };
+  return { text: gap === 1 ? `明天 ${bjClock(iso)} 截止` : `${gap} 天后截止`, soon: gap === 1, overdue: false };
 }
 
 /** 过去了多久：「3 分钟」「5 小时」「2 天」。 */

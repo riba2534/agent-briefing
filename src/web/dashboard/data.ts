@@ -36,10 +36,11 @@ function keep<T>(prev: T, next: T): T {
 
 /**
  * 把一次响应合并进手上这一份：只换响应里带了、而且内容真的不同的节，其余保持同一个对象。
- * revision 比手上小的是晚到的旧响应，原样返回手上这一份。已读只增不减：标完已读之后才到、却还带着旧游标的响应不能把它退回去。
+ * 晚到的旧响应由请求的先后挡住（createFeed 的 guard），到这里 revision 还比手上小，只能是服务器恢复了更早的备份：
+ * 这时响应里带的是全部各节，整份换掉。已读只增不减：标完已读之后才到、却还带着旧游标的响应不能把它退回去。
  */
 export function mergeResponse(prev: DashboardState | null, res: DashboardResponse): DashboardState {
-  if (prev && res.revision < prev.revision) return prev;
+  if (prev && res.revision < prev.revision) return mergeResponse(null, res);
   const base = prev?.data ?? EMPTY_DATA;
   const parts = DASHBOARD_PARTS.flatMap((k) => {
     const next = res.parts[k];

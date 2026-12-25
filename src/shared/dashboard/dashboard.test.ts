@@ -196,7 +196,7 @@ describe('北京时间', () => {
     expect(dueLabel('2026-01-15T10:00:00Z', now)).toEqual({ text: '今天 18:00 截止', soon: true, overdue: false });
     expect(dueLabel('2026-01-14T17:00:00Z', now)).toMatchObject({ text: '已过 01:00', overdue: true });
     expect(dueLabel('2026-01-12T17:00:00Z', now)).toMatchObject({ text: '已逾期 2 天' });
-    expect(dueLabel('2026-01-20T10:00:00Z', now)).toMatchObject({ text: '还有 5 天', soon: false });
+    expect(dueLabel('2026-01-20T10:00:00Z', now)).toMatchObject({ text: '5 天后截止', soon: false });
   });
 });
 

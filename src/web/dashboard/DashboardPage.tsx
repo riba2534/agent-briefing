@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { buildModel, isDashboardStale } from '../../shared/dashboard/model';
-import { bjDateTime, bjRelative, elapsedText } from '../../shared/dashboard/time';
+import { bjDateTime, bjRelative, elapsedText, spaced } from '../../shared/dashboard/time';
 import type { DashboardSection } from '../../shared/dashboard/types';
 import type { SpaceDTO } from '../../shared/web-api';
 import { errorMessage } from '../api';
@@ -325,9 +325,4 @@ export function Notices({ error, onRetry }: { error: unknown; onRetry: () => voi
 /** 多久没核对：「23 分钟」。 */
 function ageText(state: DashboardState, now: Date): string {
   return state.checkedAt ? elapsedText(now.getTime() - Date.parse(state.checkedAt)) : '';
-}
-
-/** 时间放进句子里：数字和汉字之间留一个空格（「下面是 3 分钟前核对的」「今天 10:42 核对」）。 */
-function spaced(text: string): string {
-  return text.replace(/^(?=\d)/, ' ').replace(/(?<=\d)$/, ' ');
 }
