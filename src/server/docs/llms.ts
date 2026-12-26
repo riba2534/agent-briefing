@@ -2,7 +2,7 @@
 export function llmsTxt(publicUrl: string): string {
   return `# Agent Briefing
 
-> 把 Agent 写的 Markdown 做成网页给用户看。方案：用户选择、批注并给出结论（同意 / 要求修改 / 否决 / 不归我管，别跟了 / 先放着）；汇报（type: report）：用户看完点「已阅」，可以写批注。Agent 再用 API 取回结果。网站不会主动通知 Agent。每个空间还有一个看板：事项（type: item，一件持续推进的事）和展示页（type: display，定时刷新的摘要），Agent 用同一个 slug 原地更新，不批阅。
+> 把 Agent 写的 Markdown 做成网页给用户看。方案：用户选择、批注并给出结论（同意 / 要求修改 / 否决 / 不归我管，别跟了 / 先放着）；汇报（type: report）：用户看完点「已阅」，可以写批注。Agent 再用 API 取回结果。网站不会主动通知 Agent。每个空间还有一个看板：事项（type: item，一件持续推进的事）和展示页（type: display，定时刷新的摘要），Agent 用同一个 slug 原地更新，不批阅。同时推进很多事时用工作台：定时发一份 JSON 快照，它是日常进度的入口；有了工作台，看板叫「历史看板」，留作批阅和历史查询。
 
 先读使用说明，里面有完整流程、Markdown 格式、每个接口的 curl 示例和错误码。鉴权用请求头 Authorization: Bearer <API key>。
 
@@ -11,8 +11,8 @@ export function llmsTxt(publicUrl: string): string {
 - [事项和看板](${publicUrl}/agent-guide.md#item): 一件持续推进的事发成事项（type: item，带 slug 和 state），之后用 PUT 原地更新；要用户拍板时另发方案，用 item: <事项的 slug> 挂上去
 - [展示页](${publicUrl}/agent-guide.md#display): 定时刷新的摘要（例如每 4 小时的飞书消息摘要）发成展示页（type: display），每次刷新 PUT 同一个 slug
 - [看板](${publicUrl}/agent-guide.md#board): GET /api/v1/board 看这个空间的事项、展示页、可能过时的卡片和挂在下面还没批的页面；开工前看一眼，已有的事项直接更新
-- [工作台](${publicUrl}/agent-guide.md#dashboard): 把所有项目的最新进展放在一个网页上（/s/{space}/dashboard/work-progress）；只展示和跳转，看过不等于同意，要拍板仍然发方案
-- [工作台快照](${publicUrl}/agent-guide.md#dashboard-snapshot): 定时 PUT /api/v1/dashboards/{slug}/snapshot 发一份完整的 JSON 数据，带 expected_revision 和 checked_at；内容没变也要发，超过 15 分钟没核对页面会提示过时；409 时先重读，不要用旧数据盖掉新的
+- [工作台](${publicUrl}/agent-guide.md#dashboard): 把所有项目的最新进展放在一个网页上（/s/{space}/dashboard/work-progress）；用户打开空间先看到它；只展示和跳转，看过不等于同意，要拍板仍然发方案
+- [工作台快照](${publicUrl}/agent-guide.md#dashboard-snapshot): 定时 PUT /api/v1/dashboards/{slug}/snapshot 发一份完整的 JSON 数据，带 expected_revision 和 checked_at；内容没变也要发，超过 15 分钟没核对页面会提示过时；409 时先重读，不要用旧数据盖掉新的；待决定能写原问题、理由、建议的变化、先后和最晚决定时间，任务能写父子交付物、在等谁，交付后的效果写在 verifications；没写就是不知道
 - [自定义视图](${publicUrl}/agent-guide.md#dashboard-template): 用自己的 HTML、CSS、JS 换掉工作台的默认样子，在隔离的窗口里运行，数据从 dashboard.onData 来；只校验、存一版、启用、回退都有接口
 - [项目](${publicUrl}/agent-guide.md#project): 事项的 front matter 加 project（phase、env、automation、allowed、manual、scope、policy_rev），看板和事项页显示阶段、环境、自动化等级；它是你本地策略的展示副本，网站不执行
 - [审批](${publicUrl}/agent-guide.md#approval): 方案的 front matter 加 approval（action、target、executor、risk）；合入、正式发布、生产上线、生产写入、权限、新建 Agent 等硬边界动作一律由用户本人做，拿到同意也不要自己执行

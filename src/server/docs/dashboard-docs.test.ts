@@ -12,8 +12,9 @@ import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { FULL_SNAPSHOT } from '../../shared/dashboard/fixture';
 import { allowTarget, BRIDGE_TYPE, bridgeMeta, DASHBOARD_VIEWS, readBridgeRequest, type BridgeRequest, type BridgeTarget } from '../../shared/dashboard/bridge';
-import { DASHBOARD_SECTIONS, isOpenEntry, TASK_STATE_LABEL, type DashboardData } from '../../shared/dashboard/types';
-import { LINKS_MAX, normalizeSnapshot, validateSnapshot } from '../../shared/dashboard/validate';
+import { buildModel, materialFacts, type Ask } from '../../shared/dashboard/model';
+import { DASHBOARD_SECTIONS, isOpenEntry, OPTIONAL_SECTIONS, TASK_STATE_LABEL, VERIFICATION_LABEL, WAITING_KINDS, type DashboardData, type DashboardSection } from '../../shared/dashboard/types';
+import { ALSO_MAX, LINKS_MAX, normalizeSnapshot, RANK_MAX, SECTION_MAX, validateSnapshot } from '../../shared/dashboard/validate';
 import type { DashboardPageRef, DashboardTemplateSource } from '../../shared/dashboard/web';
 import { dashboardDocument } from '../box/dashboard-document';
 import { rawElements } from '../box/test-html';
@@ -34,6 +35,12 @@ const guide = agentGuide(BASE);
 const api = openApiDocument(BASE) as Json;
 const keys = (o: Json) => Object.keys(o).sort();
 const clone = <T>(v: T): T => structuredClone(v);
+
+/** 示例快照里一节用到的全部字段：有的字段不是每条都写。 */
+const fieldsOf = (data: DashboardData, name: DashboardSection) => [...new Set(data[name].flatMap((x) => Object.keys(x)))].sort();
+/** 第一版之后加的字段：没写时没有这个键。一条什么都没写的里面有的，都是第一版就有的。 */
+const bare = normalizeSnapshot(Object.fromEntries(DASHBOARD_SECTIONS.map((n) => [n, [{ id: 'x', name: 'x', title: 'x', state: 'waiting', at: '2026-01-15T00:00:00Z' }]])));
+const addedFields = (name: DashboardSection) => fieldsOf(normalizeSnapshot(FULL_SNAPSHOT), name).filter((k) => !(k in bare[name][0]!));
 
 /** {#anchor} 小节的正文：从这个标题到下一个带锚点的标题。 */
 function sectionOf(anchor: string): string {
@@ -176,7 +183,7 @@ describe('说明文档：工作台快照', () => {
 
   it('各节的例子能发；来源取不到时页面沿用上次的内容、读回来仍是空的；动态按 id 累积，改了就换成新的', async () => {
     const { t, alice } = await setup();
-    const [, , sections, broken] = jsonIn(snapshotDoc);
+    const [, , sections, , broken] = jsonIn(snapshotDoc);
     const first = await putSnapshot(t, alice, { ...minimal, data: { ...minimal.data, ...sections } });
     expect(first.status, JSON.stringify(first.body)).toBe(200);
     // 片段里的项目不在最小示例里，只给提醒
@@ -207,14 +214,56 @@ describe('说明文档：工作台快照', () => {
     ]);
   });
 
+  it('后加的字段那个例子：零提醒，页面上就是下面那段话说的样子；去掉后加的字段照样能发', async () => {
+    const { t, alice } = await setup();
+    const added = jsonIn(snapshotDoc)[3];
+    const r = await putSnapshot(t, alice, { ...minimal, data: { ...minimal.data, events: [], ...added } });
+    expect([r.status, r.body.warnings]).toEqual([200, []]);
+    const { parts, refs, pending } = await view(t, alice);
+    const model = buildModel(parts as DashboardData, refs, pending);
+    const say = (a: Ask) => (a.kind === 'decision' ? a.entry.question : a.id);
+    const asks = model.asks.map((x) => say(x.ask)!);
+    expect(model.totals).toEqual({ needsYou: 2, active: 1, blocked: 0, waiting: 1 });
+    expect(snapshotDoc).toContain(`等你定 ${asks.length} 件，先「${asks[0]}」、再「${asks[1]}」；在做 1 件、在等 1 件。「${model.tasks.get([...model.headings][0]!)!.title}」只是标题`);
+    expect(model.families.children.get([...model.headings][0]!)!.map((x) => x.id)).toEqual(['photo-copy', 'photo-disk']);
+    // 任务、待决定后加的字段，例子里都用到了（also 除外）
+    const used = new Set([...added.tasks, ...added.decisions].flatMap((x: Json) => Object.keys(x)));
+    expect([...addedFields('tasks'), ...addedFields('decisions')].filter((k) => !used.has(k))).toEqual(['also', 'also']);
+
+    const plain = (name: DashboardSection) => added[name].map((x: Json) => Object.fromEntries(Object.entries(x).filter(([k]) => !addedFields(name).includes(k))));
+    const back = await putSnapshot(t, alice, { ...minimal, expected_revision: 1, data: { ...minimal.data, events: [], projects: added.projects, tasks: plain('tasks'), decisions: plain('decisions') } });
+    expect([back.status, back.body.warnings]).toEqual([200, []]);
+  });
+
+  it('写明不标「新」的字段，改了确实不算实质变化；写明后加的，写错了确实只提醒', () => {
+    const [, quiet] = /只改 (.*?)、截止的精度和来源/.exec(snapshotDoc)!;
+    const facts = (name: 'tasks' | 'decisions', over: Json) => materialFacts(name, normalizeSnapshot({ [name]: [{ id: 'x', title: 'x', state: 'waiting', due_at: '2026-01-31T00:00:00Z', ...over }] })[name][0]!);
+    const sample: Json = { next_check_at: '2026-01-16T10:00:00Z', updated_at: '2026-01-16T10:00:00Z', priority_rank: 3, is_focus: true, waiting_kind: 'date', also: ['p'] };
+    const listed = [...quiet!.matchAll(/`(\w+)`/g)].map((m) => m[1]!);
+    expect(listed).toEqual(expect.arrayContaining(Object.keys(sample)));
+    for (const name of ['tasks', 'decisions'] as const) for (const k of [...listed, 'due_precision', 'due_basis']) expect(facts(name, { [k]: sample[k] ?? (k === 'due_precision' ? 'day' : k === 'due_basis' ? 'estimated' : 'y') }), `${name}.${k}`).toBe(facts(name, {}));
+
+    for (const name of ['tasks', 'decisions'] as const) {
+      for (const k of addedFields(name)) {
+        const r = validateSnapshot({ ...FULL_SNAPSHOT, [name]: [{ id: 'x', title: 'x', state: 'waiting', due_at: '2026-01-31T00:00:00Z', decision_due_at: '2026-01-31T00:00:00Z', [k]: { 不对: 1 } }] });
+        expect(r.ok && r.warnings.filter((w) => w.code === 'ignored_value').map((w) => w.field), `${name}.${k}`).toEqual([`data.${name}[0].${k}`]);
+        expect(snapshotDoc.split('\n').some((l) => l.startsWith('|') && l.includes(`\`${k}\``) && l.includes('（后加）')), `${name}.${k}`).toBe(true);
+      }
+    }
+  });
+
   it('字段、状态、上限和代码一致', () => {
     const data = normalizeSnapshot(FULL_SNAPSHOT);
-    for (const name of DASHBOARD_SECTIONS) for (const field of keys(data[name][0]!)) expect(snapshotDoc, `${name}.${field}`).toContain(`\`${field}\``);
+    for (const name of DASHBOARD_SECTIONS) for (const field of fieldsOf(data, name)) expect(snapshotDoc, `${name}.${field}`).toContain(`\`${field}\``);
     for (const field of keys(data.health)) expect(snapshotDoc, `health.${field}`).toContain(`\`${field}\``);
     const stateRow = /^\| `state` \| 必填，只能是：(.*)\|$/m.exec(snapshotDoc)![1]!;
     expect([...stateRow.matchAll(/`(\w+)`/g)].map((m) => m[1])).toEqual(Object.keys(TASK_STATE_LABEL));
     const closed = /^\| `state` \| 一个短词。(.*)算已经了结/m.exec(snapshotDoc)![1]!;
     for (const [, state] of closed.matchAll(/`(\w+)`/g)) expect(isOpenEntry({ state: state! }), state).toBe(false);
+    const waitingRow = snapshotDoc.split('\n').find((l) => l.startsWith('| `waiting_kind`'))!;
+    for (const kind of WAITING_KINDS) expect(waitingRow).toContain(`\`${kind}\``);
+    for (const [state, label] of Object.entries(VERIFICATION_LABEL)) expect(snapshotDoc, state).toContain(`| \`${state}\` | ${label} |`);
+    expect(OPTIONAL_SECTIONS).toEqual(['verifications']);
 
     expect(SNAPSHOT_MAX_BYTES).toBe(1024 * 1024);
     expect(snapshotDoc).toContain('整个请求体最大 1 MiB');
@@ -222,6 +271,8 @@ describe('说明文档：工作台快照', () => {
     expect(snapshotDoc).toContain(`各最多 ${LINKS_MAX} 个`);
     const links = (n: number) => validateSnapshot({ ...FULL_SNAPSHOT, agenda: [{ id: 'a', title: 'a', links: Array(n).fill({ label: 'x', url: 'https://example.com/' }) }] }).ok;
     expect([links(LINKS_MAX), links(LINKS_MAX + 1)]).toEqual([true, false]);
+    expect(snapshotDoc).toContain(`效果验证 ${SECTION_MAX.verifications} 条`);
+    expect(snapshotDoc).toContain(`\`also\` 最多 ${ALSO_MAX} 个，\`priority_rank\` 是 1 到 ${RANK_MAX} 的整数`);
     expect(snapshotDoc).toContain(`每个工作台最多留 ${EVENTS_KEEP_MAX} 条`);
     expect(overview).toContain(`一个空间最多 ${DASHBOARDS_PER_SPACE_MAX} 个工作台`);
     expect(templateDoc).toContain(`合计最大 ${TEMPLATE_MAX_BYTES / 1024} KiB`);
@@ -297,11 +348,28 @@ describe('说明文档：自定义视图', () => {
     expect(targets.map((x) => x.kind)).toEqual(['page', 'project', 'project', 'project']);
     for (const target of targets) expect(allowTarget(target, data, refs), JSON.stringify(target)).toBe(true);
 
-    // 没有对应页面的待决定：跳到「待决定」那一块
-    v.send({ ...data, decisions: [{ ...data.decisions[0]!, page: null }] }, meta);
+    // 没有对应页面的待决定：跳到「待决定」那一块；没写原问题时用标题
+    const { question: _question, ...untitled } = data.decisions[0]!;
+    v.send({ ...data, decisions: [{ ...untitled, page: null }] }, meta);
     expect(v.elements.get('decisions')!.innerHTML).toContain('data-open-view="decisions"');
+    expect(v.elements.get('decisions')!.innerHTML).toContain('清理旧硬盘');
     v.send({ ...data, decisions: [] }, meta);
     expect(v.elements.get('decisions')!.innerHTML).toBe('');
+  });
+
+  it('后加的字段一个不少地写进了自定义视图一节，并说明没写时没有这个键', () => {
+    const start = templateDoc.indexOf('第一版之后加的字段');
+    const text = templateDoc.slice(start, templateDoc.indexOf('`meta` 是这份数据的说明', start));
+    expect(text).toContain('没写时没有这个键');
+    const [taskLine, entryLine] = text.split('\n').filter((l) => l.startsWith('- '));
+    for (const k of addedFields('tasks')) expect(taskLine, k).toContain(`\`${k}\``);
+    const deadlines = ['due_precision', 'due_basis', 'decision_due_at', 'decision_due_precision', 'decision_due_basis'];
+    expect(addedFields('decisions').filter((k) => !entryLine!.includes(`\`${k}\``)).sort()).toEqual([...deadlines].sort());
+    expect(entryLine).toContain('同样的五个截止字段');
+    // 沙箱里真的没有这个键；verifications 一直是列表
+    const v = runView({ html: '', css: '', js: 'dashboard.onData(function () {})' });
+    v.send(normalizeSnapshot({ tasks: [{ id: 'a', title: 'a', state: 'waiting' }] }), viewInput().meta);
+    expect(v.eval('[dashboard.data.tasks[0].stage === undefined, "stage" in dashboard.data.tasks[0], dashboard.data.tasks[0].due_at === null, dashboard.data.verifications.length].join()')).toBe('true,false,true,0');
   });
 
   it('dashboard 的几个函数、跳转表、meta 的例子、设计变量和真实的一致', () => {
@@ -457,7 +525,12 @@ describe('错误码、接口表、/llms.txt、OpenAPI', () => {
     expect(codes.sort()).toEqual(['blocked_api', 'external_css', 'external_resource']);
     const lib = /`(<script src="\/box-lib\/echarts\.min\.js"><\/script>)`/.exec(templateDoc)![1]!;
     expect((await send(t, alice, check, templateBody('', { html: lib }))).body.warnings).toEqual([]);
-    for (const code of [...codes, 'unknown_project', 'unknown_task']) {
+    const noted = await bad((b) => {
+      b.expected_revision = 1;
+      Object.assign(b.data.tasks[0], { project_id: 'gone', blocked_by: ['gone'], stage: 7 });
+    });
+    expect(noted.body.warnings.map((w: Json) => w.code).sort()).toEqual(['ignored_value', 'unknown_project', 'unknown_task']);
+    for (const code of [...codes, ...noted.body.warnings.map((w: Json) => w.code)]) {
       expect(errors, code).toContain(`\`${code}\``);
       expect(spec, code).toContain(code);
     }
@@ -513,23 +586,26 @@ describe('错误码、接口表、/llms.txt、OpenAPI', () => {
     // 请求体
     expect(problems({ $ref: '#/components/schemas/SnapshotRequest' }, minimal)).toEqual([]);
     expect(problems({ $ref: '#/components/schemas/SnapshotRequest' }, full)).toEqual([]);
-    const [, , sections, broken] = jsonIn(snapshotDoc);
+    const [, , sections, , broken] = jsonIn(snapshotDoc);
     expect(problems({ $ref: '#/components/schemas/DashboardData' }, { ...minimal.data, ...sections, ...broken })).toEqual([]);
     expect(problems({ $ref: '#/components/schemas/DashboardTemplateRequest' }, { ...example, note: '' })).toEqual([]);
     for (const c of [toFirst, toSecond]) expect(problems({ $ref: '#/components/schemas/PublishDashboardTemplateRequest' }, JSON.parse(c.data!))).toEqual([]);
     // 校验器认得的字段一个不少
     const data = normalizeSnapshot(full.data);
-    const entry = keys(data.decisions[0]!);
     const props = (name: string) => keys(api.components.schemas[name].properties);
-    expect([props('DashboardProject'), props('DashboardTask'), props('DashboardEvent'), props('DashboardEntry')]).toEqual([keys(data.projects[0]!), keys(data.tasks[0]!), keys(data.events[0]!), entry]);
+    expect([props('DashboardProject'), props('DashboardTask'), props('DashboardEvent'), props('DashboardEntry')]).toEqual([fieldsOf(data, 'projects'), fieldsOf(data, 'tasks'), fieldsOf(data, 'events'), fieldsOf(data, 'decisions')]);
     expect(props('DashboardHealth')).toEqual(keys(data.health));
     expect(props('DashboardLink')).toEqual(keys(data.projects[0]!.links[0]!));
     expect(keys(api.components.schemas.DashboardHealth.properties.sources.items.properties)).toEqual([...keys(data.health.sources[0]!), 'at', 'error'].sort());
   });
 
-  it('OpenAPI 写的长度和条数上限就是校验用的：正好到上限能发，多一个就退回', () => {
+  it('OpenAPI 写的长度和条数上限就是校验用的：正好到上限能发，多一个就退回；后加的字段和 verifications 不退回，只提醒', () => {
     const { DashboardData, DashboardLink, DashboardTask, DashboardHealth } = api.components.schemas;
-    const accepts = (patch: Json) => validateSnapshot({ ...FULL_SNAPSHOT, ...patch }).ok;
+    /** 收下了、也没有提醒哪个字段没用上。 */
+    const accepts = (patch: Json) => {
+      const r = validateSnapshot({ ...FULL_SNAPSHOT, ...patch });
+      return r.ok && r.warnings.every((w) => w.code !== 'ignored_value');
+    };
     const link = { url: 'https://example.com/' };
     /** 逐个字段试；返回试过的字段。 */
     const tried = (props: Json, send: (patch: Json) => boolean) =>
@@ -545,9 +621,13 @@ describe('错误码、接口表、/llms.txt、OpenAPI', () => {
       });
     for (const name of DASHBOARD_SECTIONS) {
       const props = flat(flat(DashboardData.properties[name]).items).properties;
+      for (const key of addedFields(name)) expect(validateSnapshot({ ...FULL_SNAPSHOT, [name]: [{ ...FULL_SNAPSHOT[name][0]!, [key]: 'x'.repeat(5000) }] }).ok, `${name}.${key}`).toBe(true);
       expect(tried(props, (patch) => accepts({ [name]: [{ ...FULL_SNAPSHOT[name][0]!, ...patch }] })), name).toEqual(expect.arrayContaining(['id', 'links', 'evidence']));
     }
     expect(tried(DashboardData.properties, accepts)).toEqual([...DASHBOARD_SECTIONS]);
+    expect(validateSnapshot({ ...FULL_SNAPSHOT, verifications: Array(SECTION_MAX.verifications + 1).fill({}) }).ok).toBe(true);
+    const { minimum, maximum } = flat(DashboardData.properties.decisions.items).properties.priority_rank.anyOf[0];
+    expect([minimum - 1, minimum, maximum, maximum + 1].map((priority_rank) => accepts({ decisions: [{ id: 'x', title: 'x', priority_rank }] }))).toEqual([false, true, true, false]);
     expect(tried(DashboardLink.properties, (patch) => accepts({ agenda: [{ id: 'a', title: 'a', links: [{ ...link, ...patch }] }] }))).toEqual(['label', 'url', 'page']);
     expect(tried(DashboardTask.properties.waiting_for.anyOf[1].properties, (patch) => accepts({ tasks: [{ id: 'a', title: 'a', state: 'waiting', waiting_for: patch }] }))).toEqual(['who', 'what']);
     expect(tried(DashboardHealth.properties, (patch) => accepts({ health: { state: 'ok', ...patch } }))).toEqual(['issues']);
