@@ -1,0 +1,128 @@
+/*
+  等你定的一件事（sections/ask-card.tsx）：概览、「待决定」和项目详情共用。颜色只用 base.css 的设计变量：
+  琥珀色不出现在卡片里（数字上已经有了），强调色只给建议和「新」「建议变了」，橙、红是快到期和逾期。
+  怎么排看它所在的白纸有多宽（容器查询）：窄的从上到下；560 以上去处在右边一列；680 以上左边是什么事、右边建议和影响，全文展开的要到 860。
+  概览在 744 以下（isPhone，overview/Lead.tsx）一律按手机排：收着只有第一行和标题，点一下展开。
+*/
+
+/* ---------- 一件的内容 ---------- */
+.db-need{position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:10px var(--s-6);padding:14px 20px}
+.db-need>*{min-width:0}
+.db-need p{margin:0;white-space:pre-line;overflow-wrap:anywhere}
+.db-need h3{margin:3px 0 0;font-size:var(--fs-md);line-height:1.45;letter-spacing:var(--tracking-tight);white-space:pre-line;overflow-wrap:anywhere}
+.db-need-from,.db-need-tags{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;min-width:0}
+.db-need-from{font-size:var(--fs-xs);font-weight:560;line-height:1.6}
+.db-need-from a{min-width:0;color:var(--ink-3);overflow-wrap:anywhere}
+.db-need-from a:hover{color:var(--ink)}
+.db-need-from .status{font-size:var(--fs-xs)}
+.db-need-project{display:none}
+.db-need-about{margin-top:2px!important;color:var(--ink-3);font-size:var(--fs-xs);line-height:1.6}
+.db-need-advice{display:flex;flex-direction:column;align-items:flex-start;gap:5px}
+.db-need-advice>*{max-width:min(100%, 72ch)}
+.db-need-rec{color:var(--ink);font-size:var(--fs-base);line-height:1.6}
+.db-need-none{color:var(--ink-3);font-size:var(--fs-sm);line-height:1.65}
+.db-need-text{max-width:72ch;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.65}
+.db-need p>.db-new{margin-right:8px}
+.db-rec-k{display:inline-flex;align-items:center;gap:4px;margin-right:8px;color:var(--accent-ink);font-size:var(--fs-xs);font-weight:600}
+.db-rec-k .svg-ico{width:12px;height:12px}
+.db-need-side{display:flex;align-items:center;justify-content:space-between;gap:4px var(--s-3)}
+.db-need-go{min-width:0;font-size:var(--fs-sm)}
+.db-need a,.db-need .btn{position:relative;z-index:1}
+.db-need.is-target{background:var(--accent-weak)}
+.db-need:focus{outline:none}
+
+/* 没展开时各段限行数，全文展开看；多长算放不下见 ask-card.tsx 的 LONG */
+.db-need:not(.is-full) :is(h3,.db-need-rec,.db-need-none,.db-need-text,.db-need-about){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.db-need:not(.is-full) .db-need-rec{-webkit-line-clamp:4}
+.db-need:not(.is-full) .db-need-about{-webkit-line-clamp:2}
+
+/* 展开以后：建议变过的，前后两次对照着看；其余几栏在最下面 */
+.db-need .ds-fact{grid-template-columns:62px minmax(0,1fr);align-items:baseline}
+.ds-facts.db-need-change{align-self:stretch;gap:8px var(--s-5);padding:12px 14px;border-radius:var(--r-md);background:var(--fill)}
+.db-need .db-need-change .ds-fact{grid-template-columns:76px minmax(0,1fr)}
+.db-need-change .is-was dd{color:var(--ink-2)}
+.db-need-change .db-need-rec dt{gap:3px;margin:0 -8px 0 0;color:var(--accent-ink)}
+.db-need-change .db-need-rec dd{font-size:var(--fs-base);font-weight:560}
+.ds-facts.db-need-more{grid-template-columns:repeat(auto-fit, minmax(min(100%, 320px), 1fr));gap:8px var(--s-6);padding-top:12px;border-top:1px solid var(--hair)}
+.db-need .ds-dep .ds-quiet{overflow-wrap:anywhere}
+
+/* 收起、展开。概览里收着的点这一行的任何地方都能展开，里面的链接叠在上面 */
+.db-need-toggle{display:inline-flex;flex:none;align-items:center;justify-content:center;gap:4px;height:30px;padding:0 8px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);font:inherit;font-size:var(--fs-sm);font-weight:560;white-space:nowrap;cursor:pointer}
+.db-need-toggle:hover{color:var(--ink)}
+.db-need-toggle .svg-ico{width:12px;height:12px;transition:transform var(--t-fast) var(--ease)}
+.db-need-toggle[aria-expanded="true"] .svg-ico{transform:rotate(180deg)}
+
+@container (min-width:560px){
+  .db-need{grid-template-columns:minmax(0,1fr) 112px}
+  .db-need>*{grid-column:1}
+  .db-need>.db-need-side{grid-column:2;grid-row:1 / span 3;flex-direction:column;align-items:flex-end;justify-content:flex-start;row-gap:8px;text-align:right}
+  .db-need>.db-need-more{grid-column:1 / -1}
+}
+@container (min-width:680px){
+  .db-need:not(.is-full){grid-template-columns:minmax(0,5fr) minmax(0,6fr) 112px;grid-template-rows:auto 1fr;row-gap:6px}
+  .db-need:not(.is-full)>.db-need-advice{grid-column:2;grid-row:1 / span 2}
+  .db-need:not(.is-full)>.db-need-side{grid-column:3;grid-row:1 / span 2}
+}
+@container (min-width:860px){
+  .db-need,.db-need:not(.is-full){grid-template-columns:minmax(0,5fr) minmax(0,6fr) 148px;grid-template-rows:auto 1fr;row-gap:6px}
+  .db-need>.db-need-advice{grid-column:2;grid-row:1 / span 2}
+  .db-need>.db-need-side{grid-column:3;grid-row:1 / span 2}
+  .db-need>.db-need-more{margin-top:8px}
+}
+@container (min-width:1100px){
+  .ds-facts.db-need-change{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .db-need-change>.ds-fact:nth-child(n + 3){grid-column:1 / -1}
+}
+
+/* ---------- 「待决定」和项目详情 ---------- */
+/* 只有一排条件和一个下拉，够宽时排在一行 */
+.ds-ask-filter .ds-choices{flex:0 1 auto;align-items:center}
+.ds-view .ds-list + .ds-reports{margin-top:var(--s-4)}
+
+/* ---------- 概览 ---------- */
+.db-needs .db-block-head{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.db-needs>.paper>li+li{border-top:1px solid var(--hair)}
+/* 概览上每段最多两行：只有一两件、都写满的时候，首屏也还看得到项目 */
+.db-needs .db-need:not(.is-full) :is(h3,.db-need-rec,.db-need-none,.db-need-text,.db-need-about){-webkit-line-clamp:2}
+.db-more-phone{display:none}
+.db-more .db-due{font-size:inherit;font-weight:600}
+@media (max-width:743px){
+  .db-needs .db-need-main{padding-right:44px}
+  .db-needs .db-need-toggle{position:absolute;top:0;right:0;width:52px;height:52px;padding:0}
+  .db-needs .db-need-toggle span{display:none}
+  .db-needs .db-need:not(.is-open) :is(.db-need-about,.db-need-advice,.db-need-now,.db-need-go,.db-need-from>a){display:none}
+  .db-needs .db-need:not(.is-open) .db-need-side{display:contents}
+  .db-needs .db-need:not(.is-open) .db-need-toggle{justify-content:flex-end;width:100%;height:100%;padding-right:20px}
+  .db-needs .db-need:not(.is-open) .db-need-project{display:block;max-width:100%;overflow:hidden;color:var(--ink-3);text-overflow:ellipsis;white-space:nowrap}
+  .db-needs .db-need~.db-need:not(.is-kept),.db-more-needs{display:none}
+  .db-more-phone{display:block}
+}
+@media (min-width:744px){
+  .db-needs>.paper{container-type:inline-size}
+  .db-needs .is-line.is-bare .db-need-toggle{display:none}
+  /* 压成一行：项目名、标题、截止、去处；放不下就把项目名和截止放到标题上面一行 */
+  .db-needs .db-need.is-line{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto;align-items:center;gap:0 var(--s-3);min-height:48px;padding-block:6px;padding-right:12px}
+  .db-needs .is-line :is(.db-need-about,.db-need-advice,.db-need-now,.db-need-kind,.db-need-go:not(:has(a))){display:none}
+  .db-needs .is-line .db-need-side{grid-column:2;grid-row:1;flex-direction:row;align-items:center}
+  .db-needs .is-line .db-need-toggle[aria-expanded="false"]::after{content:"";position:absolute;inset:0;border-radius:var(--r-sm)}
+  .db-needs .is-line h3{margin:0}
+  .db-needs .is-line.is-bare h3{display:block}
+  @container (min-width:860px){
+    .db-needs .is-line .db-need-main{display:grid;grid-template-columns:9em minmax(0,1fr) auto;align-items:baseline;gap:0 var(--s-3)}
+    .db-needs .is-line .db-need-from{display:contents}
+    .db-needs .is-line .db-need-from>a{grid-column:1;grid-row:1;overflow:hidden;font-size:var(--fs-xs);font-weight:560;text-overflow:ellipsis;white-space:nowrap}
+    .db-needs .is-line .db-need-tags{grid-column:3;grid-row:1;flex-wrap:nowrap;font-size:var(--fs-xs)}
+    .db-needs .is-line h3{grid-column:2;grid-row:1}
+  }
+}
+@media (max-width:760px){
+  .db-need{padding:14px 16px}
+}
+
+/* ---------- 触屏：能点的地方至少 44px 高 ---------- */
+html[data-input="touch"] .db-need-toggle{min-height:44px}
+html[data-input="touch"] .db-need :is(.db-links a,.ds-tell a,.ds-fact dd a){display:inline-flex;align-items:center;min-height:44px}
+html[data-input="touch"] .db-need .ds-fact{align-items:center}
+/* 排在一行里的项目名太长要截短，下面撑开的点击区域会一起被裁掉，改用行高撑 */
+@container (min-width:860px){html[data-input="touch"] .db-needs .is-line .db-need-from>a{line-height:44px}}
+html[data-input="touch"] .db-need-from a::after{content:"";position:absolute;left:50%;top:50%;width:max(100%, 44px);height:44px;transform:translate(-50%, -50%)}

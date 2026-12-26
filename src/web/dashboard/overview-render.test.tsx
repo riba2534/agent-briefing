@@ -68,7 +68,7 @@ describe('概览：一句话和等你定的事', () => {
     expect(html).not.toContain('db-need"');
   });
 
-  it('写建议、影响、截止，去原来的批阅页处理；快到期的在前；没有页面的任务去看任务', () => {
+  it('写建议、影响、截止，去原来的批阅页处理；快到期的在前；没有页面的任务说在哪里答复', () => {
     const raw = full();
     Object.assign(raw.tasks.find((t: Json) => t.id === 'loose-domain'), { due_at: '2026-01-16T09:00:00+08:00', due_precision: 'minute' });
     const needs = cut(render(state(raw, { refs: REFS })), 'aria-label="等你定的事"', '</section>');
@@ -77,7 +77,18 @@ describe('概览：一句话和等你定的事', () => {
     expect(needs).toContain('先留一个月，确认新硬盘没问题再删。');
     expect(needs).toContain('新硬盘要是坏了就没有第二份');
     expect(needs).toMatch(/href="\/p\/pg_storage"[^>]*>去处理</);
-    expect(needs).toMatch(/href="\/s\/sp_1\/dashboard\/work-progress\?view=tasks&amp;task=loose-domain"[^>]*>看这件事</);
+    expect(cut(needs, 'data-task="loose-domain"', '</li>')).toContain('在和 Agent 的对话里告诉它');
+  });
+
+  it('标题是原问题，另写关于哪件事；重点、两个截止都标出来，早的在前；建议变过的标出来，后面跟着理由', () => {
+    const ask = cut(render(state(FULL_SNAPSHOT, { refs: REFS })), 'data-ask="dc-storage"', '</li>');
+    expect(ask).toContain('<h3>旧硬盘上的照片要不要删</h3>');
+    expect(text(ask)).toContain('关于：清理旧硬盘');
+    expect(text(ask)).toContain('本期重点预计 4 天内要定5 天后截止');
+    expect(text(ask)).toMatch(/建议建议变了先留一个月，确认新硬盘没问题再删。理由抽查时有 3 个文件读得很慢/);
+    expect(ask.indexOf('理由')).toBeLessThan(ask.indexOf('影响'));
+    // 对照要展开才有
+    expect(ask).not.toContain('核对完总数就删');
   });
 
   it('那一页已经批过：不再算等你定，数字、列表、项目里都没有它', () => {
@@ -139,6 +150,22 @@ describe('概览：事情多的时候', () => {
     expect(text(cut(lots, 'db-more-needs', '</li>'))).toContain('还有 12 件等你定，看全部');
     expect(text(cut(lots, 'db-more-phone', '</li>'))).toContain('还有 14 件等你定，看全部');
     expect([...lots.matchAll(/aria-expanded="false" aria-label="建议和影响：/g)]).toHaveLength(3);
+  });
+
+  it('没列出来的里有截止的写几件；已逾期、快到期的点名件数，两个截止里有一个是就算；手机上另算', () => {
+    const raw = many(8);
+    Object.assign(raw.decisions[0], { priority_rank: 1, due_at: '2026-01-15T12:00:00+08:00' });
+    Object.assign(raw.decisions[1], { priority_rank: 2, due_at: '2026-01-13T12:00:00+08:00' });
+    Object.assign(raw.decisions[2], { priority_rank: 3 });
+    Object.assign(raw.decisions[3], { priority_rank: 4, decision_due_at: '2026-01-14T12:00:00+08:00', due_at: '2026-02-20T12:00:00+08:00' });
+    Object.assign(raw.decisions[4], { priority_rank: 5, due_at: '2026-01-16T09:00:00+08:00' });
+    Object.assign(raw.decisions[5], { priority_rank: 6, due_at: '2026-01-25T09:00:00+08:00' });
+    const html = needs(render(state(raw)));
+    const rest = cut(html, 'db-more-needs', '</li>');
+    expect(text(rest)).toContain('还有 5 件等你定，其中 3 件有截止（1 件已逾期、1 件快到期），看全部');
+    expect(rest).toMatch(/db-due over"[^>]*>1 件已逾期/);
+    expect(rest).toMatch(/db-due soon"[^>]*>1 件快到期/);
+    expect(text(cut(html, 'db-more-phone', '</li>'))).toContain('还有 7 件等你定，其中 4 件有截止（2 件已逾期、1 件快到期），看全部');
   });
 
   it('没有更多可看的那一件（只有标题和去处）标出来，手机以外不给展开按钮', () => {
