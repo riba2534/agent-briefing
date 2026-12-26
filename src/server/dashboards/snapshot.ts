@@ -122,6 +122,7 @@ export function publishSnapshot(deps: AppDeps, key: ApiKeyContext, slug: string,
     // 判断都过了才建：失败的请求不会留下空的工作台
     const { id } = ensureDashboard(deps, key.spaceId, slug);
     if (isChanged) {
+      trackChange(db, id, input.data, revision + 1, input.checkedAt);
       db.run(
         'UPDATE dashboards SET revision = ?, content_hash = ?, checked_at = ?, updated_at = ?, key_id = ?, key_name = ?, data = ? WHERE id = ?',
         revision + 1,
@@ -133,7 +134,6 @@ export function publishSnapshot(deps: AppDeps, key: ApiKeyContext, slug: string,
         JSON.stringify(input.raw),
         id,
       );
-      trackChange(db, id, input.data, revision + 1, input.checkedAt);
     } else {
       db.run('UPDATE dashboards SET checked_at = ? WHERE id = ?', input.checkedAt, id);
       trackCheck(db, id, input.data, input.checkedAt);

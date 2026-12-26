@@ -10,7 +10,7 @@
  */
 import { DECISION_MAX, LEAD_MAX, MAIN_DECISIONS_MAX, NO_VISUAL_AFTER, PLAN_BODY_MAX, REPORT_BODY_MAX } from '../../shared/briefing/writing';
 import { DASHBOARD_STALE_MS } from '../../shared/dashboard/types';
-import { ID_MAX, LINKS_MAX, SECTION_MAX, TEXT_MAX, TITLE_MAX } from '../../shared/dashboard/validate';
+import { ALSO_MAX, ID_MAX, LINKS_MAX, RANK_MAX, SECTION_MAX, TEXT_MAX, TITLE_MAX } from '../../shared/dashboard/validate';
 
 const STALE_MINUTES = DASHBOARD_STALE_MS / 60_000;
 
@@ -34,7 +34,7 @@ Agent Briefing 把你写的 Markdown 做成网页，页面分四类：
 | 定时刷新的摘要、统计 | 展示页，按 \`refresh\` 写的频率更新 |
 | 同时推进好几个项目，用户想随时看到全部的最新进展 | 工作台：不是页面，定时用接口发一份 JSON 数据，见 #dashboard |
 
-背景和现状写在事项页里，挂在它下面的方案只写要用户决定的那几件事，不要重复背景。用户在看板上看全局，只在方案里做顶层的决定。
+背景和现状写在事项页里，挂在它下面的方案只写要用户决定的那几件事，不要重复背景。用户在工作台（没有工作台时在看板）上看全局，只在方案里做顶层的决定。
 
 网站不会通知你、也不会唤醒你，结果要你自己用 API 取回。
 
@@ -361,7 +361,9 @@ curl -sS ${publicUrl}/api/v1/pages/db-backup-report/review -H "Authorization: Be
 
 ## 事项和看板 {#item}
 
-每个空间有一个看板（网站上的 \`/s/<空间>/board\`）。看板上每张卡是一件**事项**：一件要持续推进的事到哪一步了、现状是什么、下一步等谁。用户在看板上看全局，需要他拍板的部分你另发方案、挂到这件事上。
+每个空间有一个看板（网站上的 \`/s/<空间>/board\`）。看板上每张卡是一件**事项**：一件要持续推进的事到哪一步了、现状是什么、下一步等谁。需要用户拍板的部分你另发方案、挂到这件事上。
+
+空间里有工作台（#dashboard）时，日常进度看工作台，看板在网站上叫「历史看板」，留作批阅和历史查询：接口、地址和已有的链接都不变，事项照常能发、能更新。没有工作台的空间，看板就是看全局的地方。
 
 事项和展示页（#display）合称**活页**：
 
@@ -586,6 +588,8 @@ approval: { action: prod_deploy, target: 支付网关 v2 → 生产, executor: o
 
 地址是固定的：\`${publicUrl}/s/{space}/dashboard/work-progress\`（\`{space}\` 是空间 id）。\`work-progress\` 是工作台的标识（slug），没有特别要求就用它。第一次发快照时自动建好，响应里的 \`url\` 就是给用户的链接；地址以后不变，告诉用户一次就够，不用每次更新都发。
 
+发过快照以后，工作台就是这个空间日常进度的入口：用户不带参数打开 \`/s/{space}\` 直接进工作台；没有工作台、但有事项或展示页时进看板；都没有时是页面列表。看板改叫「历史看板」，方案、汇报和事项都还在原来的地址；页面列表的地址是 \`/s/{space}?status=all\`。
+
 **什么时候用工作台，什么时候用别的**
 
 | 情况 | 用什么 |
@@ -688,7 +692,7 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
 
 - \`revision\`：内容变过几次，从 1 开始。\`updated_at\`：内容最近一次变化的时间。\`checked_at\`：最近一次核对的时间。
 - \`data\`：你发来的原文，一个字不改，协议里没有的字段也照样返回。
-- \`changed\`：这次内容有没有变。\`warnings\`：不影响发布的提醒，例如任务的 \`project_id\` 不在 \`projects\` 里（\`unknown_project\`，页面上归到「独立事项」）、提到的任务不在 \`tasks\` 里（\`unknown_task\`）。
+- \`changed\`：这次内容有没有变。\`warnings\`：不影响发布的提醒，例如任务的 \`project_id\` 不在 \`projects\` 里（\`unknown_project\`，页面上归到「独立事项」）、提到的任务不在 \`tasks\` 里（\`unknown_task\`）、后加的可选字段写得不对或太长（\`ignored_value\`，见下面）。
 - GET 的字段一样，只是没有 \`changed\` 和 \`warnings\`；\`?dry_run=true\` 多一个 \`"dry_run":true\`，校验和版本检查照做，什么都不写。
 - 没有这个工作台，或者还没发过快照：GET 返回 404 \`dashboard_not_found\`。
 
@@ -727,12 +731,14 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
 
 **data 里写什么**
 
-\`schema_version\` 写 1。七个列表 \`projects\`、\`tasks\`、\`events\`、\`decisions\`、\`commitments\`、\`agenda\`、\`actions\` 和 \`health\` 都要写，没有内容写 \`[]\`。几条通用规则：
+\`schema_version\` 写 1。七个列表 \`projects\`、\`tasks\`、\`events\`、\`decisions\`、\`commitments\`、\`agenda\`、\`actions\` 和 \`health\` 都要写，没有内容写 \`[]\`；第八个列表 \`verifications\`（效果验证）可以整节不写。几条通用规则：
 
 - \`id\` 是稳定的编号，用来源里已有的编号，不要用随机数或当前时间；同一节里不能重复。
 - 时间都要带时区，例如 \`2026-01-15T10:00:00+08:00\`；页面上一律显示北京时间。
 - 文字都按纯文本显示，不解析 Markdown 和 HTML。
 - 没写「必填」的字段可以不写，也可以写 null。写真实的阶段和事实，不要编进度百分比。
+- **没写就是不知道。** 页面不替你推断，不会补成「没有风险」「已完成」。拿不准的不要写，也不要为了填满字段去编。
+- 表里标「后加」的字段是第一版之后加的，都是可选的。写得不对（类型不对、不在可选值里、时间不带时区）时当没写，写太长时截到上限，整份照样发布，\`warnings\` 里给一条 \`ignored_value\`，\`field\` 是哪一个。别的字段写错仍然是 400。
 - 协议里没有的字段照收、读回时照样返回，但页面和自定义视图都看不到。
 
 项目 \`projects[]\`：
@@ -753,27 +759,80 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
 | 字段 | 说明 |
 |---|---|
 | \`id\`、\`title\` | 必填 |
-| \`state\` | 必填，只能是：\`discovered\` 刚发现、\`preparing\` 准备中、\`running\` 在做、\`reviewing\` 复核中、\`rework\` 返工中、\`waiting\` 等外部、\`needs_you\` 等用户、\`paused\` 已暂停、\`delivered\` 已交付、\`verifying\` 验证中、\`done\` 已完成、\`canceled\` 已取消 |
+| \`state\` | 必填，只能是：\`discovered\` 刚发现、\`preparing\` 准备中、\`running\` 在做、\`reviewing\` 复核中、\`rework\` 返工中、\`waiting\` 在等、\`needs_you\` 等用户、\`paused\` 已暂停、\`delivered\` 已交付、\`verifying\` 验证中、\`done\` 已完成、\`canceled\` 已取消 |
 | \`project_id\` | 属于哪个项目；不写或 null 是独立事项 |
 | \`summary\`、\`next\`、\`owner\`、\`updated_at\`、\`due_at\` | 同项目 |
 | \`blocked_by\` | 被哪些任务挡住，任务 id 的列表。那些任务 \`done\` 或 \`canceled\` 之后自动不算受阻 |
 | \`waiting_for\` | 在等什么：一句话，或 \`{"who":"卖家","what":"发货","since":"2026-01-14T11:00:00+08:00"}\` |
-| \`next_check_at\` | 下次什么时候再去看 |
+| \`next_check_at\` | 下次什么时候再去看；不是截止，见下面「截止」 |
+| \`stage\`（后加） | 走到哪一步，一个短词，例如 \`调研已交回\`、\`待验证\`。\`state\` 说不细的写在这里 |
+| \`last_result\`（后加） | 这一份上次交出的成果，一两句。没写就是不知道有没有交过，不会说成没有成果 |
+| \`waiting_kind\`（后加） | \`state\` 是 \`waiting\` 时在等谁：\`owner\` 等用户本人、\`external\` 等别人、\`date\` 等日子、\`internal\` 内部在做。没写时只说「在等」 |
+| \`can_prepare\`（后加） | 等的时候你自己能先准备什么 |
+| \`parent_id\`（后加） | 归在哪一件任务下面，写父项的 \`id\`，见下面「一件事有几份交付物」。没写就是单独的一件 |
+| \`deliverable_id\`（后加） | 这一份交付物的稳定编号，续办、重开以后也不变 |
+| \`also\`（后加） | 还和哪些项目有关，项目 id 的列表。只在 \`project_id\` 那个项目里计数，别的项目里列成「相关」 |
+| \`due_precision\`、\`due_basis\`、\`decision_due_at\`、\`decision_due_precision\`、\`decision_due_basis\`（后加） | 见下面「截止」 |
 | \`links\`、\`evidence\` | 见下面 |
+
+一件事有几份交付物：各自能单独交付、单独验收的，每份写一条任务，\`parent_id\` 指着同一个父项。
+
+- \`state\`、\`stage\`、\`last_result\`、\`next\`、\`evidence\`、\`updated_at\` 都写这一份自己的、同一轮的情况，不要拿另一份的结果来填。
+- 父项下面还有没做完的子项时，父项只当标题，不计数，件数、筛选和分组都按子项算；子项都做完了，父项自己算一件。父项自己是 \`needs_you\`、下面没有一份在问时，仍然单独算一件，不会丢。
+- 父项要在同一份快照里、同一个项目里（子项没写 \`project_id\` 时跟着父项）。找不到、指向自己或者绕成圈的，按单独的一件显示。多层的都归到最上面那件。
+
+截止（任务和待决定都能写）：
+
+| 字段 | 说明 |
+|---|---|
+| \`due_at\` | 业务上的截止：过了就误事的那个时间 |
+| \`decision_due_at\`（后加） | 最晚什么时候要用户决定，通常比 \`due_at\` 早。两个各写各的，页面上分开显示 |
+| \`due_precision\`、\`decision_due_precision\`（后加） | 对应的时间准到哪一级：\`minute\` 有钟点（不写按它），\`day\` 只知道日期。写 \`day\` 时，时间写那一天（北京时间）里的任意时刻，例如 \`2026-01-31T00:00:00+08:00\`；页面只显示日期，那一天过完才算逾期 |
+| \`due_basis\`、\`decision_due_basis\`（后加） | 时间从哪来：\`stated\` 来源里写明的，\`estimated\` 你估的，页面标「预计」 |
+| \`next_check_at\` | 你下次去看的时间。页面写成「下次核对」，不当截止、不算逾期、不影响先后，所以不要拿它代替截止 |
+
+没写截止，页面就不说什么时候到期；只有日期的不要补一个钟点。
 
 动态 \`events[]\`：\`id\`、\`at\`（发生的时间）、\`title\` 必填；\`kind\` 常用 \`progress\` 进展（不写时按它）、\`result\` 结果、\`decision\` 决定、\`blocker\` 受阻、\`correction\` 更正；可选 \`project_id\`、\`task_id\`、\`detail\`、\`links\`、\`evidence\`。
 
-待决定 \`decisions[]\`、承诺 \`commitments[]\`、日程 \`agenda[]\`、自动代办 \`actions[]\` 共用一套字段，各写用得上的：
+待决定 \`decisions[]\`、承诺 \`commitments[]\`、日程 \`agenda[]\`、自动代办 \`actions[]\`、效果验证 \`verifications[]\` 共用一套字段，各写用得上的：
 
 | 字段 | 说明 |
 |---|---|
 | \`id\`、\`title\` | 必填 |
 | \`project_id\`、\`task_id\`、\`at\`、\`summary\`、\`links\`、\`evidence\` | 都可以写。同一件事既有一个 \`needs_you\` 的任务、又列在待决定里时，待决定的 \`task_id\` 写那个任务，页面只算一件 |
-| \`state\` | 一个短词。\`done\`、\`decided\`、\`approved\`、\`rejected\`、\`resolved\`、\`closed\`、\`canceled\`、\`archived\`、\`fulfilled\`、\`expired\` 算已经了结，别的都算还没完 |
-| \`recommendation\`、\`impact\`、\`page\` | 待决定：建议怎么定、定或不定会怎样、去哪一页处理（方案的 slug 或 id） |
+| \`state\` | 一个短词。\`done\`、\`decided\`、\`approved\`、\`rejected\`、\`resolved\`、\`closed\`、\`canceled\`、\`archived\`、\`fulfilled\`、\`expired\`、\`effective\`（效果验证）算已经了结，别的都算还没完 |
+| \`question\`（后加） | 待决定：原问题，例如「旧硬盘上的照片要不要删」。写了就当标题显示，\`title\` 退成「关于哪件事」 |
+| \`recommendation\`、\`impact\`、\`page\` | 待决定：建议怎么定、定或不定会怎样、去哪一页处理（方案的 slug 或 id）。\`summary\` 写现在能核实的事实，\`next\` 写定了以后做什么 |
+| \`reason\`（后加） | 待决定：为什么这样建议。**还给不出建议时，写为什么给不出、缺什么证据**；建议和理由都没写时，页面只能说没写 |
+| \`previous_recommendation\`、\`change_reason\`（后加） | 待决定：建议变过时，上一次建议的是什么、为什么变。写了页面就标「建议变了」，两版可以对照；没变过不要写 |
+| \`priority_rank\`（后加） | 待决定：先看哪件，从 1 起的整数，小的在前。页面照它排，不重算，见下面「等你定的先后和件数」 |
+| \`is_focus\`（后加） | 待决定：\`true\` 是你这一期选出来的重点。只加一个标记，别的照样全列出来 |
+| \`decision_due_at\` 等几个截止字段、\`next_check_at\`（后加） | 见上面「截止」。待决定自己没写、但写了 \`task_id\` 的，用那件任务的 |
+| \`also\`（后加） | 还和哪些项目有关，同任务 |
 | \`actor\`、\`due_at\`、\`next\` | 承诺：谁答应的、什么时候到期、下一步 |
 | \`starts_at\`、\`ends_at\` | 日程：开始和结束时间 |
 | \`kind\`、\`object\`、\`authority\` | 自动代办：类型（例如 \`回复留言\`）、对什么做的、依据哪条授权（没写时页面上标「没写依据」） |
+
+等你定的先后和件数：
+
+- 没了结的待决定都算，不截断；\`needs_you\` 的任务没有对应的待决定时，也算一件。只有项目在等、没有具体任务的，不写 \`task_id\`，写 \`project_id\` 就行。
+- 写了 \`priority_rank\` 的照它排。没写的（包括等用户的任务、网站自己列出来的待批方案）按较早的那个截止插进去，没有截止的排在最后。
+- 有子项时 \`task_id\` 写子项的 id。指着父项的那条，代表下面没有单独写待决定的 \`needs_you\` 子项，不会重复列。
+- \`state\` 是 \`waiting\`、\`waiting_kind\` 是 \`owner\` 的任务列在「在等」里，不算进「等你定」。要算进去，就给它写一条待决定，或者把 \`state\` 写成 \`needs_you\`。
+
+效果验证 \`verifications[]\`（后加的一节）：交付以后有没有真的起作用，每件一条。用得上的字段是 \`id\`、\`title\`、\`project_id\`、\`task_id\`、\`at\`、\`state\`、\`summary\`（怎么算有效、现在看到什么）、\`next\`、\`actor\`、\`due_at\`（到时候去看的时间）、\`links\`、\`evidence\`。\`state\` 写下面几个，别的值原样显示：
+
+| \`state\` | 意思 |
+|---|---|
+| \`no_standard\` | 没写怎么算有效 |
+| \`not_due\` | 没到时候 |
+| \`due\` | 该验证了 |
+| \`unknown\` | 还说不准 |
+| \`effective\` | 有效 |
+| \`not_effective\` | 没有效果 |
+
+没有这一节、或者某件交付没有对应的一条，只表示没说，页面不会写成「有效」。一条写得不对时只丢这一条，给 \`ignored_value\`。
 
 四节各写一条的例子（只是片段，发的时候七个列表和 \`health\` 都要写全）：
 
@@ -788,6 +847,34 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
    "at":"2026-01-15T08:20:00+08:00","authority":"你允许助手回答博客上的使用问题","state":"done",
    "evidence":[{"label":"留言原文","url":"https://example.com/blog/comments/88"}]}]}
 \`\`\`
+
+后加的字段放在一起的例子（同样只是片段）：一件事分两份交付，一份在做、一份在等用户决定；建议变过一次；一件还给不出建议；截止只有日期；一件在等别人；一件还没到验证的时候。
+
+\`\`\`json
+{"projects":[{"id":"photo-archive","name":"家庭照片归档","stage":"迁移"},{"id":"blog-redesign","name":"博客改版","stage":"试用"}],
+ "tasks":[{"id":"photo-recent","project_id":"photo-archive","title":"归档 2020 年以后的照片","state":"running"},
+  {"id":"photo-copy","parent_id":"photo-recent","deliverable_id":"photo-recent/copy","project_id":"photo-archive","title":"搬 2020–2023 年的照片",
+   "state":"running","stage":"搬到第 4 个文件夹","last_result":"2020 年的 1,204 张已搬完，抽查都能打开。","next":"继续搬 2021 年的","updated_at":"2026-01-15T09:40:00+08:00"},
+  {"id":"photo-disk","parent_id":"photo-recent","deliverable_id":"photo-recent/disk","project_id":"photo-archive","title":"清理旧硬盘",
+   "state":"needs_you","stage":"核对已交回","last_result":"总数对得上，抽查 200 张里有 3 张读得很慢。","updated_at":"2026-01-15T09:00:00+08:00"},
+  {"id":"blog-comments","project_id":"blog-redesign","title":"迁移旧留言","state":"waiting","waiting_kind":"external",
+   "waiting_for":{"who":"主机商","what":"导出留言数据","since":"2026-01-13T10:00:00+08:00"},"can_prepare":"先写好导入脚本，用十条假留言试一遍",
+   "due_at":"2026-01-31T00:00:00+08:00","due_precision":"day","due_basis":"stated","next_check_at":"2026-01-16T10:00:00+08:00"},
+  {"id":"blog-home","project_id":"blog-redesign","title":"新首页","state":"done"}],
+ "decisions":[{"id":"dc-storage","project_id":"photo-archive","task_id":"photo-disk","title":"清理旧硬盘","question":"旧硬盘上的照片要不要删",
+   "summary":"新硬盘已有一份，旧硬盘快满了。","recommendation":"先留一个月，确认新硬盘没问题再删。","reason":"读得慢的原因还没查清，不能确定新硬盘可靠。",
+   "previous_recommendation":"核对完总数就删。","change_reason":"抽查发现了读得很慢的文件，原来没有考虑这一点。",
+   "impact":"现在删能立刻腾出 400 GB；新硬盘要是坏了就没有第二份。","next":"到期那天再提醒一次，然后清空旧硬盘。",
+   "decision_due_at":"2026-01-19T00:00:00+08:00","decision_due_precision":"day","decision_due_basis":"estimated",
+   "priority_rank":1,"is_focus":true,"state":"open","page":"photo-storage"},
+  {"id":"dc-domain","project_id":"blog-redesign","title":"旧域名","question":"旧域名还要不要续费","summary":"月底到期，续一年 80 元。",
+   "reason":"还给不出建议：不知道还有多少人从旧域名进来，要先看一个月的访问记录。",
+   "due_at":"2026-01-30T00:00:00+08:00","due_precision":"day","due_basis":"stated","priority_rank":2,"state":"open"}],
+ "verifications":[{"id":"vf-home","project_id":"blog-redesign","task_id":"blog-home","title":"新首页是不是更快打开","state":"not_due",
+   "summary":"算有效：一周里首屏中位数低于 1.5 秒。","next":"到时间看访问统计","due_at":"2026-01-21T10:00:00+08:00"}]}
+\`\`\`
+
+这一份在页面上是：等你定 2 件，先「旧硬盘上的照片要不要删」、再「旧域名还要不要续费」；在做 1 件、在等 1 件。「归档 2020 年以后的照片」只是标题，不另算一件；清理旧硬盘已经有一条待决定，任务不再单独列。
 
 \`links\` 和 \`evidence\` 是链接的列表，每条写 \`label\` 加下面两种之一：
 
@@ -816,7 +903,7 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
 
 - 页面上这一节改用上次取到的内容，并写明是哪个来源取不到、内容是什么时候的；来源恢复后自动换回来。你发的快照不会被改，读回来那一节仍然是空的。
 - 来源是 \`ok\` 或 \`warn\` 而列表是空的，就是真的没有内容，页面照实显示没有。
-- 没写 \`sections\`、而 \`id\` 正好是某一节的名字（例如 \`agenda\`）时，就算它负责那一节。
+- \`sections\` 里能写八个列表的名字，包括 \`verifications\`。没写 \`sections\`、而 \`id\` 正好是某一节的名字（例如 \`agenda\`）时，就算它负责那一节。
 - \`state\` 写 \`ok\`、\`warn\`、\`error\`、\`unknown\`，只取到一部分写 \`partial\`（按 \`warn\` 显示），没启用的写 \`off\`（不显示）。
 - \`at\` 是这个来源上次成功的时间，只给取不到的来源写。正常的来源不要写：它每次都变，会让 \`revision\` 每次都加一。
 
@@ -826,6 +913,17 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
 - 同一个 \`id\` 只算一条：重复发不会多出来，内容改了就把那一条换成新的。
 - 之前写错了：小错用同一个 \`id\` 发改好的；要让用户知道说错过，另发一条 \`"kind":"correction"\`，标题写清更正了什么。
 - 只写真的发生了的事：有了结果、定了、受阻了、更正了。「又检查了一遍」不是动态，更新 \`checked_at\` 就够了。
+
+**怎样算「看过之后又变了」**
+
+用户点过「都看过了」以后，新出现的条目和有实质变化的条目标「新」。标题、现状、状态、阶段、成果、问题、理由、建议和它的变化、影响、在等什么、被什么挡住、两个截止，变了都算；只改 \`next_check_at\`、\`priority_rank\`、\`is_focus\`、\`waiting_kind\`、\`also\`、\`parent_id\`、\`deliverable_id\`、\`updated_at\`、截止的精度和来源、链接，内容照样更新，但不标「新」。所以每次重排先后、改复查时间都可以放心发。
+
+**网站和你的脚本谁先升级都行**
+
+- 不认识后加字段的旧网站照收、原样保存，不报错；网站升级以后，这些字段直接就能显示，不用重发。
+- 还没写后加字段的旧快照在新网站上照常显示、照常更新。中途退回旧写法也能发，页面回到没有这些字段时的样子。
+- 网站升级后第一次收到 \`verifications\`，不会把里面的每一条都标成「新」。
+- 想知道这个网站认得哪些字段，看 \`/openapi.json\` 里的 \`DashboardTask\`、\`DashboardEntry\` 和 \`DashboardData\`。
 
 **怎么算「内容没变」：content_hash**
 
@@ -845,8 +943,9 @@ python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(s
 **限制**
 
 - 整个请求体最大 1 MiB（gzip 解压后计算），超出返回 413 \`too_large\`。可以压缩上传：\`gzip -c snapshot.json | curl -sS -X PUT ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization: Bearer $BRIEFING_KEY" -H "Content-Type: application/json" -H "Content-Encoding: gzip" --data-binary @-\`
-- 每次最多：项目 ${SECTION_MAX.projects}、任务 ${SECTION_MAX.tasks}、动态 ${SECTION_MAX.events}、待决定 ${SECTION_MAX.decisions}、承诺 ${SECTION_MAX.commitments}、日程 ${SECTION_MAX.agenda}、自动代办 ${SECTION_MAX.actions} 条。已经了结很久的任务不用一直带着。
-- \`id\` 最多 ${ID_MAX} 个字符，标题和名称 ${TITLE_MAX}，\`summary\`、\`next\`、\`detail\` 这类文字 ${TEXT_MAX}，\`stage\`、\`owner\` 200，\`kind\` 和待决定这几节的 \`state\` 40；一条的 \`links\`、\`evidence\` 各最多 ${LINKS_MAX} 个，地址编码后最多 2000 个字符。
+- 每次最多：项目 ${SECTION_MAX.projects}、任务 ${SECTION_MAX.tasks}、动态 ${SECTION_MAX.events}、待决定 ${SECTION_MAX.decisions}、承诺 ${SECTION_MAX.commitments}、日程 ${SECTION_MAX.agenda}、自动代办 ${SECTION_MAX.actions}、效果验证 ${SECTION_MAX.verifications} 条。已经了结很久的任务不用一直带着。
+- \`id\` 最多 ${ID_MAX} 个字符，标题和名称 ${TITLE_MAX}，\`summary\`、\`next\`、\`detail\` 这类文字 ${TEXT_MAX}，\`stage\`、\`owner\` 200，\`kind\` 和待决定这几节的 \`state\` 40；\`question\`、\`reason\` 这些后加的文字同样是 ${TEXT_MAX}，\`parent_id\`、\`deliverable_id\` 是 ${ID_MAX}，\`also\` 最多 ${ALSO_MAX} 个，\`priority_rank\` 是 1 到 ${RANK_MAX} 的整数；一条的 \`links\`、\`evidence\` 各最多 ${LINKS_MAX} 个，地址编码后最多 2000 个字符。
+- 后加的字段和 \`verifications\` 超出上限时截掉多出来的，给 \`ignored_value\`，不返回 400。
 - 写错时返回 400，\`errors\` 一次列出全部问题（最多 50 个），\`field\` 是出错的位置，例如 \`checked_at\`、\`data.tasks[3].state\`。
 
 ### 自定义视图：/api/v1/dashboards/{slug}/templates {#dashboard-template}
@@ -876,6 +975,14 @@ python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(s
 
 \`data\` 的字段名和快照一样，已经整理成统一的样子：没写的字段是 null 或空列表；时间都是 UTC 的 ISO 字符串；\`waiting_for\` 一律是 \`{who, what, since}\` 或 null；链接一律是 \`{label, url, page}\`；\`events\` 是累积下来最近的 200 条，新的在前；来源取不到的那一节已经换成上次取到的内容。协议里没有的字段看不到。
 
+第一版之后加的字段也在里面，但**没写时没有这个键**（读出来是 \`undefined\`，不是 null），用之前先判断，没有就不显示：
+
+- 任务：\`stage\`、\`last_result\`、\`waiting_kind\`、\`can_prepare\`、\`parent_id\`、\`deliverable_id\`、\`also\`、\`due_precision\`、\`due_basis\`、\`decision_due_at\`、\`decision_due_precision\`、\`decision_due_basis\`。
+- 待决定、承诺、日程、自动代办、效果验证：\`question\`、\`reason\`、\`previous_recommendation\`、\`change_reason\`、\`priority_rank\`、\`is_focus\`、\`next_check_at\`、\`also\`，以及同样的五个截止字段。
+- \`data.verifications\` 一直都有，快照里没写这一节时是空列表。
+
+列表是快照里的先后，没有替你排过：待决定要按 \`priority_rank\` 自己排，没写的放后面。父项和子项都在 \`data.tasks\` 里，数件数时有子项的父项不要再算一遍。
+
 \`meta\` 是这份数据的说明：
 
 \`\`\`json
@@ -900,7 +1007,7 @@ python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(s
 | \`data-open-project="photo-archive"\` | \`dashboard.open({project: 'photo-archive'})\` | 项目详情，要是数据里有的项目 |
 | \`data-open-task="photo-copy"\` | \`dashboard.open({task: 'photo-copy'})\` | 任务列表里的这一条，要是数据里有的任务 |
 | \`data-open-page="photo-storage"\` | \`dashboard.open({page: 'photo-storage'})\` | 本空间的页面，例如要批的方案，要在 \`meta.pages\` 里 |
-| \`data-open-url="https://example.com/photos/readme"\` | \`dashboard.open({url: 'https://example.com/photos/readme'})\` | 新标签页打开，地址要原样出现在数据的 \`links\` 或 \`evidence\` 里 |
+| \`data-open-url="https://example.com/photos/readme"\` | \`dashboard.open({url: 'https://example.com/photos/readme'})\` | 新标签页打开，地址要原样出现在数据的 \`links\` 或 \`evidence\` 里（哪一节的都行，写在文字里的不算） |
 | \`data-open-view="tasks"\` | \`dashboard.open({view: 'tasks'})\` | 默认视图的某一块：\`overview\` 概览、\`tasks\` 任务、\`timeline\` 动态、\`decisions\` 待决定、\`schedule\` 日程与承诺、\`actions\` 自动代办、\`materials\` 资料、\`health\` 系统状态 |
 
 只有用户真的点了才会跳，一秒最多一次；不在上面范围里的目标直接忽略。普通的 \`<a href="https://…">\` 会自动当成 \`dashboard.open({url})\`，所以也只有数据里出现过的地址才打得开。不要用别的办法刷新或跳转视图自己，那会被当成出错。
@@ -955,7 +1062,8 @@ dashboard.onData((data, meta) => {
   el('decisions').innerHTML = open.length === 0 ? '' : '<h2>待决定 ' + open.length + ' 件</h2>' + open.map((d) => {
     // 有对应的方案就跳过去，没有就跳到「待决定」那一块
     const to = d.page && meta.pages[d.page] ? 'data-open-page="' + esc(d.page) + '"' : 'data-open-view="decisions"';
-    return '<div><button ' + to + '>' + esc(d.title) + '</button>' + line('建议：', d.recommendation) + '</div>';
+    // question 是后加的字段，没写时用 title
+    return '<div><button ' + to + '>' + esc(d.question || d.title) + '</button>' + line('建议：', d.recommendation) + '</div>';
   }).join('');
 
   el('projects').innerHTML = data.projects.map((p) => {
@@ -1005,7 +1113,7 @@ curl -sS -X PUT ${publicUrl}/api/v1/dashboards/work-progress/template -H "Author
 第 2 步存好返回 201：
 
 \`\`\`json
-{"template":{"version":1,"note":"待决定和项目卡片","bytes":2438,"created_at":"2026-01-15T02:20:00.000Z",
+{"template":{"version":1,"note":"待决定和项目卡片","bytes":2508,"created_at":"2026-01-15T02:20:00.000Z",
   "created_by":{"kind":"key","name":"laptop-agent"},"published":false},
  "warnings":[],
  "next":"已存成第 1 版。还没有启用，启用它用 PUT /api/v1/dashboards/work-progress/template，请求体 {\\"version\\": 1, \\"expected_version\\": null}。"}
@@ -1025,9 +1133,9 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/templates/1 -H "Authorizat
 
 \`\`\`json
 {"published":1,
- "templates":[{"version":2,"note":"项目卡片加上截止时间","bytes":2466,"created_at":"2026-01-15T03:05:00.000Z",
+ "templates":[{"version":2,"note":"项目卡片加上截止时间","bytes":2536,"created_at":"2026-01-15T03:05:00.000Z",
     "created_by":{"kind":"key","name":"laptop-agent"},"published":false},
-   {"version":1,"note":"待决定和项目卡片","bytes":2438,"created_at":"2026-01-15T02:20:00.000Z",
+   {"version":1,"note":"待决定和项目卡片","bytes":2508,"created_at":"2026-01-15T02:20:00.000Z",
     "created_by":{"kind":"key","name":"laptop-agent"},"published":true}],
  "next":"现在用的是第 1 版。看某一版的源码用 GET /api/v1/dashboards/work-progress/templates/{version}；换一版用 PUT /api/v1/dashboards/work-progress/template，请求体 {\\"version\\": 2, \\"expected_version\\": 1}，version 写 null 是换回默认视图。"}
 \`\`\`
@@ -2165,6 +2273,7 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 | \`unknown_field\` / \`ignored_field\` | 不认识的字段、这种页面或题型用不上的字段，已忽略。细项写了 \`required: true\`、单选多选的细项没写 \`recommended\` 也是 \`ignored_field\`，见 #decision；\`project\`、\`approval\` 里写错的子字段也是，见 #project、#approval |
 | \`owner_only\` | \`approval\` 的动作是硬边界（合入、正式发布、生产上线、生产写入、权限、新建 Agent、扩大范围、对外承诺），却写了 \`executor: agent\`：按 \`owner\` 显示，用户同意也只表示确认，你不能自己执行，见 #approval |
 | \`unknown_project\` / \`unknown_task\` | 工作台快照里提到的项目不在 \`projects\` 里、任务不在 \`tasks\` 里：照常发布，前者按独立事项显示；补上那一条，或者去掉这个引用，见 #dashboard-snapshot |
+| \`ignored_value\` | 工作台快照里后加的可选字段写得不对或太长：照常发布，这个字段当没写或截到上限（\`verifications\` 里写错的那一条不显示）；按 \`field\` 改掉，见 #dashboard-snapshot |
 | \`external_resource\` / \`external_css\` / \`blocked_api\` | 自定义视图里写了沙箱里不起作用的东西（外部文件、外部样式、联网和存储的接口）：照样能存，按 message 改掉，见 #dashboard-template |
 
 更多常见问题：
