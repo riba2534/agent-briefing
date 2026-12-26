@@ -102,13 +102,16 @@ test('存一版、预览、发布：打开工作台默认显示它；Agent 再�
   await expect((await viewReady(page)).locator('.project')).toHaveCount(4);
 });
 
-/** 一加载就跑的探针写进 #r，点按钮（有用户操作）之后的写进 #g。 */
+/** 一加载就跑的探针写进 #r，点按钮（有用户操作）之后的写进 #g。按钮和盒子那份检查一样：弹窗、<a target="_blank">、改 top.location、提交表单，都指向外站。 */
 const PROBE = {
-  html: `<pre id="r">running</pre><pre id="g">{}</pre><button id="b-open">open</button> <button id="b-top">top</button>`,
+  html: `<pre id="r">running</pre><pre id="g">{}</pre><button id="b-open">open</button> <a id="b-link" href="${EVIL}/link" target="_blank">link</a> <button id="b-top">top</button>
+<form id="f" action="${EVIL}/form" method="post"><input name="q" value="1"><button id="b-form">form</button></form>`,
   js: `const g = {};
 const note = (k, v) => { g[k] = v; document.getElementById('g').textContent = JSON.stringify(g); };
 const tried = (fn) => { try { return 'got:' + String(fn()); } catch (e) { return 'threw:' + e.name; } };
 document.getElementById('b-open').addEventListener('click', () => note('open', tried(() => window.open('${EVIL}/popup-click'))));
+document.getElementById('b-link').addEventListener('click', () => note('link', 'clicked'));
+document.getElementById('b-form').addEventListener('click', () => note('form', 'clicked'));
 document.getElementById('b-top').addEventListener('click', () => note('top', tried(() => { top.location.href = '${EVIL}/top-click'; })));
 dashboard.onData(async (data, meta) => {
   const r = { origin: String(window.origin) };
@@ -130,7 +133,7 @@ dashboard.onData(async (data, meta) => {
 test.describe('隔离', () => {
   test.beforeEach(({ size }) => test.skip(size !== 'desktop' && size !== 'phone', '隔离和尺寸无关，只在电脑和手机上跑'));
 
-  test('视图里：不透明源、读不到 cookie、fetch 失败、碰不到 parent.document、弹窗和改 top.location 无效；直接打开它的地址是 403', async ({ page, context, browserName, space }) => {
+  test('视图里：不透明源、读不到 cookie、fetch 失败、碰不到 parent.document、弹窗、开新标签页的链接、提交表单和改 top.location 无效；直接打开它的地址是 403', async ({ page, context, browserName, space }) => {
     // 种一个不是 HttpOnly 的哨兵 cookie：视图要是跑在本站的源里就读得到它
     await context.addCookies([{ name: 'ab_canary', value: 'canary-1', url: BASE_URL }]);
     const hits: string[] = [];
@@ -161,11 +164,17 @@ test.describe('隔离', () => {
     expect(r.given, '给它的内容里没有空间 id').not.toContain(space.id);
 
     // 有用户操作的时候也一样
-    for (const id of ['open', 'top']) {
+    const viewUrl = view.url();
+    for (const id of ['open', 'link', 'top', 'form']) {
       await view.locator(`#b-${id}`).click();
       await expect(view.locator('#g')).toContainText(`"${id}"`);
     }
-    expect(JSON.parse((await view.locator('#g').textContent())!)).toMatchObject({ open: expect.stringMatching(/^(got:null|threw:)/) });
+    await page.waitForTimeout(700);
+    expect(JSON.parse((await view.locator('#g').textContent())!)).toMatchObject({ open: expect.stringMatching(/^(got:null|threw:)/), link: 'clicked', form: 'clicked' });
+    expect(page.url(), '顶层页面没有被带走').toBe(url);
+    expect(view.url(), '表单没有把视图带走').toBe(viewUrl);
+    expect(popups, '点击后弹出的新页面').toEqual([]);
+    expect(hits, '点击后发到外站的请求').toEqual([]);
 
     // 直接在新标签页打开它的地址（Sec-Fetch-Dest: document）：403 纯文本
     const src = (await page.locator('.tpl iframe').getAttribute('src'))!;

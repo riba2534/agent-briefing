@@ -117,6 +117,82 @@ describe('概览：一句话和等你定的事', () => {
   });
 });
 
+describe('概览：事情多的时候', () => {
+  const many = (n: number): Json => {
+    const raw = full();
+    raw.decisions = Array.from({ length: n }, (_, i) => ({ id: `d${i}`, project_id: 'photo-archive', title: `要定的 ${i}`, state: 'open', recommendation: `建议 ${i}`, impact: `影响 ${i}` }));
+    raw.tasks = raw.tasks.filter((t: Json) => t.state !== 'needs_you');
+    return raw;
+  };
+  const needs = (html: string) => cut(html, 'aria-label="等你定的事"', '</section>');
+
+  it('一两件时摊开；再多压成一行一件，只列三件，建议和影响都还在；「看全部」写明还有几件', () => {
+    const two = needs(render(state(many(2))));
+    expect(two).toContain('class="paper is-few"');
+    expect(two).not.toContain('is-line');
+    expect(two).not.toContain('看全部');
+    const lots = needs(render(state(many(15))));
+    expect([...lots.matchAll(/class="db-need is-line"/g)]).toHaveLength(3);
+    expect(lots).not.toContain('is-few');
+    for (const i of [0, 1, 2]) expect(text(lots)).toMatch(new RegExp(`建议 ${i}.*影响 ${i}`));
+    // 手机上只列一件，另写一句
+    expect(text(cut(lots, 'db-more-needs', '</li>'))).toContain('还有 12 件等你定，看全部');
+    expect(text(cut(lots, 'db-more-phone', '</li>'))).toContain('还有 14 件等你定，看全部');
+    expect([...lots.matchAll(/aria-expanded="false" aria-label="建议和影响：/g)]).toHaveLength(3);
+  });
+
+  it('待决定没写截止、写了是哪件任务：用任务的截止来排，也写出来', () => {
+    const raw = many(4);
+    raw.tasks.push({ id: 'soon', project_id: 'photo-archive', title: '等你选一种', state: 'needs_you', due_at: '2026-01-15T18:00:00+08:00' });
+    raw.decisions[3].task_id = 'soon';
+    const html = needs(render(state(raw)));
+    expect(html.indexOf('要定的 3')).toBeLessThan(html.indexOf('要定的 0'));
+    expect(html).toContain('今天 18:00 截止');
+  });
+
+  it('受阻的点名是哪几个项目，链接到项目；三个以上写一共几个；没有受阻的不提', () => {
+    const raw = full();
+    const stuck = (html: string) => cut(html, '<p class="db-stuck"', '</p>');
+    expect(text(stuck(render(state(raw))))).toBe('受阻家庭照片归档');
+    expect(stuck(render(state(raw)))).toContain('?project=photo-archive"');
+    raw.projects = Array.from({ length: 5 }, (_, i) => ({ id: `p${i}`, name: `项目${i}` }));
+    raw.tasks = raw.projects.map((p: Json) => ({ id: `t-${p.id}`, project_id: p.id, title: '卡着的', state: 'running', blocked_by: ['nosuch'] }));
+    expect(text(stuck(render(state(raw))))).toBe('受阻项目0项目1项目2等 5 个项目');
+    raw.tasks = [];
+    expect(render(state(raw))).not.toContain('db-stuck');
+  });
+
+  it('一个项目等你定的很多：受阻的、在做的、等外部的仍各占一行，剩下的写件数', () => {
+    const raw = many(6);
+    raw.tasks = ['running', 'running', 'waiting'].map((s, i) => ({ id: `t${i}`, project_id: 'photo-archive', title: `手上的 ${i}`, state: s }));
+    raw.tasks.push({ id: 'b', project_id: 'photo-archive', title: '卡着的', state: 'running', blocked_by: ['t0'] });
+    const photo = cut(render(state(raw)), 'data-lead="needs_you"', '</article>');
+    const rows = [...photo.matchAll(/class="db-work(?: is-needs)?"/g)];
+    expect(rows).toHaveLength(4);
+    for (const title of ['要定的 0', '卡着的', '手上的 0', '手上的 2']) expect(photo).toContain(title);
+    expect(photo).toMatch(/还有 6 件/);
+  });
+
+  it('项目超过五个：单栏时先不列的标出来，没动作的也算在内；五个以内没有「还有」', () => {
+    const raw = full();
+    raw.projects = Array.from({ length: 8 }, (_, i) => ({ id: `p${i}`, name: `项目${i}` }));
+    raw.decisions = [];
+    raw.tasks = raw.projects.slice(0, 3).map((p: Json) => ({ id: `t-${p.id}`, project_id: p.id, title: '做着的', state: 'running' }));
+    const html = render(state(raw));
+    expect(html).toContain('还有 3 个项目');
+    expect([...html.matchAll(/is-extra/g)]).toHaveLength(3);
+    raw.projects = raw.projects.slice(0, 5);
+    expect(render(state(raw))).not.toMatch(/is-extra|个项目<\/button>/);
+  });
+
+  it('先是等你定的，再是项目，最后是变化：读屏和 Tab 的顺序和单栏时看到的一样', () => {
+    const html = render(state(FULL_SNAPSHOT));
+    const at = ['class="db-lead ', 'aria-label="项目"', 'aria-label="独立事项"', 'id="changes"'].map((x) => html.indexOf(x));
+    expect(at.every((x) => x > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+});
+
 describe('概览：项目', () => {
   it('名字、阶段、现在怎样、下一步、谁在做什么、卡在哪、最近一条动态', () => {
     const html = render(state(FULL_SNAPSHOT));
@@ -257,7 +333,8 @@ describe('页头、导航和提示', () => {
     const html = render(state(FULL_SNAPSHOT, { refs: REFS }));
     expect(html).toContain('只记你看到哪里，不代表同意任何事');
     const buttons = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => text(m[1]!).trim());
-    expect(buttons).toEqual(['自定义视图', '都看过了']);
+    // 其余是展开、收起：等你定的两件，和三个项目（只有图标）
+    expect(buttons).toEqual(['自定义视图', '都看过了', '建议和影响', '详情', '', '', '']);
     expect(text(html)).not.toMatch(/批准|通过|否决|执行/);
   });
 

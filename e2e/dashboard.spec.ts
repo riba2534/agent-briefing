@@ -1,10 +1,10 @@
 /**
- * 工作台（/s/:spaceId/dashboard）：首屏说清等你定、在做、受阻各几件；每一块都打得开、直接用地址打开、后退回到原处；
+ * 工作台（/s/:spaceId/dashboard）：首屏说清等你定、在做、受阻各几件，事情很多时也看得到项目和变化；每一块都打得开、直接用地址打开、后退回到原处；
  * 页面开着时 Agent 又发了快照，不刷新就跟着变，正在看的、正在写的都不动；「都看过了」跨设备、不自动标、和批阅无关；
  * 搜索、筛选、深链接；去原页面处理；过时、来源取不到、接口出错和断网；别人的空间；快照里的 HTML 只当文字；键盘和触屏。
  * 数据用内置示例（support/api.ts 的 snapshot），时间都换成以现在为准。
  */
-import { createSpace, fixture, itemOf, putSnapshot, registerUser, snapshot, web, type PageRef, type Snapshot, type SpaceRef } from './support/api';
+import { busySnapshot, createSpace, fixture, itemOf, putSnapshot, registerUser, snapshot, web, type PageRef, type Snapshot, type SpaceRef } from './support/api';
 import { animationsDone, expect, expectVisible, note, openPage, openReview, press, pressAt, scrollYOf, shiftTabKey, tabKey, test, type Locator, type Page } from './support/test';
 
 const VIEWS = [
@@ -94,13 +94,28 @@ async function covered(page: Page, selector: string): Promise<{ n: number; fails
       const r = await ab.reveal(el);
       if (!r.ok) fails.push(`${name(el)} 被${r.over?.join('、') || '视口'}挡住（高 ${r.h}）`);
     }
-    for (const el of els.flatMap((e) => [e, ...e.querySelectorAll('*')]).filter((e) => e.matches('a[href],button'))) {
+    for (const el of els.flatMap((e) => [e, ...e.querySelectorAll('*')]).filter((e) => e.matches('a[href],button') && ab.visible(e))) {
       await ab.reveal(el);
       const hit = ab.hits(el);
       if (!hit.ok) fails.push(`${name(el)} 点到的是 ${hit.at}`);
     }
     return { n: els.length, fails };
   }, selector);
+}
+
+/** 单栏时概览里的项目是收着的：都点开。宽屏上没有展开按钮，什么都不做。 */
+async function openCards(page: Page, touch: boolean): Promise<void> {
+  const closed = page.locator('.db-project-toggle[aria-expanded="false"]').filter({ visible: true });
+  while ((await closed.count()) > 0) await press(touch, closed.first());
+}
+
+/** 概览里收着的（等你定的、项目、「还有 N 个项目」）一次全打开，量布局用；不管按钮这时露不露着。 */
+async function openAll(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    document.querySelectorAll<HTMLElement>('.db-content button[aria-expanded="false"]').forEach((b) => b.click());
+    await window.__ab.frame();
+  });
+  await expect(page.locator('.db-content button[aria-expanded="false"]')).toHaveCount(0);
 }
 
 /** 往下滚到页头整个看不见。 */
@@ -124,15 +139,18 @@ test('打开固定地址：首屏说清等你定、在做、受阻各几件，�
   await expect(says).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.db-need').first().locator('h3')).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.db-need').first().locator('h3')).toHaveText('旧硬盘上的照片要不要删');
+  await expect(page.locator('.db-stuck a')).toHaveText(['家庭照片归档']);
 
   const card = page.locator('.db-project', { hasText: '家庭照片归档' }).first();
   await expect(card.locator('h3')).toHaveText('家庭照片归档');
   await expect(card.locator('.db-project-head .chip')).toHaveText('迁移');
+  for (const part of ['h3', '.chip', '.status', '.db-project-sum']) await expect(card.locator(part).first(), `第一个项目的 ${part} 在首屏`).toBeInViewport({ ratio: 1 });
+  await openCards(page, touch);
   await expect(card.locator('.db-project-next')).toContainText('搬 2020 年之后的，搬完再核对一遍总数');
   const nextBottom = await card.locator('.db-project-next').evaluate((el) => Math.round(el.getBoundingClientRect().bottom));
   const { width, height } = page.viewportSize()!;
   note(testInfo, '第一个项目的下一步', `下沿 ${nextBottom}px，视口高 ${height}px`);
-  // 两栏时「最近的变化」在右边，第一个项目就在首屏；单栏时变化排在项目前面，要往下滑
+  // 宽屏上项目不收，下一步也在首屏；单栏时点开才有
   if (width >= 1180) expect(nextBottom, '第一个项目的阶段和下一步在首屏').toBeLessThanOrEqual(height);
 
   expect(await overflowX(page), '横向溢出（px）').toBeLessThanOrEqual(0);
@@ -141,6 +159,127 @@ test('打开固定地址：首屏说清等你定、在做、受阻各几件，�
   expect(res.n).toBeGreaterThanOrEqual(12);
   expect(res.fails).toEqual([]);
   await expect(page.locator('.db-change').first()).toBeVisible();
+});
+
+/** 首屏（没滚动时）整个露出来的这些元素，返回它们的文字。 */
+const inFirstScreen = (page: Page, selector: string) =>
+  page.evaluate((sel) => {
+    if (scrollY !== 0) throw new Error('页面已经滚动过了');
+    return [...document.querySelectorAll<HTMLElement>(sel)].filter((el) => el.checkVisibility() && el.getBoundingClientRect().bottom <= innerHeight).map((el) => el.innerText.trim());
+  }, selector);
+
+test('事情很多时（15 件等你定、9 个项目、291 件任务、200 条动态）：首屏仍看得出件数、最急的几件、哪些项目在做什么、哪个受阻；变化在首屏，单栏时在第二屏以内', async ({ page, touch, space }, testInfo) => {
+  await putSnapshot(space, busySnapshot());
+  await openDashboard(page, touch, space);
+  const { width, height } = page.viewportSize()!;
+  const phone = width < 600;
+  const columns = width >= 1180;
+
+  expect(await inFirstScreen(page, '.db-says')).toEqual(['15 件等你定，22 件在做，3 件受阻，20 件等外部']);
+  expect(await inFirstScreen(page, '.db-stuck a'), '受阻的是哪几个项目').toEqual(phone ? ['示例项目 3', '示例项目 4'] : ['示例项目 3', '示例项目 4', '示例项目 5']);
+  // 最急的在最前面：截止写在任务上的也算
+  expect((await inFirstScreen(page, '.db-need h3')).map((s) => s.split('：')[0])).toEqual(phone ? ['第 1 件要定的'] : ['第 1 件要定的', '第 2 件要定的', '第 3 件要定的']);
+  expect(await inFirstScreen(page, '.db-needs .db-more')).toEqual([`还有 ${phone ? 14 : 12} 件等你定，看全部`]);
+
+  // 名字、阶段、状态、现状都露出来才算看得到一个项目；宽屏上还要看得到一件在做的
+  const parts = ['h3', '.chip', '.db-project-head .status', '.db-project-sum', ...(columns ? ['.db-work:has(.mark.halo)'] : [])];
+  const cards = await Promise.all(parts.map((p) => inFirstScreen(page, `.db-project[data-lead] ${p}`)));
+  note(testInfo, '首屏看得到的项目', `${cards[0]!.join('、')}；视口 ${width}×${height}`);
+  // iPad 横屏只有 820 高，看得到一个整的
+  for (const [i, seen] of cards.entries()) expect(seen.length, `首屏露出几个项目的 ${parts[i]}`).toBeGreaterThanOrEqual(height < 844 ? 1 : 2);
+
+  if (columns) expect((await inFirstScreen(page, '.db-change')).length, '首屏看得到几处变化').toBeGreaterThanOrEqual(2);
+  else {
+    const bottom = await page.locator('.db-change').nth(1).evaluate((el) => Math.round(el.getBoundingClientRect().bottom));
+    note(testInfo, '第二处变化', `下沿 ${bottom}px，两屏 ${height * 2}px`);
+    expect(bottom, '前两处变化在第二屏以内').toBeLessThanOrEqual(height * 2);
+  }
+  expect(await overflowX(page), '横向溢出（px）').toBeLessThanOrEqual(0);
+});
+
+test('收着的点一下就展开、再点收起：等你定的看得到建议和影响，单栏时项目看得到下一步和手上的事；来了新快照还开着', async ({ page, touch, space }) => {
+  const data = busySnapshot();
+  await putSnapshot(space, data);
+  await openDashboard(page, touch, space);
+  const columns = page.viewportSize()!.width >= 1180;
+
+  const need = page.locator('.db-need').first();
+  const inside = [need.getByText('第 1 件建议按时间排'), need.getByText('第 1 件晚定一天，清单晚一天'), need.getByText('两种办法都试过'), need.getByText('在和 Agent 的对话里告诉它')];
+  for (const x of inside) await expect(x).toBeHidden();
+  // 点标题那里就行，不用对准按钮
+  await pressAt(page, touch, need.locator('h3'));
+  for (const x of inside) await expect(x).toBeVisible();
+  await expect(page.locator('.db-need').nth(1).locator('.db-need-rec')).toBeHidden();
+
+  const cards = page.locator('.db-project[data-lead]').filter({ visible: true });
+  const more = button(page, '还有 4 个项目');
+  const [next, work] = [cards.first().locator('.db-project-next'), cards.first().locator('.db-work')];
+  if (columns) {
+    await expect(cards).toHaveCount(9);
+    await expect(more).toBeHidden();
+    await expect(page.locator('.db-project-toggle').first()).toBeHidden();
+  } else {
+    await expect(cards).toHaveCount(5);
+    await expect(next).toBeHidden();
+    // 点那句现状就行，不用对准按钮
+    await pressAt(page, touch, cards.first().locator('.db-project-sum'));
+    await press(touch, more);
+    await expect(cards).toHaveCount(9);
+  }
+  await expect(next).toContainText('核对完交给另一位复核');
+  await expect(next).toBeVisible();
+  // 等你定的再多，也列得出在做的
+  await expect(work.filter({ hasText: '在做' }).first()).toBeVisible();
+
+  await toBackground(page);
+  itemOf(data.projects, 'p0').next = '复核的人已经约好';
+  await putSnapshot(space, data);
+  await toForeground(page);
+  await expect(next).toContainText('复核的人已经约好');
+  await expect(next).toBeVisible();
+  await expect(inside[0]!).toBeVisible();
+
+  await press(touch, need.locator('.db-need-toggle'));
+  for (const x of inside) await expect(x).toBeHidden();
+  if (!columns) {
+    await press(touch, page.locator('.db-more-projects'));
+    await expect(cards).toHaveCount(5);
+    await press(touch, cards.first().locator('.db-project-toggle'));
+    await expect(next).toBeHidden();
+  }
+});
+
+test('等你定的一件没有、只有一两件、刚好三件，项目很多，标题很长：首屏都看得到项目，没有横向溢出；只有一两件时手机以外不用点就看得到建议', async ({ page, touch, space }) => {
+  const long = '，把散在各处的照片、扫描件和旧手机里的视频全部收到一起，按年份和地点重新排一遍并且核对总数';
+  const phone = page.viewportSize()!.width < 600;
+  const scenes: [name: string, needs: number, options: Parameters<typeof busySnapshot>[0]][] = [
+    ['一件没有', 0, { blocked: 0 }],
+    ['一件', 1, { blocked: 1 }],
+    ['两件', 2, {}],
+    ['三件', 3, {}],
+    ['项目很多', 15, { projects: 32 }],
+    ['标题很长', 15, { long }],
+  ];
+  for (const [name, needs, options] of scenes) {
+    await putSnapshot(space, busySnapshot({ needs, ...options }));
+    await openDashboard(page, touch, space);
+    await expect(page.locator('.db-says'), name).toContainText(needs === 0 ? '没有等你定的事' : `${needs} 件等你定`);
+    const listed = needs > 2 ? (phone ? 1 : 3) : needs;
+    await expect(page.locator('.db-need').filter({ visible: true }), name).toHaveCount(listed);
+    await expect(page.locator('.db-needs .db-more').filter({ visible: true }), `${name}：看全部`).toHaveCount(needs > listed ? 1 : 0);
+    await expect(page.locator('.db-need-rec').filter({ visible: true }), `${name}：不用点就看得到的建议`).toHaveCount(needs <= 2 && !phone ? needs : 0);
+    if (name !== '标题很长') expect((await inFirstScreen(page, '.db-project[data-lead] .db-project-head')).length, `${name}：首屏看得到的项目`).toBeGreaterThanOrEqual(1);
+    for (const state of ['收着', '全展开']) {
+      if (state === '全展开') await openAll(page);
+      expect(await overflowX(page), `${name}（${state}）横向溢出（px）`).toBeLessThanOrEqual(0);
+      const wide = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('.db-overview *')]
+          .filter((el) => el.checkVisibility() && el.getClientRects().length > 0 && el.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5)
+          .map((el) => `${el.tagName.toLowerCase()}.${el.className}`),
+      );
+      expect([...new Set(wide)], `${name}（${state}）伸出屏幕右边的元素`).toEqual([]);
+    }
+  }
 });
 
 test('长标题、长英文单词能换行：每一块都没有横向溢出，标题不被截断', async ({ page, touch, space }) => {
@@ -155,6 +294,7 @@ test('长标题、长英文单词能换行：每一块都没有横向溢出，�
   await seed(space, data);
   for (const { view } of [...VIEWS, { view: 'project' }]) {
     await openDashboard(page, touch, space, view === 'project' ? '?project=photo-archive' : `?view=${view}`);
+    if (view === 'overview') await openAll(page);
     const title = page.locator('.db-content :is(h2, h3, h4, .ds-title, .db-change-title)', { hasText: word }).first();
     if (view !== 'health') await expect(title, view).toBeVisible();
     expect(await overflowX(page), `${view} 横向溢出（px）`).toBeLessThanOrEqual(0);
@@ -354,6 +494,7 @@ test('一直开着不动：轮询自己取到新的内容', async ({ page, touch
   await seed(space, data);
   await openDashboard(page, touch, space);
   itemOf(data.projects, 'photo-archive').next = '只剩 2023 年的了。';
+  await openCards(page, touch);
   await putSnapshot(space, data);
   await expect(page.locator('.db-project-next', { hasText: '只剩 2023 年的了。' })).toBeVisible({ timeout: 30_000 });
 });
@@ -474,7 +615,11 @@ test.describe('去处理', () => {
     await expect(page.locator('.db-content')).not.toContainText('新首页什么时候换上');
 
     // 快照里写了的那一条（待决定的 page 指着方案）也一样：Agent 还没来得及更新快照，也不能再当成等你定的
-    await press(touch, page.locator('.db-need', { hasText: '旧硬盘上的照片要不要删' }).getByRole('link', { name: '去处理' }));
+    // 手机上要先点开这一件；只剩两件时别的尺寸一直摊开
+    const need = page.locator('.db-need', { hasText: '旧硬盘上的照片要不要删' });
+    const more = need.locator('.db-need-toggle');
+    if (await more.isVisible()) await press(touch, more);
+    await press(touch, need.getByRole('link', { name: '去处理' }));
     await approve(page, touch, storage);
     await openDashboard(page, touch, space);
     await expect(page.locator('.db-says')).toContainText('1 件等你定');
@@ -526,7 +671,8 @@ test.describe('出错', () => {
     itemOf(data.projects, 'photo-archive').next = '恢复以后才看到这一句。';
     await putSnapshot(space, data);
   }
-  const recovered = async (page: Page, timeout: number) => {
+  const recovered = async (page: Page, touch: boolean, timeout: number) => {
+    await openCards(page, touch);
     await expect(page.locator('.db-project-next', { hasText: '恢复以后才看到这一句。' })).toBeVisible({ timeout });
     await expect(page.locator('.db-content .banner')).toHaveCount(0);
   };
@@ -549,7 +695,7 @@ test.describe('出错', () => {
     await comeBack(page, () => expect(page.locator('.db-content .banner')).toBeVisible({ timeout: 1500 }));
     await changeNext(space, data);
     await page.unroute(DATA_API);
-    await recovered(page, 15_000);
+    await recovered(page, touch, 15_000);
   });
 
   test('服务器一直不回应：15 秒后说明，旧内容还在；恢复后自己更新', async ({ page, touch, size, space }) => {
@@ -563,7 +709,7 @@ test.describe('出错', () => {
     await keepsOld(page, /服务器很久没有回应/);
     await changeNext(space, data);
     await page.unroute(DATA_API);
-    await recovered(page, 20_000);
+    await recovered(page, touch, 20_000);
   });
 
   test('断网：旧内容还在，有说明；联网后自动更新，不用点', async ({ page, context, touch, space }) => {
@@ -580,7 +726,7 @@ test.describe('出错', () => {
     await press(touch, tab(page, '概览'));
     await changeNext(space, data);
     await context.setOffline(false);
-    await recovered(page, 8_000);
+    await recovered(page, touch, 8_000);
   });
 
   test('一打开就取不到：说明没能加载出来，点「重试」就好了', async ({ page, touch, space }) => {
@@ -651,6 +797,7 @@ test('每个文字字段都写到上限（中文长句、不带空格的英文�
     for (const query of [...VIEWS.map((v) => `?view=${v.view}`), '?project=photo-archive', '?project=-', '?task=blog-toc']) {
       await openDashboard(page, touch, space, query);
       await page.evaluate(() => document.querySelectorAll('.db-content details').forEach((d) => d.setAttribute('open', '')));
+      await openAll(page);
       const wide = await page.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>('.db-page *')]
           .filter((el) => el.getClientRects().length > 0 && !el.closest('.db-tabs') && el.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5)
@@ -757,13 +904,29 @@ test('键盘：Tab 走得到分块导航、筛选、展开和去处理，焦点�
   const asks = await walk(tabKey(browserName), 24);
   expect(asks.bad).toEqual([]);
   expect(asks.stops).toContain('去处理');
+
+  // 概览里收着的一件：Tab 走得到，回车展开，焦点留在按钮上
+  await openDashboard(page, touch, space);
+  const overview = await walk(tabKey(browserName), 30);
+  expect(overview.bad).toEqual([]);
+  expect(overview.stops).toContain('建议和影响：旧硬盘上的照片要不要删');
+  const need = page.locator('.db-need', { hasText: '旧硬盘上的照片要不要删' });
+  const toggle = need.locator('.db-need-toggle');
+  await expect(need.locator('.db-need-rec')).toBeHidden();
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toBeFocused();
+  await expect(need.locator('.db-need-rec')).toBeVisible();
 });
 
 test('触屏：工作台里能点的地方至少 44px 高', async ({ page, touch, space }) => {
   test.skip(!touch, '只量触屏尺寸');
   await seed(space);
-  for (const query of [...VIEWS.map((v) => `?view=${v.view}`), '?project=photo-archive', '?task=photo-verify']) {
+  // 概览量两遍：收着的时候、都点开以后
+  for (const query of ['', ...VIEWS.map((v) => `?view=${v.view}`), '?project=photo-archive', '?task=photo-verify']) {
     await openDashboard(page, touch, space, query);
+    if (query !== '') await openAll(page);
     // 收起的都展开，里面的链接也量；从中心点往上、往下找，点到的还是它自己的范围有多高（把 ::after 撑开的点击区域算进来）
     const small = await page.evaluate(async () => {
       const out: string[] = [];

@@ -127,9 +127,9 @@
 | 页头 | `.db-head` > `.db-head-meta`（`.is-stale`、`.db-head-new`）、`.db-head-btns`、`.db-head-hint` | 名字下面写多久前核对、上次看过之后有几处变化；右边是「看板」（回空间看板）「自定义视图」「都看过了」，下面一行小字说明它只记看到哪里。太久没核对、没取到新内容时，内容上方另有一条 `.banner.revise` |
 | 分块导航 | `DashboardNav`，`.db-nav` > `.seg.db-tabs`、`.db-nav-note` | 粘在顶栏下面，底色和页面背板一样；窄屏横着滑，当前这一块自动露出来。「待决定」带琥珀色数字，「系统状态」不正常时带记号。页头滚出去以后，过时的提醒写在右边（窄屏不显示） |
 | 新变化提示 | `.db-head-arrived`、`.db-arrived`（`.db-arrived-go`、`.db-arrived-close`） | 「有 N 处新变化」：页头那一行看得见时写在里面，滚下去以后是浮在导航下面的强调色药丸。不推动内容、不抢滚动位置，点了滚到概览里最近的变化。药丸不加入场动画（Firefox 里会让正在看的内容被推走） |
-| 概览第一块 | `.db-lead.plate-soft` > `.db-says`（`.db-say`）、`.db-need` | 一句大字写几件等你定、几件在做、几件受阻，数字能点；下面是等你定的事，每件写要定什么、建议、影响、截止和「去处理」 |
-| 概览的项目 | `.db-project` > `.db-project-head`、`.db-project-sum`、`.db-project-next`、`.db-project-work`（`.db-work`） | 一个项目一张白纸：左边现状和下一步，右边手上的事，按等你、受阻、在做、等外部排。没动作的项目合成一张 `.db-quiet`，每个一行 |
-| 概览的变化 | `.db-changes` > `.db-change-list` > `.db-change`（`.is-new`）、`.db-seen` | 1180px 以上在右边一栏，窄了排在项目前面；`.db-seen` 是「上次看到这里」的分隔线 |
+| 概览第一块 | `.db-lead.plate-soft` > `.db-says`（`.db-say`）、`.db-stuck`、`.db-need`（`.is-line`、`.is-open`） | 一句大字写几件等你定、几件在做、几件受阻，数字能点；`.db-stuck` 点名受阻的是哪几个项目。下面是等你定的事，每件写要定什么、建议、影响、截止和「去处理」，快到期的在前。只有一两件（`.is-few`）时摊开；再多压成一行一件、列三件，建议和影响点一下展开。手机上都收着，超过两件只列最急的一件 |
+| 概览的项目 | `.db-cards` > `.db-project` > `.db-project-head`、`.db-project-sum`、`.db-project-next`、`.db-project-work`（`.db-work`） | 一个项目一张白纸：现状和下一步、手上的事，按等你、受阻、在做、等外部排，最多四行，每一类先各占一行。够宽时两张并排。1180px 以下收成名字、阶段、状态和一句现状，点一下展开（`.is-open`），先列五个，其余（`.is-extra`）在「还有 N 个项目」里。没动作的项目合成一张 `.db-quiet`，每个一行 |
+| 概览的变化 | `.db-changes` > `.db-change-list` > `.db-change`（`.is-new`）、`.db-seen` | 1180px 以上在右边一栏，从最上面开始；窄了排在项目后面，只列三处；`.db-seen` 是「上次看到这里」的分隔线 |
 
 各块里的列表、筛选和行，同类内容用同一套（`sections/rows.tsx`）。行按所在白纸的宽度排（容器查询）：窄的状态和时间在上、正文在下，宽的各占一列对齐。
 

@@ -138,6 +138,46 @@ export function snapshot(now = new Date()): Snapshot {
   return JSON.parse(text) as Snapshot;
 }
 
+/**
+ * 接近真用起来的规模（内容是编的）：默认 15 件等你定、9 个项目、291 件任务、200 条动态。截止写在任务上，待决定只写是哪件任务。
+ * long 接在每个标题、名字和说明后面，看长文字怎么排。
+ */
+export function busySnapshot({ projects = 9, needs = 15, blocked = 3, long = '' } = {}): Snapshot {
+  const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+  // 每 5 件里有 1 件不属于任何项目
+  const project = (i: number) => (i % 5 === 4 ? null : `p${i % projects}`);
+  const data = snapshot();
+  data.projects = Array.from({ length: projects }, (_, i) => ({
+    id: `p${i}`,
+    name: `示例项目 ${i + 1}${long}`,
+    stage: ['验证', '开发', '评审'][i % 3],
+    summary: `主要的改动已经做完，正在核对两处结果${long}`,
+    next: `核对完交给另一位复核${long}`,
+  }));
+  data.tasks = Array.from({ length: 291 }, (_, i) => ({
+    id: `t${i}`,
+    project_id: project(i),
+    title: `第 ${i + 1} 件示例任务：整理一份清单${long}`,
+    state: i < needs ? 'needs_you' : i < 40 ? 'running' : i < 60 ? 'waiting' : 'done',
+    updated_at: at(-i * 7),
+    ...(i < needs ? { due_at: at(600 * (i + 1)) } : {}),
+    ...(i >= 20 && i < 20 + blocked ? { blocked_by: ['t45'] } : {}),
+  }));
+  data.decisions = Array.from({ length: needs }, (_, i) => ({
+    id: `d${i}`,
+    project_id: project(i),
+    task_id: `t${i}`,
+    title: `第 ${i + 1} 件要定的：清单按哪种办法排${long}`,
+    summary: `两种办法都试过${long}`,
+    state: 'open',
+    recommendation: `第 ${i + 1} 件建议按时间排${long}`,
+    impact: `第 ${i + 1} 件晚定一天，清单晚一天${long}`,
+  }));
+  data.events = Array.from({ length: 200 }, (_, i) => ({ id: `e${i}`, project_id: `p${i % projects}`, kind: 'progress', at: at(-i * 11), title: `第 ${200 - i} 份清单理完了${long}` }));
+  Object.assign(data, { commitments: [], agenda: [], actions: [] });
+  return data;
+}
+
 /** 条目按 id 取出来改。 */
 export function itemOf(list: SnapshotItem[], id: string): SnapshotItem {
   const item = list.find((x) => x.id === id);

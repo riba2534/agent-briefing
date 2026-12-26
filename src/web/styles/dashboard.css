@@ -72,6 +72,8 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
 .db-go:hover{color:var(--ink)}
 .db-go .svg-ico{width:12px;height:12px}
 .db-more{padding:12px 20px;font-size:var(--fs-sm);font-weight:560}
+/* 只在某个宽度用的：手机上的「还有几件」、单栏时的「还有几个项目」和项目的展开按钮，各自在下面的媒体查询里打开 */
+.db-more-phone,.db-more-projects,.db-project-toggle,.db-need-project{display:none}
 
 /* 一句话和等你定的事：整页唯一的色板 */
 .db-lead{display:flex;flex-direction:column;gap:var(--s-4);padding:var(--s-5) var(--s-5)}
@@ -83,8 +85,14 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
 .db-say-needs .mark{margin-right:10px;vertical-align:2px;transform:scale(1.25)}
 .db-say-none{color:var(--ink-3)}
 .db-say-sep{color:var(--ink-3)}
+/* 受阻的项目点名：和上面那句话同一行，放不下就换到下一行；名字太长就截短，整行不折 */
+.db-lead-top{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px var(--s-6)}
+.db-stuck{display:flex;align-items:baseline;gap:0 12px;min-width:0;max-width:100%;margin:0;padding:0 4px;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.7;white-space:nowrap}
+.db-stuck>*{flex:none}
+.db-stuck>a{flex:0 1 auto;min-width:0;max-width:14em;overflow:hidden;text-overflow:ellipsis;color:var(--ink);font-weight:560}
+.db-stuck>a:hover{color:var(--accent-ink)}
 .db-needs .db-block-head{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.db-need{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 20px}
+.db-need{position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 20px}
 .db-needs li+li{border-top:1px solid var(--hair)}
 .db-need p{margin:0;overflow-wrap:anywhere}
 .db-need h3{margin:3px 0 0;font-size:var(--fs-md);line-height:1.45;letter-spacing:var(--tracking-tight);overflow-wrap:anywhere}
@@ -99,6 +107,14 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
 .db-rec-k{display:inline-flex;align-items:center;gap:4px;margin-right:8px;color:var(--accent-ink);font-size:var(--fs-xs);font-weight:600}
 .db-rec-k .svg-ico{width:12px;height:12px}
 .db-need-go{font-size:var(--fs-sm)}
+/* 收起、展开一件。收起时点这一行的任何地方都能展开，里面的链接叠在上面：手机上等你定的、单栏时的项目，按钮自己铺满；宽一点时按钮在行尾，用 ::after 铺满 */
+.db-need-toggle,.db-project-toggle{align-items:center;justify-content:center;gap:4px;padding:0;border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);font:inherit;font-size:var(--fs-sm);font-weight:560;white-space:nowrap;cursor:pointer}
+.db-need-toggle{display:inline-flex;height:30px;padding:0 8px}
+:is(.db-need-toggle,.db-project-toggle):hover{color:var(--ink)}
+:is(.db-need-toggle,.db-project-toggle) .svg-ico{width:12px;height:12px;transition:transform var(--t-fast) var(--ease)}
+:is(.db-need-toggle,.db-project-toggle)[aria-expanded="true"] .svg-ico{transform:rotate(180deg)}
+.db-need-toggle[aria-expanded="false"]::after{content:"";position:absolute;inset:0;border-radius:var(--r-sm)}
+.db-need a{position:relative;z-index:1}
 
 /* 最近的变化。点了新变化的提示，焦点落在这里，闪一下告诉人在哪 */
 .db-changes:focus{outline:none}
@@ -127,6 +143,7 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
 .db-projects{container-type:inline-size}
 .db-projects>*+*{margin-top:var(--s-3)}
 .db-projects>.db-block-head{margin-bottom:0}
+.db-cards{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-3)}
 .db-project{display:grid;grid-template-columns:minmax(0,1fr);gap:10px var(--s-8);padding:14px 20px 14px}
 .db-project p{margin:0;overflow-wrap:anywhere}
 .db-project-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-width:0}
@@ -175,29 +192,83 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
   .db-quiet li{grid-template-columns:minmax(0,14em) auto minmax(0,1fr) auto auto}
   .db-quiet-sum{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }
+/* 够宽就两张并排，卡片里面改成上下排；单数时最后一张占满一行，还是左右排 */
+@container (min-width:880px){
+  .db-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .db-cards>.db-project:last-child:nth-child(odd){grid-column:1 / -1}
+  .db-cards>.db-project:not(:last-child:nth-child(odd)){grid-template-columns:minmax(0,1fr);align-content:start}
+  .db-cards>.db-project:not(:last-child:nth-child(odd)) .db-work-meta{max-width:9em}
+}
 
+/* 等你定的事。摊开的：左边是什么事，右边建议和影响，再右边去处理。
+   收起的：手机上两行一件；更宽时一行一件（.is-line），项目名、标题对齐成列，只有一两件（.is-few）时一直摊开 */
+@media (max-width:599px){
+  .db-need-main{padding-right:44px}
+  .db-need-toggle{position:absolute;top:0;right:0;width:52px;height:52px;padding:0}
+  .db-need-toggle span{display:none}
+  .db-need:not(.is-open) :is(.db-need-sum,.db-need-advice,.db-need-go,.db-need-from>a){display:none}
+  .db-need:not(.is-open) .db-need-toggle{justify-content:flex-end;width:100%;height:100%;padding-right:20px}
+  .db-need:not(.is-open) .db-need-from{flex-wrap:nowrap}
+  .db-need:not(.is-open) .db-need-from>*{flex:none}
+  .db-need:not(.is-open) .db-need-project{display:block;flex:0 1 auto;min-width:0;overflow:hidden;color:var(--ink-3);text-overflow:ellipsis;white-space:nowrap}
+  .db-need:not(.is-open) h3{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .db-needs ul:not(.is-few)>:is(.db-need~.db-need,.db-more-needs){display:none}
+  .db-more-phone{display:block}
+  .db-stuck>a:nth-of-type(3){display:none}
+  .db-overview{gap:var(--s-5)}
+  .db-lead{gap:var(--s-2)}
+  /* 收起时一行放下名字、阶段和状态：还早的截止展开再看，快到期、逾期的照样露着 */
+  .db-project[data-lead]:not(.is-open) .db-due:not(.soon,.over){display:none}
+}
 @media (min-width:600px){
-  .db-need{grid-template-columns:minmax(0,1fr) auto;column-gap:var(--s-6)}
+  .db-need{grid-template-columns:minmax(0,1fr) auto auto;column-gap:var(--s-6)}
   .db-need-go{grid-column:2;grid-row:1}
+  .db-need-toggle{grid-column:3;grid-row:1}
+  .is-few>.db-need{grid-template-columns:minmax(0,1fr) auto}
+  .is-few>.db-need .db-need-toggle{display:none}
+  .db-need.is-line{align-items:center;column-gap:var(--s-3);min-height:48px;padding-block:6px;padding-right:12px}
+  .db-need.is-line :is(.db-need-sum,.db-need-advice,.db-need-go:not(:has(a))){display:none}
+  .db-need.is-line .db-need-main{display:grid;grid-template-columns:9em minmax(0,1fr) auto auto;align-items:baseline;gap:0 var(--s-3)}
+  .db-need.is-line .db-need-from{display:contents}
+  .db-need.is-line .db-need-from>*{grid-row:1;font-size:var(--fs-xs);font-weight:560}
+  .db-need.is-line .db-need-from>a{grid-column:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .db-need.is-line h3{grid-column:2;grid-row:1;margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 }
 @media (min-width:900px){
-  .db-need{grid-template-columns:minmax(0,5fr) minmax(0,6fr) auto;gap:var(--s-3) var(--s-8);align-items:center}
+  .db-need{grid-template-columns:minmax(0,5fr) minmax(0,6fr) auto auto;gap:var(--s-3) var(--s-6);align-items:center}
   .db-need-go{grid-column:3}
+  .db-need-toggle{grid-column:4}
+  .is-few>.db-need{grid-template-columns:minmax(0,5fr) minmax(0,6fr) auto}
+  .db-need.is-line{grid-template-columns:minmax(0,1fr) auto auto}
+  .db-need.is-line .db-need-go{grid-column:2}
+  .db-need.is-line .db-need-toggle{grid-column:3}
 }
-/* 宽屏两栏：右边一栏是最近的变化，跟着停在视口里 */
+
+/* 宽屏两栏：右边一栏是最近的变化，从最上面开始，跟着停在视口里 */
 @media (min-width:1180px){
-  .db-overview{grid-template-columns:minmax(0,1fr) clamp(320px, 25vw, 420px);gap:var(--s-6) var(--s-8);align-items:start}
-  .db-lead{grid-column:1 / -1}
+  .db-overview{grid-template-columns:minmax(0,1fr) clamp(320px, 25vw, 420px);grid-template-rows:auto 1fr;gap:var(--s-6) var(--s-8);align-items:start}
   .db-more-narrow{display:none}
-  .db-main{grid-column:1;grid-row:2}
-  .db-changes{grid-column:2;grid-row:2}
-}
-/* 单栏时变化排在项目前面，只留前 3 处（Overview.tsx 的 CHANGES_NARROW），其余在「看全部动态」里，不把项目挤下去 */
-@media (max-width:1179px){
-  .db-change-list>li:nth-child(n + 4):not(.db-more-narrow),.db-change-list>.db-seen:nth-child(3){display:none}
+  .db-changes{grid-column:2;grid-row:1 / span 2}
 }
 @media (min-width:1180px) and (min-height:820px){
   .db-changes{position:sticky;top:calc(var(--topbar-total) + var(--db-nav-h) + var(--s-3))}
+}
+/* 单栏：项目收成名字、阶段、状态和一句现状，点一下展开；多的先不列（Overview.tsx 的 PROJECTS_NARROW）。
+   变化排在项目后面，只留前 3 处（CHANGES_NARROW），其余在「看全部动态」里 */
+@media (max-width:1179px){
+  .db-cards{gap:var(--s-2)}
+  .db-project[data-lead]{position:relative}
+  .db-project[data-lead]>.db-project-head,.db-project[data-lead]:not(.is-open)>.db-project-now{padding-right:40px}
+  .db-project-toggle{position:absolute;z-index:1;top:0;right:0;display:inline-flex;width:52px;height:52px}
+  .db-project[data-lead]:not(.is-open){gap:2px;padding-block:10px}
+  .db-project[data-lead]:not(.is-open) .db-project-toggle{z-index:auto;justify-content:flex-end;width:100%;height:100%;padding-right:20px}
+  .db-project[data-lead]:not(.is-open) .db-project-now{grid-column:1 / -1}
+  .db-project[data-lead]:not(.is-open) :is(.db-project-now>:not(.is-brief),.db-project-work){display:none}
+  .db-project[data-lead]:not(.is-open) .is-brief{margin:0!important;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.6;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+  .db-project-head h3 a{position:relative;z-index:1}
+  .db-projects:not(.is-all) .is-extra{display:none}
+  .db-more-projects{display:inline-flex}
+  .db-change-list>li:nth-child(n + 4):not(.db-more-narrow),.db-change-list>.db-seen:nth-child(3){display:none}
 }
 
 /* ---------- 窄屏 ---------- */
@@ -213,6 +284,7 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
   .db-project{padding:14px 16px 12px}
   .db-quiet{padding:12px 16px 6px}
   .db-change{padding:9px 16px}
+  .db-more{padding-inline:16px}
 }
 
 /* 手机上导航条一屏放不下：右边顶到屏幕边，看得出还能往右滑 */
@@ -228,5 +300,7 @@ html[data-input="touch"] .db-says{line-height:44px}
 html[data-input="touch"] .db-arrived button{height:44px}
 html[data-input="touch"] :is(.db-work,.db-quiet li){padding-block:12px}
 html[data-input="touch"] .db-project-work{margin-top:-11px}
+html[data-input="touch"] .db-need-toggle{min-height:44px}
+html[data-input="touch"] :is(.db-stuck,.db-need.is-line .db-need-from>a){line-height:44px}
 html[data-input="touch"] :is(.db-say,.db-go,.db-need-from a,.db-project-head h3 a,.db-more a,.db-head-arrived){position:relative}
 html[data-input="touch"] :is(.db-say,.db-go,.db-need-from a,.db-project-head h3 a,.db-more a,.db-head-arrived)::after{content:"";position:absolute;left:50%;top:50%;width:max(100%, 44px);height:max(100%, 44px);transform:translate(-50%, -50%)}
