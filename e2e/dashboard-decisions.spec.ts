@@ -229,6 +229,29 @@ test('31 件：按发布方的先后排成一列，每件写着项目；先列 2
   await expect(titles).toHaveCount(20);
 });
 
+test('页面还没重画就又换了一个条件：两个条件都在，前一个没有被冲掉；任务页也一样', async ({ page, touch, space }) => {
+  await putSnapshot(space, lots(31));
+  await open(page, touch, space);
+  // 同一刻里点一个、选一个：第二次改的时候页面一定还是旧的
+  const both = (choice: string, pick: string, value: string) =>
+    page.evaluate(
+      ([choice, pick, value]) => {
+        [...document.querySelectorAll<HTMLButtonElement>('.ds-choice')].find((b) => b.textContent!.startsWith(choice!))!.click();
+        const select = document.querySelector<HTMLSelectElement>(`select[aria-label="${pick}"]`)!;
+        select.value = value!;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      },
+      [choice, pick, value],
+    );
+  await both('有截止', '按项目筛选', 'photo-archive');
+  await expect(page).toHaveURL(/\?view=decisions&project=photo-archive&kind=due$/);
+  await expect(page.locator('.ds-ask h3')).toHaveCount(6);
+
+  await open(page, touch, space, '?view=tasks');
+  await both('在做', '按项目筛选', 'photo-archive');
+  await expect(page).toHaveURL(/\?view=tasks&project=photo-archive&state=running$/);
+});
+
 test('概览：没列出来的写明还有几件、其中几件有截止；排在后面但已逾期、快到期的点名件数，在首屏看得到', async ({ page, touch, space }) => {
   const phone = page.viewportSize()!.width < 744;
   await putSnapshot(space, lots(31));

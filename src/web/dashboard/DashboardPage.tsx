@@ -162,7 +162,8 @@ export function DashboardView({ spaceId, dashboards, state, now, error, onRefres
       stale,
       query,
       href,
-      setQuery: (patch) => navigate(href({ ...query, ...patch }), { replace: true }),
+      // 在地址栏现在的条件上改，不用这次渲染时的 query：连着换两个条件时地址先变、页面后画，用旧的会把前一个冲掉
+      setQuery: (patch) => navigate(href({ ...parseDashboardQuery(window.location.search), ...patch }), { replace: true }),
       isUnread,
     };
   }, [spaceId, slug, state, model, now, stale, query, navigate, isUnread]);

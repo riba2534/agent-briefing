@@ -1,11 +1,11 @@
 /** 待决定：全部等你定的排成一列，先后和概览一样；可以只看重点、有截止、没有建议的，或者一个项目的。去原页面处理。 */
 import { useEffect, useRef, useState } from 'react';
-import { askDeadlines, byAtDesc, ownerProject, projectKey, type Ask, type DashboardModel } from '../../../shared/dashboard/model';
+import { askDeadlines, byAtDesc, projectKey, type Ask, type DashboardModel } from '../../../shared/dashboard/model';
 import { entryWord, isOpenEntry, type DashboardEntry } from '../../../shared/dashboard/types';
 import { useDashboard } from '../context';
 import { Block, Links, Nothing, Time } from '../parts';
 import { AskItem, askKey, ReportsLine } from './ask-rows';
-import { findProject } from './lib';
+import { findProject, homeProject } from './lib';
 import { Choices, Fold, More, NoMatch, Pick, ProjectName } from './rows';
 import { useTaskRows, type TaskRows } from './task-rows';
 
@@ -27,10 +27,10 @@ function ClosedRow({ decision: d }: { decision: DashboardEntry }) {
         <span className="chip">{entryWord(d.state!)}</span>
       </p>
       <div className="ds-main">
-        <p className="ds-title">{d.title}</p>
+        <p className="ds-title">{d.question ?? d.title}</p>
         {d.summary ? <p className="ds-text">{d.summary}</p> : null}
         <div className="ds-meta">
-          <ProjectName id={ownerProject(d, model.byId)} />
+          <ProjectName id={homeProject(d, model)} />
           <Links links={[...d.evidence, ...d.links]} />
           <Time at={d.at} />
         </div>
@@ -87,7 +87,7 @@ export function DecisionsView() {
   const mine = model.asks.filter((x) => inProject(x.project.id));
   const asks = kind ? mine.filter((x) => kind.is(x.ask, model)) : mine;
   const answered = projects.flatMap((p) => p.answered.map((ask) => ({ ask, project: p })));
-  const closed = state.data.decisions.filter((d) => !isOpenEntry(d) && inProject(ownerProject(d, model.byId))).sort(byAtDesc);
+  const closed = state.data.decisions.filter((d) => !isOpenEntry(d) && inProject(homeProject(d, model))).sort(byAtDesc);
 
   // view 一起写上，不然只剩 project 时会变成项目详情
   const set = (patch: { kind?: string | null; project?: string | null }) => setQuery({ view: 'decisions', ...patch });

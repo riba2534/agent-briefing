@@ -42,8 +42,7 @@ function Head({ p }: { p: ProjectModel }) {
         <Due at={it?.due_at ?? null} />
         {p.lastAt ? (
           <span>
-            <Time at={p.lastAt} />
-            更新
+            <Time at={p.lastAt} /> 更新
           </span>
         ) : null}
         {p.page ? <Link to={pageHref(p.page.id)}>打开事项页</Link> : null}
