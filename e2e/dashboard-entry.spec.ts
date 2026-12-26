@@ -286,6 +286,8 @@ test('别人的空间和不存在的空间打开哪个地址都一样，响应�
     for (const id of [theirs.id, NONE]) {
       await openPage(tab, `/s/${id}${tail}`);
       await tab.waitForURL((u) => u.pathname === '/login');
+      // 等登录页画出来再去下一个地址：换页换到一半又打开别的，Firefox 会报导航出错
+      await expect(tab.locator('input[type="password"]')).toBeVisible();
       // 不带 slug 的工作台地址也不先换：登录以后再说
       expect(new URL(tab.url()).searchParams.get('next')).toBe(`/s/${id}${tail}`);
     }
