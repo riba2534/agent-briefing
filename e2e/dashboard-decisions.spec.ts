@@ -230,7 +230,7 @@ test('31 件：按发布方的先后排成一列，每件写着项目；先列 2
 });
 
 test('页面还没重画就又换了一个条件：两个条件都在，前一个没有被冲掉；任务页也一样', async ({ page, touch, space }) => {
-  await putSnapshot(space, lots(31));
+  await putSnapshot(space, { ...lots(31), tasks: snapshot().tasks });
   await open(page, touch, space);
   // 同一刻里点一个、选一个：第二次改的时候页面一定还是旧的
   const both = (choice: string, pick: string, value: string) =>
