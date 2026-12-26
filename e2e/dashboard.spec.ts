@@ -103,8 +103,9 @@ async function covered(page: Page, selector: string): Promise<{ n: number; fails
   }, selector);
 }
 
-/** 单栏时概览里的项目是收着的：都点开。宽屏上没有展开按钮，什么都不做。 */
+/** 单栏时概览里的项目是收着的：都点开。宽屏上没有展开按钮，什么都不做。刚换到概览时机器慢的话还没画出来，先等项目出来再数。 */
 async function openCards(page: Page, touch: boolean): Promise<void> {
+  await expect(page.locator('.db-cards')).toBeVisible();
   const closed = page.locator('.db-project-toggle[aria-expanded="false"]').filter({ visible: true });
   while ((await closed.count()) > 0) await press(touch, closed.first());
 }
