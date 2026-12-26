@@ -143,12 +143,17 @@ export function askDeadlines(a: Ask, tasks: ReadonlyMap<string, DashboardTask>):
   return (['decision', 'due'] as const)
     .flatMap((kind) => {
       const same = all.filter((d) => d.kind === kind);
-      const stated = same.findIndex((d) => !d.estimated);
-      // 排在写明的那个前面的都是估的，留最早的一个
-      return stated > 0 ? [same[0]!, same[stated]!] : same.slice(0, 1);
+      const first = same[0];
+      const stated = same.find((d) => !d.estimated);
+      if (!first || !stated) return first ?? [];
+      return deadlineEnd(first) < deadlineEnd(stated) ? [first, stated] : stated;
     })
     .sort(byEnd);
 }
+
+/** 只写得下一个时写哪个：来源写明、已经过了的优先，不然写最早的。没有截止为 null。 */
+export const mainDeadline = (list: readonly KindedDeadline[], now: Date): KindedDeadline | null =>
+  list.find((d) => !d.estimated && deadlineEnd(d) < now.getTime()) ?? list[0] ?? null;
 
 /**
  * 等你定的先看哪件。发布方写了先后（priority_rank）的照它排，不重新算：卡片、汇总和这里才是同一个顺序。

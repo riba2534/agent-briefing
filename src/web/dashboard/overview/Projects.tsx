@@ -1,7 +1,7 @@
 /** 概览里的项目：现在怎样、下一步、谁在做什么、卡在哪；没动作的压成一行。 */
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { askDeadlines, askKey, askTitle, blockedText, deadlinesOf, PROJECT_LEADS, taskGroup, waitingText, type Ask, type ProjectModel } from '../../../shared/dashboard/model';
+import { askDeadlines, askKey, askTitle, blockedText, deadlinesOf, mainDeadline, PROJECT_LEADS, taskGroup, waitingText, type Ask, type KindedDeadline, type ProjectModel } from '../../../shared/dashboard/model';
 import { TASK_STATE_LABEL, type DashboardTask } from '../../../shared/dashboard/types';
 import { IconCaretDown, IconCaretRight } from '../../components/icons';
 import { MarkLabel } from '../../ui/StatusChip';
@@ -148,14 +148,16 @@ function AskedRow({ ask }: { ask: Ask }) {
       </MarkLabel>
       <p className="db-work-title">{to ? <Link to={to}>{askTitle(ask)}</Link> : askTitle(ask)}</p>
       <span className="db-work-meta">
-        {askDeadlines(ask, model.tasks)
-          .slice(0, 1)
-          .map((d) => (
-            <DeadlineMark key={d.kind} deadline={d} />
-          ))}
+        <MainDeadline list={askDeadlines(ask, model.tasks)} />
       </span>
     </li>
   );
+}
+
+/** 一行里只写得下一个截止。 */
+function MainDeadline({ list }: { list: readonly KindedDeadline[] }) {
+  const d = mainDeadline(list, useDashboard().now);
+  return d ? <DeadlineMark deadline={d} /> : null;
 }
 
 type Row = { task: DashboardTask } | { ask: Ask };
@@ -195,11 +197,7 @@ function WorkRow({ task }: { task: DashboardTask }) {
         {why ? <p className="db-work-why">{why}</p> : null}
       </div>
       <span className="db-work-meta">
-        {deadlinesOf(task)
-          .slice(0, 1)
-          .map((d) => (
-            <DeadlineMark key={d.kind} deadline={d} />
-          ))}
+        <MainDeadline list={deadlinesOf(task)} />
         {task.owner ? <span className="db-owner">{task.owner}</span> : null}
       </span>
     </li>
