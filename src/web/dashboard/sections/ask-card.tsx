@@ -50,6 +50,8 @@ function moreFacts(ask: Ask, deadlines: readonly KindedDeadline[], { model, href
           </ul>
         ) : null,
       ],
+      // 写了为什么改、却没写原来的建议：对照不出来，原因照样给
+      ['为什么改', isAdviceChanged(d) ? null : d.change_reason],
       ['定了以后', d.next],
       ['授权', d.authority],
     );

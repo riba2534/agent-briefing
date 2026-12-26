@@ -537,6 +537,9 @@ function checkRefs(r: Reader, d: DashboardData): void {
       if (item.project_id !== null && !projects.has(item.project_id)) {
         r.warn('unknown_project', `${at}.project_id`, `${at} 的项目「${clip(item.project_id, 60)}」不在 projects 里，按独立事项显示`);
       }
+      for (const id of 'also' in item ? (item.also ?? []) : []) {
+        if (!projects.has(id)) r.warn('unknown_project', `${at}.also`, `${at} 的 also 里「${clip(id, 60)}」不在 projects 里，这一个没有用上`);
+      }
       const refs = name === 'tasks' ? [...(item as DashboardTask).blocked_by, (item as DashboardTask).parent_id ?? null] : [(item as DashboardEvent | DashboardEntry).task_id];
       for (const id of refs) {
         if (id !== null && !tasks.has(id)) r.warn('unknown_task', at, `${at} 提到的任务「${clip(id, 60)}」不在 tasks 里`);

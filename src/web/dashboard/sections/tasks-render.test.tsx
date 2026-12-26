@@ -290,6 +290,13 @@ describe('效果验证', () => {
     expect(text(html)).not.toMatch(/00:00|已经过了|已过/);
   });
 
+  it('没有效果的要看得到下一步怎么办；有效的不用', () => {
+    const v = (id: string, state: string) => ({ id, title: id, state, summary: '首屏 2.1 秒。', next: `${id} 接着换图片格式` });
+    const html = text(render(<ScheduleView />, data({ verifications: [v('甲', 'not_effective'), v('乙', 'effective')] })));
+    expect(html).toContain('下一步甲 接着换图片格式');
+    expect(html).not.toContain('乙 接着换图片格式');
+  });
+
   it('任务行：交付、做完的才有小标记；没有验证记录的不写任何结论，也不拿标题那件事的', () => {
     const rows = render(<TasksView />, d, { search: '?view=tasks' });
     expect(text(item(rows, 'data-task="pick"'))).toContain('已交付待验证挑照片效果没到时候');

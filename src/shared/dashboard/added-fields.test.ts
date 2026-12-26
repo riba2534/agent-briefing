@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { askDeadlines, buildModel, deadlinesOf, materialFacts, orderAsks, taskGroup, type Ask } from './model';
 import { deadlineEnd, deadlineText, dueLabel } from './time';
+import type { DashboardPageRef } from './web';
 import { DASHBOARD_SECTIONS, type DashboardData, type DashboardEntry } from './types';
 import { normalizeSnapshot, RANK_MAX, TEXT_MAX, validateSnapshot } from './validate';
 
@@ -96,6 +97,12 @@ describe('后加的字段', () => {
     const r = validateSnapshot(base({ verifications: [v('1'), v('1'), v('2', { title: '' }), v('3', { evidence: [{ label: 'x', url: 'javascript:alert(1)' }] }), 5, v('4', { due_at: '2026-01-20' }), v('5')] }));
     expect(r.ok && ids(r.data.verifications)).toEqual(['1', '5']);
     expect(r.ok && r.warnings.map((w) => w.field)).toEqual([1, 2, 3, 4, 5].map((i) => `data.verifications[${i}]`));
+  });
+
+  it('also 里不在清单里的项目提醒一句，别的照用', () => {
+    const r = validateSnapshot(base({ tasks: [{ ...LEGACY.tasks[0], also: ['p', 'typo'] }, LEGACY.tasks[1]], decisions: [{ ...LEGACY.decisions[0], also: ['nope'] }] }));
+    expect(r.ok && r.warnings.map((w) => [w.code, w.field])).toEqual([['unknown_project', 'data.tasks[0].also'], ['unknown_project', 'data.decisions[0].also']]);
+    expect(r.ok && r.data.tasks[0]!.also).toEqual(['p', 'typo']);
   });
 
   it('旧字段还是照旧严格：待决定的 due_at 不带时区仍然拒收', () => {
@@ -224,6 +231,34 @@ describe('父子任务', () => {
     expect(ids(m.byId.get('p')!.tasks)).toContain('near');
     // 只有 a 是标题，其余 8 件各算一件
     expect(m.totals.active).toBe(8);
+  });
+
+  it('上面还挂着别的项目的事：归到同一个项目里最上面那件，不因为更上一层在别处就认不出来', () => {
+    const m = model({
+      ...quiet,
+      projects: [{ id: 'p', name: '一' }, { id: 'q', name: '二' }],
+      tasks: [t('a', 'running'), t('b', 'running', { parent_id: 'a', project_id: 'q' }), t('c', 'running', { parent_id: 'b', project_id: 'q' }), t('d', 'running', { parent_id: 'c', project_id: null }), t('e', 'running', { parent_id: 'd', project_id: 'q' })],
+    });
+    expect([...m.families.parent].map(([k, v]) => [k, v.id])).toEqual([['c', 'b'], ['d', 'b'], ['e', 'b']]);
+    expect([m.byId.get('p')!.groups.active.length, m.byId.get('q')!.groups.active.length]).toEqual([1, 3]);
+  });
+
+  it('你已经处理过、等 Agent 更新的：项目不再写「等你决定」，说它现在真实的样子', () => {
+    const page: DashboardPageRef = { id: 'pg_1', slug: 'plan', title: '方案', type: 'plan', status: 'reviewed' };
+    const lead = (tasks: Json[]) => buildModel(normalizeSnapshot(base({ ...quiet, tasks, decisions: [{ id: 'd', title: '定哪个', project_id: 'p', task_id: 'one', page: 'plan' }] })), { plan: page }).byId.get('p')!;
+    const only = lead([t('one', 'needs_you')]);
+    expect([only.asks, only.answered.length, only.lead]).toEqual([[], 1, 'quiet']);
+    expect(lead([t('one', 'needs_you'), t('two', 'running')]).lead).toBe('active');
+  });
+
+  it('待决定没写项目时跟着它的任务，指着父项、子项、独立一件都一样；写了的照它写的', () => {
+    const m = model({
+      ...quiet,
+      projects: [{ id: 'p', name: '一' }, { id: 'q', name: '二' }],
+      tasks: [t('top', 'running'), t('part', 'running', { parent_id: 'top' }), t('solo', 'running')],
+      decisions: [...['top', 'part', 'solo'].map((id) => ({ id: `d-${id}`, title: id, task_id: id })), { id: 'd-q', title: '另一个项目的', project_id: 'q', task_id: 'solo' }, { id: 'd-none', title: '没有任务' }],
+    });
+    expect(Object.fromEntries(m.asks.map((x) => [x.ask.id, x.project.id]))).toEqual({ 'd-top': 'p', 'd-part': 'p', 'd-solo': 'p', 'd-q': 'q', 'd-none': null });
   });
 
   it('同一件事不重复问：下面有一份在问，父项不单列；决定指着父项，盖住没有单独决定的子项，并写出盖住了哪几份', () => {

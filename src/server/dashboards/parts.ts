@@ -109,12 +109,20 @@ function unrecorded(db: Db, dashboardId: string): DashboardSection[] {
 /**
  * 账和现在的规则接不上：先用现在的规则把上一份重记一遍，再记这一份。发布方可能早就写了后加的字段，那时没算进指纹，
  * 不重记的话，没变的条目会因为规则换了全部变成「新」。只换指纹和「上次好的内容」，不动各条是第几次变的；动态没有后加的字段，不用重记。
+ * 上一份正好有来源取不到时，账上还留着没写在里面的条目，手上没有它们的内容，先把指纹清空：下次出现时只补指纹，不算变过。
  */
 function recount(db: Db, dashboardId: string, revision: number): void {
   const row = db.get<{ checked_at: string; data: string }>('SELECT checked_at, data FROM dashboards WHERE id = ?', dashboardId)!;
   const previous = normalizeSnapshot(JSON.parse(row.data));
   for (const section of DASHBOARD_SECTIONS) {
-    if (section === 'events' || previous[section].length === 0) continue;
+    if (section === 'events') continue;
+    db.run(
+      `UPDATE dashboard_items SET facts = '' WHERE dashboard_id = ? AND section = ? AND item_id NOT IN (SELECT value FROM json_each(?))`,
+      dashboardId,
+      section,
+      JSON.stringify(previous[section].map((x) => x.id)),
+    );
+    if (previous[section].length === 0) continue;
     upsertItems(db, dashboardId, section, previous[section], revision - 1, true);
     // hash 留空：这一节还没有按现在的样子发给过网页，接着记这一份时一定算变了
     db.run(
@@ -160,7 +168,7 @@ function upsertItems<K extends DashboardSection>(db: Db, dashboardId: string, se
     db.run(
       `INSERT INTO dashboard_items (dashboard_id, section, item_id, facts, changed_revision, at, project_id, kind, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (dashboard_id, section, item_id) DO UPDATE SET
-         changed_revision = CASE WHEN facts = excluded.facts OR ? THEN changed_revision ELSE excluded.changed_revision END,
+         changed_revision = CASE WHEN facts IN (excluded.facts, '') OR ? THEN changed_revision ELSE excluded.changed_revision END,
          facts = excluded.facts, at = excluded.at, project_id = excluded.project_id, kind = excluded.kind, data = excluded.data
        WHERE facts <> excluded.facts OR data IS NOT excluded.data`,
       dashboardId,

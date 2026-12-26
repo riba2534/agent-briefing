@@ -56,7 +56,7 @@ function VerificationRow({ entry: v, showProject }: { entry: DashboardEntry; sho
             <span className="ds-quiet">没写怎么算有效</span>
           </p>
         )}
-        {v.next && !isConcluded(v) ? (
+        {v.next && v.state !== 'effective' ? (
           <p className="ds-text">
             <span className="db-k">下一步</span>
             {v.next}

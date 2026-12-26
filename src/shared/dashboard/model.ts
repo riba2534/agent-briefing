@@ -238,7 +238,7 @@ export interface DashboardModel {
 
 /** 父子任务：一件事有几份独立交付物时，每份一条，归在同一个父项下面。 */
 export interface TaskFamilies {
-  /** 子项 id → 最上面那个父项。只收同一个项目里的（子项没写项目时跟着父项）；父项不在、指向自己、成环的不算。 */
+  /** 子项 id → 同一个项目里最上面那个父项（子项没写项目时跟着父项的）；父项不在、指向自己、成环、在别的项目里的不算。 */
   parent: ReadonlyMap<string, DashboardTask>;
   /** 父项 id → 它的全部子项，快照里的先后。 */
   children: ReadonlyMap<string, readonly DashboardTask[]>;
@@ -248,21 +248,25 @@ function taskFamilies(list: readonly DashboardTask[], tasks: ReadonlyMap<string,
   const parent = new Map<string, DashboardTask>();
   const children = new Map<string, DashboardTask[]>();
   for (const t of list) {
+    let home = ownerProject(t, projects);
     let top: DashboardTask | undefined;
     const seen = new Set([t.id]);
-    for (let up = t.parent_id; up !== undefined; up = top.parent_id) {
-      const next = tasks.get(up);
-      if (!next) break;
-      if (seen.has(next.id)) {
+    for (let id = t.parent_id; id !== undefined; ) {
+      const up = tasks.get(id);
+      if (!up) break;
+      if (seen.has(up.id)) {
         top = undefined;
         break;
       }
-      seen.add(next.id);
-      top = next;
+      seen.add(up.id);
+      const own = ownerProject(up, projects);
+      home ??= own;
+      // 再往上是别的项目的事，不归它
+      if (own !== null && own !== home) break;
+      if (own === home) top = up;
+      id = up.parent_id;
     }
     if (!top) continue;
-    const own = ownerProject(t, projects);
-    if (own !== null && own !== ownerProject(top, projects)) continue;
     parent.set(t.id, top);
     const c = children.get(top.id);
     if (c) c.push(t);
@@ -292,7 +296,7 @@ export function byAtDesc<T extends { at: string | null; id: string }>(a: T, b: T
 }
 
 /**
- * 一条内容归在哪个项目。自己写了、而且在清单里的照它；没写项目、但属于哪件事的某一份时，跟着那件事。
+ * 一条内容归在哪个项目。自己写了、而且在清单里的照它；没写的跟着它的任务，任务也没写就跟着任务的父项。
  * 动态不走这里，只认自己写的项目：翻更早的那个接口也是这样分的，两边要一致。
  */
 export function homeProject(
@@ -302,8 +306,9 @@ export function homeProject(
   const own = ownerProject(x, byId);
   if (own !== null) return own;
   const task = 'blocked_by' in x ? x : x.project_id === null && x.task_id !== null ? tasks.get(x.task_id) : undefined;
-  const top = task && families.parent.get(task.id);
-  return top ? ownerProject(top, byId) : null;
+  if (!task) return null;
+  const top = families.parent.get(task.id);
+  return ownerProject(task, byId) ?? (top ? ownerProject(top, byId) : null);
 }
 
 export function buildModel(
@@ -385,7 +390,8 @@ export function buildModel(
       tasks: id === null ? [] : sharedTasks.filter((t) => t.also!.includes(id) && homeOf(t) !== id),
       asks: id === null ? [] : sharedAsks.filter((a) => alsoOf(a).includes(id) && a.project_id !== id),
     };
-    const lead: ProjectLead = asks.length > 0 ? 'needs_you' : (PROJECT_LEADS.find((l) => l !== 'quiet' && groups[l].length > 0) ?? 'quiet');
+    // 等你的只看 asks：组里的 needs_you 可能已经由别处的决定代表，或者你处理过了、等 Agent 更新
+    const lead: ProjectLead = asks.length > 0 ? 'needs_you' : (PROJECT_LEADS.find((l) => l !== 'needs_you' && l !== 'quiet' && groups[l].length > 0) ?? 'quiet');
     const times = [events[0]?.at, project?.updated_at, ...list.map((t) => t.updated_at)].filter((x): x is string => !!x).sort();
     return {
       id,

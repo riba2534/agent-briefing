@@ -188,6 +188,24 @@ describe('网站升级：库里的账是上一版程序记的', () => {
     expect(mark()).toEqual({ rules: now.rules, revision: 4 });
   });
 
+  it.each([
+    ['整节是空的', () => []],
+    ['只读到一部分', () => clone(AHEAD).tasks.slice(0, 1)],
+  ])('升级前最后一份正好有来源取不到（%s）：恢复后没变的条目不算新', async (_how, tasks) => {
+    const { t, alice } = await setup();
+    const sources = [{ id: 'list', label: '任务清单', state: 'error', sections: ['tasks'] }];
+    await publishSnapshot(t, alice, 0, '02:00', clone(AHEAD));
+    await publishSnapshot(t, alice, 1, '02:10', { ...clone(AHEAD), tasks: tasks(), health: { state: 'warn', issues: [], sources } });
+    await markRead(t, alice, 2);
+    asPreviousVersion(t);
+    // 上一版记的账里，取不到的那些条目还在，指纹里没有后加的字段
+    for (const x of normalizeSnapshot(AHEAD).tasks) t.deps.db.run(`UPDATE dashboard_items SET facts = ? WHERE section = 'tasks' AND item_id = ?`, sha256Hex(materialFacts('tasks', pick(x, firstKeys('tasks')) as unknown as DashboardData['tasks'][number])), x.id);
+    await publishSnapshot(t, alice, 2, '02:20', clone(AHEAD));
+    expect((await view(t, alice)).unread).toEqual({});
+    await publishSnapshot(t, alice, 3, '02:30', edited(AHEAD, 'tasks', 'copy', { state: 'done' }));
+    expect((await view(t, alice)).unread).toEqual({ tasks: ['copy'] });
+  });
+
   it('升级后的第一份里效果验证真的变了、新加了一条：照常算没看过，没变的不算', async () => {
     const { t, alice } = await upgraded(AHEAD);
     const next = edited(AHEAD, 'verifications', 'v-2019', { state: 'effective' });
