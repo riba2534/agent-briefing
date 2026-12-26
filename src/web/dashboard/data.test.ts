@@ -76,6 +76,19 @@ describe('合并响应', () => {
     expect(b.read!.revision).toBe(2);
   });
 
+  it('整份里就没有某一节（网站回滚到不认识它的版本，库里却留着它的指纹）：照样用上，那一节留空', () => {
+    const { verifications: _gone, ...parts } = clone(DATA);
+    const old = response({ parts });
+    expect(mergeResponse(null, old)?.data.verifications).toEqual([]);
+    // 手上有它的旧内容：服务器现在不给了，不接着显示
+    const had = merge(null, response({ revision: 2 }));
+    expect(had.data.verifications.length).toBeGreaterThan(0);
+    const now = mergeResponse(had, { ...old, revision: 4, hashes: { ...old.hashes, verifications: '别的' } }, true)!;
+    expect([now.data.verifications, now.data.tasks]).toEqual([[], had.data.tasks]);
+    // 之后的增量接得上，不用一遍遍取整份
+    expect(mergeResponse(now, { ...old, revision: 4, parts: {}, hashes: now.hashes })).not.toBeNull();
+  });
+
   it('没带的节和手上的对不上：不合并，要重新取整份', () => {
     const a = merge(null, response());
     const other = response({ revision: 3, parts: {} });

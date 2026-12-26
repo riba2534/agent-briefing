@@ -340,11 +340,14 @@ describe('待决定', () => {
         { id: 'c', title: 'c', reason: '还没数过' },
         { id: 'd', title: 'd' },
         { id: 'e', title: 'e', previous_recommendation: '用原图' },
+        { id: 'reason-only', title: 'f', recommendation: '用小图', change_reason: '抽查发现读得慢' },
       ],
     });
     const html = opened(d);
     const of = (id: string) => text(item(html, `data-ask="${id}"`));
     expect(of('a')).toContain('为什么改没写为什么改');
+    expect(of('reason-only')).toContain('为什么改抽查发现读得慢');
+    expect(of('reason-only')).not.toContain('建议变了');
     expect(of('a')).not.toContain('代价');
     expect(of('b')).not.toContain('建议变了');
     expect(of('c')).toContain('还没有建议：还没数过');

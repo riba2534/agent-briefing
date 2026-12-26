@@ -15,7 +15,7 @@
 .ds-prepare{flex:1 0 100%}
 .ds-verdict{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px}
 .ds-verdict .db-k{margin-right:0}
-.ds-verdict .status,.ds-dep .status{font-size:var(--fs-xs);white-space:normal}
+.ds-verdict .status,.ds-dep .status{font-size:var(--fs-xs);white-space:normal;overflow-wrap:anywhere}
 .ds-task-note{margin:-4px 0 0;padding:0 14px 12px;color:var(--ink-3);font-size:var(--fs-xs);line-height:1.65;overflow-wrap:anywhere}
 
 /* ---------- 一件事和它下面的几份 ---------- */
@@ -39,7 +39,7 @@
 .ds-ref .ds-project{color:var(--ink-3);font-size:var(--fs-xs);font-weight:560;overflow-wrap:anywhere}
 
 /* ---------- 效果验证 ---------- */
-.ds-verify .status{white-space:normal}
+.ds-verify .status{white-space:normal;overflow-wrap:anywhere}
 
 @container (min-width:560px){
   .ds-task .ds-row>.ds-state{flex-direction:column;flex-wrap:nowrap;align-items:flex-start;gap:2px}

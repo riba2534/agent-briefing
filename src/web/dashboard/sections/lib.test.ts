@@ -193,7 +193,7 @@ describe('效果验证', () => {
     const r = sortVerifications(list);
     expect(r.open.map((x) => x.id)).toEqual(['due', 'bad', 'unk', 'std', 'sooner', 'later', 'else', 'none']);
     expect(r.closed.map((x) => x.id)).toEqual(['ok']);
-    expect(['due', 'planned', 'toString', null].map(verificationLabel)).toEqual(['该验证了', 'planned', 'toString', '没写结论']);
+    expect(['due', 'planned', 'approved', 'toString', null].map(verificationLabel)).toEqual(['该验证了', 'planned', 'approved', 'toString', '没写结论']);
   });
 
   it('一件任务只认指着它自己的，该先看的在前', () => {

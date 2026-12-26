@@ -760,7 +760,7 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
 |---|---|
 | \`id\`、\`title\` | 必填 |
 | \`state\` | 必填，只能是：\`discovered\` 刚发现、\`preparing\` 准备中、\`running\` 在做、\`reviewing\` 复核中、\`rework\` 返工中、\`waiting\` 在等、\`needs_you\` 等用户、\`paused\` 已暂停、\`delivered\` 已交付、\`verifying\` 验证中、\`done\` 已完成、\`canceled\` 已取消 |
-| \`project_id\` | 属于哪个项目；不写或 null 是独立事项 |
+| \`project_id\` | 属于哪个项目；不写或 null 是独立事项。有父项的子项不写时跟着父项；待决定、承诺、效果验证这几节不写时，跟着它的 \`task_id\` 那件任务 |
 | \`summary\`、\`next\`、\`owner\`、\`updated_at\`、\`due_at\` | 同项目 |
 | \`blocked_by\` | 被哪些任务挡住，任务 id 的列表。那些任务 \`done\` 或 \`canceled\` 之后自动不算受阻 |
 | \`waiting_for\` | 在等什么：一句话，或 \`{"who":"卖家","what":"发货","since":"2026-01-14T11:00:00+08:00"}\` |
@@ -2272,7 +2272,7 @@ curl -sS -X POST "${publicUrl}/api/v1/pages?dry_run=true" -H "Authorization: Bea
 | \`missing_section\` | 汇报缺少推荐的章节（做了什么、结果、下一步），见 #report。方案不再有这条警告 |
 | \`unknown_field\` / \`ignored_field\` | 不认识的字段、这种页面或题型用不上的字段，已忽略。细项写了 \`required: true\`、单选多选的细项没写 \`recommended\` 也是 \`ignored_field\`，见 #decision；\`project\`、\`approval\` 里写错的子字段也是，见 #project、#approval |
 | \`owner_only\` | \`approval\` 的动作是硬边界（合入、正式发布、生产上线、生产写入、权限、新建 Agent、扩大范围、对外承诺），却写了 \`executor: agent\`：按 \`owner\` 显示，用户同意也只表示确认，你不能自己执行，见 #approval |
-| \`unknown_project\` / \`unknown_task\` | 工作台快照里提到的项目不在 \`projects\` 里、任务不在 \`tasks\` 里：照常发布，前者按独立事项显示；补上那一条，或者去掉这个引用，见 #dashboard-snapshot |
+| \`unknown_project\` / \`unknown_task\` | 工作台快照里提到的项目不在 \`projects\` 里、任务不在 \`tasks\` 里：照常发布，前者按独立事项显示（写在 \`also\` 里的那一个不起作用）；补上那一条，或者去掉这个引用，见 #dashboard-snapshot |
 | \`ignored_value\` | 工作台快照里后加的可选字段写得不对或太长：照常发布，这个字段当没写或截到上限（\`verifications\` 里写错的那一条不显示）；按 \`field\` 改掉，见 #dashboard-snapshot |
 | \`external_resource\` / \`external_css\` / \`blocked_api\` | 自定义视图里写了沙箱里不起作用的东西（外部文件、外部样式、联网和存储的接口）：照样能存，按 message 改掉，见 #dashboard-template |
 

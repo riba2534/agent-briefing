@@ -228,7 +228,7 @@ const VERIFICATION_ORDER = ['due', 'not_effective', 'unknown', 'no_standard', 'n
 /** 结论怎么说：不认识的状态原样显示，没写就说没写。 */
 export function verificationLabel(state: string | null): string {
   if (state === null) return '没写结论';
-  return Object.hasOwn(VERIFICATION_LABEL, state) ? VERIFICATION_LABEL[state]! : entryWord(state);
+  return Object.hasOwn(VERIFICATION_LABEL, state) ? VERIFICATION_LABEL[state]! : state;
 }
 
 /** 效果验证：还要看的按该看的先后，同一种的到时候早的在前；有效的、不用再看的单独放，近的在前。 */

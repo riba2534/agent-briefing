@@ -33,23 +33,26 @@ function moreFacts(ask: Ask, deadlines: readonly KindedDeadline[], { model, href
   if (ask.kind === 'plan') return [];
   const x = ask.kind === 'decision' ? ask.entry : ask.task;
   const own: [string, ReactNode][] = [];
+  const together: [string, ReactNode] = [
+    '同时在等你',
+    ask.covers.length > 0 ? (
+      <ul className="ds-deps">
+        {ask.covers.map((t) => (
+          <li key={t.id} className="ds-dep">
+            <TaskRef task={t} />
+          </li>
+        ))}
+      </ul>
+    ) : null,
+  ];
   if (ask.kind === 'decision') {
-    const { entry: d, covers } = ask;
+    const { entry: d } = ask;
     const task = d.task_id === null ? undefined : model.tasks.get(d.task_id);
     own.push(
       ['关联任务', task ? <span className="ds-dep"><TaskRef task={task} part /></span> : null],
-      [
-        '同时在等你',
-        covers.length > 0 ? (
-          <ul className="ds-deps">
-            {covers.map((t) => (
-              <li key={t.id} className="ds-dep">
-                <TaskRef task={t} />
-              </li>
-            ))}
-          </ul>
-        ) : null,
-      ],
+      together,
+      // 写了为什么改、却没写原来的建议：对照不出来，原因照样给
+      ['为什么改', isAdviceChanged(d) ? null : d.change_reason],
       ['定了以后', d.next],
       ['授权', d.authority],
     );
@@ -61,6 +64,7 @@ function moreFacts(ask: Ask, deadlines: readonly KindedDeadline[], { model, href
       ['上次成果', t.last_result],
       ['卡在哪', [blockedText(t, model.tasks), waitingText(t)].filter(Boolean).join('；')],
       ['谁在做', t.owner],
+      together,
       ['任务', <Link to={href({ view: 'tasks', task: t.id })}>在任务里看这一件</Link>],
     );
   }
@@ -185,7 +189,10 @@ export function AskCard({ ask, project, depth, expanded, onToggle, className = '
         <div className="db-need-from">
           {project ? (
             <>
-              <Link to={projectHref(href, project.id)}>{project.name}</Link>
+              <Link to={projectHref(href, project.id)}>
+                {/* 截短放在里面这层：放在链接上会把撑开的点击区域一起裁掉 */}
+                <span className="db-need-name">{project.name}</span>
+              </Link>
               {/* 手机上收起时整行都是展开，项目名不当链接 */}
               <span className="db-need-project">{project.name}</span>
             </>
@@ -201,6 +208,7 @@ export function AskCard({ ask, project, depth, expanded, onToggle, className = '
         </div>
         <h3>{title}</h3>
         {about ? <p className="db-need-about">关于：{about}</p> : null}
+        {ask.kind !== 'plan' && ask.covers.length > 0 ? <p className="db-need-about">连同{ask.covers.map((t) => `「${t.title}」`).join('')}一起等你</p> : null}
       </div>
       {entry || approval ? (
         <div className="db-need-advice">

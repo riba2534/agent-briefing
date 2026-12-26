@@ -133,7 +133,7 @@ function Verdict({ task, list }: { task: DashboardTask; list: readonly Dashboard
   );
 }
 
-/** 在等你、但不是「等你定」里的一件：说清楚它不在那个件数里；有对应的待决定时链过去。放在行的外面，不用展开就点得到。 */
+/** 在等你、但自己不在「等你定」里的一件：说清楚件数算在哪；有对应的待决定时链过去。放在行的外面，不用展开就点得到。 */
 function OwnerNote({ task }: { task: DashboardTask }) {
   const { model, href } = useDashboard();
   const ask = decisionOf(task, model);
@@ -284,7 +284,7 @@ export function TaskRow({ task, rows, showProject = false, nested = false, as: T
           </dl>
         </div>
       </details>
-      {task.state === 'waiting' && task.waiting_kind === 'owner' ? <OwnerNote task={task} /> : null}
+      {(task.state === 'waiting' && task.waiting_kind === 'owner') || (task.state === 'needs_you' && !ask && decisionOf(task, model)) ? <OwnerNote task={task} /> : null}
     </Tag>
   );
 }
