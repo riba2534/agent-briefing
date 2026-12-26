@@ -142,6 +142,15 @@ describe('网页数据', () => {
     expect(REPORT_SLUG in v.refs).toBe(false);
   });
 
+  it('refs：效果验证的链接也算，照样只给本空间的', async () => {
+    const { t, alice, bob } = await setup();
+    const mine = (await publish(t, alice.key.secret, REPORT_MD)).page;
+    const theirs = (await publish(t, bob.key.secret, withSlug(EXAMPLE_MD, 'bob-plan'))).page;
+    const verifications = [entry('v', { links: [{ label: '汇报', page: REPORT_SLUG }], evidence: [{ label: '别人的', page: 'bob-plan' }, { label: '别人的', page: theirs.id }] })];
+    await publishSnapshot(t, alice, 0, '02:00', snapshot({ verifications }));
+    expect((await view(t, alice)).refs).toEqual({ [REPORT_SLUG]: { id: mine.id, slug: REPORT_SLUG, title: mine.title, type: 'report', status: 'pending' } });
+  });
+
   it('发快照不动模板，换模板不动快照的 revision 和更新时间，标已读两样都不动', async () => {
     const { t, alice } = await setup();
     await publishSnapshot(t, alice, 0, '02:00', FULL_SNAPSHOT);
