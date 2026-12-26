@@ -6,6 +6,7 @@ import type { PageRow, PageVersionRow, ReviewRow, SpaceRow } from '../auth/rows'
 import type { Db } from '../db/db';
 import { ApiError, badRequest, notFound } from '../lib/errors';
 import { RateLimiter } from '../lib/rate-limit';
+import { boolParam } from '../lib/validate';
 import { normalizeFolderPath } from '../../shared/folder-path';
 import { isPageTypeFilter } from '../../shared/web-api';
 import { isLiveType, PAGE_TYPE_NOUN, type LivePageType, type PageType } from '../../shared/briefing/types';
@@ -24,6 +25,8 @@ import { isMinor } from '../../shared/briefing/answers';
 import { decisionsOfVersion, handedOver, latestBatchNo, listBatches } from '../pages/batches';
 import { reviewVerdict } from '../pages/verdict';
 import { MAX_WAIT_SECONDS, ReviewWaiters } from '../pages/wait';
+import { agentDashboardRoutes } from './agent-dashboards';
+import { agentDashboardTemplateRoutes } from './agent-dashboard-templates';
 
 export const WRITE_LIMIT_PER_MINUTE = 60;
 /**
@@ -44,19 +47,6 @@ function versionNotFound(deps: AppDeps, page: PageRow, version: number | null): 
     field: 'version',
     hint: `页面当前是第 ${page.current_version} 版；用 GET /api/v1/pages/${pageRef(page)} 查看。用法见 ${guideUrl(deps)}`,
     docs: guideUrl(deps, 'review'),
-  });
-}
-
-/** 查询参数里的布尔值：true/1/yes 为真，false/0/no 或不传为假。 */
-function boolParam(deps: AppDeps, name: string, value: string | undefined, fallback: boolean): boolean {
-  if (value === undefined || value === '') return fallback;
-  const v = value.toLowerCase();
-  if (v === 'true' || v === '1' || v === 'yes') return true;
-  if (v === 'false' || v === '0' || v === 'no') return false;
-  throw badRequest('invalid_request', `${name} 只能是 true 或 false`, {
-    field: name,
-    hint: `写成 ${name}=true 或 ${name}=false`,
-    docs: guideUrl(deps, 'api'),
   });
 }
 
@@ -506,6 +496,10 @@ export function agentApiRoutes(deps: AppDeps): Hono<AppEnv> {
     const space = db.get<SpaceRow>('SELECT * FROM spaces WHERE id = ?', key.spaceId)!;
     return c.json({ space: { id: space.id, name: space.name }, ...boardForAgent(deps, key.spaceId) });
   });
+
+  // 工作台：快照、自定义视图的模板。鉴权和写操作限速和上面共用一份
+  app.route('/dashboards', agentDashboardRoutes(deps, { auth, writeLimit }));
+  app.route('/dashboards', agentDashboardTemplateRoutes(deps, { auth, writeLimit }));
 
   return app;
 }

@@ -48,7 +48,7 @@ interface QueuedPage {
  * 空间的待处理队列（和网页的待处理列表同一个顺序：发布当前版本的时间从早到晚）；给了 item 时只要挂在这件事项下的。
  * 先只扫 pages 表按类型和 item 挑，再只对挑出来的连 page_versions 排序：发布时间排在原文后面，读它要沿着溢出页读。
  */
-function pendingQueue(db: Db, spaceId: string, item?: string): QueuedPage[] {
+export function pendingQueue(db: Db, spaceId: string, item?: string): QueuedPage[] {
   const picked = new Map<string, QueuedPage>();
   for (const r of db.all<{ id: string; slug: string | null; title: string; current_version: number }>(
     `SELECT p.id, p.slug, p.title, p.current_version FROM pages p WHERE p.space_id = ? AND p.archived_at IS NULL AND p.status = 'pending'`,

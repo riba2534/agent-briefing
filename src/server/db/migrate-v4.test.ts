@@ -22,6 +22,12 @@ import { CHECKLIST_SLUG, agentRequest, call, checklistAnswers, checklistMd, hand
 import { createKey, createSpace, createUser, sessionFor, type TestContext } from '../test/helpers';
 
 const V3 = MIGRATIONS.slice(0, 3);
+/** 只到迁移 4：这个文件验证的是迁移 4 本身。 */
+const V4 = MIGRATIONS.slice(0, 4);
+/** 最新的结构版本（程序启动时迁到这里）。 */
+const LATEST = MIGRATIONS.length;
+/** 迁移 4 之后才加的表，按外键的先后删。 */
+const LATER_TABLES = ['dashboard_reads', 'dashboard_templates', 'dashboard_items', 'dashboard_parts', 'dashboards'];
 const NOW = new Date('2026-12-07T04:00:00.000Z');
 const ids = (nums: number[]) => nums.map((i) => `mr${i}`);
 
@@ -89,8 +95,8 @@ async function seed(t: TestContext) {
 }
 
 /**
- * 造一个结构版本 3 的库：用最新程序写好数据（有批阅、有批注、有回复），再去掉迁移 4 的表、把结构版本改回 3。
- * 迁移 4 只加表，所以这和上一版程序写出来的库是同一个样子。
+ * 造一个结构版本 3 的库：用最新程序写好数据（有批阅、有批注、有回复），再去掉迁移 4 和之后的表、把结构版本改回 3。
+ * 迁移 4 和之后的都只加表，所以这和上一版程序写出来的库是同一个样子。
  */
 async function seedV3(): Promise<void> {
   const db = new Db(file);
@@ -98,7 +104,7 @@ async function seedV3(): Promise<void> {
   const { auth, key, pageId } = await seed(t);
   await call(webRequest(t, auth, 'PUT', `/api/web/pages/${pageId}/review/draft`, { version: 1, answers: checklistAnswers([1, 2]), comment: '草稿' }));
   await call(agentRequest(t, key.secret, 'POST', `/api/v1/pages/${CHECKLIST_SLUG}/notes`, { text: '第 1 批 MR 都过了 CI。' }));
-  db.exec('DROP TABLE review_batches; PRAGMA user_version = 3');
+  db.exec(`${['review_batches', ...LATER_TABLES].map((n) => `DROP TABLE ${n};`).join(' ')} PRAGMA user_version = 3`);
   db.close();
 }
 
@@ -119,7 +125,7 @@ describe('迁移 4：从结构版本 3 升级', () => {
       checked.push(path.basename(f));
       checkSnapshot(f, v);
     };
-    expect(migrate(db, MIGRATIONS, (m) => logs.push(m), REPAIRS, check)).toBe(4);
+    expect(migrate(db, V4, (m) => logs.push(m), REPAIRS, check)).toBe(4);
     expect(userVersion(db.raw)).toBe(4);
     const snaps = snapshots();
     expect(snaps).toHaveLength(1);
@@ -166,7 +172,7 @@ describe('迁移 4：从结构版本 3 升级', () => {
     db.tx(() => db.exec(MIGRATIONS[3]!));
     expect(dump(db.raw)).toEqual(migrated);
     const logs: string[] = [];
-    expect(migrate(db, MIGRATIONS, (m) => logs.push(m))).toBe(4);
+    expect(migrate(db, MIGRATIONS, (m) => logs.push(m))).toBe(LATEST);
     expect(logs).toEqual([]);
     expect(snapshots()).toHaveLength(1);
     expect(dump(db.raw)).toEqual(migrated);
@@ -181,7 +187,7 @@ describe('迁移 4：从结构版本 3 升级', () => {
     db = new Db(file);
     const before = dump(db.raw);
     const logs: string[] = [];
-    expect(migrate(db, V3, (m) => logs.push(m))).toBe(4);
+    expect(migrate(db, V3, (m) => logs.push(m))).toBe(LATEST);
     expect(logs).toHaveLength(1);
     expect(logs[0]).toContain('警告');
     expect(dump(db.raw)).toEqual(before);
@@ -207,7 +213,7 @@ describe('回滚期间旧程序整页提交并被取走，再升级回来', () =
 
     // 回滚到上一版：它不知道分批，机主在旧前端上整页同意，Agent 取走（拿到全部 9 题）
     db = new Db(file);
-    expect(migrate(db, V3, () => {})).toBe(4);
+    expect(migrate(db, V3, () => {})).toBe(LATEST);
     const at = (m: number) => new Date(NOW.getTime() + m * 60_000).toISOString();
     const reviewId = db.get<{ id: string }>('SELECT id FROM reviews WHERE page_id = ? AND version = 1', pageId)!.id;
     db.run(OLD.submit, 'approve', '其余照推荐', JSON.stringify(all), at(5), at(5), pageId, 1);
@@ -242,7 +248,7 @@ describe('回滚期间旧程序整页提交并被取走，再升级回来', () =
     db.close();
     db = new Db(file);
     const second: string[] = [];
-    expect(migrate(db, MIGRATIONS, (m) => second.push(m))).toBe(4);
+    expect(migrate(db, MIGRATIONS, (m) => second.push(m))).toBe(LATEST);
     expect(second).toEqual([]);
     expect(dump(db.raw)).toEqual(before);
     db.close();

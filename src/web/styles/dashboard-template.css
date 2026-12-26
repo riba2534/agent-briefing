@@ -1,0 +1,55 @@
+/* 自定义视图：沙箱 iframe 和模板管理。颜色只用 base.css 的设计变量。 */
+
+/* ---------- 沙箱窗口（TemplateFrame） ---------- */
+/* 不加边框和底色：视图就是这一页的内容。高度跟着内容走，页面整体滚动；还没报高度时先占一屏的样子 */
+.tpl{min-width:0}
+.tpl-frame{position:relative}
+.tpl-iframe{display:block;width:100%;height:min(70vh, 640px);border:0;background:transparent;transition:opacity var(--t-mid) var(--ease)}
+.tpl[data-tpl-state="loading"] .tpl-iframe{opacity:0;pointer-events:none}
+/* 加载通常很快，过一会儿还没好才出现这句话 */
+.tpl-state{position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:var(--s-4);max-height:min(70vh, 640px);color:var(--ink-3);font-size:var(--fs-sm);text-align:center;animation:ab-fade var(--t-mid) var(--ease) 400ms both}
+.tpl[data-tpl-state="offline"] .tpl-state{position:static;height:min(40vh, 320px);animation:none}
+.tpl-note{margin:var(--s-3) 0 0;color:var(--ink-3);font-size:var(--fs-xs);text-align:center}
+
+/* ---------- 管理弹窗（TemplateManager） ---------- */
+.tplm{outline:none;overflow-wrap:anywhere}
+.tplm-about{margin:0 0 var(--s-4);color:var(--ink-2);font-size:var(--fs-sm);line-height:1.7}
+.tplm-notice{margin:0 0 var(--s-4);padding:9px 12px;border-radius:10px;background:var(--accent-weak);color:var(--ink);font-size:var(--fs-sm);line-height:1.55}
+.tplm-now{display:flex;align-items:center;gap:var(--s-3);min-height:30px;margin:0 0 var(--s-2);font-size:var(--fs-sm);font-weight:560}
+.tplm-list{margin:0;padding:0;list-style:none}
+.tplm-row{display:flex;align-items:center;gap:var(--s-3) var(--s-4);padding:var(--s-3) 0;box-shadow:0 -.5px 0 var(--edge)}
+.tplm-info{flex:1;min-width:0}
+.tplm-name,.tplm-meta{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px var(--s-2);margin:0}
+.tplm-name b{font-weight:600}
+.tplm-note{color:var(--ink-2)}
+.tplm-meta{margin-top:2px;gap:2px var(--s-3);color:var(--ink-3);font-size:var(--fs-xs)}
+.tplm-acts{display:flex;flex:none;gap:var(--s-2)}
+
+.tplm-editor{display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:var(--s-4)}
+.tplm-editor .field{margin:0}
+.tplm-editor :is(.tplm-wide,.tplm-check){grid-column:1 / -1}
+.tplm-code{height:clamp(150px, 27vh, 340px);font-family:var(--mono);font-size:12.5px;line-height:1.6;tab-size:2}
+.tplm-check{padding:10px 14px;border-radius:10px;background:var(--green-weak);font-size:var(--fs-sm);line-height:1.6}
+.tplm-check.warnings{background:var(--orange-weak)}
+.tplm-check:is(.errors,.failed){background:var(--red-weak);color:var(--red-ink)}
+.tplm-check p{margin:0;font-weight:560}
+.tplm-check ul{margin:4px 0 0;padding-left:18px}
+.tplm-check b{margin-right:6px;font-weight:600}
+
+/* 预览放在和页面一样的底色上，看到的就是启用后的样子 */
+.tplm-preview{padding:var(--s-4);border-radius:var(--r-md);background:var(--backboard-2);box-shadow:inset 0 0 0 .5px var(--edge)}
+.tplm-check + .tplm-preview{margin-top:var(--s-4)}
+.tplm-leave{font-size:var(--fs-sm)}
+
+/* 内容比弹窗高时底部按钮一直看得见（手机上弹窗自己就是这样，见 base.css） */
+@media (min-width:761px){
+  .modal:has(.tplm) .modal-foot{position:sticky;bottom:-22px;z-index:1;margin:var(--s-4) -26px -22px;padding:var(--s-3) 26px;background:var(--paper);box-shadow:0 -.5px 0 var(--edge)}
+}
+@media (max-width:760px){
+  .tplm-row{flex-direction:column;align-items:stretch}
+  .tplm-acts .btn{flex:1}
+  .tplm-editor{grid-template-columns:minmax(0, 1fr)}
+  .tplm-preview{padding:var(--s-3)}
+  /* 问要不要离开的那句话单独占一行 */
+  .tplm-leave{flex-basis:100%}
+}

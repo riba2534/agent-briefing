@@ -13,6 +13,7 @@ const ApplyStatusPage = lazy(() => import('./pages/ApplyStatusPage'));
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 const SpacesPage = lazy(() => import('./pages/SpacesPage'));
 const SpacePage = lazy(() => import('./pages/SpacePage'));
+const DashboardPage = lazy(() => import('./dashboard/DashboardPage'));
 const SpaceSettingsPage = lazy(() => import('./pages/SpaceSettingsPage'));
 const AccountPage = lazy(() => import('./pages/AccountPage'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
@@ -116,6 +117,7 @@ export class PageErrorBoundary extends Component<{ path: string; children: React
  * /s/:spaceId               空间：目录树 + 页面列表（?folder=fd_… | root，?status=pending|reviewed|collected|archived）；
  *                           空间里有事项、展示页时，从别处进来（不带参数）默认落在看板
  * /s/:spaceId/board         空间的看板：事项和展示页
+ * /s/:spaceId/dashboard/:slug  工作台：项目进展、在做、待决定（?view=、?project=、?task=…，见 dashboard/url.ts）；不写 slug 时换到 work-progress
  * /s/:spaceId/settings      空间设置（?tab=overview|keys）
  * /p/:pageId                批阅视图（?v=版本号）
  * /next                     打开下一份待批阅（主屏幕图标长按菜单里的快捷方式）
@@ -136,6 +138,8 @@ export function App() {
           <Route path="/" element={<RequireAuth><SpacesPage /></RequireAuth>} />
           <Route path="/s/:spaceId" element={<RequireAuth><SpacePage /></RequireAuth>} />
           <Route path="/s/:spaceId/board" element={<RequireAuth><SpacePage /></RequireAuth>} />
+          <Route path="/s/:spaceId/dashboard" element={<RequireAuth><DashboardPage /></RequireAuth>} />
+          <Route path="/s/:spaceId/dashboard/:slug" element={<RequireAuth><DashboardPage /></RequireAuth>} />
           <Route path="/s/:spaceId/settings" element={<RequireAuth><SpaceSettingsPage /></RequireAuth>} />
           <Route path="/p/:pageId" element={<RequireAuth><ReviewPage /></RequireAuth>} />
           <Route path="/next" element={<RequireAuth><NextPendingPage /></RequireAuth>} />

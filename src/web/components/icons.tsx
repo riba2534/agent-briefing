@@ -39,6 +39,14 @@ export function IconCaretDown(p: IconProps) {
   );
 }
 
+export function IconArrowUp(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M8 13V3.4M3.8 7.4 8 3.2l4.2 4.2" />
+    </Svg>
+  );
+}
+
 export function IconCaretRight(p: IconProps) {
   return (
     <Svg {...p}>
@@ -122,6 +130,16 @@ export function IconTray(p: IconProps) {
     <Svg {...p}>
       <path d="M2.3 9.2 4 3.9c.2-.5.6-.8 1.1-.8h5.8c.5 0 .9.3 1.1.8l1.7 5.3v2.6c0 .7-.5 1.2-1.2 1.2H3.5c-.7 0-1.2-.5-1.2-1.2z" />
       <path d="M2.4 9.2h3l.9 1.6h3.4l.9-1.6h3" />
+    </Svg>
+  );
+}
+
+/** 工作台：一块分好格的面板 */
+export function IconDashboard(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <rect x="2.2" y="2.8" width="11.6" height="10.4" rx="1.6" />
+      <path d="M2.2 6.3h11.6M6.6 6.3v6.9" />
     </Svg>
   );
 }

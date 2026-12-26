@@ -41,7 +41,7 @@ interface BoxAccess {
 
 const BoxContext = createContext<BoxAccess | null>(null);
 
-const browserClock: FollowerClock = {
+export const browserClock: FollowerClock = {
   now: () => performance.now(),
   setTimeout: (fn, ms) => window.setTimeout(fn, ms),
   clearTimeout: (handle) => window.clearTimeout(handle as number),

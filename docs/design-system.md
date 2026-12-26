@@ -1,6 +1,6 @@
 # 界面设计系统
 
-界面样式分五个文件：
+主要的样式文件：
 
 | 文件 | 内容 |
 |---|---|
@@ -9,6 +9,9 @@
 | `src/web/styles/admin.css` | 管理后台（申请、邀请码、用户）、账号页的管理后台入口 |
 | `src/web/styles/review.css` | 批阅视图：概要卡（含汇报概要卡）、正文（含关键数字、折叠块、图片）、选择题、批注、提交栏，规则都挂在 `.review-page` 下 |
 | `src/web/styles/blocks.css` | 正文里的图块：图表、链路图、时间线（`.viz` 下），SVG 图，盒子（`.box`）；分类色 `--viz-1` … `--viz-8` |
+| `src/web/styles/dashboard.css` | 工作台：页头、分块导航、概览和各块共用的小部件，类名以 `db-` 开头 |
+| `src/web/styles/dashboard-sections.css` | 工作台各块：项目详情、任务、动态、待决定、日程与承诺、自动代办、资料、系统状态，类名以 `ds-` 开头 |
+| `src/web/styles/dashboard-template.css` | 自定义视图的沙箱窗口（`tpl-`）和管理弹窗（`tplm-`） |
 
 页面 CSS 只用设计变量，不写十六进制颜色。视觉语言参考了 [Kaze](https://kaze.build/) 的做法（色相驱动的颜色、颗粒背板、白纸面、墨色药丸按钮、克制的状态记号），样式和组件都是本项目自己实现的。
 
@@ -25,7 +28,7 @@
 | 层 | 变量 | 用在哪 |
 |---|---|---|
 | 背板 | `--backboard` → `--backboard-2`（纵向渐变）+ 颗粒 | 页面底色 |
-| 色板 | `--plate`、`--plate-soft`（同色相渐变，`.plate` 自带颗粒） | 大块强调区域：登录页首屏、批阅视图的概要卡 |
+| 色板 | `--plate`、`--plate-soft`（同色相渐变，`.plate` 自带颗粒） | 大块强调区域：登录页首屏、批阅视图的概要卡、工作台概览的第一块和项目详情的页头 |
 | 纸面 | `--paper`（白）、`--paper-fade`（底部带一点色相） + `--shadow-paper` | 卡片、表格、正文、弹窗 |
 | 墨 | `--ink` › `--ink-2` › `--ink-3` | 标题和正文 › 次要说明 › 辅助信息 |
 
@@ -105,5 +108,52 @@
 | 时间线 | `.viz.tl` > `.tl-item.st-*`（`.tl-time`、`.tl-rail` > `.tl-dot`、`.tl-body` > `.tl-title`、`.tl-detail`） | 记号和链路图同一套，竖线连起来。容器宽于 520px 时时间在左边一列，否则在标题上方（容器查询） |
 | SVG 图 | `figure.fig.svg-fig` | 和内联图片一样（`<img>` + data 地址，点了看大图），不加描边；显示宽度不超过它声明的宽度和正文宽度 |
 | 盒子 | `figure.box.box-<html\|mermaid\|echarts>`（`data-box-state="loading\|ready\|failed\|offline"`）> `.box-frame` > `iframe.box-iframe`、`.box-state`；`figcaption` > `.box-caption`、`.box-note` | ```` ```html-box ````、```` ```mermaid ````、```` ```echarts ```` 的 sandbox iframe（`src/web/review/blocks/Box.tsx`）。白纸底、`--hair` 细描边、`--r-md` 圆角，圈出这是嵌进来的内容；高度按盒子报的内容高度（或写的 `height=`）。加载中、失败（「重新加载」按钮）、离线时盖一层白纸占位，文字 `--ink-3`。图注 `--ink-2`，下面「由 Agent 生成，在隔离的窗口里运行」用 `--fs-xs`、`--ink-3`，是弱提示，不用强调色和琥珀色。盒子里的样子由 Agent 决定，网站只注入浅色、系统字体、无外边距的基础样式 |
+
+## 工作台
+
+工作台（`/s/:spaceId/dashboard/:slug`）的页面在 `src/web/dashboard/`，共用部件在 `parts.tsx`，各块在 `sections/`，自定义视图在 `template/`。颜色的规则和全站一样：琥珀色只表示「等你」，强调色用在「新」和 Agent 的建议上，橙色是快到期、过时、可能不全，红色只给出错和逾期。不显示百分比进度，没有内容就写一句话，不留空卡片；没有批准、执行类按钮，等你定的事只给「去处理」的链接。快照里的文字一律按纯文本显示，时间一律是北京时间。
+
+共用部件和页面骨架：
+
+| 组件 | 类名 | 说明 |
+|---|---|---|
+| 一块内容 | `Block`，`.db-block` > `.db-block-head`（`h2` > `.n`） | 标题、数量、右边的链接。`sections` 写这一块用到快照的哪几节：来源取不到时标题下出一行橙字 `.db-source-notice`，写明是哪个来源、内容是什么时候的。渲染出错只换掉这一块（`.db-block-failed`，带「再试一次」），别的照常 |
+| 没有内容 | `Nothing`，`.db-nothing` | 一句话，`--ink-3` |
+| 任务状态 | `TaskStateMark` | 用全站的 `MarkLabel`：准备、在做、复核、验证是光环，返工是橙点，已交付、已完成是对勾，只有「等你」用琥珀点 |
+| 项目现在怎样、系统状态 | `LeadMark`、`HealthMark` | 也用 `MarkLabel`：受阻、有提醒是橙点，在做是光环，等外部、状态不明是空心圈，已交付、正常是对勾，有问题是红叉，只有「等你决定」用琥珀点 |
+| 「新」 | `UnreadMark`，`.db-new` | 强调色浅底小标签。只看本人上次点「都看过了」之后有没有变，和批阅无关 |
+| 链接 | `Links`、`PageLink`，`.db-links`、`.db-k` | 外部链接在新标签页打开；本空间的页面用站内链接，找不到时只显示文字 |
+| 时间、截止 | `Time`、`Due`，`.db-due`（`.soon`、`.over`） | 相对时间，悬停看完整的北京时间；一天内到期橙色，逾期红色 |
+| 页头 | `.db-head` > `.db-head-meta`（`.is-stale`、`.db-head-new`）、`.db-head-btns`、`.db-head-hint` | 名字下面写多久前核对、上次看过之后有几处变化；右边是「看板」（回空间看板）「自定义视图」「都看过了」，下面一行小字说明它只记看到哪里。太久没核对、没取到新内容时，内容上方另有一条 `.banner.revise` |
+| 分块导航 | `DashboardNav`，`.db-nav` > `.seg.db-tabs`、`.db-nav-note` | 粘在顶栏下面，底色和页面背板一样；窄屏横着滑，当前这一块自动露出来。「待决定」带琥珀色数字，「系统状态」不正常时带记号。页头滚出去以后，过时的提醒写在右边（窄屏不显示） |
+| 新变化提示 | `.db-head-arrived`、`.db-arrived`（`.db-arrived-go`、`.db-arrived-close`） | 「有 N 处新变化」：页头那一行看得见时写在里面，滚下去以后是浮在导航下面的强调色药丸。不推动内容、不抢滚动位置，点了滚到概览里最近的变化。药丸不加入场动画（Firefox 里会让正在看的内容被推走） |
+| 概览第一块 | `.db-lead.plate-soft` > `.db-says`（`.db-say`）、`.db-stuck`、`.db-need`（`.is-few`、`.is-line`、`.is-open`） | 一句大字写几件等你定、几件在做、几件受阻，数字能点；`.db-stuck` 点名受阻的是哪几个项目。下面是等你定的事，每件写要定什么、建议、影响、截止和「去处理」，快到期的在前。只有一两件（`.is-few`）时摊开；再多压成一行一件（`.is-line`）、列三件，建议和影响点一下展开。744px 以下都收着，超过两件只列最急的一件。摊开过、点开过的（`.is-kept`）来了更急的也照样列着、开着，可以自己收起 |
+| 概览的项目 | `.db-cards` > `.db-project` > `.db-project-head`、`.db-project-sum`、`.db-project-next`、`.db-project-work`（`.db-work`） | 一个项目一张白纸：现状和下一步、手上的事，按等你、受阻、在做、等外部排，最多四行，每一类先各占一行。1180px 以上够宽时两张并排，以下收成名字、阶段、状态和一句现状，点一下展开（`.is-open`），先列五个，其余（`.is-extra`）在「还有 N 个项目」里。没动作的项目合成一张 `.db-quiet`，每个一行 |
+| 概览的变化 | `.db-changes` > `.db-change-list` > `.db-change`（`.is-new`）、`.db-seen` | 1180px 以上在右边一栏，从最上面开始；窄了排在项目后面，只列三处；`.db-seen` 是「上次看到这里」的分隔线 |
+
+各块里的列表、筛选和行，同类内容用同一套（`sections/rows.tsx`）。行按所在白纸的宽度排（容器查询）：窄的状态和时间在上、正文在下，宽的各占一列对齐。
+
+| 组件 | 类名 | 说明 |
+|---|---|---|
+| 分组、分栏 | `.ds-group` > `.ds-group-head`，`.ds-split`、`.ds-cols` | 按项目、按天或按类型分组；两栏、三栏窄了依次收成一栏 |
+| 筛选条 | `.ds-filter` > `.ds-search`、`.ds-pick`、`.ds-choices` > `.ds-choice` | 搜索框、下拉、一排条件，选中的条件是深墨底。没有结果时 `.ds-nomatch` 写明按什么找的，给「清除筛选」 |
+| 列表和行 | `.ds-list` > `.ds-row`（`.ds-state`、`.ds-main`、`.ds-next`、`.ds-side`、`.ds-caret`） | 一组一张白纸，行之间细分隔线 |
+| 任务 | `.ds-task`（`.is-target`）、`.ds-hold`、`.ds-row-more` > `.ds-facts` | 点开看下一步、依赖、谁在做和证据；`.ds-hold` 写卡在哪、在等谁。从链接跳过来的那一条底色亮一下 |
+| 等你定的 | `.ds-ask`、`.ds-rec`、`.ds-tell` | 建议前面是强调色 ✦；没有页面可去时写「在和 Agent 的对话里告诉它」。已经批过、快照还没跟上的不计数，收在「你已处理，等 Agent 更新」里 |
+| 动态 | `.ds-events` > `.ds-event.k-*`（`.ds-clock`、`.ds-dot`）、`.ds-divider` | 按天分组，圆点区分种类：结果绿、决定墨、受阻橙、进展和更正空心。分隔线写「上次看到这里」 |
+| 日程、承诺 | `.ds-slot`（`.is-over`） | 左边时间或截止，右边正文；过去的和已了结的变淡 |
+| 自动代办、资料、汇报 | `.ds-action`、`.ds-material`、`.ds-report` | 自动代办没写依据的，橙字标「没写依据」 |
+| 系统状态 | `.ds-panel`、`.ds-health`、`.ds-source`、`.ds-metrics` | 整体状态、问题、各来源和指标 |
+| 收起的一段 | `.ds-fold` > `.ds-fold-body` | 已完成、过去的、已了结的默认收起，标题写有几条 |
+| 项目详情 | `.ds-pd` > `.ds-pd-head.plate-soft`、`.ds-now` | 页头里并排两张白纸：现状、下一步 |
+
+自定义视图：
+
+| 组件 | 类名 | 说明 |
+|---|---|---|
+| 沙箱窗口 | `TemplateFrame`，`.tpl`（`data-tpl-state="loading\|ready\|offline"`）> `.tpl-frame` > `iframe.tpl-iframe`、`.tpl-state`；`.tpl-note` | 全宽，不加边框和底色，高度跟着内容走，整页一起滚动；下面一行小字「自定义视图，在隔离的窗口里运行」。没显示出来时换回概览，上方一条 `.banner.revise` 写原因，带「再试一次」 |
+| 管理弹窗 | `TemplateManager`，`.tplm`：`.tplm-list` > `.tplm-row`，`.tplm-editor` > `.tplm-code`，`.tplm-check`，`.tplm-preview` | 各版列表、编辑、检查结果（绿、橙、红浅底）、预览。手机上一行一栏 |
+
+自定义视图的样子由模板决定；网站给它注入盒子的基础样式和一组同名的设计变量，模板写 `var(--ink)`、`var(--hair)` 就能和网站保持一致。
 
 颗粒纹理 `src/web/assets/grain.png` 由 `node scripts/make-grain.mjs [种子] [透明度系数]` 生成（64×64，约 2.5 KB），随构建打包，由本站提供。透明度系数（默认 0.6）烘进图片，`body`、`.plate`、`.plate-soft` 把它作为最上层背景直接叠在渐变上，不另设 opacity。

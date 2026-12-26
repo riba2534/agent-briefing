@@ -282,6 +282,8 @@ export interface SpaceDTO {
     /** 其中等你（state: needs_you）的事项数。旧服务端不返回。 */
     itemsNeedYou?: number;
   };
+  /** 空间里的工作台（发过快照或模板才有），侧栏据此显示入口。没有时不带；旧服务端不返回。 */
+  dashboards?: { slug: string }[];
 }
 
 export interface FolderNodeDTO {

@@ -1,0 +1,129 @@
+/**
+ * 快照按节、按条记账：每一节、每一条是第几次变化时变的，以及最近一次显示的内容。
+ * 网页据此只取变过的节、标出看过之后又变的条目，来源取不到时用上次好的内容顶上。
+ *
+ * 节按「网页上显示的样子」算变没变，不按快照里写的算：来源取不到、这一节变成空的时，网页上还是原来那些内容，不算变化；
+ * 恢复以后确实清空了，才算变了。条目同理：来源取不到时少了的不当成消失，恢复以后内容照旧的不会变成一批新条目。
+ */
+import type { Db } from '../db/db';
+import { sha256Hex } from '../lib/ids';
+import { brokenSources, materialFacts } from '../../shared/dashboard/model';
+import { DASHBOARD_PARTS, DASHBOARD_SECTIONS, type DashboardData, type DashboardEvent, type DashboardPart, type DashboardSection } from '../../shared/dashboard/types';
+import { EVENTS_PAGE_MAX, type DashboardFallback } from '../../shared/dashboard/web';
+import { pageOfEvents, trimEvents } from './events';
+
+/** 网页上显示的内容。 */
+export interface ShownData {
+  /** events 是累积下来的最近 EVENTS_PAGE_MAX 条；别的节是快照里的，或者顶上来的上次好的内容。 */
+  data: DashboardData;
+  /** 哪几节是顶上来的。 */
+  fallback: Partial<Record<DashboardSection, DashboardFallback>>;
+  /** 更早的动态的游标。 */
+  eventsCursor: string | null;
+}
+
+/** 快照（规范化后的）在网页上显示成什么样。 */
+export function shownData(db: Db, dashboardId: string, snapshot: DashboardData): ShownData {
+  const { events, nextCursor } = pageOfEvents(db, dashboardId, { limit: EVENTS_PAGE_MAX });
+  const data: DashboardData = { ...snapshot, events };
+  const fallback: ShownData['fallback'] = {};
+  for (const section of DASHBOARD_SECTIONS) {
+    if (snapshot[section].length > 0) continue;
+    const broken = brokenSources(snapshot, section);
+    if (broken.length === 0) continue;
+    const good = db.get<{ good_checked_at: string | null; good_data: string | null }>(
+      'SELECT good_checked_at, good_data FROM dashboard_parts WHERE dashboard_id = ? AND part = ?',
+      dashboardId,
+      section,
+    );
+    // 动态本来就是累积的，不另存一份
+    const items = section === 'events' ? events : (JSON.parse(good?.good_data ?? '[]') as unknown[]);
+    if (!good?.good_checked_at || items.length === 0) continue;
+    Object.assign(data, { [section]: items });
+    fallback[section] = { checkedAt: good.good_checked_at, source: broken.map((s) => s.label).join('、') };
+  }
+  return { data, fallback, eventsCursor: nextCursor };
+}
+
+/** 内容变了（第 revision 次）：更新每一条和每一节的账。在写事务里调用。 */
+export function trackChange(db: Db, dashboardId: string, snapshot: DashboardData, revision: number, checkedAt: string): void {
+  for (const section of DASHBOARD_SECTIONS) {
+    upsertItems(db, dashboardId, section, snapshot[section], revision);
+    // 动态是历史，从快照里消失了也留着
+    if (section === 'events' || !isGood(snapshot, section)) continue;
+    db.run(
+      'DELETE FROM dashboard_items WHERE dashboard_id = ? AND section = ? AND item_id NOT IN (SELECT value FROM json_each(?))',
+      dashboardId,
+      section,
+      JSON.stringify(snapshot[section].map((x) => x.id)),
+    );
+  }
+  trimEvents(db, dashboardId);
+  // 动态并进历史以后再算网页上显示的样子
+  const { data } = shownData(db, dashboardId, snapshot);
+  for (const part of DASHBOARD_PARTS) {
+    const json = JSON.stringify(data[part]);
+    const good = isGood(snapshot, part) || changedPartial(db, dashboardId, snapshot, part, json);
+    db.run(
+      `INSERT INTO dashboard_parts (dashboard_id, part, hash, changed_revision, good_checked_at, good_data) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (dashboard_id, part) DO UPDATE SET
+         changed_revision = CASE WHEN hash = excluded.hash THEN changed_revision ELSE excluded.changed_revision END,
+         hash = excluded.hash,
+         good_checked_at = COALESCE(excluded.good_checked_at, good_checked_at),
+         good_data = COALESCE(excluded.good_data, good_data)`,
+      dashboardId,
+      part,
+      sha256Hex(json),
+      revision,
+      good ? checkedAt : null,
+      good && part !== 'events' ? json : null,
+    );
+  }
+}
+
+/**
+ * 来源不全、但还读到一部分，而且和上次显示的不一样：这份已经给人看过了，之后再取不到时用它，不能退回更早的内容。
+ * 和上次一样的不算又核对过一次，时间留着原来的。
+ */
+function changedPartial(db: Db, dashboardId: string, snapshot: DashboardData, part: DashboardPart, json: string): boolean {
+  if (part === 'health' || part === 'events' || snapshot[part].length === 0) return false;
+  return db.get<{ good_data: string | null }>('SELECT good_data FROM dashboard_parts WHERE dashboard_id = ? AND part = ?', dashboardId, part)?.good_data !== json;
+}
+
+/** 内容没变、又核对了一次：来源正常的几节，「上次好的内容」的核对时间跟着往后走。 */
+export function trackCheck(db: Db, dashboardId: string, snapshot: DashboardData, checkedAt: string): void {
+  db.run(
+    'UPDATE dashboard_parts SET good_checked_at = ? WHERE dashboard_id = ? AND part IN (SELECT value FROM json_each(?))',
+    checkedAt,
+    dashboardId,
+    JSON.stringify(DASHBOARD_PARTS.filter((p) => isGood(snapshot, p))),
+  );
+}
+
+/** 这一节的来源是不是都正常；health 说的是来源本身，没有「上次好的」。 */
+function isGood(snapshot: DashboardData, part: DashboardPart): boolean {
+  return part !== 'health' && brokenSources(snapshot, part).length === 0;
+}
+
+/** 新条目和实质变了的条目记上 revision；动态的内容有一点不同就换成新的（例如补了材料链接），但不算实质变化。 */
+function upsertItems<K extends DashboardSection>(db: Db, dashboardId: string, section: K, items: DashboardData[K], revision: number): void {
+  for (const item of items) {
+    const event = section === 'events' ? (item as DashboardEvent) : null;
+    db.run(
+      `INSERT INTO dashboard_items (dashboard_id, section, item_id, facts, changed_revision, at, project_id, kind, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (dashboard_id, section, item_id) DO UPDATE SET
+         changed_revision = CASE WHEN facts = excluded.facts THEN changed_revision ELSE excluded.changed_revision END,
+         facts = excluded.facts, at = excluded.at, project_id = excluded.project_id, kind = excluded.kind, data = excluded.data
+       WHERE facts <> excluded.facts OR data IS NOT excluded.data`,
+      dashboardId,
+      section,
+      item.id,
+      sha256Hex(materialFacts(section, item)),
+      revision,
+      event?.at ?? null,
+      event?.project_id ?? null,
+      event?.kind ?? null,
+      event && JSON.stringify(event),
+    );
+  }
+}

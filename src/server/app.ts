@@ -18,6 +18,8 @@ import { webInviteRequestRoutes } from './routes/web-invite-requests';
 import { webUserRoutes } from './routes/web-users';
 import { webSpaceRoutes } from './routes/web-spaces';
 import { webPageRoutes } from './routes/web-pages';
+import { webDashboardRoutes } from './routes/web-dashboards';
+import { webDashboardTemplateRoutes } from './routes/web-dashboard-templates';
 import { agentApiRoutes } from './routes/agent-api';
 import { docsRoutes } from './routes/docs';
 import { boxRoutes } from './routes/box';
@@ -226,6 +228,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   web.route('/', webUserRoutes(deps));
   web.route('/', webSpaceRoutes(deps));
   web.route('/', webPageRoutes(deps));
+  web.route('/', webDashboardRoutes(deps));
+  web.route('/', webDashboardTemplateRoutes(deps));
   app.route('/api/web', web);
 
   // 盒子：只认令牌，不经过会话和 CSRF（iframe 的请求不带 CSRF 头）；要在下面 /api/* 的 JSON 404 之前
