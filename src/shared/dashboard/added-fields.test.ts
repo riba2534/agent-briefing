@@ -294,6 +294,9 @@ describe('父子任务', () => {
     expect(deadlines(due(13), due(10, true))).toEqual([['due', '10', true], ['due', '13', false]]);
     expect(deadlines(due(10, true), due(13))).toEqual([['due', '10', true], ['due', '13', false]]);
     expect(deadlines(due(13), due(20, true))).toEqual([['due', '13', false]]);
+    // 同一刻的只说写明的那个
+    expect(deadlines(due(13, true), due(13))).toEqual([['due', '13', false]]);
+    expect(deadlines(due(13), due(13, true))).toEqual([['due', '13', false]]);
   });
 
   it('你处理过、等更新的那一条只代表它自己的任务：父项、下面别的几份还在等你的照样列出来', () => {

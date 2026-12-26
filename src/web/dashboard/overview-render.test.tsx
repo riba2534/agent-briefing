@@ -217,6 +217,14 @@ describe('概览：事情多的时候', () => {
     expect(text(cut(needs(render(state(raw))), 'db-more-needs', '</li>'))).toContain('还有 3 件等你定，其中 2 件有截止（1 件已逾期、1 件已过预计的时间），看全部');
   });
 
+  it('项目卡片一行只写一个截止：来源写明、已经逾期的优先，不被更早的「预计」盖住', () => {
+    const raw = many(1);
+    raw.tasks = [{ id: 'pay', project_id: 'photo-archive', title: '续费', state: 'needs_you', decision_due_at: '2026-01-10T10:00:00+08:00', decision_due_basis: 'estimated', due_at: '2026-01-13T10:00:00+08:00' }];
+    const row = cut(render(state(raw)).split('data-lead="needs_you"')[1]!, '续费</a>', '</li>');
+    expect(text(row)).toContain('已逾期 2 天');
+    expect(text(row)).not.toContain('预计');
+  });
+
   it('等你定的先后和待决定页一样：快到期的任务不会排到没有截止的待决定后面', () => {
     const raw = many(5);
     for (const d of raw.decisions) delete d.due_at;
