@@ -4,9 +4,10 @@
  * 管理界面从新建走到回退，两处同时改时后来的那个收到提示；不超出屏幕，跟着整页滚动。
  */
 import type { Frame } from '@playwright/test';
+import { BRIDGE_TYPE } from '../src/shared/dashboard/bridge';
 import { STARTER_TEMPLATE } from '../src/web/dashboard/template/starter';
 import { BASE_URL, itemOf, publishTemplate, putSnapshot, saveTemplate, snapshot, type SpaceRef } from './support/api';
-import { animationsDone, expect, expectVisible, openPage, press, test, type Locator, type Page } from './support/test';
+import { animationsDone, expect, expectVisible, note, openPage, press, test, type Locator, type Page } from './support/test';
 
 /** 外站：视图想去的地方。发往这里的请求都被记下来（应当一个都没有）。 */
 const EVIL = 'http://evil.example';
@@ -195,6 +196,40 @@ test.describe('隔离', () => {
 /** 没有人操作这么久以后再自己调 open：浏览器认「刚点过」的时间是 5 秒，Playwright 每次查页面在 Chromium 里也算一次操作。 */
 const UNTOUCHED_MS = 7000;
 
+const ASKED = '视图想打开东西，';
+/**
+ * 视图的每个「打开」请求到页面时，在控制台说一声：那一刻浏览器认不认「刚有人点过」（页面照它决定听不听）。
+ * 打开页面之前调用；不去轮询页面，原因见 UNTOUCHED_MS。
+ */
+async function announceAsks(page: Page): Promise<void> {
+  await page.addInitScript(
+    ([type, asked]) => {
+      if (window !== window.top) return;
+      window.addEventListener('message', (e) => {
+        if (e.data?.type === type && e.data.op === 'open') console.log(`${asked}${navigator.userActivation?.isActive === false ? '点击已经过期' : '刚有人点过'}`);
+      });
+    },
+    [BRIDGE_TYPE, ASKED] as const,
+  );
+}
+
+/** 点视图里的东西，等它的请求到页面；返回那一刻这次点击还算不算数。 */
+async function ask(page: Page, touch: boolean, target: Locator): Promise<boolean> {
+  const said = page.waitForEvent('console', { predicate: (m) => m.text().startsWith(ASKED), timeout: 30_000 });
+  await press(touch, target);
+  return (await said).text().endsWith('刚有人点过');
+}
+
+/**
+ * 点视图里的东西，这次点击要算数。浏览器认「刚点过」只有 5 秒：CI 的 macOS 机器偶尔整个卡住 5 秒以上，请求到的时候点击已经过期，
+ * 页面照规矩不理（见「点完 5 秒以上请求才到」那条检查）。只有这时才记一条、像人一样再点一次；点击算数时只点一次，没反应就是错。
+ */
+async function askInTime(page: Page, touch: boolean, target: Locator): Promise<void> {
+  if (await ask(page, touch, target)) return;
+  note(test.info(), '点击过期', `${target}：点完页面卡住了 5 秒以上，再点一次`);
+  expect(await ask(page, touch, target), '再点一次，请求在 5 秒内到了页面').toBe(true);
+}
+
 /** 几个能点的地方；第一次画完过一会儿，没有人点就自己调一次 open。 */
 const LINKS = {
   html: `<p id="n"></p>
@@ -223,6 +258,7 @@ test('视图里点项目、任务、页面跳到对应的地方；没人点就�
   await putSnapshot(space, snapshot());
   await use(space, LINKS);
 
+  await announceAsks(page);
   // 没有人点，视图自己调 open：不跳。它调过之前不能查页面（见 UNTOUCHED_MS），所以等它在控制台里说一声，不去轮询
   const called = page.waitForEvent('console', { predicate: (m) => m.text().startsWith('自己调过 open 了'), timeout: 40_000 });
   await openPage(page, root(space));
@@ -232,23 +268,53 @@ test('视图里点项目、任务、页面跳到对应的地方；没人点就�
   await expect(view.locator('#n')).toHaveText('自己调过 open 了，没有人操作');
   expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(root(space));
 
-  // 数据里没有的：点了也不动。两次请求之间页面至少隔 1 秒才理（frame.ts 的 REQUEST_GAP_MS），隔够了再点下一个，免得是被这条挡住的
+  // 数据里没有的：点击算数也不动。两次请求之间页面至少隔 1 秒才理（frame.ts 的 REQUEST_GAP_MS），隔够了再点下一个，免得是被这条挡住的
   for (const name of ['没有的项目', '数据里没有的地址', '外站链接']) {
-    await press(touch, view.getByText(name, { exact: true }));
+    await askInTime(page, touch, view.getByText(name, { exact: true }));
     await page.waitForTimeout(1100);
   }
   expect(new URL(page.url()).search).toBe('');
   expect(opened).toEqual([]);
-  const [popup] = await Promise.all([context.waitForEvent('page'), press(touch, view.getByText('数据里有的地址'))]);
+  const [popup] = await Promise.all([context.waitForEvent('page', { timeout: 45_000 }), askInTime(page, touch, view.getByText('数据里有的地址'))]);
   await popup.waitForURL('https://example.com/blog/toc');
   expect(opened).toEqual(['https://example.com/blog/toc']);
   await popup.close();
 
   for (const [name, to] of [['项目', `${root(space)}?project=photo-archive`], ['任务', `${root(space)}?task=blog-toc`], ['页面', `/p/${storage.id}`]] as const) {
     const fresh = await openView(page, space);
-    await press(touch, fresh.getByRole('button', { name, exact: true }));
+    await askInTime(page, touch, fresh.getByRole('button', { name, exact: true }));
     await page.waitForURL(`**${to}`);
   }
+});
+
+test('点完 5 秒以上请求才到页面，点击过期了：不开新标签页；再点一次就打开', async ({ page, context, touch, space, size }) => {
+  test.skip(size !== 'desktop' && size !== 'phone', '要真等 5 秒，和尺寸无关，只在电脑和手机上跑');
+  const url = 'https://example.com/blog/toc';
+  const opened: string[] = [];
+  await context.route('https://example.com/**', (route) => {
+    opened.push(route.request().url());
+    return route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>外面的网页</h1>' });
+  });
+  await putSnapshot(space, snapshot());
+  // 第一次点完过 5.5 秒才请页面打开，之后一点就请
+  const js = `let wait = 5500;
+document.querySelector('button').addEventListener('click', () => {
+  setTimeout(() => dashboard.open({ url: '${url}' }), wait);
+  wait = 0;
+});`;
+  await use(space, { html: '<button>打开</button>', js });
+  await announceAsks(page);
+  const view = await openView(page, space);
+  const button = view.getByRole('button', { name: '打开' });
+
+  expect(await ask(page, touch, button), '过了 5.5 秒，点击还算数').toBe(false);
+  await page.waitForTimeout(1500); // 要是真开了，这时请求已经发出来了
+  expect(opened).toEqual([]);
+  expect(context.pages()).toHaveLength(1);
+
+  const [popup] = await Promise.all([context.waitForEvent('page', { timeout: 45_000 }), askInTime(page, touch, button)]);
+  await popup.waitForURL(url);
+  expect(opened).toEqual([url]);
 });
 
 test.describe('坏模板', () => {
