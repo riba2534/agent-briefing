@@ -9,6 +9,7 @@ import type { Db } from '../db/db';
 import { sha256Hex } from '../lib/ids';
 import { brokenSources, materialFacts } from '../../shared/dashboard/model';
 import { DASHBOARD_PARTS, DASHBOARD_SECTIONS, type DashboardData, type DashboardEvent, type DashboardPart, type DashboardSection } from '../../shared/dashboard/types';
+import { normalizeSnapshot } from '../../shared/dashboard/validate';
 import { EVENTS_PAGE_MAX, type DashboardFallback } from '../../shared/dashboard/web';
 import { pageOfEvents, trimEvents } from './events';
 
@@ -45,10 +46,13 @@ export function shownData(db: Db, dashboardId: string, snapshot: DashboardData):
   return { data, fallback, eventsCursor: nextCursor };
 }
 
-/** 内容变了（第 revision 次）：更新每一条和每一节的账。在写事务里调用。 */
+/** 内容变了（第 revision 次）：更新每一条和每一节的账。在写事务里、库里那份快照换掉之前调用：网站升级后的第一次要拿上一份对账。 */
 export function trackChange(db: Db, dashboardId: string, snapshot: DashboardData, revision: number, checkedAt: string): void {
+  const late = revision > 1 ? unrecorded(db, dashboardId) : [];
+  const unused = late.length > 0 ? recount(db, dashboardId, late, revision) : [];
   for (const section of DASHBOARD_SECTIONS) {
-    upsertItems(db, dashboardId, section, snapshot[section], revision);
+    // 网站后来才认识的一节第一次有内容：算成上一次变化就在的，看过的人不会突然多出一批「新」
+    upsertItems(db, dashboardId, section, snapshot[section], late.includes(section) ? revision - 1 : revision);
     // 动态是历史，从快照里消失了也留着
     if (section === 'events' || !isGood(snapshot, section)) continue;
     db.run(
@@ -62,6 +66,8 @@ export function trackChange(db: Db, dashboardId: string, snapshot: DashboardData
   // 动态并进历史以后再算网页上显示的样子
   const { data } = shownData(db, dashboardId, snapshot);
   for (const part of DASHBOARD_PARTS) {
+    // 还没写过的先不记账：等发布方也升级、第一次写了内容，才轮到上面那一条
+    if (unused.some((s) => s === part && data[s].length === 0)) continue;
     const json = JSON.stringify(data[part]);
     const good = isGood(snapshot, part) || changedPartial(db, dashboardId, snapshot, part, json);
     db.run(
@@ -79,6 +85,47 @@ export function trackChange(db: Db, dashboardId: string, snapshot: DashboardData
       good && part !== 'events' ? json : null,
     );
   }
+}
+
+/** 账上还没有的节：工作台早就有内容时，说明账是从上一版程序接过来的，那时还不认识这一节。 */
+function unrecorded(db: Db, dashboardId: string): DashboardSection[] {
+  const known = new Set(db.all<{ part: string }>('SELECT part FROM dashboard_parts WHERE dashboard_id = ?', dashboardId).map((r) => r.part));
+  return DASHBOARD_SECTIONS.filter((s) => !known.has(s));
+}
+
+/**
+ * 账是从上一版程序接过来的：先用现在的算法把上一份重记一遍，再记这一份。发布方可能早就写了后加的字段，那时没算进指纹，
+ * 不重记的话，没变的条目会因为算法换了全部变成「新」。只换指纹和「上次好的内容」，不动各条是第几次变的；动态没有后加的字段，不用重记。
+ * 返回 late 里上一份也没有内容的那几节。
+ */
+function recount(db: Db, dashboardId: string, late: readonly DashboardSection[], revision: number): DashboardSection[] {
+  const row = db.get<{ checked_at: string; data: string }>('SELECT checked_at, data FROM dashboards WHERE id = ?', dashboardId)!;
+  const previous = normalizeSnapshot(JSON.parse(row.data));
+  for (const section of DASHBOARD_SECTIONS) {
+    if (section === 'events' || previous[section].length === 0) continue;
+    for (const item of previous[section]) {
+      db.run(
+        `INSERT INTO dashboard_items (dashboard_id, section, item_id, facts, changed_revision) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (dashboard_id, section, item_id) DO UPDATE SET facts = excluded.facts WHERE facts <> excluded.facts`,
+        dashboardId,
+        section,
+        item.id,
+        sha256Hex(materialFacts(section, item)),
+        revision - 1,
+      );
+    }
+    // hash 留空：这一节还没有按现在的样子发给过网页，接着记这一份时一定算变了
+    db.run(
+      `INSERT INTO dashboard_parts (dashboard_id, part, hash, changed_revision, good_checked_at, good_data) VALUES (?, ?, '', ?, ?, ?)
+       ON CONFLICT (dashboard_id, part) DO UPDATE SET good_data = excluded.good_data WHERE good_data IS NOT excluded.good_data`,
+      dashboardId,
+      section,
+      revision,
+      row.checked_at,
+      JSON.stringify(previous[section]),
+    );
+  }
+  return late.filter((s) => previous[s].length === 0);
 }
 
 /**
