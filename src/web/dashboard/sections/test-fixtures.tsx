@@ -21,7 +21,7 @@ export function snapshot(over: Raw = {}): DashboardData {
   return normalizeSnapshot(raw);
 }
 
-export const EMPTY = { projects: [], tasks: [], events: [], decisions: [], commitments: [], agenda: [], actions: [], health: { state: 'ok', issues: [] } };
+export const EMPTY = { projects: [], tasks: [], events: [], decisions: [], commitments: [], agenda: [], actions: [], verifications: [], health: { state: 'ok', issues: [] } };
 
 /** 12 个项目、80 个任务、200 条动态，标题有长有短，各种状态都有。 */
 export function bigSnapshot(): DashboardData {

@@ -6,7 +6,9 @@ import { issueDashboardToken, verifyDashboardToken } from '../box/dashboard-toke
 import { BOX_TOKEN_TTL_MS, issueBoxToken, redactBoxToken } from '../box/token';
 import type { Config } from '../config';
 import { createTemplate, issueDashboardUrl, publishTemplate } from '../dashboards/templates';
-import { makeActor, publish } from '../pages/test-fixtures';
+import { SNAPSHOT_PATH } from '../dashboards/test-fixtures';
+import { agentRequest, call, makeActor, publish } from '../pages/test-fixtures';
+import { FULL_SNAPSHOT } from '../../shared/dashboard/fixture';
 import { makeTestContext, sessionFor, type TestContext } from '../test/helpers';
 
 const SITE = 'https://briefing.example.com';
@@ -55,6 +57,24 @@ describe('GET /api/box/<令牌>/view', () => {
     expect(csp).not.toContain('allow-same-origin');
     expect(res.headers.has('x-frame-options')).toBe(false);
     expect(res.headers.has('set-cookie')).toBe(false);
+  });
+
+  it('发来的快照写了后加的字段：沙箱文档、响应头和令牌一个字不变，文档里没有快照的内容；CSP 逐字核对', async () => {
+    const { t, alice, url } = await setupView();
+    const load = async () => {
+      const res = await get(t, url());
+      return { url: url(), headers: Object.fromEntries(res.headers), html: await res.text() };
+    };
+    const before = await load();
+    const body = { expected_revision: 0, checked_at: '2026-01-15T10:00:00+08:00', data: FULL_SNAPSHOT };
+    expect((await call(agentRequest(t, alice.key.secret, 'PUT', SNAPSHOT_PATH, body))).status).toBe(200);
+    const after = await load();
+    expect(after).toEqual(before);
+    for (const text of ['旧硬盘上的照片要不要删', '新首页是不是更快打开', 'example.com/photos/check']) expect(after.html).not.toContain(text);
+    expect(after.headers['content-security-policy']).toBe(
+      `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' ${SITE}/box-lib/; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; ` +
+        `connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; worker-src 'none'; webrtc 'block'; frame-ancestors 'self' ${SITE}`,
+    );
   });
 
   it('直接打开（Sec-Fetch-Dest 有且不是 iframe）：403 纯文本；带着会话 cookie 也不行', async () => {

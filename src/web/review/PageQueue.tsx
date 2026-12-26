@@ -9,7 +9,7 @@ import { flushSync } from 'react-dom';
 import { Link } from 'react-router';
 import { api } from '../api';
 import { IconCaretRight, IconCheck } from '../components/icons';
-import { pageHref, pendingWord, spaceHref } from '../pages/lib/space-view';
+import { allPagesHref, pageHref, pendingWord, spaceHref } from '../pages/lib/space-view';
 import { StatusMark, VerdictChip } from '../ui/StatusChip';
 import { loadQueue, pausableTimer, type OtherSpace, type QueueData, type SubmittedPage } from './advance';
 import { autoNext, type QueueAnchor, type QueueEntry, type ReviewQueue } from './navigation';
@@ -216,7 +216,7 @@ export function NextUp({ queue, others, space, actionRef, report = false }: Next
       <div className="acts">
         {first ? (
           <>
-            <Link className="btn sm" to={spaceHref(space.id, { kind: 'all' })}>
+            <Link className="btn sm" to={allPagesHref(space.id)}>
               回到页面列表
             </Link>
             <Link ref={actionRef} className="btn sm primary" to={spaceHref(first.id, { kind: 'all' }, 'pending')} aria-label={`去「${first.name}」的${pendingWord(mixed ? 'mixed' : 'plan')}`}>
@@ -225,7 +225,7 @@ export function NextUp({ queue, others, space, actionRef, report = false }: Next
             </Link>
           </>
         ) : (
-          <Link ref={actionRef} className="btn sm" to={spaceHref(space.id, { kind: 'all' })}>
+          <Link ref={actionRef} className="btn sm" to={allPagesHref(space.id)}>
             回到页面列表
           </Link>
         )}

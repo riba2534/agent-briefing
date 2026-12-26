@@ -76,6 +76,21 @@ describe('合并响应', () => {
     expect(b.read!.revision).toBe(2);
   });
 
+  it('整份里就没有某一节（网站回滚到不认识它的版本，库里却留着它的指纹）：照样用上，那一节留空', () => {
+    const { verifications: _gone, ...parts } = clone(DATA);
+    const old = response({ parts });
+    expect(mergeResponse(null, old)?.data.verifications).toEqual([]);
+    // 手上有它的旧内容：服务器现在不给了，不接着显示
+    const had = merge(null, response({ revision: 2 }));
+    expect(had.data.verifications.length).toBeGreaterThan(0);
+    const now = mergeResponse(had, { ...old, revision: 4, hashes: { ...old.hashes, verifications: '别的' } }, true)!;
+    expect([now.data.verifications, now.data.tasks]).toEqual([[], had.data.tasks]);
+    // 没拿到的那一节不记指纹：换回认得它的版本以后对不上，会重新取整份，不会一直空着
+    const poll = { ...old, revision: 4, hashes: { ...old.hashes, verifications: '别的' } };
+    expect(mergeResponse(now, { ...poll, parts: {} })).toBeNull();
+    expect(mergeResponse(now, { ...poll, parts: clone(DATA) }, true)!.data.verifications).toEqual(DATA.verifications);
+  });
+
   it('没带的节和手上的对不上：不合并，要重新取整份', () => {
     const a = merge(null, response());
     const other = response({ revision: 3, parts: {} });
@@ -227,6 +242,25 @@ describe('什么时候取、结果用不用', () => {
     expect(feed.view().state).toMatchObject({ revision: 6, data: { tasks } });
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(calls[4]!.query).toBe('?since=6');
+  });
+
+  it('迟到的一次对不上、要重取整份时，已经发出去的那次增量还是增量：没带的节不会被清空', async () => {
+    await calls[0]!.ok(response({ revision: 5 }));
+    await vi.advanceTimersByTimeAsync(POLL_MS + TIMEOUT_MS + 5_000);
+    // 甲超时、乙已经发出；甲迟到，而且和手上的对不上
+    await calls[1]!.ok(response({ revision: 6, parts: {}, hashes: { ...response().hashes, tasks: '别的' } }));
+    // 乙没带效果验证（它没变）
+    const { verifications: _same, ...parts } = clone(DATA);
+    await calls[2]!.ok(response({ revision: 6, parts }));
+    expect(feed.view().state!.data.verifications).toEqual(DATA.verifications);
+  });
+
+  it('网站回滚到不认识某一节的版本：不会没有间隔地反复取整份，内容照常显示', async () => {
+    const { verifications: _gone, ...parts } = clone(DATA);
+    await calls[0]!.ok(response({ parts }));
+    expect(feed.view().state!.data.tasks).toEqual(DATA.tasks);
+    for (let i = 1; i < calls.length; i++) await calls[i]!.ok(response({ parts: calls[i]!.query === '' ? parts : {} }));
+    expect(calls.length).toBeLessThanOrEqual(2);
   });
 
   it('超时之后才回来、这期间没有更新的结果：照样用上', async () => {

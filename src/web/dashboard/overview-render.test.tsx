@@ -51,9 +51,9 @@ const cut = (html: string, marker: string, end: string) => html.slice(html.index
 const REFS: DashboardState['refs'] = { 'photo-storage': { id: 'pg_storage', slug: null, title: '旧硬盘', type: 'plan', status: 'pending' } };
 
 describe('概览：一句话和等你定的事', () => {
-  it('几件等你定、在做、受阻、等外部', () => {
+  it('几件等你定、在做、受阻、在等', () => {
     const says = cut(render(state(FULL_SNAPSHOT)), '<p class="db-says"', '</p>');
-    expect(text(says)).toBe('2 件等你定，2 件在做，1 件受阻，1 件等外部');
+    expect(text(says)).toBe('2 件等你定，2 件在做，1 件受阻，1 件在等');
     expect(says).toContain('mark needs');
   });
 
@@ -68,16 +68,27 @@ describe('概览：一句话和等你定的事', () => {
     expect(html).not.toContain('db-need"');
   });
 
-  it('写建议、影响、截止，去原来的批阅页处理；快到期的在前；没有页面的任务去看任务', () => {
+  it('写建议、影响、截止，去原来的批阅页处理；快到期的在前；没有页面的任务说在哪里答复', () => {
     const raw = full();
-    raw.tasks.find((t: Json) => t.id === 'loose-domain').due_at = '2026-01-16T09:00:00+08:00';
+    Object.assign(raw.tasks.find((t: Json) => t.id === 'loose-domain'), { due_at: '2026-01-16T09:00:00+08:00', due_precision: 'minute' });
     const needs = cut(render(state(raw, { refs: REFS })), 'aria-label="等你定的事"', '</section>');
     expect(needs.indexOf('给旧域名续费')).toBeLessThan(needs.indexOf('旧硬盘上的照片要不要删'));
     expect(needs).toContain('明天 09:00 截止');
     expect(needs).toContain('先留一个月，确认新硬盘没问题再删。');
     expect(needs).toContain('新硬盘要是坏了就没有第二份');
     expect(needs).toMatch(/href="\/p\/pg_storage"[^>]*>去处理</);
-    expect(needs).toMatch(/href="\/s\/sp_1\/dashboard\/work-progress\?view=tasks&amp;task=loose-domain"[^>]*>看这件事</);
+    expect(cut(needs, 'data-task="loose-domain"', '</li>')).toContain('在和 Agent 的对话里告诉它');
+  });
+
+  it('标题是原问题，另写关于哪件事；重点、两个截止都标出来，早的在前；建议变过的标出来，后面跟着理由', () => {
+    const ask = cut(render(state(FULL_SNAPSHOT, { refs: REFS })), 'data-ask="dc-storage"', '</li>');
+    expect(ask).toContain('<h3>旧硬盘上的照片要不要删</h3>');
+    expect(text(ask)).toContain('关于：清理旧硬盘');
+    expect(text(ask)).toContain('本期重点预计 4 天内要定5 天后截止');
+    expect(text(ask)).toMatch(/建议建议变了先留一个月，确认新硬盘没问题再删。理由抽查时有 3 个文件读得很慢/);
+    expect(ask.indexOf('理由')).toBeLessThan(ask.indexOf('影响'));
+    // 对照要展开才有
+    expect(ask).not.toContain('核对完总数就删');
   });
 
   it('那一页已经批过：不再算等你定，数字、列表、项目里都没有它', () => {
@@ -128,17 +139,32 @@ describe('概览：事情多的时候', () => {
 
   it('一两件时摊开；再多压成一行一件，只列三件，建议和影响都还在；「看全部」写明还有几件', () => {
     const two = needs(render(state(many(2))));
-    expect([...two.matchAll(/class="db-need is-few is-kept"/g)]).toHaveLength(2);
+    expect([...two.matchAll(/class="db-need is-kept"/g)]).toHaveLength(2);
     expect(two).not.toContain('is-line');
     expect(two).not.toContain('看全部');
     const lots = needs(render(state(many(15))));
     expect([...lots.matchAll(/class="db-need is-line"/g)]).toHaveLength(3);
-    expect(lots).not.toContain('is-few');
     for (const i of [0, 1, 2]) expect(text(lots)).toMatch(new RegExp(`建议 ${i}.*影响 ${i}`));
     // 手机上只列一件，另写一句
     expect(text(cut(lots, 'db-more-needs', '</li>'))).toContain('还有 12 件等你定，看全部');
     expect(text(cut(lots, 'db-more-phone', '</li>'))).toContain('还有 14 件等你定，看全部');
     expect([...lots.matchAll(/aria-expanded="false" aria-label="建议和影响：/g)]).toHaveLength(3);
+  });
+
+  it('没列出来的里有截止的写几件；已逾期、快到期的点名件数，两个截止里有一个是就算；手机上另算', () => {
+    const raw = many(8);
+    Object.assign(raw.decisions[0], { priority_rank: 1, due_at: '2026-01-15T12:00:00+08:00' });
+    Object.assign(raw.decisions[1], { priority_rank: 2, due_at: '2026-01-13T12:00:00+08:00' });
+    Object.assign(raw.decisions[2], { priority_rank: 3 });
+    Object.assign(raw.decisions[3], { priority_rank: 4, decision_due_at: '2026-01-14T12:00:00+08:00', due_at: '2026-02-20T12:00:00+08:00' });
+    Object.assign(raw.decisions[4], { priority_rank: 5, due_at: '2026-01-16T09:00:00+08:00' });
+    Object.assign(raw.decisions[5], { priority_rank: 6, due_at: '2026-01-25T09:00:00+08:00' });
+    const html = needs(render(state(raw)));
+    const rest = cut(html, 'db-more-needs', '</li>');
+    expect(text(rest)).toContain('还有 5 件等你定，其中 3 件有截止（1 件已逾期、1 件快到期），看全部');
+    expect(rest).toMatch(/db-due over"[^>]*>1 件已逾期/);
+    expect(rest).toMatch(/db-due soon"[^>]*>1 件快到期/);
+    expect(text(cut(html, 'db-more-phone', '</li>'))).toContain('还有 7 件等你定，其中 4 件有截止（2 件已逾期、1 件快到期），看全部');
   });
 
   it('没有更多可看的那一件（只有标题和去处）标出来，手机以外不给展开按钮', () => {
@@ -171,15 +197,41 @@ describe('概览：事情多的时候', () => {
     expect(render(state(raw))).not.toContain('db-stuck');
   });
 
-  it('一个项目等你定的很多：受阻的、在做的、等外部的仍各占一行，剩下的写件数', () => {
+  it('一个项目等你定的很多：受阻的、在做的、在等的仍各占一行，剩下的写件数', () => {
     const raw = many(6);
     raw.tasks = ['running', 'running', 'waiting'].map((s, i) => ({ id: `t${i}`, project_id: 'photo-archive', title: `手上的 ${i}`, state: s }));
     raw.tasks.push({ id: 'b', project_id: 'photo-archive', title: '卡着的', state: 'running', blocked_by: ['t0'] });
     const photo = cut(render(state(raw)), 'data-lead="needs_you"', '</article>');
-    const rows = [...photo.matchAll(/class="db-work(?: is-needs)?"/g)];
+    const rows = [...photo.matchAll(/class="db-work"/g)];
     expect(rows).toHaveLength(4);
     for (const title of ['要定的 0', '卡着的', '手上的 0', '手上的 2']) expect(photo).toContain(title);
     expect(photo).toMatch(/还有 6 件/);
+  });
+
+  it('尾行里估的时间过了不说成逾期', () => {
+    const raw = many(6);
+    for (const d of raw.decisions) delete d.due_at;
+    Object.assign(raw.decisions[4], { priority_rank: 5, due_at: '2026-01-13T09:00:00+08:00', due_basis: 'estimated' });
+    Object.assign(raw.decisions[5], { priority_rank: 6, due_at: '2026-01-13T09:00:00+08:00' });
+    for (const i of [0, 1, 2, 3]) raw.decisions[i].priority_rank = i + 1;
+    expect(text(cut(needs(render(state(raw))), 'db-more-needs', '</li>'))).toContain('还有 3 件等你定，其中 2 件有截止（1 件已逾期、1 件已过预计的时间），看全部');
+  });
+
+  it('项目卡片一行只写一个截止：来源写明、已经逾期的优先，不被更早的「预计」盖住', () => {
+    const raw = many(1);
+    raw.tasks = [{ id: 'pay', project_id: 'photo-archive', title: '续费', state: 'needs_you', decision_due_at: '2026-01-10T10:00:00+08:00', decision_due_basis: 'estimated', due_at: '2026-01-13T10:00:00+08:00' }];
+    const row = cut(render(state(raw)).split('data-lead="needs_you"')[1]!, '续费</a>', '</li>');
+    expect(text(row)).toContain('已逾期 2 天');
+    expect(text(row)).not.toContain('预计');
+  });
+
+  it('等你定的先后和待决定页一样：快到期的任务不会排到没有截止的待决定后面', () => {
+    const raw = many(5);
+    for (const d of raw.decisions) delete d.due_at;
+    raw.tasks = [{ id: 'pay', project_id: 'photo-archive', title: '续费', state: 'needs_you', due_at: '2026-01-15T18:00:00+08:00' }];
+    const photo = cut(render(state(raw)), 'data-lead="needs_you"', '</article>');
+    expect(photo.indexOf('续费')).toBeGreaterThan(-1);
+    expect(photo.indexOf('续费')).toBeLessThan(photo.indexOf('要定的 0'));
   });
 
   it('项目超过五个：单栏时先不列的标出来，没动作的也算在内；五个以内没有「还有」', () => {
@@ -210,14 +262,14 @@ describe('概览：项目', () => {
     expect(photo).toContain('>迁移<');
     expect(photo).toContain('抽查 200 张都能打开');
     expect(photo).toContain('搬 2020 年之后的');
-    expect(text(photo)).toContain('受阻核对照片总数要等「搬 2020–2023 年的照片」做完');
-    expect(text(photo)).toContain('在做搬 2020–2023 年的照片整理助手');
+    expect(text(photo)).toContain('受阻核对照片总数属于「归档 2020 年以后的照片」要等「搬 2020–2023 年的照片」做完');
+    expect(text(photo)).toContain('在做搬 2020–2023 年的照片属于「归档 2020 年以后的照片」整理助手');
     expect(text(photo)).toContain('23 分钟前 2020 年的照片搬完');
     const garden = cut(html, 'data-lead="waiting"', '</article>');
     expect(garden).toContain('等卖家发货，预计 1 月 18 日到');
   });
 
-  it('等你 › 受阻 › 在做 › 等外部排好；没动作的压成一行，不占一张卡片', () => {
+  it('等你 › 受阻 › 在做 › 在等排好；没动作的压成一行，不占一张卡片', () => {
     const raw = full();
     raw.projects.unshift({ id: 'idle', name: '周末木工', stage: '构思', summary: '还没开始。' });
     raw.tasks.push({ id: 'k1', project_id: 'garden-sensor', title: '换支架', state: 'discovered', blocked_by: ['garden-probe'] });
@@ -226,6 +278,14 @@ describe('概览：项目', () => {
     const quiet = cut(html, 'class="db-quiet', '</ul>');
     expect(quiet).toContain('周末木工');
     expect(quiet).toContain('还没开始。');
+  });
+
+  it('一份写明是哪件事的；只当标题的那件事不列、不计数；在等的写明等谁', () => {
+    const html = render(state(FULL_SNAPSHOT));
+    const photo = cut(html, 'data-lead="needs_you"', '</article>');
+    expect([...photo.matchAll(/<span class="db-work-of">([^<]+)</g)].map((m) => m[1])).toEqual(['属于「归档 2020 年以后的照片」', '属于「归档 2020 年以后的照片」']);
+    expect(photo).not.toContain('task=photo-recent');
+    expect(text(cut(html, 'data-lead="waiting"', '</article>'))).toContain('等别人更换湿度探头');
   });
 
   it('没动作、没写现状的项目：还没开始和已暂停的分开说', () => {
@@ -296,6 +356,34 @@ describe('概览：最近的变化', () => {
     expect(link('目录在横屏时仍挡住标题')).toContain('?view=tasks&amp;task=blog-toc');
     expect(link('2020 年的照片搬完')).toMatch(/\?project=photo-archive$/);
     expect(link('湿度探头已下单')).toMatch(/\?project=-$/);
+  });
+
+  it('续办、取消、重开说得出来，一份的变化带上那件事的标题；没写上次成果的只说现在的状态', () => {
+    const raw = full();
+    const task = (id: string) => raw.tasks.find((t: Json) => t.id === id);
+    Object.assign(task('photo-verify'), { state: 'canceled', summary: '不用数了。', blocked_by: [] });
+    Object.assign(task('blog-home'), { state: 'running', summary: '首页再改一版。', updated_at: '2026-01-15T09:58:00+08:00' });
+    const changes = (unread: DashboardState['unread']) => cut(render(state(raw, { unread })), 'id="changes"', '</ol>');
+    const row = (html: string, title: string) => text(html.split('<li class="db-change').find((x) => x.includes(title))!);
+    const html = changes({ tasks: ['photo-copy', 'photo-verify', 'blog-home'] });
+    expect(row(html, '搬 2020–2023 年的照片')).toMatch(/又在做.*搬 2020–2023 年的照片属于「归档 2020 年以后的照片」上次交的2020 年的 1,204 张已搬完，抽查都能打开。已搬 3 个文件夹，还剩 5 个。/);
+    expect(row(html, '核对照片总数')).toMatch(/已取消.*核对照片总数属于「归档 2020 年以后的照片」不用数了。/);
+    // 做完又重开、没写上次成果：不猜，只说现在在做
+    expect(row(html, '新首页')).toMatch(/在做.*新首页首页再改一版。/);
+    expect(row(html, '新首页')).not.toMatch(/又在做|上次交的/);
+  });
+
+  it('同一件事只列它的动态：交付以后又接着做、已经取消的，在那条动态上补一句；看过的旧动态不补', () => {
+    const raw = full();
+    raw.events.unshift({ id: 'ev-6', project_id: 'photo-archive', task_id: 'photo-copy', kind: 'result', at: '2026-01-15T09:59:00+08:00', title: '第一批交了' });
+    raw.tasks.find((t: Json) => t.id === 'blog-toc').state = 'canceled';
+    const changes = (unread: DashboardState['unread']) => text(cut(render(state(raw, { unread })), 'id="changes"', '</ol>'));
+    const fresh = changes({ events: ['ev-6', 'ev-5', 'ev-4'], tasks: ['photo-copy', 'blog-toc'] });
+    expect(fresh).toContain('第一批交了属于「归档 2020 年以后的照片」现在又在做');
+    expect(fresh).toContain('目录在横屏时仍挡住标题现在已取消');
+    // 只是进展的那条没说交付，不用补
+    expect(fresh).toMatch(/2020 年的照片搬完属于「归档 2020 年以后的照片」共/);
+    expect(changes({})).not.toMatch(/现在又在做|现在已取消/);
   });
 
   it('从没标过已读：只列最近的动态，不标新', () => {

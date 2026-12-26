@@ -7,6 +7,11 @@
 /* ---------- 看板 ---------- */
 .board{display:flex;flex-direction:column;gap:var(--s-6)}
 .bd-pending{align-items:center}
+/* 有工作台的空间：标题下面一句安静的说明 */
+.bd-past{flex-basis:100%;margin:0;color:var(--ink-3);font-size:var(--fs-sm)}
+.bd-past a{position:relative;margin-left:2px;color:var(--accent-ink);font-weight:560}
+.bd-past a:hover{text-decoration:underline;text-underline-offset:3px}
+html[data-input="touch"] .bd-past a::after{content:"";position:absolute;left:50%;top:50%;width:max(100%, 44px);height:44px;transform:translate(-50%, -50%)}
 .bd-h{display:flex;align-items:center;gap:8px;margin:0 0 var(--s-3);font-size:var(--fs-sm);font-weight:600;color:var(--ink-2);letter-spacing:.01em}
 .bd-h .n{color:var(--ink-3);font-size:var(--fs-xs);font-weight:560;font-variant-numeric:tabular-nums}
 .bd-h .n.hot{display:inline-flex;align-items:center;gap:5px;color:var(--amber-ink);font-weight:650}

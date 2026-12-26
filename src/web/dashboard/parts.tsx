@@ -4,8 +4,8 @@
  */
 import { Component, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { brokenSources, pageRef, PROJECT_LEAD_LABEL, type ProjectLead } from '../../shared/dashboard/model';
-import { bjDateTime, bjRelative, dueLabel, spaced } from '../../shared/dashboard/time';
+import { brokenSources, DEADLINE_LABEL, pageRef, PROJECT_LEAD_LABEL, type KindedDeadline, type ProjectLead } from '../../shared/dashboard/model';
+import { bjDateTime, bjRelative, deadlineText, dueLabel, spaced } from '../../shared/dashboard/time';
 import { HEALTH_LABEL, TASK_STATE_LABEL, type DashboardLink, type DashboardSection, type HealthState, type TaskState } from '../../shared/dashboard/types';
 import { pageHref } from '../pages/lib/space-view';
 import { MarkLabel, type MarkKind } from '../ui/StatusChip';
@@ -169,14 +169,19 @@ export function Time({ at, className }: { at: string | null; className?: string 
   );
 }
 
-/** 截止：一天内到期用警示色，逾期更重。 */
-export function Due({ at }: { at: string | null }) {
+/** 一个截止：一天内到期用警示色，逾期更重。最晚要本人定的和业务上的截止说法不同，悬停看完整时间。 */
+export function DeadlineMark({ deadline: d }: { deadline: KindedDeadline }) {
   const { now } = useDashboard();
-  const due = dueLabel(at, now);
+  const due = dueLabel(d, now, d.kind === 'decision');
   if (!due) return null;
   return (
-    <span className={`db-due${due.overdue ? ' over' : due.soon ? ' soon' : ''}`} title={`${bjDateTime(at)}（北京时间）`}>
+    <span className={`db-due${due.overdue ? ' over' : due.soon ? ' soon' : ''}`} title={`${DEADLINE_LABEL[d.kind]}：${deadlineText(d)}（北京时间）`}>
       {due.text}
     </span>
   );
+}
+
+/** 只有一个时间的截止（项目、承诺）。 */
+export function Due({ at }: { at: string | null }) {
+  return at ? <DeadlineMark deadline={{ kind: 'due', at }} /> : null;
 }

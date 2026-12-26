@@ -125,6 +125,7 @@ export interface Snapshot {
   commitments: SnapshotItem[];
   agenda: SnapshotItem[];
   actions: SnapshotItem[];
+  verifications: SnapshotItem[];
   health: { state: string; issues: string[]; metrics: unknown[]; sources: SnapshotItem[] };
 }
 
@@ -174,7 +175,7 @@ export function busySnapshot({ projects = 9, needs = 15, blocked = 3, long = '' 
     impact: `第 ${i + 1} 件晚定一天，清单晚一天${long}`,
   }));
   data.events = Array.from({ length: 200 }, (_, i) => ({ id: `e${i}`, project_id: `p${i % projects}`, kind: 'progress', at: at(-i * 11), title: `第 ${200 - i} 份清单理完了${long}` }));
-  Object.assign(data, { commitments: [], agenda: [], actions: [] });
+  Object.assign(data, { commitments: [], agenda: [], actions: [], verifications: [] });
   return data;
 }
 

@@ -1,16 +1,21 @@
-/** 项目详情：现状、下一步、任务分解、待决定、承诺、动态和材料。 */
+/** 项目详情：现状、下一步、任务分解、待决定、效果验证、承诺、动态和材料，以及别的项目里和它有关的。 */
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { brokenSources, NO_PROJECT, type ProjectModel } from '../../../shared/dashboard/model';
-import type { DashboardSection } from '../../../shared/dashboard/types';
+import { askDeadlines, askKey, askTitle, brokenSources, deadlinesOf, homeProject, NO_PROJECT, projectKey, taskGroup, type ProjectModel } from '../../../shared/dashboard/model';
+import { isOpenEntry, type DashboardSection, type DashboardTask } from '../../../shared/dashboard/types';
 import { IconCaretRight } from '../../components/icons';
 import { pageHref } from '../../pages/lib/space-view';
+import { MarkLabel } from '../../ui/StatusChip';
 import { useDashboard } from '../context';
 import { Block, Due, LeadMark, Nothing, Time, UnreadMark } from '../parts';
 import { useEventFeed } from './feed';
-import { BREAKDOWN, findProject, projectMaterials, sortCommitments, sortTasks } from './lib';
-import { AskList, EventDays, FeedFoot, Fold, MaterialList, ReportsLine, TaskList, useTaskRows, type TaskRows } from './rows';
+import { BREAKDOWN, entriesHave, entrySize, findProject, nestTasks, projectMaterials, sortTasks, splitEntries } from './lib';
+import { AskList, ReportsLine } from './ask-rows';
+import { EventDays, FeedFoot, Fold, MaterialList, ProjectName } from './rows';
 import { AgendaList, CommitmentList } from './ScheduleView';
+import { DeadlineMarks, PartOf, TaskMark } from './task-mark';
+import { TaskEntries, useTaskRows, type TaskRows } from './task-rows';
+import { VerificationList } from './verify-rows';
 
 /** 动态先列最近几条。 */
 const EVENTS_FIRST = 8;
@@ -36,8 +41,7 @@ function Head({ p }: { p: ProjectModel }) {
         <Due at={it?.due_at ?? null} />
         {p.lastAt ? (
           <span>
-            <Time at={p.lastAt} />
-            更新
+            <Time at={p.lastAt} /> 更新
           </span>
         ) : null}
         {p.page ? <Link to={pageHref(p.page.id)}>打开事项页</Link> : null}
@@ -60,34 +64,84 @@ function Head({ p }: { p: ProjectModel }) {
   );
 }
 
-/** 任务分解：在做、等你、受阻和等外部、还没开始；做完的收起。 */
+/** 任务分解：分成几份的整件列在最前，其余按在做、等你、受阻和在等、还没开始；做完的收起。 */
 function Breakdown({ p, rows }: { p: ProjectModel; rows: TaskRows }) {
   const { model, query } = useDashboard();
   // 等你的任务上面「等你定的事」已经列了，这里只说有几件，不再列一遍
   const above = new Set(p.asks.flatMap((a) => (a.kind === 'task' ? [a.id] : [])));
-  const { closed } = p.groups;
   if (p.tasks.length === 0) return <Nothing>还没有拆出任务。</Nothing>;
+  const { live, closed } = splitEntries(nestTasks(sortTasks(p.tasks, model.tasks), model, true), model.headings);
+  const families = live.filter((e) => e.parts.length > 0);
+  const single = live.filter((e) => e.parts.length === 0);
+  const within = families.flatMap((e) => e.parts);
   return (
     <>
+      {families.length > 0 ? (
+        <section className="ds-group" aria-label="分几份交付的">
+          <header className="ds-group-head">
+            <h3>分几份交付的</h3>
+            <span className="ds-quiet">
+              {families.length} 件事，共 {families.reduce((n, e) => n + e.parts.length + e.finished.length, 0)} 份
+            </span>
+          </header>
+          <TaskEntries entries={families} rows={rows} above={above} />
+        </section>
+      ) : null}
       {BREAKDOWN.map(({ label, groups }) => {
-        const tasks = sortTasks(groups.flatMap((g) => p.groups[g]), model.tasks);
-        const listed = tasks.filter((t) => !above.has(t.id));
-        return tasks.length > 0 ? (
+        const inGroup = (t: DashboardTask) => groups.includes(taskGroup(t, model.tasks));
+        const entries = single.filter((e) => inGroup(e.task));
+        const listed = entries.filter((e) => !above.has(e.task.id));
+        const more = within.filter(inGroup).length;
+        return entries.length > 0 ? (
           <section key={label} className="ds-group" aria-label={label}>
             <header className="ds-group-head">
               <h3>{label}</h3>
               <span className="ds-quiet">
-                {tasks.length} 件{listed.length < tasks.length ? '，在上面「等你定的事」里' : ''}
+                {entries.length} 件{listed.length < entries.length ? '，在上面「等你定的事」里' : ''}
+                {more > 0 ? `，另有 ${more} 份在「分几份交付的」里` : ''}
               </span>
             </header>
-            {listed.length > 0 ? <TaskList tasks={listed} rows={rows} /> : null}
+            {listed.length > 0 ? <TaskEntries entries={listed} rows={rows} /> : null}
           </section>
         ) : null;
       })}
-      <Fold label="已完成、已取消" count={closed.length} open={closed.some((t) => t.id === query.task)}>
-        <TaskList tasks={sortTasks(closed, model.tasks)} rows={rows} />
+      <Fold label="已完成、已取消" count={entrySize(closed)} open={entriesHave(closed, query.task)}>
+        <TaskEntries entries={closed} rows={rows} />
       </Fold>
     </>
+  );
+}
+
+/** 归在别的项目、写明和这个项目有关的：等你定的在前。 */
+function Related({ p }: { p: ProjectModel }) {
+  const { model, href } = useDashboard();
+  const { asks, tasks } = p.related;
+  return (
+    <ul className="ds-list">
+      {asks.map((a) => (
+        <li key={askKey(a)} className="ds-ref" data-related={a.id}>
+          <MarkLabel kind="needs" tone="pending">
+            等你定
+          </MarkLabel>
+          <span className="ds-ref-main">
+            <Link to={a.kind === 'task' ? href({ view: 'tasks', task: a.id }) : href({ view: 'decisions', project: projectKey(a.project_id) })}>{askTitle(a)}</Link>
+            <DeadlineMarks deadlines={askDeadlines(a, model.tasks)} />
+          </span>
+          <ProjectName id={a.project_id} />
+        </li>
+      ))}
+      {tasks.map((t) => (
+        <li key={`task:${t.id}`} className="ds-ref" data-related={t.id}>
+          <TaskMark task={t} />
+          <span className="ds-ref-main">
+            <Link to={href({ view: 'tasks', task: t.id })}>{t.title}</Link>
+            <PartOf task={t} className="ds-part-of" />
+            <DeadlineMarks deadlines={deadlinesOf(t)} />
+          </span>
+          <ProjectName id={homeProject(t, model)} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -149,11 +203,22 @@ export function ProjectDetail() {
               <AskList asks={p.answered} rows={rows} />
             </Fold>
           </Block>
-          <Block title="任务" count={p.tasks.length} sections={['tasks']}>
+          <Block title="任务" count={p.units.length} sections={['tasks']}>
             <Breakdown p={p} rows={rows} />
           </Block>
+          {show(p.verifications.length, 'verifications') ? (
+            <Block title="效果验证" count={p.verifications.filter(isOpenEntry).length} sections={['verifications']}>
+              <VerificationList list={p.verifications} showProject={false} />
+            </Block>
+          ) : null}
+          {p.related.tasks.length + p.related.asks.length > 0 ? (
+            <Block title="在别的项目里、和这个项目有关">
+              <p className="ds-lead">算在它们自己的项目里，不计入这个项目的件数。</p>
+              <Related p={p} />
+            </Block>
+          ) : null}
           {show(p.commitments.length, 'commitments') ? (
-            <Block title="本人承诺" count={sortCommitments(p.commitments).open.length} sections={['commitments']}>
+            <Block title="本人承诺" count={p.commitments.filter(isOpenEntry).length} sections={['commitments']}>
               <CommitmentList list={p.commitments} showProject={false} />
             </Block>
           ) : null}

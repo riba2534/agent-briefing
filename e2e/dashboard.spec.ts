@@ -136,7 +136,7 @@ test('打开固定地址：首屏说清等你定、在做、受阻各几件，�
   await openDashboard(page, touch, space);
 
   const says = page.locator('.db-says');
-  await expect(says).toHaveText('3 件等你定，2 件在做，1 件受阻，1 件等外部');
+  await expect(says).toHaveText('3 件等你定，2 件在做，1 件受阻，1 件在等');
   await expect(says).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.db-need').first().locator('h3')).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.db-need').first().locator('h3')).toHaveText('旧硬盘上的照片要不要删');
@@ -162,6 +162,9 @@ test('打开固定地址：首屏说清等你定、在做、受阻各几件，�
   await expect(page.locator('.db-change').first()).toBeVisible();
 });
 
+/** 「还有 n 件等你定」那一行。这份数据里每件都有截止；其中几件快到期要看现在几点。 */
+const restText = (n: number) => new RegExp(`^还有 ${n} 件等你定，其中 ${n} 件有截止(（\\d+ 件快到期）)?，看全部$`);
+
 /** 首屏（没滚动时）整个露出来的这些元素，返回它们的文字。 */
 const inFirstScreen = (page: Page, selector: string) =>
   page.evaluate((sel) => {
@@ -176,11 +179,11 @@ test('事情很多时（15 件等你定、9 个项目、291 件任务、200 条�
   const phone = width < 600;
   const columns = width >= 1180;
 
-  expect(await inFirstScreen(page, '.db-says')).toEqual(['15 件等你定，22 件在做，3 件受阻，20 件等外部']);
+  expect(await inFirstScreen(page, '.db-says')).toEqual(['15 件等你定，22 件在做，3 件受阻，20 件在等']);
   expect(await inFirstScreen(page, '.db-stuck a'), '受阻的是哪几个项目').toEqual(phone ? ['示例项目 3', '示例项目 4'] : ['示例项目 3', '示例项目 4', '示例项目 5']);
   // 最急的在最前面：截止写在任务上的也算
   expect((await inFirstScreen(page, '.db-need h3')).map((s) => s.split('：')[0])).toEqual(phone ? ['第 1 件要定的'] : ['第 1 件要定的', '第 2 件要定的', '第 3 件要定的']);
-  expect(await inFirstScreen(page, '.db-needs .db-more')).toEqual([`还有 ${phone ? 14 : 12} 件等你定，看全部`]);
+  expect(await inFirstScreen(page, '.db-needs .db-more')).toEqual([expect.stringMatching(restText(phone ? 14 : 12))]);
 
   // 名字、阶段、状态、现状都露出来才算看得到一个项目；宽屏上还要看得到一件在做的
   const parts = ['h3', '.chip', '.db-project-head .status', '.db-project-sum', ...(columns ? ['.db-work:has(.mark.halo)'] : [])];
@@ -222,7 +225,8 @@ test('收着的点一下就展开、再点收起：等你定的看得到建议�
   } else {
     await expect(cards).toHaveCount(5);
     await expect(next).toBeHidden();
-    // 点那句现状就行，不用对准按钮
+    // 点那句现状就行，不用对准按钮。上面那一件展开以后，它可能在屏幕外面
+    await cards.first().locator('.db-project-sum').scrollIntoViewIfNeeded();
     await pressAt(page, touch, cards.first().locator('.db-project-sum'));
     await press(touch, more);
     await expect(cards).toHaveCount(9);
@@ -277,7 +281,7 @@ test('正在看的时候来了更急的：点开的那一件、摊开的那一�
   const listed = await page.locator('.db-need').filter({ visible: true }).count();
   expect(listed, '最急的几件，加上正在看的').toBe(phone ? 2 : 4);
   const total = Number((await page.locator('.db-say-needs b').textContent())!);
-  await expect(more).toHaveText(`还有 ${total - listed} 件等你定，看全部`);
+  await expect(more).toHaveText(restText(total - listed));
   if (!columns) await expect(page.locator('.db-project', { hasText: '示例项目 5' }).locator('.db-project-next')).toBeVisible();
   // 收起以后还在原处，不会一点就没了
   await press(touch, reading.locator('.db-need-toggle'));
@@ -341,7 +345,8 @@ test('等你定的一件没有、只有一两件、刚好三件，项目很多�
     await expect(page.locator('.db-need').filter({ visible: true }), name).toHaveCount(listed);
     await expect(page.locator('.db-needs .db-more').filter({ visible: true }), `${name}：看全部`).toHaveCount(needs > listed ? 1 : 0);
     await expect(page.locator('.db-need-rec').filter({ visible: true }), `${name}：不用点就看得到的建议`).toHaveCount(needs <= 2 && !phone ? needs : 0);
-    await expect(page.locator('.db-need-toggle').filter({ visible: true }), `${name}：展开按钮`).toHaveCount(needs <= 2 && !phone ? 0 : listed);
+    // 摊开的也能再展开：关联任务、完整的截止在里面
+    await expect(page.locator('.db-need-toggle').filter({ visible: true }), `${name}：展开按钮`).toHaveCount(listed);
     expect((await inFirstScreen(page, '.db-project[data-lead] .db-project-head')).length, `${name}：首屏看得到的项目`).toBeGreaterThanOrEqual(1);
     for (const state of ['收着', '全展开']) {
       if (state === '全展开') await openAll(page);
@@ -648,7 +653,7 @@ test('任务：搜索、按状态和谁在做筛选写进地址；没有结果�
   await expect.poll(shown).toEqual(['photo-copy']);
 
   // 深链接：一条没做完的，一条收在「已完成」里的
-  for (const [id, sees] of [['garden-probe', '下次查看'], ['blog-home', '新首页']] as const) {
+  for (const [id, sees] of [['garden-probe', '下次核对'], ['blog-home', '新首页']] as const) {
     await openDashboard(page, touch, space, `?task=${id}`);
     const row = page.locator(`#task-${id}`);
     await expect(row.locator('details')).toHaveAttribute('open', '');
@@ -849,7 +854,7 @@ test('别人空间的工作台和不存在的空间一样打不开；没有工�
   await putSnapshot(space, snapshot());
   await toForeground(page);
   await expect(page.locator('.db-says')).toContainText('2 件在做');
-  await openPage(page, `/s/${space.id}`);
+  await openPage(page, `/s/${space.id}?status=all`);
   await expect(page.locator('.side-link', { hasText: '工作台' })).toHaveAttribute('href', root(space));
   expect(touch || (await page.locator('.side-link', { hasText: '工作台' }).isVisible())).toBe(true);
 });
@@ -859,6 +864,7 @@ test('每个文字字段都写到上限（中文长句、不带空格的英文�
   const max: Record<string, number> = {
     title: 120, name: 120, summary: 200, next: 200, detail: 200, recommendation: 200, impact: 200, authority: 200, object: 120, waiting_for: 200, label: 120, value: 200,
     stage: 200, owner: 200, actor: 200, kind: 40, state: 40,
+    question: 200, reason: 200, previous_recommendation: 200, change_reason: 200, last_result: 200, can_prepare: 200,
   };
   const fill = (v: unknown, unit: string, path = ''): void => {
     if (typeof v !== 'object' || v === null) return;
@@ -869,7 +875,8 @@ test('每个文字字段都写到上限（中文长句、不带空格的英文�
       else fill(x, unit, `${path}.${k}`);
     }
   };
-  for (const unit of ['很长的说法', 'Supercalifragilistic']) {
+  // 大写的宽字母：窄的小写词刚好放得下的地方，它会撑出去
+  for (const unit of ['很长的说法', 'WMSUPERCALIFRAGILISTIC']) {
     const data = snapshot();
     fill(data, unit);
     data.health.issues = [unit.repeat(20)];
@@ -1036,10 +1043,10 @@ test('触屏：工作台里能点的地方至少 44px 高', async ({ page, touch
   }
 });
 
-test('有了工作台以后，看板、列表和批阅页照常；页头的「看板」回到空间看板，看板上能再进工作台', async ({ page, touch, size, space }) => {
+test('有了工作台以后，看板、列表和批阅页照常；页头的「历史看板」去空间看板，看板上能再进工作台', async ({ page, touch, size, space }) => {
   const { launch } = await seed(space);
   await openDashboard(page, touch, space);
-  await press(touch, page.locator('.db-head').getByRole('link', { name: '看板' }));
+  await press(touch, page.locator('.db-head').getByRole('link', { name: '历史看板' }));
   await page.waitForURL(`**/s/${space.id}/board`);
   await expect(page.locator('.board .bd-col')).toHaveCount(4);
   await expect(page.locator('.lv-card', { hasText: '博客改版' })).toContainText('新首页什么时候换上');
