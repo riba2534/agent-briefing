@@ -173,7 +173,7 @@ describe('项目详情：几份、相关的、效果验证', () => {
     const html = view('blog', d);
     const rel = block(html, '在别的项目里、和这个项目有关');
     expect(text(rel)).toContain('不计入这个项目的件数');
-    // 选封面既是等你定的、又是相关任务：只列一次
+    // 选封面既是等你定的、又是相关任务：只列一次；换成一条决定指着它，也只列那一条
     expect(all(rel, / data-related="([^"]+)"/g)).toEqual(['paper', 'cover', 'layout']);
     expect(rel).toContain('?view=decisions&amp;project=photo"');
     expect(rel).toContain('?view=tasks&amp;task=layout"');
@@ -181,6 +181,8 @@ describe('项目详情：几份、相关的、效果验证', () => {
     expect(block(html, '等你定的事')).toContain('等你定的事<span class="n">0</span>');
     expect(html).toContain('还没有拆出任务');
     expect(view('photo', d)).not.toContain('在别的项目里');
+    const asked = view('blog', { ...d, decisions: [...d.decisions, { ...d.decisions[0]!, id: 'which', task_id: 'cover', title: '封面用哪张', question: undefined, also: undefined }] });
+    expect(all(block(asked, '在别的项目里、和这个项目有关'), / data-related="([^"]+)"/g).sort()).toEqual(['layout', 'paper', 'which']);
   });
 
   it('效果验证：没有记录时没有这一块；来源取不到时留着并说明', () => {

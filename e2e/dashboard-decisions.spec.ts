@@ -317,8 +317,8 @@ test('现状很长、右边的建议和理由更长：收着时现状最多三�
           .map((p) => p.className || p.tagName),
       };
     });
-    expect(seen.cut, `${query} 现状放不下`).toBe(true);
     expect(seen.lines, `${query} 收着的现状有几行高`).toBeLessThan(lines + 0.1);
+    expect(seen.cut, `${query} 现状放不下`).toBe(true);
     expect(seen.spilled, `${query} 露出下一行的`).toEqual([]);
     if (width >= 1024) expect(seen.below, `${query} 右边一栏更高`).toBeGreaterThan(1);
   }

@@ -459,6 +459,15 @@ describe('已读', () => {
     expect((await view(t, alice)).unread).toEqual({ decisions: ['d1'], tasks: ['a'] });
   });
 
+  it('截止的时间没变，从估的变成写明的、从有钟点变成只有日期：重新算没看过；把默认的说法补写出来不算', async () => {
+    const { t, alice } = await setup();
+    const due = { due_at: '2026-01-31T00:00:00+08:00' };
+    await publishSnapshot(t, alice, 0, '02:00', snapshot({ tasks: [task('a', { ...due, due_basis: 'estimated' }), task('b', due), task('c', due)], decisions: [entry('d', due)] }));
+    await markRead(t, alice, 1);
+    await publishSnapshot(t, alice, 1, '02:10', snapshot({ tasks: [task('a', { ...due, due_basis: 'stated' }), task('b', { ...due, due_precision: 'day' }), task('c', { ...due, due_precision: 'minute', due_basis: 'stated' })], decisions: [entry('d', { ...due, due_precision: 'day' })] }));
+    expect((await view(t, alice)).unread).toEqual({ decisions: ['d'], tasks: ['a', 'b'] });
+  });
+
   it('标已读不影响任何页面的批阅状态', async () => {
     const { t, alice } = await setup();
     await publish(t, alice.key.secret, withSlug(EXAMPLE_MD, 'photo-storage'));

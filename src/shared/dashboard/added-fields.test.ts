@@ -3,7 +3,7 @@
  */
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { askDeadlines, buildModel, deadlinesOf, materialFacts, orderAsks, taskGroup, type Ask } from './model';
+import { askDeadlines, buildModel, deadlinesOf, homeProject, materialFacts, orderAsks, taskGroup, type Ask } from './model';
 import { deadlineEnd, deadlineText, dueLabel } from './time';
 import type { DashboardPageRef } from './web';
 import { DASHBOARD_SECTIONS, type DashboardData, type DashboardEntry } from './types';
@@ -110,14 +110,25 @@ describe('后加的字段', () => {
     expect(r.ok).toBe(false);
   });
 
-  it('只改先后、重点、归类、复查时间、截止的来源不算实质变化；问题、理由、建议的变化、最晚决定时间算', () => {
+  it('只改先后、重点、归类、复查时间不算实质变化；问题、理由、建议的变化、最晚决定时间算', () => {
     const d = (over: Json) => materialFacts('decisions', normalizeSnapshot(base({ decisions: [{ ...LEGACY.decisions[0], ...over }] })).decisions[0]!);
     const before = d({});
-    for (const over of [{ priority_rank: 2 }, { is_focus: true }, { also: ['q'] }, { next_check_at: '2026-01-16T10:00:00Z' }, { due_basis: 'stated' }, { due_precision: 'day' }]) expect(d(over), JSON.stringify(over)).toBe(before);
+    for (const over of [{ priority_rank: 2 }, { is_focus: true }, { also: ['q'] }, { next_check_at: '2026-01-16T10:00:00Z' }]) expect(d(over), JSON.stringify(over)).toBe(before);
     for (const over of [{ question: '用哪一版？' }, { reason: '更快' }, { previous_recommendation: '用旧的' }, { change_reason: '旧的停了' }, { decision_due_at: '2026-01-19T10:00:00Z' }]) expect(d(over), JSON.stringify(over)).not.toBe(before);
     const t = (over: Json) => materialFacts('tasks', normalizeSnapshot(base({ tasks: [{ ...LEGACY.tasks[0], ...over }] })).tasks[0]!);
     for (const over of [{ waiting_kind: 'date' }, { parent_id: 'b' }, { deliverable_id: 'x/1' }]) expect(t(over), JSON.stringify(over)).toBe(t({}));
     for (const over of [{ stage: '待验证' }, { last_result: '交了一版' }, { can_prepare: '先写草稿' }]) expect(t(over), JSON.stringify(over)).not.toBe(t({}));
+  });
+
+  it('截止的时间没变，只变成只有日期、变成估的，或者反过来：算实质变化；把默认的说法补写出来不算', () => {
+    const dues = { due_at: '2026-01-31T00:00:00+08:00', decision_due_at: '2026-01-30T00:00:00+08:00' };
+    for (const name of ['tasks', 'decisions'] as const) {
+      const f = (over: Json) => materialFacts(name, normalizeSnapshot(base({ [name]: [{ ...LEGACY[name][0], ...dues, ...over }] }))[name][0]!);
+      for (const which of ['due', 'decision_due']) {
+        for (const over of [{ [`${which}_precision`]: 'day' }, { [`${which}_basis`]: 'estimated' }]) expect(f(over), `${name} ${JSON.stringify(over)}`).not.toBe(f({}));
+        for (const over of [{ [`${which}_precision`]: 'minute' }, { [`${which}_basis`]: 'stated' }]) expect(f(over), `${name} ${JSON.stringify(over)}`).toBe(f({}));
+      }
+    }
   });
 });
 
@@ -243,6 +254,22 @@ describe('父子任务', () => {
     expect([m.byId.get('p')!.groups.active.length, m.byId.get('q')!.groups.active.length]).toEqual([1, 3]);
   });
 
+  it('写了项目、但不在清单里的：和提醒里说的一样按独立事项算，不跟父项；没写的照样跟着上面一层', () => {
+    const at = (...tasks: Json[]) => {
+      const m = model({ ...quiet, projects: [{ id: 'p', name: '一' }], tasks });
+      return [Object.fromEntries([...m.tasks.values()].map((x) => [x.id, homeProject(x, m)])), Object.fromEntries([...m.families.parent].map(([k, v]) => [k, v.id])), m.byId.get('p')?.groups.active.length ?? 0];
+    };
+    const [top, none, lost] = [t('top', 'running'), { project_id: null }, { project_id: 'nope' }];
+    expect(at(top, t('kid', 'running', { parent_id: 'top', ...none }))).toEqual([{ top: 'p', kid: 'p' }, { kid: 'top' }, 1]);
+    expect(at(top, t('kid', 'running', { parent_id: 'top', ...lost }))).toEqual([{ top: 'p', kid: null }, {}, 1]);
+    // 中间隔着一层没写的
+    expect(at(top, t('mid', 'running', { parent_id: 'top', ...none }), t('kid', 'running', { parent_id: 'mid', ...lost }))).toEqual([{ top: 'p', mid: 'p', kid: null }, { mid: 'top' }, 1]);
+    // 写错的是中间那层：下面没写的跟着它，不越过它去跟最上面的
+    expect(at(top, t('mid', 'running', { parent_id: 'top', ...lost }), t('kid', 'running', { parent_id: 'mid', ...none }))).toEqual([{ top: 'p', mid: null, kid: null }, { kid: 'mid' }, 1]);
+    // 项目清单缺了一个，父子还是一件事
+    expect(at(t('top', 'running', lost), t('kid', 'running', { parent_id: 'top', ...lost }))).toEqual([{ top: null, kid: null }, { kid: 'top' }, 0]);
+  });
+
   it('你已经处理过、等 Agent 更新的：项目不再写「等你决定」，说它现在真实的样子', () => {
     const page: DashboardPageRef = { id: 'pg_1', slug: 'plan', title: '方案', type: 'plan', status: 'reviewed' };
     const lead = (tasks: Json[]) => buildModel(normalizeSnapshot(base({ ...quiet, tasks, decisions: [{ id: 'd', title: '定哪个', project_id: 'p', task_id: 'one', page: 'plan' }] })), { plan: page }).byId.get('p')!;
@@ -349,5 +376,20 @@ describe('和别的项目有关', () => {
     expect([ids(q!.related.tasks), ids(q!.related.asks), q!.asks, q!.lead]).toEqual([['a'], ['d'], [], 'quiet']);
     expect([ids(r!.related.tasks), ids(r!.related.asks)]).toEqual([[], ['d']]);
     expect(m.totals).toEqual({ needsYou: 1, active: 1, blocked: 0, waiting: 0 });
+  });
+
+  it('等你的任务已经由这个项目里列着的一条代表：不再当相关任务列一遍；代表它的不在这里，照样列', () => {
+    const seen = (tasks: Json[], decision: Json) => {
+      const q = model({ projects: [{ id: 'p', name: '一' }, { id: 'q', name: '二' }], tasks, decisions: [{ id: 'd', project_id: 'p', task_id: 'a', title: 'd', ...decision }] }).byId.get('q')!;
+      return { asks: q.asks.map((a) => a.id), related: [...ids(q.related.asks), ...ids(q.related.tasks)] };
+    };
+    const t = (id: string, over: Json = {}) => ({ id, project_id: 'p', title: id, state: 'needs_you', ...over });
+    expect(seen([t('a', { also: ['q'] })], {})).toEqual({ asks: [], related: ['d'] });
+    // 决定就写在这个项目里
+    expect(seen([t('a', { also: ['q'] })], { project_id: 'q' })).toEqual({ asks: ['d'], related: [] });
+    // 连同下面一份一起等你的
+    const family = [t('a'), t('part', { parent_id: 'a', also: ['q'] })];
+    expect(seen(family, { also: ['q'] })).toEqual({ asks: [], related: ['d'] });
+    expect(seen(family, {})).toEqual({ asks: [], related: ['part'] });
   });
 });

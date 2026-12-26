@@ -236,12 +236,16 @@ describe('说明文档：工作台快照', () => {
   });
 
   it('写明不标「新」的字段，改了确实不算实质变化；写明后加的，写错了确实只提醒', () => {
-    const [, quiet] = /只改 (.*?)、截止的精度和来源/.exec(snapshotDoc)!;
+    const [, quiet] = /只改 (.*?)、链接，内容照样更新/.exec(snapshotDoc)!;
     const facts = (name: 'tasks' | 'decisions', over: Json) => materialFacts(name, normalizeSnapshot({ [name]: [{ id: 'x', title: 'x', state: 'waiting', due_at: '2026-01-31T00:00:00Z', ...over }] })[name][0]!);
     const sample: Json = { next_check_at: '2026-01-16T10:00:00Z', updated_at: '2026-01-16T10:00:00Z', priority_rank: 3, is_focus: true, waiting_kind: 'date', also: ['p'] };
     const listed = [...quiet!.matchAll(/`(\w+)`/g)].map((m) => m[1]!);
     expect(listed).toEqual(expect.arrayContaining(Object.keys(sample)));
-    for (const name of ['tasks', 'decisions'] as const) for (const k of [...listed, 'due_precision', 'due_basis']) expect(facts(name, { [k]: sample[k] ?? (k === 'due_precision' ? 'day' : k === 'due_basis' ? 'estimated' : 'y') }), `${name}.${k}`).toBe(facts(name, {}));
+    for (const name of ['tasks', 'decisions'] as const) {
+      for (const k of listed) expect(facts(name, { [k]: sample[k] ?? 'y' }), `${name}.${k}`).toBe(facts(name, {}));
+      for (const over of [{ due_precision: 'day' }, { due_basis: 'estimated' }]) expect(facts(name, over), JSON.stringify(over)).not.toBe(facts(name, {}));
+      for (const over of [{ due_precision: 'minute' }, { due_basis: 'stated' }]) expect(facts(name, over), JSON.stringify(over)).toBe(facts(name, {}));
+    }
 
     for (const name of ['tasks', 'decisions'] as const) {
       for (const k of addedFields(name)) {

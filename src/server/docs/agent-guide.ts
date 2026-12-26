@@ -779,7 +779,7 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
 
 - \`state\`、\`stage\`、\`last_result\`、\`next\`、\`evidence\`、\`updated_at\` 都写这一份自己的、同一轮的情况，不要拿另一份的结果来填。
 - 父项下面还有没做完的子项时，父项只当标题，不计数，件数、筛选和分组都按子项算；子项都做完了，父项自己算一件。父项自己是 \`needs_you\`、下面没有一份在问时，仍然单独算一件，不会丢。
-- 父项要在同一份快照里、同一个项目里（子项没写 \`project_id\` 时跟着父项）。找不到、指向自己或者绕成圈的，按单独的一件显示。多层的都归到最上面那件。
+- 父项要在同一份快照里、同一个项目里（子项没写 \`project_id\` 时跟着父项；写了但不在 \`projects\` 里的不跟，按独立事项算）。找不到、指向自己或者绕成圈的，按单独的一件显示。多层的都归到最上面那件。
 
 截止（任务和待决定都能写）：
 
@@ -916,7 +916,7 @@ curl -sS ${publicUrl}/api/v1/dashboards/work-progress/snapshot -H "Authorization
 
 **怎样算「看过之后又变了」**
 
-用户点过「都看过了」以后，新出现的条目和有实质变化的条目标「新」。标题、现状、状态、阶段、成果、问题、理由、建议和它的变化、影响、在等什么、被什么挡住、两个截止，变了都算；只改 \`next_check_at\`、\`priority_rank\`、\`is_focus\`、\`waiting_kind\`、\`also\`、\`parent_id\`、\`deliverable_id\`、\`updated_at\`、截止的精度和来源、链接，内容照样更新，但不标「新」。所以每次重排先后、改复查时间都可以放心发。
+用户点过「都看过了」以后，新出现的条目和有实质变化的条目标「新」。标题、现状、状态、阶段、成果、问题、理由、建议和它的变化、影响、在等什么、被什么挡住、两个截止，变了都算（时间没变，改成只有日期、改成估的或反过来，也算；把默认的 \`minute\`、\`stated\` 补写出来不算）；只改 \`next_check_at\`、\`priority_rank\`、\`is_focus\`、\`waiting_kind\`、\`also\`、\`parent_id\`、\`deliverable_id\`、\`updated_at\`、链接，内容照样更新，但不标「新」。所以每次重排先后、改复查时间都可以放心发。
 
 **网站和你的脚本谁先升级都行**
 

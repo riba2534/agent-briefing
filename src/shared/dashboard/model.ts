@@ -226,7 +226,7 @@ export interface ProjectModel {
   agenda: DashboardEntry[];
   actions: DashboardEntry[];
   verifications: DashboardEntry[];
-  /** 归在别的项目、但写明和这个项目有关的（also）：只列出来，不算进这个项目的件数。 */
+  /** 归在别的项目、但写明和这个项目有关的（also）：只列出来，不算进这个项目的件数。等你的任务已经由这里列着的一条代表时，不再列。 */
   related: { tasks: DashboardTask[]; asks: Exclude<Ask, { kind: 'plan' }>[] };
   /** 新的在前。 */
   events: DashboardEvent[];
@@ -255,7 +255,7 @@ export interface DashboardModel {
 
 /** 父子任务：一件事有几份独立交付物时，每份一条，归在同一个父项下面。 */
 export interface TaskFamilies {
-  /** 子项 id → 同一个项目里最上面那个父项（子项没写项目时跟着父项的）；父项不在、指向自己、成环、在别的项目里的不算。 */
+  /** 子项 id → 同一个项目里最上面那个父项（子项没写项目时跟着父项的，写了不在清单里的不跟）；父项不在、指向自己、成环、在别的项目里的不算。 */
   parent: ReadonlyMap<string, DashboardTask>;
   /** 父项 id → 它的全部子项，快照里的先后。 */
   children: ReadonlyMap<string, readonly DashboardTask[]>;
@@ -264,8 +264,22 @@ export interface TaskFamilies {
 function taskFamilies(list: readonly DashboardTask[], tasks: ReadonlyMap<string, DashboardTask>, projects: { has: (id: string) => boolean }): TaskFamilies {
   const parent = new Map<string, DashboardTask>();
   const children = new Map<string, DashboardTask[]>();
+  const homes = new Map<string, string | null>();
+  /** 自己写了项目的照它写的（不在清单里的算独立事项，不跟父项），没写的跟着父项，一层层往上。 */
+  const homeOf = (t: DashboardTask): string | null => {
+    const line = new Set<DashboardTask>();
+    let x = t;
+    while (!homes.has(x.id) && !line.has(x)) {
+      line.add(x);
+      const up = x.project_id === null && x.parent_id !== undefined ? tasks.get(x.parent_id) : undefined;
+      if (!up) break;
+      x = up;
+    }
+    const home = homes.get(x.id) ?? ownerProject(x, projects);
+    for (const y of line) homes.set(y.id, home);
+    return home;
+  };
   for (const t of list) {
-    let home = ownerProject(t, projects);
     let top: DashboardTask | undefined;
     const seen = new Set([t.id]);
     for (let id = t.parent_id; id !== undefined; ) {
@@ -276,11 +290,9 @@ function taskFamilies(list: readonly DashboardTask[], tasks: ReadonlyMap<string,
         break;
       }
       seen.add(up.id);
-      const own = ownerProject(up, projects);
-      home ??= own;
-      // 再往上是别的项目的事，不归它
-      if (own !== null && own !== home) break;
-      if (own === home) top = up;
+      // 再往上写明是别的项目的，不归它；没写项目的接着往上看，绕成圈的才认得出来
+      if (homeOf(up) === homeOf(t)) top = up;
+      else if (up.project_id !== null) break;
       id = up.parent_id;
     }
     if (!top) continue;
@@ -418,9 +430,12 @@ export function buildModel(
       ...own.filter((a) => !a.target?.answered),
       ...attached.filter((p) => p.type === 'plan').map((plan): Ask => ({ kind: 'plan', id: plan.id, project_id: id, plan, target: { id: plan.id, answered: false } })),
     ];
+    const relatedAsks = id === null ? [] : sharedAsks.filter((a) => alsoOf(a).includes(id) && a.project_id !== id);
+    // 这个项目里已经列了的等你定的，代表着哪几件任务：它们自己不再当相关任务列一遍
+    const spoken = new Set([...asks, ...relatedAsks].flatMap((a) => (a.kind === 'plan' ? [] : [a.kind === 'decision' ? a.entry.task_id : a.id, ...a.covers.map((t) => t.id)])));
     const related = {
-      tasks: id === null ? [] : sharedTasks.filter((t) => t.also!.includes(id) && homeOf(t) !== id),
-      asks: id === null ? [] : sharedAsks.filter((a) => alsoOf(a).includes(id) && a.project_id !== id),
+      tasks: id === null ? [] : sharedTasks.filter((t) => t.also!.includes(id) && homeOf(t) !== id && !(t.state === 'needs_you' && spoken.has(t.id))),
+      asks: relatedAsks,
     };
     // 等你的只看 asks：组里的 needs_you 可能已经由别处的决定代表，或者你处理过了、等 Agent 更新
     const lead: ProjectLead = asks.length > 0 ? 'needs_you' : (PROJECT_LEADS.find((l) => l !== 'needs_you' && l !== 'quiet' && groups[l].length > 0) ?? 'quiet');
@@ -511,17 +526,19 @@ type AddedKey<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[keyo
 /**
  * 后来加的字段算不算实质变化。每加一个字段都要在这里写明，漏了通不过类型检查。
  * 算的那些写了才进指纹，照这里的先后、连着名字放在最后：没写的条目指纹和以前一样。
+ * 写着一个词的，只有是这个词才算：另一个词和没写是同一个意思（截止没写精度就是有钟点，没写来历就不是估的），补写出来不算变。
  */
-const ADDED_FACTS: { tasks: Record<AddedKey<DashboardTask>, boolean>; decisions: Record<AddedKey<DashboardEntry>, boolean> } = {
+type Counts = boolean | string;
+const ADDED_FACTS: { tasks: Record<AddedKey<DashboardTask>, Counts>; decisions: Record<AddedKey<DashboardEntry>, Counts> } = {
   tasks: {
     stage: true,
     last_result: true,
     can_prepare: true,
     decision_due_at: true,
-    due_precision: false,
-    due_basis: false,
-    decision_due_precision: false,
-    decision_due_basis: false,
+    due_precision: 'day',
+    due_basis: 'estimated',
+    decision_due_precision: 'day',
+    decision_due_basis: 'estimated',
     parent_id: false,
     deliverable_id: false,
     waiting_kind: false,
@@ -533,26 +550,26 @@ const ADDED_FACTS: { tasks: Record<AddedKey<DashboardTask>, boolean>; decisions:
     previous_recommendation: true,
     change_reason: true,
     decision_due_at: true,
-    due_precision: false,
-    due_basis: false,
-    decision_due_precision: false,
-    decision_due_basis: false,
+    due_precision: 'day',
+    due_basis: 'estimated',
+    decision_due_precision: 'day',
+    decision_due_basis: 'estimated',
     next_check_at: false,
     priority_rank: false,
     is_focus: false,
     also: false,
   },
 };
-const addedKeys = (section: DashboardSection): string[] => (section === 'tasks' || section === 'decisions' ? Object.entries(ADDED_FACTS[section]).flatMap(([k, counts]) => (counts ? [k] : [])) : []);
+const addedFacts = (section: DashboardSection): [key: string, counts: Counts][] => (section === 'tasks' || section === 'decisions' ? Object.entries(ADDED_FACTS[section]).filter(([, counts]) => counts !== false) : []);
 
 /** 指纹是按哪些字段算的：它变了，库里以前记的指纹就不能直接拿来比（见 server/dashboards/parts.ts 的 recount）。 */
-export const FACT_RULES = JSON.stringify(Object.entries(FACT_KEYS).map(([s, keys]) => [s, keys, addedKeys(s as DashboardSection)]));
+export const FACT_RULES = JSON.stringify(Object.entries(FACT_KEYS).map(([s, keys]) => [s, keys, addedFacts(s as DashboardSection)]));
 
 /**
  * 一条内容里算得上「实质变化」的部分：它变了才提示「有更新」。更新时间、下次检查时间、先后、归类、材料链接变了不算。
  */
 export function materialFacts(section: DashboardSection, item: DashboardData[DashboardSection][number]): string {
   const o = item as unknown as Record<string, unknown>;
-  const added = addedKeys(section).flatMap((k) => (o[k] === undefined ? [] : [[k, o[k]]]));
+  const added = addedFacts(section).flatMap(([k, counts]) => (o[k] === undefined || (counts !== true && o[k] !== counts) ? [] : [[k, o[k]]]));
   return JSON.stringify([...FACT_KEYS[section].map((k) => o[k] ?? null), ...added]);
 }

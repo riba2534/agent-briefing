@@ -112,7 +112,7 @@ function Breakdown({ p, rows }: { p: ProjectModel; rows: TaskRows }) {
   );
 }
 
-/** 归在别的项目、写明和这个项目有关的：等你定的在前。同一件任务只列一次。 */
+/** 归在别的项目、写明和这个项目有关的：等你定的在前。 */
 function Related({ p }: { p: ProjectModel }) {
   const { model, href } = useDashboard();
   const { asks, tasks } = p.related;
@@ -130,19 +130,17 @@ function Related({ p }: { p: ProjectModel }) {
           <ProjectName id={a.project_id} />
         </li>
       ))}
-      {tasks
-        .filter((t) => !asks.some((a) => a.kind === 'task' && a.id === t.id))
-        .map((t) => (
-          <li key={`task:${t.id}`} className="ds-ref" data-related={t.id}>
-            <TaskMark task={t} />
-            <span className="ds-ref-main">
-              <Link to={href({ view: 'tasks', task: t.id })}>{t.title}</Link>
-              <PartOf task={t} className="ds-part-of" />
-              <DeadlineMarks deadlines={deadlinesOf(t)} />
-            </span>
-            <ProjectName id={homeProject(t, model)} />
-          </li>
-        ))}
+      {tasks.map((t) => (
+        <li key={`task:${t.id}`} className="ds-ref" data-related={t.id}>
+          <TaskMark task={t} />
+          <span className="ds-ref-main">
+            <Link to={href({ view: 'tasks', task: t.id })}>{t.title}</Link>
+            <PartOf task={t} className="ds-part-of" />
+            <DeadlineMarks deadlines={deadlinesOf(t)} />
+          </span>
+          <ProjectName id={homeProject(t, model)} />
+        </li>
+      ))}
     </ul>
   );
 }
