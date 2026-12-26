@@ -321,6 +321,22 @@ describe('SpaceCard', () => {
     expect(html).not.toContain('<img');
   });
 
+  it('有工作台的空间不写事项里「等你 N 件」，事项数、待批阅、待阅照旧；没有工作台时照旧', () => {
+    const space: SpaceDTO = {
+      id: 'sp_1',
+      name: '照片归档',
+      description: '',
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+      counts: { pages: 14, pending: 3, pendingReports: 1, reviewed: 0, archived: 0, folders: 6, keys: 2, live: 4, items: 4, itemsNeedYou: 2 },
+    };
+    const items = (dashboards: SpaceDTO['dashboards']) => render(<SpaceCard space={{ ...space, dashboards }} />).match(/<p class="sc-items">.*?<\/p>/)![0].replace(/<[^>]+>/g, '');
+    expect(items([{ slug: 'work-progress', hasSnapshot: true }])).toBe('事项 4 件');
+    expect(items(undefined)).toBe('事项 4 件等你 2 件');
+    expect(items([{ slug: 'work-progress', hasSnapshot: false }])).toBe('事项 4 件等你 2 件');
+    expect(render(<SpaceCard space={{ ...space, dashboards: [{ slug: 'work-progress' }] }} />)).toContain('2 份待批阅 · 1 份待阅');
+  });
+
   it('没有待批阅时显示对勾和安静的文字，不出现琥珀点', () => {
     const space: SpaceDTO = {
       id: 'sp_2',

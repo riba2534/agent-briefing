@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { SpaceDTO } from '../../../shared/web-api';
 import {
+  allPagesHref,
+  boardName,
   emptyListText,
+  homeDashboard,
+  landingHref,
+  listHref,
   pageListPath,
   parseScope,
   parseStatus,
@@ -39,6 +45,53 @@ describe('parseStatus / parseScope', () => {
     expect(parseScope(null)).toEqual({ kind: 'all' });
     expect(parseScope('pg_1')).toEqual({ kind: 'all' });
     expect(parseScope('fd_../x')).toEqual({ kind: 'all' });
+  });
+});
+
+describe('空间的默认入口', () => {
+  const counts = { live: 2 } as SpaceDTO['counts'];
+  const work = [{ slug: 'home', hasSnapshot: true }, { slug: 'work-progress', hasSnapshot: true }];
+  const land = (dashboards: SpaceDTO['dashboards'], search = '', first = true) => landingHref({ id: 'sp_1', counts, dashboards }, search, first);
+
+  it('日常进度看哪个工作台：work-progress 优先，没有就用最早建的；只存了模板的不算；旧服务端没有 hasSnapshot 时当作有', () => {
+    expect(homeDashboard(work)).toBe('work-progress');
+    expect(homeDashboard([{ slug: 'home', hasSnapshot: true }, { slug: 'work-progress', hasSnapshot: false }])).toBe('home');
+    expect(homeDashboard([{ slug: 'b', hasSnapshot: true }, { slug: 'a', hasSnapshot: true }])).toBe('b');
+    expect(homeDashboard([{ slug: 'work-progress', hasSnapshot: false }])).toBeNull();
+    expect(homeDashboard([{ slug: 'work-progress' }])).toBe('work-progress');
+    expect(homeDashboard([])).toBeNull();
+    expect(homeDashboard(undefined)).toBeNull();
+    expect([boardName(work), boardName([{ slug: 'work-progress', hasSnapshot: false }]), boardName(undefined)]).toEqual(['历史看板', '看板', '看板']);
+  });
+
+  it('地址不带参数：有工作台就换过去，不管是不是刚进来；没有工作台时照旧，有活页的刚进来落看板，否则留在列表', () => {
+    expect(land(work)).toBe('/s/sp_1/dashboard/work-progress');
+    expect(land(work, '', false)).toBe('/s/sp_1/dashboard/work-progress');
+    expect(land([{ slug: 'home' }])).toBe('/s/sp_1/dashboard/home');
+    for (const none of [undefined, [], [{ slug: 'work-progress', hasSnapshot: false }]]) {
+      expect(land(none)).toBe('/s/sp_1/board');
+      expect(land(none, '', false)).toBeNull();
+      expect(landingHref({ id: 'sp_1', counts: {} as SpaceDTO['counts'], dashboards: none }, '', true)).toBeNull();
+    }
+  });
+
+  it('地址带任何参数都不换', () => {
+    for (const search of ['?status=all', '?status=pending', '?type=report', '?folder=root', '?x=1']) {
+      expect(land(work, search), search).toBeNull();
+      expect(land(undefined, search), search).toBeNull();
+    }
+  });
+
+  it('「全部页面」在有工作台的空间里写明参数，点进去就落不到别处；没有工作台时地址不变', () => {
+    const all = { kind: 'all' } as const;
+    expect(allPagesHref('sp_1')).toBe('/s/sp_1?status=all');
+    expect(landingHref({ id: 'sp_1', counts, dashboards: work }, new URL(allPagesHref('sp_1'), 'http://x').search, true)).toBeNull();
+    expect(listHref({ id: 'sp_1', dashboards: work }, all)).toBe('/s/sp_1?status=all');
+    expect(listHref({ id: 'sp_1' }, all)).toBe('/s/sp_1');
+    // 本来就带参数的不多写
+    expect(listHref({ id: 'sp_1', dashboards: work }, all, 'pending')).toBe('/s/sp_1?status=pending');
+    expect(listHref({ id: 'sp_1', dashboards: work }, all, 'all', 'report')).toBe('/s/sp_1?type=report');
+    expect(listHref({ id: 'sp_1', dashboards: work }, { kind: 'root' })).toBe('/s/sp_1?folder=root');
   });
 });
 

@@ -30,7 +30,13 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
 }
 .db-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:var(--s-3) var(--s-6);margin-bottom:var(--s-3)}
 .db-head-text{min-width:0}
+.db-head-top{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px var(--s-5)}
 .db-head h1{margin:0;font-size:30px;line-height:var(--lh-tight);letter-spacing:-.02em;overflow-wrap:anywhere}
+/* 空间里的另外几页：标题旁边的一行文字链接，不做成按钮 */
+.db-head-links{display:flex;flex-wrap:wrap;gap:4px var(--s-4)}
+.db-head-links a{display:inline-flex;align-items:center;gap:6px;border-radius:var(--r-xs);color:var(--ink-2);font-size:var(--fs-sm);font-weight:560;white-space:nowrap;transition:color var(--t-fast) var(--ease)}
+.db-head-links a:hover{color:var(--ink)}
+.db-head-links .n{font-size:var(--fs-xs);font-variant-numeric:tabular-nums}
 .db-head-meta{display:flex;flex-wrap:wrap;gap:2px 0;margin:8px 0 0;color:var(--ink-3);font-size:var(--fs-sm)}
 .db-head-meta>span+span::before{content:"·";margin:0 8px;color:var(--ink-3);font-weight:400}
 .db-head-meta .is-stale{color:var(--orange-ink);font-weight:560}
@@ -50,6 +56,8 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
 .db-tab-project span{max-width:14em;overflow:hidden;text-overflow:ellipsis}
 .db-nav-note{margin:0 0 0 auto;color:var(--orange-ink);font-size:var(--fs-xs);font-weight:560;white-space:nowrap}
 .db-content{min-height:60vh}
+/* 工作台取不到时，重试下面的另外两个去处 */
+.db-exits{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--s-2);margin-top:calc(var(--s-10) * -1)}
 .db-content>.banner{margin-bottom:var(--s-4)}
 
 /* 看的时候来了新变化：页头还看得见时写在页头那一行里，滚下去以后浮在导航条下面。都不占地方、不推内容。
@@ -299,6 +307,9 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
 
 /* 触屏：能点的至少 44px 高。行内的标题链接把点击区域撑开，外观不变 */
 html[data-input="touch"]:has(.db-page){--db-nav-h:60px}
+/* 标题旁边的链接：下面一行「有 N 处新变化」也要 44px，点击区域往上让 */
+html[data-input="touch"] .db-head-links a{position:relative}
+html[data-input="touch"] .db-head-links a::after{content:"";position:absolute;left:50%;bottom:-6px;width:max(100%, 44px);height:44px;transform:translateX(-50%)}
 /* 这句话折成两行时，上下两行的点击区域不能叠在一起 */
 html[data-input="touch"] .db-says{line-height:44px}
 html[data-input="touch"] .db-arrived button{height:44px}

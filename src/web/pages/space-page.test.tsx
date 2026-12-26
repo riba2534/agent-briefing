@@ -275,16 +275,80 @@ describe('空间页：看板', () => {
   });
 });
 
-describe('空间页：工作台入口', () => {
-  const list = { '/api/web/spaces/sp_1/pages': { items: [], counts: { all: 0, pending: 0, reviewed: 0, collected: 0, archived: 0 } } };
+describe('空间页：有工作台', () => {
+  const list = { items: [], counts: { all: 3, pending: 1, reviewed: 0, collected: 0, archived: 0 }, typeCounts: { plan: 1, report: 0, item: 2 } };
+  const busy = { ...space(1).counts, live: 3, items: 2, itemsNeedYou: 2 };
+  const work = [{ slug: 'home', hasSnapshot: true }, { slug: 'work-progress', hasSnapshot: true }];
 
-  it('空间有工作台时，侧栏在「看板」上面给入口；没有时不显示', () => {
-    setup({ ...space(0), dashboards: [{ slug: 'work-progress' }, { slug: 'home' }] }, list);
-    const html = render('/s/sp_1');
-    expect(html).toMatch(/href="\/s\/sp_1\/dashboard\/work-progress"[^>]*>.*?工作台<\/span>/);
-    expect(html).toContain('工作台 · home');
-    expect(html.indexOf('/dashboard/work-progress')).toBeLessThan(html.indexOf('/s/sp_1/board'));
-    setup(space(0), list);
-    expect(render('/s/sp_1')).not.toContain('/dashboard/');
+  function open(url: string, dashboards: SpaceDTO['dashboards'], counts: SpaceDTO['counts'] = busy): string {
+    setup({ ...space(1), counts, dashboards }, { '/api/web/spaces/sp_1/pages': list, '/api/web/spaces/sp_1/pages?status=pending': list });
+    mocks.responses.set('/api/web/spaces/sp_1/board', { displays: [], items: [], pending: { count: 0, reports: 0, first: null } });
+    return renderToStaticMarkup(
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route path="/s/:spaceId" element={<SpacePage />} />
+          <Route path="/s/:spaceId/board" element={<SpacePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+  /** 侧栏「视图」一组：[文字, 地址, 数字]。 */
+  const views = (html: string) =>
+    [...html.slice(html.indexOf('<div class="side-title">视图</div>'), html.indexOf('<div class="side-title with-action">')).matchAll(/<a([^>]*)>(.*?)<\/a>/g)].map((m) => [
+      m[2]!.match(/class="label">([^<]*)/)![1],
+      m[1]!.match(/href="([^"]*)"/)![1],
+      m[2]!.match(/class="(count[^"]*)"[^>]*>(\d+)/)?.slice(1).join(' ') ?? null,
+    ]);
+
+  it('侧栏：日常看的那个工作台排第一，看板改叫「历史看板」、不带数字；待处理的数字还在；「全部页面」是写明了的地址', () => {
+    expect(views(open('/s/sp_1?status=all', work))).toEqual([
+      ['工作台', '/s/sp_1/dashboard/work-progress', null],
+      ['工作台 · home', '/s/sp_1/dashboard/home', null],
+      ['历史看板', '/s/sp_1/board', null],
+      ['全部页面', '/s/sp_1?status=all', 'count 10'],
+      ['待批阅', '/s/sp_1?status=pending', 'count hot 1'],
+      ['等 Agent 取走', '/s/sp_1?status=reviewed', 'count 2'],
+    ]);
+  });
+
+  it('没有工作台、或者工作台还没发过快照：看板照旧叫「看板」、照旧标几件在等你，「全部页面」的地址不变', () => {
+    const plain = views(open('/s/sp_1?status=pending', undefined));
+    expect(plain).toEqual([
+      ['看板', '/s/sp_1/board', 'count hot 2'],
+      ['全部页面', '/s/sp_1', 'count 10'],
+      ['待批阅', '/s/sp_1?status=pending', 'count hot 1'],
+      ['等 Agent 取走', '/s/sp_1?status=reviewed', 'count 2'],
+    ]);
+    expect(views(open('/s/sp_1?status=pending', [{ slug: 'work-progress', hasSnapshot: false }]))).toEqual([['工作台', '/s/sp_1/dashboard/work-progress', null], ...plain]);
+  });
+
+  it('?status=all 是「全部页面」：选中这一项，请求整个空间的列表；标签页和类型筛选里回到全部的链接也写明参数', () => {
+    const html = open('/s/sp_1?status=all', work);
+    expect(mocks.requested).toContain('/api/web/spaces/sp_1/pages');
+    expect(html).toContain('<h1>全部页面</h1>');
+    expect(html).toMatch(/class="side-link on" aria-current="page" href="\/s\/sp_1\?status=all"/);
+    expect(segItems(html, '按状态筛选')[0]).toEqual(['全部', '3', '/s/sp_1?status=all', true]);
+    expect(segItems(html, '按类型筛选')[0]).toEqual(['全部', '3', '/s/sp_1?status=all', true]);
+    // 面包屑、侧栏顶上的空间名是「回到这个空间」，落在工作台
+    expect(html).toMatch(/<nav class="crumbs"[^>]*><span class="crumb"><a href="\/s\/sp_1"/);
+    expect(html).toMatch(/<a class="side-space"[^>]*href="\/s\/sp_1"/);
+  });
+
+  it('地址不带参数：马上换走，不先闪一下列表；没有工作台也没有活页时就是列表', () => {
+    const html = open('/s/sp_1', work);
+    expect(html).toContain('加载中…');
+    expect(html).not.toMatch(/class="sidebar"|<h1>/);
+    expect(open('/s/sp_1', undefined, space(1).counts)).toContain('<h1>全部页面</h1>');
+  });
+
+  it('历史看板：标题下面说明日常进展去哪看；没有工作台时没有这句话', () => {
+    const html = open('/s/sp_1/board', work);
+    expect(html).toContain('<h1>历史看板</h1>');
+    expect(html).toContain('<span aria-current="page">历史看板</span>');
+    expect(html).toContain('日常进展看<a href="/s/sp_1/dashboard/work-progress" data-discover="true">工作台</a>，这里留作批阅和历史查询');
+    expect(open('/s/sp_1/board', [{ slug: 'home' }])).toContain('href="/s/sp_1/dashboard/home" data-discover="true">工作台</a>，');
+    const plain = open('/s/sp_1/board', undefined);
+    expect(plain).toContain('<h1>看板</h1>');
+    expect(plain).not.toContain('日常进展');
   });
 });

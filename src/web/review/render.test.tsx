@@ -451,7 +451,7 @@ describe('待批阅队列：上一份、下一份', () => {
     const space = { id: 'sp_1', name: '个人基础设施' };
     const alone = wrapped(<NextUp queue={none} others={[]} space={space} actionRef={{ current: null }} />);
     expect(alone).toContain('「个人基础设施」里的待批阅都批完了。');
-    expect(alone).toMatch(/<a class="btn sm" href="\/s\/sp_1"[^>]*>回到页面列表<\/a>/);
+    expect(alone).toMatch(/<a class="btn sm" href="\/s\/sp_1\?status=all"[^>]*>回到页面列表<\/a>/);
     expect(alone).not.toContain('别的空间');
     const others = [
       { id: 'sp_2', name: '运维<b>', pending: 3 },
@@ -462,7 +462,7 @@ describe('待批阅队列：上一份、下一份', () => {
     expect(more).toMatch(/<a href="\/s\/sp_2\?status=pending"[^>]*>运维&lt;b&gt;<\/a> 3 份/);
     expect(more).toMatch(/<a href="\/s\/sp_3\?status=pending"[^>]*>前端<\/a> 1 份/);
     expect(more).toMatch(/<a class="btn sm primary" aria-label="去「运维&lt;b&gt;」的待批阅" href="\/s\/sp_2\?status=pending"/);
-    expect(more).toMatch(/<a class="btn sm" href="\/s\/sp_1"[^>]*>回到页面列表<\/a>/);
+    expect(more).toMatch(/<a class="btn sm" href="\/s\/sp_1\?status=all"[^>]*>回到页面列表<\/a>/);
   });
 
   it('批阅视图里：页头显示位置；提交后提示条和提交栏都有「下一份」', () => {
