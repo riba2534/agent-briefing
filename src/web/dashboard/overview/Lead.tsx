@@ -94,14 +94,14 @@ export function Lead() {
 /** 等你定的按手机排（都收着）的宽度，和 dashboard-asks.css 里的 744px 一致。 */
 const isPhone = () => typeof window === 'undefined' || window.matchMedia('(max-width: 743px)').matches;
 
-/** 没列出来的还有几件：其中几件有截止，已逾期、快到期的点名件数，颜色和截止一样，免得藏在后面没人看见。 */
+/** 没列出来的还有几件：其中几件有截止，已逾期、快到期的点名件数，颜色和截止一样，免得藏在后面没人看见。估的时间过了不算逾期，另说。 */
 function Rest({ asks, className }: { asks: DashboardModel['asks']; className: string }) {
   const { model, now, href } = useDashboard();
   if (asks.length === 0) return null;
-  const dues = asks.map(({ ask }) => askDeadlines(ask, model.tasks).map((d) => dueLabel(d, now))).filter((d) => d.length > 0);
-  const over = dues.filter((d) => d.some((x) => x?.overdue)).length;
-  const soon = dues.filter((d) => d.some((x) => x?.soon)).length - over;
-  const urgent = [over > 0 ? <b className="db-due over">{over} 件已逾期</b> : null, soon > 0 ? <b className="db-due soon">{soon} 件快到期</b> : null].filter((x) => x !== null);
+  const dues = asks.map(({ ask }) => askDeadlines(ask, model.tasks).map((d) => ({ ...dueLabel(d, now), guess: d.estimated === true }))).filter((d) => d.length > 0);
+  const kinds = dues.map((d) => (d.some((x) => x.overdue && !x.guess) ? 'over' : d.some((x) => x.overdue) ? 'past' : d.some((x) => x.soon) ? 'soon' : null));
+  const [over, past, soon] = (['over', 'past', 'soon'] as const).map((k) => kinds.filter((x) => x === k).length) as [number, number, number];
+  const urgent = [over > 0 ? <b className="db-due over">{over} 件已逾期</b> : null, past > 0 ? <b className="db-due soon">{past} 件已过预计的时间</b> : null, soon > 0 ? <b className="db-due soon">{soon} 件快到期</b> : null].filter((x) => x !== null);
   return (
     <li className={`db-more ${className}`}>
       <Link to={href({ view: 'decisions' })}>

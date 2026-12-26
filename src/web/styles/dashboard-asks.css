@@ -100,18 +100,22 @@
 @media (min-width:744px){
   .db-needs>.paper{container-type:inline-size}
   .db-needs .is-line.is-bare .db-need-toggle{display:none}
-  /* 压成一行：项目名、标题、截止、去处；放不下就把项目名和截止放到标题上面一行 */
+  /* 压成一行：项目名、标题、截止、去处；放不下就把项目名和截止放到标题上面一行，项目名太长截短，不折行 */
   .db-needs .db-need.is-line{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto;align-items:center;gap:0 var(--s-3);min-height:48px;padding-block:6px;padding-right:12px}
   .db-needs .is-line :is(.db-need-about,.db-need-advice,.db-need-now,.db-need-kind,.db-need-go:not(:has(a))){display:none}
   .db-needs .is-line .db-need-side{grid-column:2;grid-row:1;flex-direction:row;align-items:center}
   .db-needs .is-line .db-need-toggle[aria-expanded="false"]::after{content:"";position:absolute;inset:0;border-radius:var(--r-sm)}
   .db-needs .is-line h3{margin:0}
+  .db-needs .is-line .db-need-from{flex-wrap:nowrap}
+  .db-needs .is-line .db-need-from>a{min-width:0}
+  .db-needs .is-line .db-need-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .db-needs .is-line .db-need-tags{flex:none;flex-wrap:nowrap}
   .db-needs .is-line.is-bare h3{display:block}
   @container (min-width:860px){
     .db-needs .is-line .db-need-main{display:grid;grid-template-columns:9em minmax(0,1fr) auto;align-items:baseline;gap:0 var(--s-3)}
     .db-needs .is-line .db-need-from{display:contents}
-    .db-needs .is-line .db-need-from>a{grid-column:1;grid-row:1;overflow:hidden;font-size:var(--fs-xs);font-weight:560;text-overflow:ellipsis;white-space:nowrap}
-    .db-needs .is-line .db-need-tags{grid-column:3;grid-row:1;flex-wrap:nowrap;font-size:var(--fs-xs)}
+    .db-needs .is-line .db-need-from>a{grid-column:1;grid-row:1;font-size:var(--fs-xs);font-weight:560}
+    .db-needs .is-line .db-need-tags{grid-column:3;grid-row:1;font-size:var(--fs-xs)}
     .db-needs .is-line h3{grid-column:2;grid-row:1}
   }
 }
@@ -123,6 +127,4 @@
 html[data-input="touch"] .db-need-toggle{min-height:44px}
 html[data-input="touch"] .db-need :is(.db-links a,.ds-tell a,.ds-fact dd a){display:inline-flex;align-items:center;min-height:44px}
 html[data-input="touch"] .db-need .ds-fact{align-items:center}
-/* 排在一行里的项目名太长要截短，下面撑开的点击区域会一起被裁掉，改用行高撑 */
-@container (min-width:860px){html[data-input="touch"] .db-needs .is-line .db-need-from>a{line-height:44px}}
 html[data-input="touch"] .db-need-from a::after{content:"";position:absolute;left:50%;top:50%;width:max(100%, 44px);height:44px;transform:translate(-50%, -50%)}

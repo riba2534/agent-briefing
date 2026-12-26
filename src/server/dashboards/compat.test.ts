@@ -206,6 +206,28 @@ describe('网站升级：库里的账是上一版程序记的', () => {
     expect((await view(t, alice)).unread).toEqual({ tasks: ['copy'] });
   });
 
+  it('升级时本人还没看到最新一次：早就在的效果验证对谁都不算新', async () => {
+    for (const raw of [AHEAD, LEGACY]) {
+      const { t, alice } = await upgraded(raw);
+      t.deps.db.run('UPDATE dashboard_reads SET revision = 1');
+      await publishSnapshot(t, alice, 2, '02:20', edited({ ...clone(AHEAD) }, 'tasks', 'copy', { state: 'done' }));
+      expect((await view(t, alice)).unread).not.toHaveProperty('verifications');
+    }
+  });
+
+  it('回滚期间核对过的时间算数：换回来以后来源取不到，写的是最近一次核对，不是回滚以前的', async () => {
+    const { t, alice } = await upgraded(AHEAD);
+    await publishSnapshot(t, alice, 2, '02:20', edited(AHEAD, 'tasks', 'copy', { state: 'done' }));
+    // 上一版不认识效果验证：别的节的时间往前走，它的停在 02:20
+    t.deps.db.run(`UPDATE dashboards SET revision = 4, checked_at = '2026-01-15T02:50:00.000Z'`);
+    t.deps.db.run(`UPDATE dashboard_parts SET good_checked_at = '2026-01-15T02:50:00.000Z' WHERE part <> 'verifications' AND good_checked_at IS NOT NULL`);
+    const broken = { ...edited(AHEAD, 'tasks', 'copy', { state: 'done' }), decisions: [], verifications: [] };
+    broken.health.sources[0].state = 'error';
+    await publishSnapshot(t, alice, 4, '02:55', broken);
+    const { fallback } = await view(t, alice);
+    expect([fallback.decisions?.checkedAt, fallback.verifications?.checkedAt]).toEqual(['2026-01-15T02:50:00.000Z', '2026-01-15T02:50:00.000Z']);
+  });
+
   it('升级后的第一份里效果验证真的变了、新加了一条：照常算没看过，没变的不算', async () => {
     const { t, alice } = await upgraded(AHEAD);
     const next = edited(AHEAD, 'verifications', 'v-2019', { state: 'effective' });

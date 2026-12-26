@@ -208,6 +208,15 @@ describe('概览：事情多的时候', () => {
     expect(photo).toMatch(/还有 6 件/);
   });
 
+  it('尾行里估的时间过了不说成逾期', () => {
+    const raw = many(6);
+    for (const d of raw.decisions) delete d.due_at;
+    Object.assign(raw.decisions[4], { priority_rank: 5, due_at: '2026-01-13T09:00:00+08:00', due_basis: 'estimated' });
+    Object.assign(raw.decisions[5], { priority_rank: 6, due_at: '2026-01-13T09:00:00+08:00' });
+    for (const i of [0, 1, 2, 3]) raw.decisions[i].priority_rank = i + 1;
+    expect(text(cut(needs(render(state(raw))), 'db-more-needs', '</li>'))).toContain('还有 3 件等你定，其中 2 件有截止（1 件已逾期、1 件已过预计的时间），看全部');
+  });
+
   it('等你定的先后和待决定页一样：快到期的任务不会排到没有截止的待决定后面', () => {
     const raw = many(5);
     for (const d of raw.decisions) delete d.due_at;

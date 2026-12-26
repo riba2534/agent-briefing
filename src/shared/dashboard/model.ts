@@ -91,10 +91,11 @@ export interface AskTarget {
 /**
  * 等你定的一件事：没了结的待决定、等你的任务、快照里没提到的待批方案。target 是去处理的页面，没有就只能在对话里说。
  * 同一件事只有一条：待决定指着的任务、待决定或任务指着的方案，都不再单独列。project_id 是归在哪个项目（见 homeProject）。
+ * covers：同一件事里别的也在等你、没有单独写决定的几份（父项或子项），由这一条代表，不另外列。
  */
 export type Ask = { id: string; project_id: string | null } & (
-  | { kind: 'decision'; entry: DashboardEntry; target: AskTarget | null; /** 同一件事下面别的也在等你、没有单独写决定的几份：由这一条代表，不另外列。 */ covers: DashboardTask[] }
-  | { kind: 'task'; task: DashboardTask; target: AskTarget | null }
+  | { kind: 'decision'; entry: DashboardEntry; target: AskTarget | null; covers: DashboardTask[] }
+  | { kind: 'task'; task: DashboardTask; target: AskTarget | null; covers: DashboardTask[] }
   | { kind: 'plan'; plan: DashboardPendingPage; target: AskTarget }
 );
 
@@ -128,14 +129,18 @@ export function deadlinesOf(x: Deadlines): KindedDeadline[] {
   return out.sort((a, b) => deadlineEnd(a) - deadlineEnd(b));
 }
 
-/** 等你定的一件事的截止：待决定自己没写哪一个、但写了是哪件任务的，那一个用任务的。方案没有截止。 */
+/**
+ * 等你定的一件事的截止。待决定自己没写哪一个、但写了是哪件任务的，那一个用任务的；它还代表别的几份时，同一种取最早的那个：
+ * 不然被代表的那份逾期了，哪里都看不出来。方案没有截止。
+ */
 export function askDeadlines(a: Ask, tasks: ReadonlyMap<string, DashboardTask>): KindedDeadline[] {
   if (a.kind === 'plan') return [];
-  if (a.kind === 'task') return deadlinesOf(a.task);
-  const own = deadlinesOf(a.entry);
-  const task = a.entry.task_id === null ? undefined : tasks.get(a.entry.task_id);
-  const more = task ? deadlinesOf(task).filter((d) => !own.some((o) => o.kind === d.kind)) : [];
-  return more.length === 0 ? own : [...own, ...more].sort((x, y) => deadlineEnd(x) - deadlineEnd(y));
+  const own = deadlinesOf(a.kind === 'task' ? a.task : a.entry);
+  const task = a.kind === 'decision' && a.entry.task_id !== null ? tasks.get(a.entry.task_id) : undefined;
+  const filled = [...own, ...(task ? deadlinesOf(task) : []).filter((d) => !own.some((o) => o.kind === d.kind))];
+  const byEnd = (x: Deadline, y: Deadline) => deadlineEnd(x) - deadlineEnd(y);
+  const all = [...filled, ...a.covers.flatMap(deadlinesOf)].sort(byEnd);
+  return (['decision', 'due'] as const).flatMap((kind) => all.find((d) => d.kind === kind) ?? []).sort(byEnd);
 }
 
 /**
@@ -331,17 +336,35 @@ export function buildModel(
     return out;
   };
 
-  const open = data.decisions.filter(isOpenEntry);
-  const told = new Set(open.flatMap((d) => d.task_id ?? []));
-  // 父子两层说的是同一件事时只列一条：决定指着父项，盖住没有单独决定的子项；下面有一份在问，父项就不再单列
-  const topOf = (t: DashboardTask): DashboardTask | undefined => families.parent.get(t.id);
-  const isAsking = (t: DashboardTask) => told.has(t.id) || t.state === 'needs_you';
-  const isCovered = (t: DashboardTask): boolean => told.has(t.id) || told.has(topOf(t)?.id ?? '') || (families.children.get(t.id) ?? []).some(isAsking);
-  const coveredBy = (id: string | null): DashboardTask[] => (id === null ? [] : (families.children.get(id) ?? []).filter((t) => t.state === 'needs_you' && !told.has(t.id)));
-  const decisions = open.map((entry) => ({ kind: 'decision' as const, id: entry.id, project_id: homeOf(entry), entry, target: askTarget(entry, refs, pending), covers: coveredBy(entry.task_id) }));
+  const open = data.decisions.filter(isOpenEntry).map((entry) => ({ entry, target: askTarget(entry, refs, pending) }));
+  // 有决定的任务不再单列，哪怕那一页你已经处理过、等 Agent 更新
+  const told = new Set(open.flatMap((d) => d.entry.task_id ?? []));
+  // 还等着你的决定才能代表同一件事里别的几份：处理过的只代表它自己那份，不能让还在等的跟着消失
+  const live = new Set(open.flatMap((d) => (d.target?.answered ? [] : (d.entry.task_id ?? []))));
+  const partsOf = (t: DashboardTask): readonly DashboardTask[] => families.children.get(t.id) ?? [];
+  const isMute = (t: DashboardTask) => t.state === 'needs_you' && !told.has(t.id);
+  const isAsking = (t: DashboardTask) => live.has(t.id) || isMute(t);
+  // 父子两层说的是同一件事时只列一条：决定指着父项，代表没有单独决定的子项；下面有一份在问，父项就由最先的那份代表
+  const isCovered = (t: DashboardTask): boolean => live.has(families.parent.get(t.id)?.id ?? '') || partsOf(t).some(isAsking);
+  const coversOf = (t: DashboardTask | undefined): DashboardTask[] => {
+    if (!t) return [];
+    const top = families.parent.get(t.id);
+    return [...partsOf(t).filter(isMute), ...(top && isMute(top) && partsOf(top).find(isAsking) === t ? [top] : [])];
+  };
+  // 一件任务有几条决定时，由最先的那条代表
+  const speaker = new Map<string, string>();
+  for (const { entry, target } of open) if (entry.task_id !== null && !target?.answered && !speaker.has(entry.task_id)) speaker.set(entry.task_id, entry.id);
+  const decisions = open.map(({ entry, target }) => ({
+    kind: 'decision' as const,
+    id: entry.id,
+    project_id: homeOf(entry),
+    entry,
+    target,
+    covers: entry.task_id !== null && speaker.get(entry.task_id) === entry.id ? coversOf(tasks.get(entry.task_id)) : [],
+  }));
   const mine = data.tasks
-    .filter((t) => t.state === 'needs_you' && !isCovered(t))
-    .map((task) => ({ kind: 'task' as const, id: task.id, project_id: homeOf(task), task, target: askTarget(task, refs, pending) }));
+    .filter((t) => isMute(t) && !isCovered(t))
+    .map((task) => ({ kind: 'task' as const, id: task.id, project_id: homeOf(task), task, target: askTarget(task, refs, pending), covers: coversOf(task) }));
   const covered = new Set([...decisions, ...mine].flatMap((a) => a.target?.id ?? []));
   const queue = pending.filter((p) => !covered.has(p.id));
 
@@ -378,14 +401,11 @@ export function buildModel(
     const units = list.filter(isUnit);
     for (const t of units) groups[taskGroup(t, tasks)].push(t);
     const own = by.asks.get(id) ?? [];
-    const asks = orderAsks<Ask>(
-      [
-        ...own.filter((a) => !a.target?.answered),
-        ...attached.filter((p) => p.type === 'plan').map((plan): Ask => ({ kind: 'plan', id: plan.id, project_id: id, plan, target: { id: plan.id, answered: false } })),
-      ],
-      (a) => a,
-      tasks,
-    );
+    // 先后等所有项目齐了一起排，见下面
+    const asks: Ask[] = [
+      ...own.filter((a) => !a.target?.answered),
+      ...attached.filter((p) => p.type === 'plan').map((plan): Ask => ({ kind: 'plan', id: plan.id, project_id: id, plan, target: { id: plan.id, answered: false } })),
+    ];
     const related = {
       tasks: id === null ? [] : sharedTasks.filter((t) => t.also!.includes(id) && homeOf(t) !== id),
       asks: id === null ? [] : sharedAsks.filter((a) => alsoOf(a).includes(id) && a.project_id !== id),
@@ -420,6 +440,14 @@ export function buildModel(
   const loose = make(null, null);
   const any = [loose.tasks, loose.events, loose.asks, loose.answered, loose.reports, loose.commitments, loose.agenda, loose.actions, loose.verifications].some((l) => l.length > 0);
   const all = any ? [...projects, loose] : projects;
+  const asks = orderAsks(
+    all.flatMap((project) => project.asks.map((ask) => ({ ask, project }))),
+    (x) => x.ask,
+    tasks,
+  );
+  // 各项目里的先后照总的来，两处不会一处在前一处在后
+  for (const p of all) p.asks = [];
+  for (const { ask, project } of asks) project.asks.push(ask);
   const askByTask = new Map<string, Ask>();
   for (const a of all.flatMap((p) => [...p.asks, ...p.answered])) {
     const task = a.kind === 'decision' ? a.entry.task_id : a.kind === 'task' ? a.id : null;
@@ -432,11 +460,7 @@ export function buildModel(
     tasks,
     families,
     headings: new Set(data.tasks.filter((t) => !isUnit(t)).map((t) => t.id)),
-    asks: orderAsks(
-      all.flatMap((project) => project.asks.map((ask) => ({ ask, project }))),
-      (x) => x.ask,
-      tasks,
-    ),
+    asks,
     askByTask,
     totals: {
       needsYou: sum((p) => p.asks.length),

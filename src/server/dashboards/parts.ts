@@ -54,8 +54,8 @@ export function trackChange(db: Db, dashboardId: string, snapshot: DashboardData
   if (revision > 1 && ledgerMark(db, dashboardId) !== markOf(revision - 1)) recount(db, dashboardId, revision);
   const late = revision > 1 ? unrecorded(db, dashboardId) : [];
   for (const section of DASHBOARD_SECTIONS) {
-    // 网站后来才认识的一节第一次有内容：算成上一次变化就在的，看过的人不会突然多出一批「新」
-    upsertItems(db, dashboardId, section, snapshot[section], late.includes(section) ? revision - 1 : revision);
+    // 网站后来才认识的一节第一次有内容：算成一直就在的，谁都不会突然多出一批「新」
+    upsertItems(db, dashboardId, section, snapshot[section], late.includes(section) ? 0 : revision);
     // 动态是历史，从快照里消失了也留着
     if (section === 'events' || !isGood(snapshot, section)) continue;
     db.run(
@@ -123,16 +123,18 @@ function recount(db: Db, dashboardId: string, revision: number): void {
       JSON.stringify(previous[section].map((x) => x.id)),
     );
     if (previous[section].length === 0) continue;
-    upsertItems(db, dashboardId, section, previous[section], revision - 1, true);
+    upsertItems(db, dashboardId, section, previous[section], 0, true);
     // hash 留空：这一节还没有按现在的样子发给过网页，接着记这一份时一定算变了
     db.run(
       `INSERT INTO dashboard_parts (dashboard_id, part, hash, changed_revision, good_checked_at, good_data) VALUES (?, ?, '', ?, ?, ?)
-       ON CONFLICT (dashboard_id, part) DO UPDATE SET good_data = excluded.good_data WHERE good_data IS NOT excluded.good_data`,
+       ON CONFLICT (dashboard_id, part) DO UPDATE SET good_data = excluded.good_data, good_checked_at = COALESCE(?, good_checked_at)`,
       dashboardId,
       section,
       revision,
       row.checked_at,
       JSON.stringify(previous[section]),
+      // 上一版程序不认识的节，核对时间没跟着走；上一份里来源不正常的不算核对过
+      isGood(previous, section) ? row.checked_at : null,
     );
   }
 }

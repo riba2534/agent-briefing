@@ -864,6 +864,7 @@ test('每个文字字段都写到上限（中文长句、不带空格的英文�
   const max: Record<string, number> = {
     title: 120, name: 120, summary: 200, next: 200, detail: 200, recommendation: 200, impact: 200, authority: 200, object: 120, waiting_for: 200, label: 120, value: 200,
     stage: 200, owner: 200, actor: 200, kind: 40, state: 40,
+    question: 200, reason: 200, previous_recommendation: 200, change_reason: 200, last_result: 200, can_prepare: 200,
   };
   const fill = (v: unknown, unit: string, path = ''): void => {
     if (typeof v !== 'object' || v === null) return;
@@ -874,7 +875,8 @@ test('每个文字字段都写到上限（中文长句、不带空格的英文�
       else fill(x, unit, `${path}.${k}`);
     }
   };
-  for (const unit of ['很长的说法', 'Supercalifragilistic']) {
+  // 大写的宽字母：窄的小写词刚好放得下的地方，它会撑出去
+  for (const unit of ['很长的说法', 'WMSUPERCALIFRAGILISTIC']) {
     const data = snapshot();
     fill(data, unit);
     data.health.issues = [unit.repeat(20)];

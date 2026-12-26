@@ -290,6 +290,14 @@ describe('效果验证', () => {
     expect(text(html)).not.toMatch(/00:00|已经过了|已过/);
   });
 
+  it('由别处一条决定代表的「等你」：任务行写明在哪定，卡片收着也写还代表几份', () => {
+    const tasks = [...TASKS.filter((t) => t.id !== 'cover'), { id: 'cover', parent_id: 'album', project_id: 'photo', title: '选封面', state: 'needs_you' }, { id: 'paper', parent_id: 'album', project_id: 'photo', title: '选纸', state: 'needs_you' }];
+    const d = data({ tasks, decisions: [{ id: 'd', project_id: 'photo', task_id: 'album', title: '相册怎么收尾' }] });
+    const cover = item(render(<TasksView />, d, { search: '?view=tasks' }), 'data-task="cover"');
+    expect(text(cover)).toContain('要你定的在「等你定」里，件数算在那边：相册怎么收尾');
+    expect(text(item(render(<ProjectDetail />, d, { search: '?project=photo' }), 'data-ask="d"'))).toContain('连同「选封面」「选纸」一起等你');
+  });
+
   it('没有效果的要看得到下一步怎么办；有效的不用', () => {
     const v = (id: string, state: string) => ({ id, title: id, state, summary: '首屏 2.1 秒。', next: `${id} 接着换图片格式` });
     const html = text(render(<ScheduleView />, data({ verifications: [v('甲', 'not_effective'), v('乙', 'effective')] })));

@@ -270,6 +270,43 @@ describe('父子任务', () => {
     expect(top.asks.map((x) => [x.ask.id, x.ask.kind === 'decision' && ids(x.ask.covers)])).toEqual([['d', ['one', 'two']]]);
   });
 
+  it('一条代表了别的几份：它们的截止也算它的，逾期的不会因为被代表就排到后面', () => {
+    const far = Array.from({ length: 3 }, (_, i) => ({ id: `x${i}`, title: `x${i}`, project_id: 'p', due_at: '2026-03-01T10:00:00+08:00' }));
+    const due = (m: ReturnType<typeof model>, id: string) => askDeadlines(m.asks.find((x) => x.ask.id === id)!.ask, m.tasks).map((d) => [d.kind, d.at.slice(0, 10)]);
+    // 决定指着父项，下面一份昨天就该定了
+    const child = { ...t('one', 'needs_you', { parent_id: 'top' }), decision_due_at: '2026-01-14T10:00:00+08:00' };
+    const top = model({ ...quiet, tasks: [t('top', 'needs_you'), child], decisions: [...far, { id: 'd', title: '整件怎么定', project_id: 'p', task_id: 'top' }] });
+    expect([top.asks[0]!.ask.id, due(top, 'd')]).toEqual(['d', [['decision', '2026-01-14']]]);
+    // 决定自己写了更晚的，取早的那个
+    const own = model({ ...quiet, tasks: [t('top', 'needs_you'), child], decisions: [{ id: 'd', title: '整件怎么定', project_id: 'p', task_id: 'top', decision_due_at: '2026-01-20T10:00:00+08:00' }] });
+    expect(due(own, 'd')).toEqual([['decision', '2026-01-14']]);
+    // 反过来：下面一份在问，父项的截止算它的，只算一次
+    const parts = model({ ...quiet, tasks: [{ ...t('top', 'needs_you'), due_at: '2026-01-14T10:00:00+08:00' }, t('one', 'needs_you', { parent_id: 'top' }), t('two', 'needs_you', { parent_id: 'top' })], decisions: far });
+    expect([parts.asks.map((x) => x.ask.id), due(parts, 'one'), due(parts, 'two')]).toEqual([['one', 'x0', 'x1', 'x2', 'two'], [['due', '2026-01-14']], []]);
+  });
+
+  it('你处理过、等更新的那一条只代表它自己的任务：父项、下面别的几份还在等你的照样列出来', () => {
+    const page: DashboardPageRef = { id: 'pg_1', slug: 'plan', title: '方案', type: 'plan', status: 'reviewed' };
+    const asks = (task_id: string) =>
+      buildModel(normalizeSnapshot(base({ ...quiet, tasks: [t('top', 'needs_you'), t('one', 'needs_you', { parent_id: 'top' })], decisions: [{ id: 'd', title: '定哪个', project_id: 'p', task_id, page: 'plan' }] })), { plan: page }).asks.map((x) => x.ask.id);
+    expect(asks('one')).toEqual(['top']);
+    expect(asks('top')).toEqual(['one']);
+  });
+
+  it('项目里的先后和总的一列一样', () => {
+    const m = model({
+      ...quiet,
+      projects: [{ id: 'p', name: '一' }, { id: 'q', name: '二' }],
+      tasks: [],
+      decisions: [
+        { id: 'r1', title: 'r1', project_id: 'p', priority_rank: 1 },
+        { id: 'r2', title: 'r2', project_id: 'q', priority_rank: 2, due_at: '2026-01-16T10:00:00+08:00' },
+        { id: 'x', title: 'x', project_id: 'p', due_at: '2026-01-18T10:00:00+08:00' },
+      ],
+    });
+    expect([m.asks.map((x) => x.ask.id), ids(m.byId.get('p')!.asks)]).toEqual([['r1', 'r2', 'x'], ['r1', 'x']]);
+  });
+
   it('父项自己在等你、下面没有一份在问：仍然单独算一件；父项结了、子项还在等你也不丢', () => {
     const alone = model({ ...quiet, tasks: [t('top', 'needs_you'), t('one', 'running', { parent_id: 'top' })] });
     expect([alone.asks.map((x) => x.ask.id), alone.headings.size, alone.totals]).toEqual([['top'], 0, { needsYou: 1, active: 1, blocked: 0, waiting: 0 }]);
