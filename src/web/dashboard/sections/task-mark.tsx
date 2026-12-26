@@ -23,8 +23,8 @@ export function DeadlineMarks({ deadlines }: { deadlines: readonly KindedDeadlin
   if (deadlines.length === 0) return null;
   return (
     <span className="ds-dues">
-      {deadlines.map((d) => (
-        <DeadlineMark key={d.kind} deadline={d} />
+      {deadlines.map((d, i) => (
+        <DeadlineMark key={i} deadline={d} />
       ))}
     </span>
   );

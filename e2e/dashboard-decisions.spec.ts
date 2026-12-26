@@ -70,7 +70,7 @@ test('一件写全了的：第一行有重点和两个截止，早的在前；�
   await expect(row).toContainText('影响现在删能立刻腾出 400 GB');
   await expect(row).toContainText('现状新硬盘已有一份，旧硬盘快满了。');
   await expect(row).toContainText('在和 Agent 的对话里告诉它');
-  for (const hidden of ['归档 2020 年以后的照片', '核对照片总数', '抽查记录', '硬盘清单', '你说过删东西之前都要问你', '下次核对']) await expect(row, hidden).not.toContainText(hidden);
+  for (const hidden of ['归档 2020 年以后的照片', '抽查记录', '硬盘清单', '你说过删东西之前都要问你', '下次核对']) await expect(row, hidden).not.toContainText(hidden);
   await sound(page, '收着');
 
   await press(touch, toggle(row));

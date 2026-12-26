@@ -130,8 +130,8 @@ export function deadlinesOf(x: Deadlines): KindedDeadline[] {
 }
 
 /**
- * 等你定的一件事的截止。待决定自己没写哪一个、但写了是哪件任务的，那一个用任务的；它还代表别的几份时，同一种取最早的那个：
- * 不然被代表的那份逾期了，哪里都看不出来。方案没有截止。
+ * 等你定的一件事的截止，早的在前。待决定自己没写哪一个、但写了是哪件任务的，那一个用任务的；它还代表别的几份时，同一种取最早的那个：
+ * 不然被代表的那份逾期了，哪里都看不出来。估的比来源写明的还早时两个都留，真逾期不能被「预计」盖掉。方案没有截止。
  */
 export function askDeadlines(a: Ask, tasks: ReadonlyMap<string, DashboardTask>): KindedDeadline[] {
   if (a.kind === 'plan') return [];
@@ -140,7 +140,14 @@ export function askDeadlines(a: Ask, tasks: ReadonlyMap<string, DashboardTask>):
   const filled = [...own, ...(task ? deadlinesOf(task) : []).filter((d) => !own.some((o) => o.kind === d.kind))];
   const byEnd = (x: Deadline, y: Deadline) => deadlineEnd(x) - deadlineEnd(y);
   const all = [...filled, ...a.covers.flatMap(deadlinesOf)].sort(byEnd);
-  return (['decision', 'due'] as const).flatMap((kind) => all.find((d) => d.kind === kind) ?? []).sort(byEnd);
+  return (['decision', 'due'] as const)
+    .flatMap((kind) => {
+      const same = all.filter((d) => d.kind === kind);
+      const stated = same.findIndex((d) => !d.estimated);
+      // 排在写明的那个前面的都是估的，留最早的一个
+      return stated > 0 ? [same[0]!, same[stated]!] : same.slice(0, 1);
+    })
+    .sort(byEnd);
 }
 
 /**

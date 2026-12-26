@@ -285,6 +285,17 @@ describe('父子任务', () => {
     expect([parts.asks.map((x) => x.ask.id), due(parts, 'one'), due(parts, 'two')]).toEqual([['one', 'x0', 'x1', 'x2', 'two'], [['due', '2026-01-14']], []]);
   });
 
+  it('估的更早时，来源写明的那个也留着：真逾期不会被「预计」盖掉；估的更晚就不用再说', () => {
+    const deadlines = (own: Json, part: Json) => {
+      const m = model({ ...quiet, tasks: [t('top', 'needs_you'), t('one', 'needs_you', { parent_id: 'top', ...part })], decisions: [{ id: 'd', title: '整件怎么定', project_id: 'p', task_id: 'top', ...own }] });
+      return askDeadlines(m.asks[0]!.ask, m.tasks).map((d) => [d.kind, d.at.slice(8, 10), d.estimated === true]);
+    };
+    const due = (day: number, estimated = false) => ({ due_at: `2026-01-${day}T10:00:00+08:00`, ...(estimated ? { due_basis: 'estimated' } : {}) });
+    expect(deadlines(due(13), due(10, true))).toEqual([['due', '10', true], ['due', '13', false]]);
+    expect(deadlines(due(10, true), due(13))).toEqual([['due', '10', true], ['due', '13', false]]);
+    expect(deadlines(due(13), due(20, true))).toEqual([['due', '13', false]]);
+  });
+
   it('你处理过、等更新的那一条只代表它自己的任务：父项、下面别的几份还在等你的照样列出来', () => {
     const page: DashboardPageRef = { id: 'pg_1', slug: 'plan', title: '方案', type: 'plan', status: 'reviewed' };
     const asks = (task_id: string) =>

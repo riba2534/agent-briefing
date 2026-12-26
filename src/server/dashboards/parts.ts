@@ -51,7 +51,7 @@ const RULES = sha256Hex(FACT_RULES).slice(0, 16);
 
 /** 内容变了（第 revision 次）：更新每一条和每一节的账。在写事务里、库里那份快照换掉之前调用：账接不上时要拿上一份对账。 */
 export function trackChange(db: Db, dashboardId: string, snapshot: DashboardData, revision: number, checkedAt: string): void {
-  if (revision > 1 && ledgerMark(db, dashboardId) !== markOf(revision - 1)) recount(db, dashboardId, revision);
+  if (revision > 1 && !isLedgerCurrent(db, dashboardId)) recount(db, dashboardId, revision);
   const late = revision > 1 ? unrecorded(db, dashboardId) : [];
   for (const section of DASHBOARD_SECTIONS) {
     // 网站后来才认识的一节第一次有内容：算成一直就在的，谁都不会突然多出一批「新」
@@ -85,19 +85,24 @@ export function trackChange(db: Db, dashboardId: string, snapshot: DashboardData
       sha256Hex(json),
       revision,
       good ? checkedAt : null,
-      part === 'health' ? markOf(revision) : good && part !== 'events' ? json : null,
+      part === 'health' ? markOf(revision, checkedAt) : good && part !== 'events' ? json : null,
     );
   }
 }
 
 /**
- * 账是按哪版规则、记到第几次变化的。写在 health 那一行的 good_data 里：健康状况没有「上次好的内容」，这一列本来空着，
+ * 账是按哪版规则、记到第几次变化、哪次核对的。写在 health 那一行的 good_data 里：健康状况没有「上次好的内容」，这一列本来空着，
  * 上一版程序不读也不会清掉它。对不上说明中间换过程序：网站升级过，或者回滚到上一版、又升级回来。
  */
-const markOf = (revision: number): string => JSON.stringify({ rules: RULES, revision });
+const markOf = (revision: number, checkedAt: string): string => JSON.stringify({ rules: RULES, revision, checked_at: checkedAt });
 
-function ledgerMark(db: Db, dashboardId: string): string | null {
-  return db.get<{ good_data: string | null }>(`SELECT good_data FROM dashboard_parts WHERE dashboard_id = ? AND part = 'health'`, dashboardId)?.good_data ?? null;
+/** 账接不接得上库里现在的这一份。要在这一份换掉、核对时间改掉之前问。 */
+function isLedgerCurrent(db: Db, dashboardId: string): boolean {
+  const now = db.get<{ revision: number; checked_at: string; mark: string | null }>(
+    `SELECT d.revision, d.checked_at, p.good_data AS mark FROM dashboards d LEFT JOIN dashboard_parts p ON p.dashboard_id = d.id AND p.part = 'health' WHERE d.id = ?`,
+    dashboardId,
+  )!;
+  return now.mark === markOf(now.revision, now.checked_at);
 }
 
 /** 账上还没有的节：工作台早就有内容，而这一节是网站后来才认识的，发布方到现在也还没写过。 */
@@ -148,8 +153,10 @@ function changedPartial(db: Db, dashboardId: string, snapshot: DashboardData, pa
   return db.get<{ good_data: string | null }>('SELECT good_data FROM dashboard_parts WHERE dashboard_id = ? AND part = ?', dashboardId, part)?.good_data !== json;
 }
 
-/** 内容没变、又核对了一次：来源正常的几节，「上次好的内容」的核对时间跟着往后走。 */
-export function trackCheck(db: Db, dashboardId: string, snapshot: DashboardData, checkedAt: string): void {
+/** 内容没变、又核对了一次（还是第 revision 次变化）：来源正常的几节，「上次好的内容」的核对时间跟着往后走。在库里的核对时间改掉之前调用。 */
+export function trackCheck(db: Db, dashboardId: string, snapshot: DashboardData, revision: number, checkedAt: string): void {
+  // 账本来就接不上的留着不动，等下次有变化时重记
+  if (isLedgerCurrent(db, dashboardId)) db.run(`UPDATE dashboard_parts SET good_data = ? WHERE dashboard_id = ? AND part = 'health'`, markOf(revision, checkedAt), dashboardId);
   db.run(
     'UPDATE dashboard_parts SET good_checked_at = ? WHERE dashboard_id = ? AND part IN (SELECT value FROM json_each(?))',
     checkedAt,
