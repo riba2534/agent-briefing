@@ -175,8 +175,8 @@ describe('网站升级：库里的账是上一版程序记的', () => {
     ['换了一版指纹规则', (n: number) => ({ rules: 'old', revision: n })],
   ])('%s：账接不上，先重记再比，没变的不算新，变了的照常', async (_how, stale) => {
     const { t, alice } = await upgraded(AHEAD);
+    // 本人只看到第 2 次：第 3 次变的那条还没看，别的早就看过，重记时不能都算成刚变过
     await publishSnapshot(t, alice, 2, '02:20', edited(AHEAD, 'tasks', 'copy', { state: 'done' }));
-    await markRead(t, alice, 3);
     const mark = () => JSON.parse(t.deps.db.get<{ good_data: string }>(`SELECT good_data FROM dashboard_parts WHERE part = 'health'`)!.good_data) as { rules: string; revision: number };
     const now = mark();
     expect(now.revision).toBe(3);
@@ -184,7 +184,7 @@ describe('网站升级：库里的账是上一版程序记的', () => {
     t.deps.db.run(`UPDATE dashboard_parts SET good_data = ? WHERE part = 'health'`, JSON.stringify({ ...was, rules: was.rules === 'keep' ? now.rules : was.rules }));
     t.deps.db.run(`UPDATE dashboard_items SET facts = 'old:' || facts WHERE section <> 'events'`);
     await publishSnapshot(t, alice, 3, '02:30', edited(edited(AHEAD, 'tasks', 'copy', { state: 'done' }), 'decisions', 'font', { question: '正文换不换字体' }));
-    expect((await view(t, alice)).unread).toEqual({ decisions: ['font'] });
+    expect((await view(t, alice)).unread).toEqual({ decisions: ['font'], tasks: ['copy'] });
     expect(mark()).toEqual({ rules: now.rules, revision: 4 });
   });
 
