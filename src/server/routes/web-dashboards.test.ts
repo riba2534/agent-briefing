@@ -71,14 +71,35 @@ describe('归属和登录', () => {
     expect((await view(t, bob)).read).toBeNull();
   });
 
-  it('空间对象带上工作台；没有工作台的空间和以前一样', async () => {
+  it('空间对象带上工作台和发没发过快照，先建的在前；没有工作台的空间和以前一样', async () => {
     const { t, alice } = await setup();
     const space = async () => (await call(webRequest(t, alice.auth, 'GET', `/api/web/spaces/${alice.space.id}`))).body.space as SpaceDTO;
     expect(await space()).not.toHaveProperty('dashboards');
+    // 只存了模板：打开是空页
+    const made = await call(webRequest(t, alice.auth, 'POST', `/api/web/spaces/${alice.space.id}/dashboards/home/templates`, { html: '<p>照片</p>', css: '', js: '' }));
+    expect(made.status).toBe(201);
+    expect((await space()).dashboards).toEqual([{ slug: 'home', hasSnapshot: false }]);
+    t.clock.now = new Date(t.clock.now.getTime() + 1000);
     await publishSnapshot(t, alice, 0, '02:00', clone(MINIMAL_SNAPSHOT));
-    expect((await space()).dashboards).toEqual([{ slug: SLUG }]);
+    const both = [{ slug: 'home', hasSnapshot: false }, { slug: SLUG, hasSnapshot: true }];
+    expect((await space()).dashboards).toEqual(both);
     const list = (await call(webRequest(t, alice.auth, 'GET', '/api/web/spaces'))).body.items as SpaceDTO[];
-    expect(list.map((s) => s.dashboards)).toEqual([[{ slug: SLUG }]]);
+    expect(list.map((s) => s.dashboards)).toEqual([both]);
+  });
+
+  it('空间对象：只有自己的工作台；别人的空间和不存在的空间、未登录，响应分不出那里有没有工作台', async () => {
+    const { t, alice, bob } = await setup();
+    await publishSnapshot(t, alice, 0, '02:00', clone(MINIMAL_SNAPSHOT));
+    const ask = async (auth: Actor['auth'] | null, id: string) => {
+      const res = await webRequest(t, auth, 'GET', `/api/web/spaces/${id}`);
+      return [res.status, await res.text()];
+    };
+    const theirs = await ask(bob.auth, alice.space.id);
+    expect(theirs[0]).toBe(404);
+    expect(theirs).toEqual(await ask(bob.auth, 'sp_0000000000000000'));
+    expect(await ask(null, alice.space.id)).toEqual(await ask(null, 'sp_0000000000000000'));
+    const mine = (await call(webRequest(t, bob.auth, 'GET', '/api/web/spaces'))).body.items as SpaceDTO[];
+    expect(mine.map((s) => [s.id, s.dashboards])).toEqual([[bob.space.id, undefined]]);
   });
 });
 
@@ -140,6 +161,15 @@ describe('网页数据', () => {
       ['garden-sensor', 'plan', null],
     ]);
     expect(REPORT_SLUG in v.refs).toBe(false);
+  });
+
+  it('refs：效果验证的链接也算，照样只给本空间的', async () => {
+    const { t, alice, bob } = await setup();
+    const mine = (await publish(t, alice.key.secret, REPORT_MD)).page;
+    const theirs = (await publish(t, bob.key.secret, withSlug(EXAMPLE_MD, 'bob-plan'))).page;
+    const verifications = [entry('v', { links: [{ label: '汇报', page: REPORT_SLUG }], evidence: [{ label: '别人的', page: 'bob-plan' }, { label: '别人的', page: theirs.id }] })];
+    await publishSnapshot(t, alice, 0, '02:00', snapshot({ verifications }));
+    expect((await view(t, alice)).refs).toEqual({ [REPORT_SLUG]: { id: mine.id, slug: REPORT_SLUG, title: mine.title, type: 'report', status: 'pending' } });
   });
 
   it('发快照不动模板，换模板不动快照的 revision 和更新时间，标已读两样都不动', async () => {
@@ -427,6 +457,15 @@ describe('已读', () => {
     expect((await view(t, alice)).unread).toEqual({ decisions: ['d1'], tasks: ['a', 'c'] });
     await publishSnapshot(t, alice, 3, '02:30', snapshot({ ...rest, tasks: [task('a')] }));
     expect((await view(t, alice)).unread).toEqual({ decisions: ['d1'], tasks: ['a'] });
+  });
+
+  it('截止的时间没变，从估的变成写明的、从有钟点变成只有日期：重新算没看过；把默认的说法补写出来不算', async () => {
+    const { t, alice } = await setup();
+    const due = { due_at: '2026-01-31T00:00:00+08:00' };
+    await publishSnapshot(t, alice, 0, '02:00', snapshot({ tasks: [task('a', { ...due, due_basis: 'estimated' }), task('b', due), task('c', due)], decisions: [entry('d', due)] }));
+    await markRead(t, alice, 1);
+    await publishSnapshot(t, alice, 1, '02:10', snapshot({ tasks: [task('a', { ...due, due_basis: 'stated' }), task('b', { ...due, due_precision: 'day' }), task('c', { ...due, due_precision: 'minute', due_basis: 'stated' })], decisions: [entry('d', { ...due, due_precision: 'day' })] }));
+    expect((await view(t, alice)).unread).toEqual({ decisions: ['d'], tasks: ['a', 'b'] });
   });
 
   it('标已读不影响任何页面的批阅状态', async () => {

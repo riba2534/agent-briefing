@@ -1,27 +1,28 @@
 /**
- * 工作台页面（/s/:spaceId/dashboard/:slug）：页头（多久前核对、有没有新变化、「都看过了」、自定义视图）› 分块导航 › 当前这一块。
+ * 工作台页面（/s/:spaceId/dashboard/:slug）：页头（去待处理、全部页面、历史看板；多久前核对、有没有新变化、「都看过了」、自定义视图）› 分块导航 › 当前这一块。
  * 数据由 useDashboardFeed 每 20 秒增量更新；这里只负责把它放进 context、换块、提示，不改快照里的任何东西。
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
-import { buildModel, isDashboardStale } from '../../shared/dashboard/model';
+import { buildModel, homeProject, isDashboardStale } from '../../shared/dashboard/model';
 import { bjDateTime, bjRelative, elapsedText, spaced } from '../../shared/dashboard/time';
-import type { DashboardSection } from '../../shared/dashboard/types';
+import type { DashboardEntry, DashboardSection, DashboardTask } from '../../shared/dashboard/types';
 import type { SpaceDTO } from '../../shared/web-api';
 import { errorMessage } from '../api';
 import { AppShell } from '../components/AppShell';
 import { useApiGet, usePageTitle } from '../components/hooks';
 import { IconAlert, IconArrowUp, IconCheck, IconClock, IconClose, IconDashboard } from '../components/icons';
 import { EmptyState, LoadError, Loading, SpaceNotReady } from '../components/StateViews';
-import { boardHref } from '../pages/lib/space-view';
+import { allPagesHref, boardHref, boardName, spaceHref } from '../pages/lib/space-view';
 import { useSession } from '../session';
 import { useToast } from '../ui/toast';
-import { changedItems, foldChanges } from './changes';
+import { changedItems, foldChanges, type ItemIds } from './changes';
 import { DashboardProvider, useDashboard, type DashboardContextValue, type DashboardState } from './context';
 import { DashboardNav } from './DashboardNav';
 import { isNoDashboard, useDashboardFeed, useServerNow } from './data';
 import { dashboardName } from './name';
-import { CHANGES_ID, Overview } from './Overview';
+import { Overview } from './Overview';
+import { CHANGES_ID } from './overview/Changes';
 import { HoldScroll, useTabScroll } from './scroll';
 import { ActionsView } from './sections/ActionsView';
 import { DecisionsView } from './sections/DecisionsView';
@@ -52,13 +53,26 @@ function Dashboard({ spaceId, slug }: { spaceId: string; slug: string }) {
   usePageTitle(spaceData ? `${title} · ${spaceData.name}` : title);
 
   if (!spaceData) return <SpaceNotReady error={space.error} onRetry={space.reload} />;
+  // 打不开时停在这里，给去别处的入口，不自动跳回空间：空间默认就落在工作台，会来回跳
+  const exits = (
+    <>
+      <Link className="btn" to={allPagesHref(spaceId)}>
+        全部页面
+      </Link>
+      <Link className="btn" to={boardHref(spaceId)}>
+        {boardName(spaceData.dashboards)}
+      </Link>
+    </>
+  );
   let body: ReactNode;
-  if (state && now) body = <DashboardView spaceId={spaceId} state={state} now={now} error={error} onRefresh={refresh} onMarkRead={markRead} />;
-  else if (isNoDashboard(error)) body = <NoDashboard />;
+  if (state && now) {
+    body = <DashboardView spaceId={spaceId} dashboards={spaceData.dashboards} state={state} now={now} error={error} onRefresh={refresh} onMarkRead={markRead} />;
+  } else if (isNoDashboard(error)) body = <NoDashboard exits={exits} />;
   else if (error) {
     body = (
       <div className="page-pad">
         <LoadError error={error} onRetry={refresh} />
+        <div className="db-exits">{exits}</div>
       </div>
     );
   } else body = <Loading block />;
@@ -66,7 +80,7 @@ function Dashboard({ spaceId, slug }: { spaceId: string; slug: string }) {
 }
 
 /** 还没有工作台：说清怎么才会有。页面照常每 20 秒看一次，发来了就自己出现。 */
-export function NoDashboard() {
+export function NoDashboard({ exits }: { exits?: ReactNode }) {
   const { publicUrl } = useSession();
   return (
     <div className="page-pad">
@@ -75,9 +89,12 @@ export function NoDashboard() {
         icon={<IconDashboard />}
         title="这里还没有工作台"
         actions={
-          <a className="btn" href={`${publicUrl}/agent-guide.md#dashboard`} target="_blank" rel="noreferrer">
-            看说明文档
-          </a>
+          <>
+            <a className="btn" href={`${publicUrl}/agent-guide.md#dashboard`} target="_blank" rel="noreferrer">
+              看说明文档
+            </a>
+            {exits}
+          </>
         }
       >
         Agent 发来第一份快照，工作台就会出现在这里，不用刷新。把说明文档发给它，它就知道怎么发。
@@ -111,6 +128,8 @@ function Section({ tab }: { tab: Exclude<DashboardTab, 'custom'> }) {
 
 export interface DashboardViewProps {
   spaceId: string;
+  /** 空间里的工作台（SpaceDTO.dashboards）：决定看板在这个空间里叫什么。 */
+  dashboards?: SpaceDTO['dashboards'];
   state: DashboardState;
   now: Date;
   /** 最近一次取数没成功的原因；这时显示的是上一次取到的内容。 */
@@ -120,7 +139,7 @@ export interface DashboardViewProps {
 }
 
 /** 有数据之后的整页。 */
-export function DashboardView({ spaceId, state, now, error, onRefresh, onMarkRead }: DashboardViewProps) {
+export function DashboardView({ spaceId, dashboards, state, now, error, onRefresh, onMarkRead }: DashboardViewProps) {
   const { slug } = state;
   const { search } = useLocation();
   const navigate = useNavigate();
@@ -143,7 +162,8 @@ export function DashboardView({ spaceId, state, now, error, onRefresh, onMarkRea
       stale,
       query,
       href,
-      setQuery: (patch) => navigate(href({ ...query, ...patch }), { replace: true }),
+      // 在地址栏现在的条件上改，不用这次渲染时的 query：连着换两个条件时地址先变、页面后画，用旧的会把前一个冲掉
+      setQuery: (patch) => navigate(href({ ...parseDashboardQuery(window.location.search), ...patch }), { replace: true }),
       isUnread,
     };
   }, [spaceId, slug, state, model, now, stale, query, navigate, isUnread]);
@@ -164,8 +184,10 @@ export function DashboardView({ spaceId, state, now, error, onRefresh, onMarkRea
   // 打开之后、或上次点提示之后又来的变化。从「还没发过快照」到第一份，不算变化
   const [baseline, setBaseline] = useState(state);
   if (baseline.revision === 0 && state.revision > 0) setBaseline(state);
-  const arrived = useMemo(() => foldChanges(state.data, changedItems(baseline.data, state.data)).length, [baseline, state.data]);
-  const unread = useMemo(() => foldChanges(state.data, state.unread).length, [state.data, state.unread]);
+  const [arrived, unread] = useMemo(() => {
+    const count = (ids: ItemIds) => foldChanges(state.data, ids, (x: DashboardTask | DashboardEntry) => homeProject(x, model)).length;
+    return [count(changedItems(baseline.data, state.data)), count(state.unread)];
+  }, [baseline, state.data, state.unread, model]);
 
   const content = useRef<HTMLDivElement>(null);
   const key = `${spaceId}/${slug}/${shown}/${shown === 'project' ? query.project : ''}`;
@@ -218,7 +240,22 @@ export function DashboardView({ spaceId, state, now, error, onRefresh, onMarkRea
       <div className="db-page">
         <header className="db-head">
           <div className="db-head-text">
-            <h1>{dashboardName(slug)}</h1>
+            <div className="db-head-top">
+              <h1>{dashboardName(slug)}</h1>
+              <nav className="db-head-links" aria-label="空间里的页面">
+                <Link to={spaceHref(spaceId, { kind: 'all' }, 'pending')}>
+                  待处理
+                  {state.pending.length > 0 ? (
+                    <span className="n hot">
+                      {state.pending.length}
+                      <span className="sr-only"> 份</span>
+                    </span>
+                  ) : null}
+                </Link>
+                <Link to={allPagesHref(spaceId)}>全部页面</Link>
+                <Link to={boardHref(spaceId)}>{boardName(state.revision > 0 ? [{ slug }] : dashboards)}</Link>
+              </nav>
+            </div>
             <p className="db-head-meta" ref={meta}>
               {state.checkedAt ? (
                 <span className={stale ? 'is-stale' : undefined} title={`${bjDateTime(state.checkedAt)}（北京时间）`}>
@@ -242,9 +279,6 @@ export function DashboardView({ spaceId, state, now, error, onRefresh, onMarkRea
           </div>
           <div className="db-head-acts">
             <div className="db-head-btns">
-              <Link className="btn sm ghost" to={boardHref(spaceId)}>
-                看板
-              </Link>
               <button type="button" className="btn sm ghost" onClick={() => setManaging(true)}>
                 自定义视图
               </button>

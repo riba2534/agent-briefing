@@ -1,5 +1,7 @@
 import { PAGE_TYPE_NOUN } from '../../../shared/briefing/types';
+import { DEFAULT_DASHBOARD_SLUG } from '../../../shared/dashboard/types';
 import { isPageTypeFilter, type PageListResponse, type PageStatusDTO, type PageTypeFilter, type SpaceDTO } from '../../../shared/web-api';
+import { dashboardPath } from '../../dashboard/url';
 
 /** 空间名称和说明的长度上限（与接口一致）。 */
 export const SPACE_NAME_MAX = 60;
@@ -40,13 +42,50 @@ export function spaceHref(spaceId: string, scope: FolderScope, status: StatusFil
   return `/s/${encodeURIComponent(spaceId)}${qs ? `?${qs}` : ''}`;
 }
 
+/** 「全部页面」写明了参数的地址：不带参数的 /s/:spaceId 可能换到工作台或看板，这个不会，刷新也还是列表。 */
+export function allPagesHref(spaceId: string): string {
+  return `/s/${encodeURIComponent(spaceId)}?status=all`;
+}
+
+/** 空间页里点了要停在列表上的链接：和 spaceHref 一样，只是空间有工作台时，全部页面写明参数。 */
+export function listHref(space: Pick<SpaceDTO, 'id' | 'dashboards'>, scope: FolderScope, status: StatusFilter = 'all', type: PageTypeFilter = 'all'): string {
+  const bare = scope.kind === 'all' && status === 'all' && type === 'all';
+  return bare && homeDashboard(space.dashboards) !== null ? allPagesHref(space.id) : spaceHref(space.id, scope, status, type);
+}
+
 /** 空间的看板：/s/:spaceId/board */
 export function boardHref(spaceId: string): string {
   return `/s/${encodeURIComponent(spaceId)}/board`;
 }
 
 /**
- * 进入空间时要不要落在看板：地址就是 /s/:spaceId（没有目录、状态、类型筛选），并且空间里有事项或展示页。
+ * 空间的日常进度看哪个工作台：发过快照的里面，work-progress 优先，没有就用最早建的那个；一个都没有为 null。
+ * 旧服务端不返回 hasSnapshot，当作发过。
+ */
+export function homeDashboard(dashboards: SpaceDTO['dashboards']): string | null {
+  const ready = (dashboards ?? []).filter((d) => d.hasSnapshot !== false);
+  return (ready.find((d) => d.slug === DEFAULT_DASHBOARD_SLUG) ?? ready[0])?.slug ?? null;
+}
+
+/** 看板的叫法：日常进度已经在工作台上看的空间里，它只留作批阅和历史查询。 */
+export function boardName(dashboards: SpaceDTO['dashboards']): string {
+  return homeDashboard(dashboards) === null ? '看板' : '历史看板';
+}
+
+/**
+ * 打开 /s/:spaceId 时换到哪里；留在页面列表为 null。地址带任何参数都不换。
+ * 有工作台时每次都换到它：空间卡片、空间切换、面包屑都是这个地址，要看列表走 listHref。
+ * 没有工作台时，有事项、展示页的空间换到看板，只在刚进空间（first）时换，之后点「全部页面」照常看列表。
+ */
+export function landingHref(space: Pick<SpaceDTO, 'id' | 'counts' | 'dashboards'>, search: string, first: boolean): string | null {
+  if (new URLSearchParams(search).toString() !== '') return null;
+  const home = homeDashboard(space.dashboards);
+  if (home !== null) return dashboardPath(space.id, home);
+  return first && landsOnBoard(search, space.counts) ? boardHref(space.id) : null;
+}
+
+/**
+ * 没有工作台的空间，进入时要不要落在看板：地址就是 /s/:spaceId（没有目录、状态、类型筛选），并且空间里有事项或展示页。
  * 旧服务端不返回 counts.live，按没有处理（和以前一样落在页面列表）。
  */
 export function landsOnBoard(search: string, counts: Pick<SpaceDTO['counts'], 'live'>): boolean {

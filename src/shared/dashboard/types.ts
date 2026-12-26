@@ -4,6 +4,9 @@
  *
  * 快照只是展示用的数据：里面的文字一律按纯文本显示，链接只认 http(s) 和本空间的页面，看过、刷新都不等于批准。
  * 要机主拍板的事仍然发方案，在原来的批阅页处理；快照里的 decisions 只负责把它们按项目列出来、跳过去。
+ *
+ * 写成 `x?: T` 的是第一版之后加的字段：没写就没有这个键，不补 null。这样旧快照规范化出来和以前逐字相同，
+ * 升级不会让每一节、每一条都算「变了」；没写只表示不知道，界面不推断。
  */
 
 export const DASHBOARD_SCHEMA_VERSION = 1;
@@ -15,8 +18,11 @@ export const DEFAULT_DASHBOARD_SLUG = 'work-progress';
 export const DASHBOARD_STALE_MS = 15 * 60 * 1000;
 
 /** 快照里的几个列表（节）。 */
-export const DASHBOARD_SECTIONS = ['projects', 'tasks', 'events', 'decisions', 'commitments', 'agenda', 'actions'] as const;
+export const DASHBOARD_SECTIONS = ['projects', 'tasks', 'events', 'decisions', 'commitments', 'agenda', 'actions', 'verifications'] as const;
 export type DashboardSection = (typeof DASHBOARD_SECTIONS)[number];
+
+/** 可以整节不写的：第一版之后加的，旧的发布方不知道有它。 */
+export const OPTIONAL_SECTIONS: readonly DashboardSection[] = ['verifications'];
 
 export const SECTION_LABEL: Record<DashboardSection, string> = {
   projects: '项目',
@@ -26,6 +32,7 @@ export const SECTION_LABEL: Record<DashboardSection, string> = {
   commitments: '承诺',
   agenda: '日程',
   actions: '自动代办',
+  verifications: '效果验证',
 };
 
 /** 任务状态。中文说法见 TASK_STATE_LABEL。 */
@@ -51,13 +58,37 @@ export const TASK_STATE_LABEL: Record<TaskState, string> = {
   running: '在做',
   reviewing: '复核中',
   rework: '返工中',
-  waiting: '等外部',
+  waiting: '在等',
   needs_you: '等你',
   paused: '已暂停',
   delivered: '已交付',
   verifying: '验证中',
   done: '已完成',
   canceled: '已取消',
+};
+
+/** 在等的任务等的是谁、是什么。没写就不知道，只说「在等」。 */
+export const WAITING_KINDS = ['owner', 'external', 'date', 'internal'] as const;
+export type WaitingKind = (typeof WAITING_KINDS)[number];
+
+export const WAITING_KIND_LABEL: Record<WaitingKind, string> = { owner: '等你', external: '等别人', date: '等日子', internal: '内部在做' };
+
+/** 截止写到哪一级：day 只有日期，不编钟点，那一天（北京时间）过完才算逾期。 */
+export const DUE_PRECISIONS = ['day', 'minute'] as const;
+export type DuePrecision = (typeof DUE_PRECISIONS)[number];
+
+/** 截止从哪来：来源里写明的，还是发布方估的。 */
+export const DUE_BASES = ['stated', 'estimated'] as const;
+export type DueBasis = (typeof DUE_BASES)[number];
+
+/** 交付以后有没有效果。别的值照收，原样显示。 */
+export const VERIFICATION_LABEL: Record<string, string> = {
+  no_standard: '没写怎么算有效',
+  not_due: '没到时候',
+  due: '该验证了',
+  unknown: '还说不准',
+  effective: '有效',
+  not_effective: '没有效果',
 };
 
 /** 常见的动态种类；别的值照收，显示成「动态」。 */
@@ -113,6 +144,18 @@ interface Linked {
   evidence: DashboardLink[];
 }
 
+/**
+ * 两个截止，各写各的：due_at 是业务上的截止，decision_due_at 是最晚什么时候要本人决定。下次内部复查另写 next_check_at，不能当截止。
+ */
+export interface Deadlines {
+  due_at: string | null;
+  due_precision?: DuePrecision;
+  due_basis?: DueBasis;
+  decision_due_at?: string;
+  decision_due_precision?: DuePrecision;
+  decision_due_basis?: DueBasis;
+}
+
 export interface DashboardProject extends Linked {
   id: string;
   name: string;
@@ -134,7 +177,7 @@ export interface DashboardWaiting {
   since: string | null;
 }
 
-export interface DashboardTask extends Linked {
+export interface DashboardTask extends Linked, Deadlines {
   id: string;
   /** null 表示独立事项，不属于任何项目。 */
   project_id: string | null;
@@ -144,10 +187,23 @@ export interface DashboardTask extends Linked {
   next: string | null;
   owner: string | null;
   updated_at: string | null;
-  due_at: string | null;
   next_check_at: string | null;
   blocked_by: string[];
   waiting_for: DashboardWaiting | null;
+  /** 归在哪一件任务下面：一件事有几份独立交付物时，每份一条，指着同一个父项。 */
+  parent_id?: string;
+  /** 这一份交付物的稳定编号，续办、重开后不变。 */
+  deliverable_id?: string;
+  /** 走到哪一步，一个短词，例如「调研已交回」「待验证」。 */
+  stage?: string;
+  /** 这一份上次交出的成果。 */
+  last_result?: string;
+  /** 在等谁；只在 state 是 waiting 时有意义。 */
+  waiting_kind?: WaitingKind;
+  /** 等的时候自己能先准备什么。 */
+  can_prepare?: string;
+  /** 还和哪些项目有关（项目 id）；只在 project_id 那个项目里计数。 */
+  also?: string[];
 }
 
 export interface DashboardEvent extends Linked {
@@ -161,8 +217,8 @@ export interface DashboardEvent extends Linked {
   detail: string | null;
 }
 
-/** 待决定、承诺、日程、自动代办共用一套字段，各自只用得上其中几个。 */
-export interface DashboardEntry extends Linked {
+/** 待决定、承诺、日程、自动代办、效果验证共用一套字段，各自只用得上其中几个。 */
+export interface DashboardEntry extends Linked, Deadlines {
   id: string;
   project_id: string | null;
   task_id: string | null;
@@ -173,7 +229,6 @@ export interface DashboardEntry extends Linked {
   next: string | null;
   /** 谁做的、谁承诺的。 */
   actor: string | null;
-  due_at: string | null;
   /** 待决定：建议怎么定。 */
   recommendation: string | null;
   /** 待决定：定或不定会怎样。 */
@@ -188,6 +243,21 @@ export interface DashboardEntry extends Linked {
   ends_at: string | null;
   /** 待决定对应的批阅页（slug 或 id）：去那里处理。 */
   page: string | null;
+  /** 待决定：原问题。写了就当标题，title 退成「关于哪件事」。 */
+  question?: string;
+  /** 待决定：为什么这样建议；没有建议时是为什么还给不出、缺什么。 */
+  reason?: string;
+  /** 待决定：建议变过时，上一次建议的是什么、为什么改。 */
+  previous_recommendation?: string;
+  change_reason?: string;
+  /** 下次内部复查，不是截止。 */
+  next_check_at?: string;
+  /** 待决定：先看哪件，从 1 起，小的在前。 */
+  priority_rank?: number;
+  /** 待决定：发布方这一期选出来的重点。 */
+  is_focus?: boolean;
+  /** 还和哪些项目有关（项目 id）；只在 project_id 那个项目里计数。 */
+  also?: string[];
 }
 
 export interface DashboardMetric {
@@ -221,6 +291,7 @@ export interface DashboardItems {
   commitments: DashboardEntry;
   agenda: DashboardEntry;
   actions: DashboardEntry;
+  verifications: DashboardEntry;
 }
 
 export type DashboardLists = { [K in DashboardSection]: DashboardItems[K][] };
@@ -230,12 +301,12 @@ export interface DashboardData extends DashboardLists {
   health: DashboardHealth;
 }
 
-/** 按节增量更新时的键：七个列表加 health。 */
+/** 按节增量更新时的键：各个列表加 health。 */
 export type DashboardPart = DashboardSection | 'health';
 export const DASHBOARD_PARTS: readonly DashboardPart[] = [...DASHBOARD_SECTIONS, 'health'];
 
-/** 待决定、承诺、日程、代办里表示「已经了结」的 state：不再算进等你的事。 */
-const CLOSED_STATES = new Set(['done', 'decided', 'approved', 'rejected', 'resolved', 'closed', 'canceled', 'cancelled', 'archived', 'fulfilled', 'expired']);
+/** 待决定、承诺、日程、代办、验证里表示「已经了结」的 state：不再算进等你的事。 */
+const CLOSED_STATES = new Set(['effective', 'done', 'decided', 'approved', 'rejected', 'resolved', 'closed', 'canceled', 'cancelled', 'archived', 'fulfilled', 'expired']);
 
 export function isOpenEntry(e: Pick<DashboardEntry, 'state'>): boolean {
   return e.state === null || !CLOSED_STATES.has(e.state.toLowerCase());

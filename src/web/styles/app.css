@@ -167,9 +167,9 @@
 .side-link .label,.tree .label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 数字：页面数用浅墨；待批阅数用琥珀点 + 数字 */
 .side-link .count,.tree .count{margin-left:auto;padding-left:6px;color:var(--ink-3);font-size:var(--fs-xs);font-weight:500;font-variant-numeric:tabular-nums}
-/* 待批阅数：琥珀点 + 数字（侧栏、目录树、空间切换菜单、分段控件共用） */
-.side-link .count.hot,.tree .count.hot,.menu-count.hot,.seg .n.hot{display:inline-flex;align-items:center;gap:5px;color:var(--amber-ink);font-weight:650}
-.side-link .count.hot::before,.tree .count.hot::before,.menu-count.hot::before,.seg .n.hot::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 2px var(--amber-weak)}
+/* 待批阅数：琥珀点 + 数字（侧栏、目录树、空间切换菜单、分段控件、工作台页头共用） */
+.side-link .count.hot,.tree .count.hot,.menu-count.hot,.seg .n.hot,.db-head-links .n.hot{display:inline-flex;align-items:center;gap:5px;color:var(--amber-ink);font-weight:650}
+.side-link .count.hot::before,.tree .count.hot::before,.menu-count.hot::before,.seg .n.hot::before,.db-head-links .n.hot::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 2px var(--amber-weak)}
 
 /* 目录树 */
 .tree{display:flex;flex-direction:column;gap:1px}

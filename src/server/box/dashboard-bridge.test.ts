@@ -4,8 +4,10 @@
  */
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { BRIDGE_TYPE, readBridgeRequest, type BridgeRequest } from '../../shared/dashboard/bridge';
+import { allowTarget, BRIDGE_TARGET_KINDS, BRIDGE_TYPE, DASHBOARD_VIEWS, readBridgeRequest, type BridgeRequest, type BridgeTarget } from '../../shared/dashboard/bridge';
 import { bjRelative } from '../../shared/dashboard/time';
+import { normalizeSnapshot } from '../../shared/dashboard/validate';
+import type { DashboardPageRef } from '../../shared/dashboard/web';
 import { dashboardDocument } from './dashboard-document';
 import { rawElements } from './test-html';
 
@@ -328,5 +330,41 @@ describe('桥接脚本：小工具', () => {
     // 刚过去的也写钟点：不重画的话「3 分钟前」会越放越不准
     expect(v.eval("dashboard.time('2026-01-15T09:57:00Z')")).toBe('今天 17:57');
     expect(v.eval("[dashboard.time(null), dashboard.time(''), dashboard.time('不是时间')].join()")).toBe('—,—,—');
+  });
+});
+
+describe('能跳到哪', () => {
+  const link = (id: string) => ({ label: id, url: `https://example.com/${id}` });
+  const data = normalizeSnapshot({
+    projects: [{ id: 'photos', name: '照片归档' }],
+    tasks: [
+      { id: 'copy', title: '搬照片', state: 'running', parent_id: 'gone', deliverable_id: 'recent/copy', also: ['garden'], stage: 'https://example.com/stage', last_result: 'https://example.com/last', can_prepare: 'https://example.com/prepare' },
+    ],
+    decisions: [
+      { id: 'disk', title: '清理旧硬盘', question: 'https://example.com/question', reason: 'https://example.com/reason', previous_recommendation: 'https://example.com/previous', change_reason: 'https://example.com/change', also: ['garden'] },
+    ],
+    verifications: [
+      { id: 'v1', title: '照片都能打开', summary: 'https://example.com/summary', links: [link('links')], evidence: [link('evidence'), { label: '抽查', page: 'check' }, { label: '别人的', page: 'theirs' }] },
+      // 有一条链接不安全：这一条整个丢掉，它的别的链接也不能跳
+      { id: 'v2', title: '坏的', links: [link('dropped'), { label: 'x', url: 'javascript:alert(1)' }] },
+    ],
+  });
+  const refs: Record<string, DashboardPageRef> = { check: { id: 'pg_1', slug: 'check', title: '抽查记录', type: 'report', status: 'reviewed' } };
+  const allowed = (kind: BridgeTarget['kind'], id: string) => allowTarget({ kind, id } as BridgeTarget, data, refs);
+
+  it('效果验证的 links、evidence 里的地址和本空间页面可以跳；解析不到的页面、丢掉的那条不行', () => {
+    expect([allowed('url', 'https://example.com/links'), allowed('url', 'https://example.com/evidence'), allowed('page', 'check')]).toEqual([true, true, true]);
+    expect([allowed('page', 'theirs'), allowed('url', 'https://example.com/dropped'), allowed('url', 'javascript:alert(1)')]).toEqual([false, false, false]);
+  });
+
+  it('后加的字段不会让能跳的变多：文字里写的地址、父项、交付物编号、相关项目、验证的 id 都不是目标', () => {
+    for (const id of ['stage', 'last', 'prepare', 'question', 'reason', 'previous', 'change', 'summary']) expect(allowed('url', `https://example.com/${id}`), id).toBe(false);
+    for (const id of ['gone', 'recent/copy', 'v1', 'disk']) expect(allowed('task', id), id).toBe(false);
+    expect([allowed('project', 'garden'), allowed('project', 'photos'), allowed('task', 'copy')]).toEqual([false, true, true]);
+    // 种类和默认视图的几块也没有多
+    expect(BRIDGE_TARGET_KINDS).toEqual(['project', 'task', 'view', 'page', 'url']);
+    expect(DASHBOARD_VIEWS).toEqual(['overview', 'tasks', 'timeline', 'decisions', 'schedule', 'actions', 'materials', 'health']);
+    expect(readBridgeRequest({ type: BRIDGE_TYPE, op: 'open', target: { kind: 'verification', id: 'v1' } })).toBeNull();
+    expect(readBridgeRequest({ type: BRIDGE_TYPE, op: 'open', target: { kind: 'view', id: 'verifications' } })).toBeNull();
   });
 });

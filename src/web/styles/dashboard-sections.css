@@ -2,7 +2,8 @@
   工作台各块（项目详情、任务、动态、待决定、日程、代办、资料、状态）的样式。颜色只用 base.css 的设计变量。
   版面：一块是标题 + 筛选条 + 按项目（或按天、按类型）分的几组，每组一张白纸，里面一行一条，行之间细分隔线。
   行怎么排看它所在的白纸有多宽（容器查询）：窄的状态和时间在上、正文在下，宽的状态、正文、谁在做、时间各占一列对齐。
-  琥珀色只给「等你」，强调色给「新」和 Agent 的建议，橙字是快到期、该问了、可能不全。
+  琥珀色只给「等你」，强调色给「新」和 Agent 的建议，橙字是快到期、该核对了、可能不全。
+  一件事下面的几份、在等谁、效果验证在 dashboard-tasks.css。
 */
 
 /* ---------- 版面 ---------- */
@@ -46,11 +47,10 @@
 /* ---------- 白纸和行 ---------- */
 .ds-list{margin:0;padding:0;list-style:none;border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-paper);container-type:inline-size}
 .ds-list>li + li{border-top:1px solid var(--hair)}
-.ds-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"state side caret" "main main main" "next next next";align-items:center;gap:6px 10px;padding:12px 14px 8px}
+.ds-row{display:grid;grid-template-columns:fit-content(68%) minmax(0,1fr) auto;grid-template-areas:"state side caret" "main main main" "next next next";align-items:center;gap:6px 10px;padding:12px 14px 8px}
 .ds-row>.ds-state{grid-area:state;display:flex;align-items:center;min-width:0;min-height:22px}
 .ds-row>.ds-main{grid-area:main}
 .ds-row>.ds-next{grid-area:next}
-.ds-row>.ds-facts{grid-area:facts}
 .ds-row>.ds-side{grid-area:side}
 .ds-row>.ds-caret{grid-area:caret}
 .ds-main{display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -88,6 +88,7 @@
 .ds-hold .ds-late,.ds-hold .ds-quiet{font-size:var(--fs-xs);line-height:1.75}
 .ds-next{color:var(--ink-2);font-size:var(--fs-sm);line-height:1.65;overflow-wrap:anywhere}
 .ds-next:not(.is-only){display:none}
+.ds-next.is-only{margin-bottom:5px}
 .ds-row-more{padding:4px 14px 16px}
 .ds-facts{display:grid;align-content:start;gap:8px;margin:0}
 .ds-facts:empty{display:none}
@@ -96,19 +97,11 @@
 .ds-fact dd{min-width:0;max-width:78ch;margin:0;color:var(--ink);white-space:pre-line;overflow-wrap:anywhere}
 .ds-deps{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none}
 .ds-dep{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px}
-.ds-dep .status{font-size:var(--fs-xs)}
 
-/* ---------- 等你定的 ---------- */
-.ds-ask .ds-title{font-size:var(--fs-md)}
-.ds-rec{margin:2px 0;max-width:72ch;color:var(--ink);font-size:var(--fs-base);line-height:1.6;white-space:pre-line;overflow-wrap:anywhere}
-/* 「影响」「任务」「依据」都是两个字，标签列窄一些，和概览上的写法差不多 */
-.ds-ask .ds-fact{grid-template-columns:26px minmax(0,1fr)}
-.ds-row.ds-ask{grid-template-columns:auto minmax(0,1fr);grid-template-areas:"state side" "main main" "facts facts"}
-.ds-ask .ds-facts,.ds-next.is-only{margin-bottom:5px}
+/* ---------- 等你定的（卡片见 dashboard-asks.css） ---------- */
 .ds-tell{color:var(--ink-2);font-size:var(--fs-xs);line-height:1.6}
 .ds-tell a{margin-left:8px;font-weight:560}
 .ds-reports{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:10px 2px 0;color:var(--ink-3);font-size:var(--fs-sm)}
-.ds-group + .ds-reports{margin-top:var(--s-5)}
 
 /* ---------- 动态 ---------- */
 .ds-days{display:flex;flex-direction:column;gap:var(--s-6)}
@@ -201,9 +194,6 @@
   .ds-row>.ds-caret{margin-top:4px}
   .ds-next.is-only{margin:2px 0 0}
   .ds-row>.ds-side{flex-direction:column;flex-wrap:nowrap;align-items:flex-end;justify-content:flex-start;max-width:132px;min-height:22px;padding-top:2px}
-  .ds-row.ds-ask{grid-template-columns:var(--ds-state) minmax(0,1fr) auto;grid-template-areas:"state main side" ". facts side"}
-  .ds-row.ds-ask>.ds-side{gap:8px;max-width:180px;text-align:right}
-  .ds-row.ds-ask>.ds-facts{margin:8px 0 0}
   .ds-row-more{padding:4px 18px 18px calc(18px + var(--ds-state) + 16px)}
   .ds-slot{grid-template-columns:var(--ds-state) minmax(0,1fr);gap:4px 16px;padding:13px 18px 14px}
   .ds-source{grid-template-columns:var(--ds-state) minmax(0,1fr) auto;gap:4px 16px;padding:13px 18px 14px}
@@ -218,15 +208,13 @@
 }
 /* 很宽时谁在做、截止、时间各成一列对齐；下一步、影响和依据挪到右边，省得中间空一大片 */
 @container (min-width:1040px){
-  .ds-row:not(.ds-ask)>.ds-side{display:grid;grid-template-columns:minmax(0,112px) 92px 104px;gap:0 12px;justify-items:end;align-items:baseline;max-width:none}
-  .ds-row:not(.ds-ask)>.ds-side>.ds-owner{grid-column:1;justify-self:start;max-width:100%}
-  .ds-row:not(.ds-ask)>.ds-side>.db-due{grid-column:2;grid-row:1}
-  .ds-row:not(.ds-ask)>.ds-side>.ds-when{grid-column:3;grid-row:1}
+  .ds-row>.ds-side{display:grid;grid-template-columns:minmax(0,112px) 108px 104px;gap:0 12px;justify-items:end;align-items:baseline;max-width:none}
+  .ds-row>.ds-side>.ds-owner{grid-column:1;justify-self:start;max-width:100%}
+  .ds-row>.ds-side>.ds-dues{grid-column:2;grid-row:1}
+  .ds-row>.ds-side>.ds-when{grid-column:3;grid-row:1}
   .ds-row{grid-template-columns:var(--ds-state) minmax(0,1.5fr) minmax(0,1fr) auto 14px;grid-template-areas:"state main next side caret"}
   .ds-row>.ds-next{display:block;padding-top:1px}
   .ds-next-more{display:none}
-  .ds-row.ds-ask{grid-template-columns:var(--ds-state) minmax(0,1.25fr) minmax(0,1fr) 180px;grid-template-areas:"state main facts side"}
-  .ds-row.ds-ask>.ds-facts{margin-top:1px}
 }
 @media (max-width:760px){
   .ds-pd-head{padding:16px 16px 18px;border-radius:var(--r-xl)}

@@ -49,17 +49,21 @@ function pendingReportCounts(db: Db, where: string, param: string): Map<string, 
 }
 
 /** 各空间的工作台，先建的在前。where 限定空间范围（条件里只有一个参数）。 */
-function spaceDashboards(db: Db, where: string, param: string): Map<string, { slug: string }[]> {
-  const out = new Map<string, { slug: string }[]>();
-  for (const r of db.all<{ space_id: string; slug: string }>(`SELECT p.space_id, p.slug FROM dashboards p WHERE ${where} ORDER BY p.created_at, p.id`, param)) {
+function spaceDashboards(db: Db, where: string, param: string): Map<string, NonNullable<SpaceDTO['dashboards']>> {
+  const out = new Map<string, NonNullable<SpaceDTO['dashboards']>>();
+  for (const r of db.all<{ space_id: string; slug: string; revision: number }>(
+    `SELECT p.space_id, p.slug, p.revision FROM dashboards p WHERE ${where} ORDER BY p.created_at, p.id`,
+    param,
+  )) {
+    const dashboard = { slug: r.slug, hasSnapshot: r.revision > 0 };
     const list = out.get(r.space_id);
-    if (list) list.push({ slug: r.slug });
-    else out.set(r.space_id, [{ slug: r.slug }]);
+    if (list) list.push(dashboard);
+    else out.set(r.space_id, [dashboard]);
   }
   return out;
 }
 
-function toSpaceDTO(row: SpaceWithCounts, pendingReports: number, live: LiveCounts | undefined, dashboards: { slug: string }[] | undefined): SpaceDTO {
+function toSpaceDTO(row: SpaceWithCounts, pendingReports: number, live: LiveCounts | undefined, dashboards: SpaceDTO['dashboards']): SpaceDTO {
   return {
     id: row.id,
     name: row.name,

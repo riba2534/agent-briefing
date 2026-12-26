@@ -2,8 +2,8 @@
  * /openapi.json：OpenAPI 3.1 描述 Agent API 的各个接口、Bearer 鉴权和统一的错误格式；页面分方案和汇报两类，
  * Agent 不发新版本时可以写回复和进展（notes）。工作台（dashboards）另有快照和自定义视图的接口，枚举和条数上限取自 shared/dashboard。
  */
-import { DASHBOARD_SCHEMA_VERSION, DASHBOARD_SECTIONS, HEALTH_STATES, TASK_STATES } from '../../shared/dashboard/types';
-import { ID_MAX, LINKS_MAX, SECTION_MAX, TEXT_MAX, TITLE_MAX } from '../../shared/dashboard/validate';
+import { DASHBOARD_SCHEMA_VERSION, DASHBOARD_SECTIONS, DUE_BASES, DUE_PRECISIONS, HEALTH_STATES, OPTIONAL_SECTIONS, TASK_STATES, VERIFICATION_LABEL, WAITING_KINDS } from '../../shared/dashboard/types';
+import { ALSO_MAX, ID_MAX, LINKS_MAX, RANK_MAX, SECTION_MAX, TEXT_MAX, TITLE_MAX } from '../../shared/dashboard/validate';
 
 type Schema = Record<string, unknown>;
 
@@ -30,20 +30,42 @@ const snapId: Schema = { type: 'string', minLength: 1, maxLength: ID_MAX, descri
 const snapTitle: Schema = { type: 'string', minLength: 1, maxLength: TITLE_MAX };
 const snapLinkList: Schema = { type: 'array', maxItems: LINKS_MAX, items: ref('DashboardLink') };
 const snapLinks = { links: snapLinkList, evidence: snapLinkList };
-/** 待决定、承诺、日程、自动代办共用的字段。 */
+const snapWord = (words: readonly string[], description: string): Schema => nullable({ type: 'string', enum: [...words], description });
+/** 任务和待决定这几节都能写的两个截止。precision、basis 只有写了对应的时间才有用。 */
+const snapDeadlines = {
+  due_at: snapTime('业务上的截止时间'),
+  due_precision: snapWord(DUE_PRECISIONS, 'due_at 准到哪一级：day 只有日期，页面不显示钟点，北京时间那一天过完才算逾期；不写按 minute'),
+  due_basis: snapWord(DUE_BASES, 'due_at 从哪来：stated 来源里写明的，estimated 估的（页面标「预计」）'),
+  decision_due_at: snapTime('最晚什么时候要用户决定；和 due_at 分开写'),
+  decision_due_precision: snapWord(DUE_PRECISIONS, 'decision_due_at 准到哪一级，同 due_precision'),
+  decision_due_basis: snapWord(DUE_BASES, 'decision_due_at 从哪来，同 due_basis'),
+};
+const snapAlso: Schema = nullable({ ...strArray, maxItems: ALSO_MAX, description: '还和哪些项目有关：项目 id 的列表。只在 project_id 那个项目里计数，别的项目里列成「相关」' });
+/** 待决定、承诺、日程、自动代办、效果验证共用的字段。 */
 const snapEntry = {
   id: snapId,
   title: snapTitle,
   project_id: snapText('属于哪个项目；不写是独立事项', ID_MAX),
   task_id: snapText('相关的任务', ID_MAX),
   at: snapTime('什么时候的事'),
-  summary: snapText('补充说明'),
-  state: snapText('一个短词；done、decided、approved、rejected、resolved、closed、canceled、archived、fulfilled、expired 算已经了结', 40),
-  next: snapText('下一步'),
+  summary: snapText('补充说明；待决定写现在能核实的事实'),
+  state: snapText(
+    `一个短词；done、decided、approved、rejected、resolved、closed、canceled、archived、fulfilled、expired、effective 算已经了结。效果验证用 ${Object.keys(VERIFICATION_LABEL).join('、')}`,
+    40,
+  ),
+  next: snapText('下一步；待决定写定了以后做什么'),
   actor: snapText('谁做的、谁答应的', 200),
-  due_at: snapTime('截止时间'),
+  ...snapDeadlines,
+  question: snapText('待决定：原问题。写了就当标题显示，title 退成「关于哪件事」'),
   recommendation: snapText('待决定：建议怎么定'),
+  reason: snapText('待决定：为什么这样建议；没有建议时写为什么还给不出、缺什么'),
+  previous_recommendation: snapText('待决定：建议变过时，上一次建议的是什么；写了页面就标「建议变了」'),
+  change_reason: snapText('待决定：建议为什么变'),
   impact: snapText('待决定：定或不定会怎样'),
+  priority_rank: nullable({ type: 'integer', minimum: 1, maximum: RANK_MAX, description: '待决定：先看哪件，小的在前。页面照它排，不重算' }),
+  is_focus: nullable({ type: 'boolean', description: '待决定：这一期选出来的重点' }),
+  next_check_at: snapTime('下次内部复查；不是截止，不参与排序'),
+  also: snapAlso,
   page: snapText('待决定：去哪一页处理（本空间页面的 slug 或 id）', 200),
   starts_at: snapTime('日程：开始时间'),
   ends_at: snapTime('日程：结束时间'),
@@ -108,7 +130,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
       'project、approval 里写错的子字段（ignored_field、unknown_field）和硬边界动作写了 executor: agent（owner_only）同样只是警告；' +
       '篇幅提醒（long_page、long_lead、many_decisions、long_decision、no_visual，见说明文档 #writing）同样只是警告。' +
       '工作台：快照写错 invalid_snapshot、unsupported_schema_version、unsafe_link、credential_in_data（field 是出错的位置，例如 checked_at、data.tasks[3].state），' +
-      '核对时间比服务器晚 5 分钟以上 checked_at_in_future，自定义视图三段都是空的 empty_template',
+      '后加的可选字段写错不拒收，只在 warnings 里给 ignored_value；核对时间比服务器晚 5 分钟以上 checked_at_in_future，自定义视图三段都是空的 empty_template',
     401: '缺少 key（missing_key）、key 无效（invalid_key）或已吊销（key_revoked）',
     404:
       '页面或版本不存在（page_not_found / version_not_found）；不属于这个 key 所在空间的页面也是 404。' +
@@ -989,8 +1011,8 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             next: snapText('下一步'),
             owner: snapText('谁在做', 200),
             updated_at: snapTime('最近更新的时间'),
-            due_at: snapTime('截止时间'),
-            next_check_at: snapTime('下次什么时候再去看'),
+            ...snapDeadlines,
+            next_check_at: snapTime('下次什么时候再去看；不是截止'),
             blocked_by: nullable({ ...strArray, maxItems: 50, description: '被哪些任务挡住：任务 id 的列表' }),
             waiting_for: {
               description: '在等什么：一句话，或 { who, what, since }',
@@ -1000,6 +1022,13 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
                 { type: 'null' },
               ],
             },
+            waiting_kind: snapWord(WAITING_KINDS, '在等谁：owner 用户本人、external 别人、date 到日子、internal 内部在做；只在 state 是 waiting 时有用'),
+            can_prepare: snapText('等的时候自己能先准备什么'),
+            parent_id: snapText('归在哪一件任务下面：一件事有几份独立的交付物时，每份写一条任务，指着同一个父项', ID_MAX),
+            deliverable_id: snapText('这一份交付物的稳定编号，续办、重开后不变', ID_MAX),
+            stage: snapText('走到哪一步，一个短词，例如「调研已交回」「待验证」', 200),
+            last_result: snapText('这一份上次交出的成果'),
+            also: snapAlso,
             ...snapLinks,
           },
         },
@@ -1019,7 +1048,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
         },
         DashboardEntry: {
           type: 'object',
-          description: '待决定、承诺、日程、自动代办共用一套字段，各写用得上的',
+          description: '待决定、承诺、日程、自动代办、效果验证共用一套字段，各写用得上的',
           required: ['id', 'title'],
           properties: snapEntry,
         },
@@ -1055,8 +1084,10 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
         },
         DashboardData: {
           type: 'object',
-          description: '快照的内容：七个列表和 health 都要写，没有内容写 []。协议里没有的字段照收、读回时照样返回，但页面上看不到。不要放密钥和私人内容',
-          required: ['schema_version', ...DASHBOARD_SECTIONS, 'health'],
+          description:
+            '快照的内容：七个列表和 health 都要写，没有内容写 []；verifications 可以整节不写。协议里没有的字段照收、读回时照样返回，但页面上看不到。不要放密钥和私人内容。' +
+            `第一版之后加的字段（任务和待决定里的一部分，以及 verifications 这一节）写错了不退回：写得不对的当没写，超过上限的截掉，warnings 里给 ignored_value；哪些是后加的见 ${guide}#dashboard-snapshot`,
+          required: ['schema_version', ...DASHBOARD_SECTIONS.filter((s) => !OPTIONAL_SECTIONS.includes(s)), 'health'],
           properties: {
             schema_version: { type: 'integer', enum: [DASHBOARD_SCHEMA_VERSION] },
             projects: { type: 'array', maxItems: SECTION_MAX.projects, items: ref('DashboardProject') },
@@ -1066,6 +1097,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
             commitments: { type: 'array', maxItems: SECTION_MAX.commitments, items: ref('DashboardEntry'), description: '承诺' },
             agenda: { type: 'array', maxItems: SECTION_MAX.agenda, items: ref('DashboardEntry'), description: '日程' },
             actions: { type: 'array', maxItems: SECTION_MAX.actions, items: ref('DashboardEntry'), description: '自动代办：Agent 替用户办了的事' },
+            verifications: { type: 'array', maxItems: SECTION_MAX.verifications, items: ref('DashboardEntry'), description: '效果验证：交付以后有没有效果。可以整节不写' },
             health: ref('DashboardHealth'),
           },
         },
@@ -1097,7 +1129,7 @@ export function openApiDocument(publicUrl: string): Record<string, unknown> {
               type: 'object',
               properties: {
                 changed: { type: 'boolean', description: '这次内容有没有变；false 时只更新了 checked_at' },
-                warnings: { type: 'array', items: ref('ErrorItem'), description: 'unknown_project、unknown_task：提到的项目、任务不在这份快照里' },
+                warnings: { type: 'array', items: ref('ErrorItem'), description: 'unknown_project、unknown_task：提到的项目、任务不在这份快照里；ignored_value：后加的可选字段写得不对或太长，当没写或截掉了' },
                 dry_run: { type: 'boolean' },
               },
             },

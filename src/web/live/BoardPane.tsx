@@ -23,7 +23,8 @@ import { Crumbs } from '../components/Crumbs';
 import type { ApiResource } from '../components/hooks';
 import { IconStack } from '../components/icons';
 import { EmptyState, Loading, LoadError } from '../components/StateViews';
-import { pageHref, pendingSummary, spaceHref } from '../pages/lib/space-view';
+import { dashboardPath } from '../dashboard/url';
+import { boardName, homeDashboard, pageHref, pendingSummary, spaceHref } from '../pages/lib/space-view';
 import { FROM_QUEUE } from '../review/PageQueue';
 import { useSession } from '../session';
 import { StatusMark } from '../ui/StatusChip';
@@ -253,21 +254,28 @@ export function BoardBody({ spaceId, board, now, filter: forced }: { spaceId: st
   );
 }
 
-/** 空间页主区域里的看板：标题、面包屑、正文。 */
+/** 空间页主区域里的看板：标题、面包屑、正文。空间有工作台时叫「历史看板」，说明日常进展去哪看。 */
 export function BoardPane({ spaceId, space, board }: { spaceId: string; space: SpaceDTO; board: ApiResource<BoardResponse> }) {
   let body;
   if (board.data) body = <BoardBody spaceId={spaceId} board={board.data} />;
   else if (board.error) body = <LoadError compact error={board.error} onRetry={board.reload} />;
   else body = <Loading />;
   const n = board.data ? board.data.items.filter((c) => c.state !== 'done').length : null;
+  const name = boardName(space.dashboards);
+  const home = homeDashboard(space.dashboards);
   return (
     <>
-      <Crumbs items={[{ to: spaceHref(spaceId, { kind: 'all' }), label: space.name }, { label: '看板' }]} />
+      <Crumbs items={[{ to: spaceHref(spaceId, { kind: 'all' }), label: space.name }, { label: name }]} />
       <div className="pane-head">
         <div className="pane-title">
-          <h1>看板</h1>
+          <h1>{name}</h1>
           {n !== null ? <span className="pane-sum">{n} 件事在进行</span> : null}
         </div>
+        {home !== null ? (
+          <p className="bd-past">
+            日常进展看<Link to={dashboardPath(spaceId, home)}>工作台</Link>，这里留作批阅和历史查询
+          </p>
+        ) : null}
       </div>
       {body}
     </>

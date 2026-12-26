@@ -115,8 +115,9 @@ export class PageErrorBoundary extends Component<{ path: string; children: React
  * /apply/:token             申请人的专属查询链接：待处理 / 已通过（邀请码 + 去注册）/ 未通过
  * /                         空间列表
  * /s/:spaceId               空间：目录树 + 页面列表（?folder=fd_… | root，?status=pending|reviewed|collected|archived）；
- *                           空间里有事项、展示页时，从别处进来（不带参数）默认落在看板
- * /s/:spaceId/board         空间的看板：事项和展示页
+ *                           不带参数时，空间有工作台就换到工作台；没有工作台、有事项或展示页的，从别处进来落在看板。
+ *                           ?status=all 是写明了的「全部页面」，不换
+ * /s/:spaceId/board         空间的看板：事项和展示页（有工作台的空间里叫「历史看板」）
  * /s/:spaceId/dashboard/:slug  工作台：项目进展、在做、待决定（?view=、?project=、?task=…，见 dashboard/url.ts）；不写 slug 时换到 work-progress
  * /s/:spaceId/settings      空间设置（?tab=overview|keys）
  * /p/:pageId                批阅视图（?v=版本号）
