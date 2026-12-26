@@ -290,6 +290,40 @@ test('上千字的问题、建议、理由：收着时限行数，展开以后�
   }
 });
 
+test('现状很长、右边的建议和理由更长：收着时现状最多三行，概览里两行，省略号下面不露出下一行', async ({ page, touch, space }) => {
+  const { width } = page.viewportSize()!;
+  const long = (n: number) => '旧硬盘里的照片按年份又数了一遍。'.repeat(n);
+  const data = snapshot();
+  // 不写原问题：左边只有标题和现状，右边一定更高
+  Object.assign(itemOf(data.decisions, 'dc-storage'), { question: undefined, summary: long(19), recommendation: long(20), previous_recommendation: undefined, reason: long(30), impact: long(30) });
+  await putSnapshot(space, data);
+  for (const [query, lines] of [['?view=decisions', 3], ['', 2]] as const) {
+    // 手机上的概览收着时没有现状
+    if (!query && width < 744) continue;
+    await open(page, touch, space, query);
+    const row = card(page, 'dc-storage');
+    await expect(row.locator('.db-need-now')).toBeVisible();
+    const seen = await row.evaluate((el) => {
+      const now = el.querySelector<HTMLElement>('.db-need-now')!;
+      const line = (p: HTMLElement) => Number.parseFloat(getComputedStyle(p).lineHeight);
+      return {
+        lines: now.clientHeight / line(now),
+        cut: now.scrollHeight > now.clientHeight + 1,
+        // 右边一栏比现状低出多少行
+        below: (el.querySelector('.db-need-advice')!.getBoundingClientRect().bottom - now.getBoundingClientRect().bottom) / line(now),
+        // 这张卡上限了行数的每一段，盒子都不比那几行高
+        spilled: [...el.querySelectorAll<HTMLElement>('h3, p')]
+          .filter((p) => p.checkVisibility() && p.clientHeight > Number(getComputedStyle(p).webkitLineClamp) * line(p) + 2)
+          .map((p) => p.className || p.tagName),
+      };
+    });
+    expect(seen.cut, `${query} 现状放不下`).toBe(true);
+    expect(seen.lines, `${query} 收着的现状有几行高`).toBeLessThan(lines + 0.1);
+    expect(seen.spilled, `${query} 露出下一行的`).toEqual([]);
+    if (width >= 1024) expect(seen.below, `${query} 右边一栏更高`).toBeGreaterThan(1);
+  }
+});
+
 test('键盘：Tab 走到展开，回车展开、焦点还在原处；接着走得到里面的链接；再走到「去处理」，回车进原来的批阅页', async ({ page, touch, browserName, space }) => {
   test.skip(touch, '触屏尺寸不接键盘');
   const storage = await space.publish(['---', 'title: 旧硬盘上的照片要不要删', 'summary: 选一个做法。', 'slug: photo-storage', '---', '', '## 背景', '', '两种做法都试过。'].join('\n'));

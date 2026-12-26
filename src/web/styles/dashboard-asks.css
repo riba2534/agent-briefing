@@ -35,6 +35,8 @@
 .db-need:not(.is-full) :is(h3,.db-need-rec,.db-need-none,.db-need-text,.db-need-about){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .db-need:not(.is-full) .db-need-rec{-webkit-line-clamp:4}
 .db-need:not(.is-full) .db-need-about{-webkit-line-clamp:2}
+/* 右边一栏更高时，现状不跟着拉高：盒子高过这几行，省略号下面会露出下一行 */
+.db-need-now{align-self:start}
 
 /* 展开以后：建议变过的，前后两次对照着看；其余几栏在最下面 */
 .db-need .ds-fact{grid-template-columns:62px minmax(0,1fr);align-items:baseline}
