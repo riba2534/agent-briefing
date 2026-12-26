@@ -128,7 +128,7 @@ describe('概览：事情多的时候', () => {
 
   it('一两件时摊开；再多压成一行一件，只列三件，建议和影响都还在；「看全部」写明还有几件', () => {
     const two = needs(render(state(many(2))));
-    expect(two).toContain('class="paper is-few"');
+    expect([...two.matchAll(/class="db-need is-few is-kept"/g)]).toHaveLength(2);
     expect(two).not.toContain('is-line');
     expect(two).not.toContain('看全部');
     const lots = needs(render(state(many(15))));
@@ -139,6 +139,15 @@ describe('概览：事情多的时候', () => {
     expect(text(cut(lots, 'db-more-needs', '</li>'))).toContain('还有 12 件等你定，看全部');
     expect(text(cut(lots, 'db-more-phone', '</li>'))).toContain('还有 14 件等你定，看全部');
     expect([...lots.matchAll(/aria-expanded="false" aria-label="建议和影响：/g)]).toHaveLength(3);
+  });
+
+  it('没有更多可看的那一件（只有标题和去处）标出来，手机以外不给展开按钮', () => {
+    const plans = ['a', 'b', 'c'].map((x) => ({ id: `pg_${x}`, slug: null, title: `方案 ${x}`, type: 'plan' as const, item: null, approval: null }));
+    const html = needs(render(state(EMPTY, { pending: plans })));
+    expect([...html.matchAll(/class="db-need is-line is-bare"/g)]).toHaveLength(3);
+    // 有建议的、只能在对话里答复的，点开都有内容
+    expect(needs(render(state(many(3))))).not.toContain('is-bare');
+    expect(needs(render(state({ ...EMPTY, decisions: ['a', 'b', 'c'].map((id) => ({ id, title: id, state: 'open' })) })))).not.toContain('is-bare');
   });
 
   it('待决定没写截止、写了是哪件任务：用任务的截止来排，也写出来', () => {

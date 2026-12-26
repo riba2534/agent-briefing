@@ -249,6 +249,78 @@ test('收着的点一下就展开、再点收起：等你定的看得到建议�
   }
 });
 
+test('正在看的时候来了更急的：点开的那一件、摊开的那一两件还列着，也没有自己收起；点开的项目排到后面去也还列着', async ({ page, touch, space }) => {
+  const phone = page.viewportSize()!.width < 744;
+  const columns = page.viewportSize()!.width >= 1180;
+  const soon = (i: number) => ({ id: `soon-${i}`, project_id: 'p8', title: `更急的第 ${i + 1} 件`, state: 'open', due_at: new Date(Date.now() + (i + 1) * 60_000).toISOString(), recommendation: '先办这件' });
+  const refresh = async (data: Snapshot) => {
+    await putSnapshot(space, data);
+    await comeBack(page, () => expect(page.locator('.db-need h3').first()).toHaveText('更急的第 1 件', { timeout: 1500 }));
+  };
+  const need = (i: number) => page.locator('.db-need', { hasText: `第 ${i} 件要定的` });
+  const more = page.locator('.db-needs .db-more').filter({ visible: true });
+
+  // 很多件：点开手机上唯一的一件、别的尺寸的第三件，再来三件更急的
+  const lots = busySnapshot();
+  await putSnapshot(space, lots);
+  await openDashboard(page, touch, space);
+  const reading = need(phone ? 1 : 3);
+  await press(touch, reading.locator('.db-need-toggle'));
+  if (!columns) await press(touch, page.locator('.db-project', { hasText: '示例项目 5' }).locator('.db-project-toggle'));
+  lots.decisions.push(soon(0), soon(1), soon(2));
+  // 点开的第 5 个项目没有等你定的了：从前五个里排到最后
+  lots.decisions = lots.decisions.filter((d) => d.project_id !== 'p4');
+  for (const t of lots.tasks) if (t.project_id === 'p4' && t.state === 'needs_you') t.state = 'done';
+  await refresh(lots);
+  await expect(reading.locator('.db-need-rec')).toBeVisible();
+  const listed = await page.locator('.db-need').filter({ visible: true }).count();
+  expect(listed, '最急的几件，加上正在看的').toBe(phone ? 2 : 4);
+  const total = Number((await page.locator('.db-say-needs b').textContent())!);
+  await expect(more).toHaveText(`还有 ${total - listed} 件等你定，看全部`);
+  if (!columns) await expect(page.locator('.db-project', { hasText: '示例项目 5' }).locator('.db-project-next')).toBeVisible();
+  // 收起以后还在原处，不会一点就没了
+  await press(touch, reading.locator('.db-need-toggle'));
+  await expect(reading.locator('.db-need-rec')).toBeHidden();
+  await expect(reading).toBeVisible();
+
+  // 只有两件、手机以外都摊开着：来了第三件，那两件还摊开着
+  const two = busySnapshot({ needs: 2 });
+  await putSnapshot(space, two);
+  await openDashboard(page, touch, space);
+  await expect(need(2)).toBeVisible();
+  two.decisions.push(soon(0));
+  await refresh(two);
+  for (const i of [1, 2]) await expect(need(i).locator('.db-need-rec')).toBeVisible({ visible: !phone });
+  await expect(need(2)).toBeVisible();
+  await expect(more).toHaveCount(0);
+  if (phone) return;
+  // 件数多了，摊着的也能自己收起；又只剩两件时重新摊开，再来一件还开着
+  const toggle = need(1).locator('.db-need-toggle');
+  await expect(toggle).toHaveText('收起');
+  await press(touch, toggle);
+  await expect(need(1).locator('.db-need-rec')).toBeHidden();
+  const third = two.decisions.pop()!;
+  await putSnapshot(space, two);
+  await comeBack(page, () => expect(page.locator('.db-need')).toHaveCount(2, { timeout: 1500 }));
+  await expect(need(1).locator('.db-need-rec')).toBeVisible();
+  two.decisions.push(third);
+  await refresh(two);
+  for (const i of [1, 2]) await expect(need(i).locator('.db-need-rec')).toBeVisible();
+});
+
+test('等你定的只有标题和去处时：手机以外没有展开按钮，直接去处理；手机上点开才有去处', async ({ page, touch, space }) => {
+  for (const i of [1, 2, 3]) await space.publish(plan(`pick-${i}`, `挑一种做法 ${i}`));
+  await putSnapshot(space, busySnapshot({ needs: 0 }));
+  await openDashboard(page, touch, space);
+  const phone = page.viewportSize()!.width < 744;
+  const row = page.locator('.db-need').first();
+  await expect(row.locator('h3')).toHaveText(/挑一种做法/);
+  await expect(page.locator('.db-need-toggle').filter({ visible: true })).toHaveCount(phone ? 1 : 0);
+  if (phone) await press(touch, row.locator('.db-need-toggle'));
+  await press(touch, row.getByRole('link', { name: '去处理' }));
+  await page.waitForURL('**/p/*');
+});
+
 test('等你定的一件没有、只有一两件、刚好三件，项目很多，标题很长：首屏都看得到项目，没有横向溢出；只有一两件时手机以外不用点就看得到建议', async ({ page, touch, space }) => {
   const long = '，把散在各处的照片、扫描件和旧手机里的视频全部收到一起，按年份和地点重新排一遍并且核对总数';
   const phone = page.viewportSize()!.width < 600;
@@ -268,7 +340,8 @@ test('等你定的一件没有、只有一两件、刚好三件，项目很多�
     await expect(page.locator('.db-need').filter({ visible: true }), name).toHaveCount(listed);
     await expect(page.locator('.db-needs .db-more').filter({ visible: true }), `${name}：看全部`).toHaveCount(needs > listed ? 1 : 0);
     await expect(page.locator('.db-need-rec').filter({ visible: true }), `${name}：不用点就看得到的建议`).toHaveCount(needs <= 2 && !phone ? needs : 0);
-    if (name !== '标题很长') expect((await inFirstScreen(page, '.db-project[data-lead] .db-project-head')).length, `${name}：首屏看得到的项目`).toBeGreaterThanOrEqual(1);
+    await expect(page.locator('.db-need-toggle').filter({ visible: true }), `${name}：展开按钮`).toHaveCount(needs <= 2 && !phone ? 0 : listed);
+    expect((await inFirstScreen(page, '.db-project[data-lead] .db-project-head')).length, `${name}：首屏看得到的项目`).toBeGreaterThanOrEqual(1);
     for (const state of ['收着', '全展开']) {
       if (state === '全展开') await openAll(page);
       expect(await overflowX(page), `${name}（${state}）横向溢出（px）`).toBeLessThanOrEqual(0);
@@ -426,8 +499,14 @@ test('看动态看到一半时上面来了几条新的：正在看的那一条�
 
 test('新变化的提示：停在最上面时写在页头里，滚下去以后浮在导航下面；都不盖住别的能点的东西、不推动内容', async ({ page, touch, space }) => {
   const data = snapshot();
+  // 高的屏幕上，几个收着的项目不够一屏：多放几个、都打开，页头才滚得出去
+  for (let i = 0; i < 12; i++) {
+    data.projects.push({ id: `more-${i}`, name: `别的事 ${i + 1}`, stage: '进行中', summary: '按计划在做。', next: '做完这一件再看下一件。' });
+    data.tasks.push({ id: `more-task-${i}`, project_id: `more-${i}`, title: `别的事 ${i + 1} 的第一件`, state: 'running' });
+  }
   await seed(space, data);
   await openDashboard(page, touch, space);
+  await openAll(page);
   const change = async (summary: string) => {
     await toBackground(page);
     itemOf(data.tasks, 'photo-copy').summary = summary;

@@ -23,7 +23,7 @@ import '../styles/dashboard.css';
 /** 「最近的变化」这一块的 id：点新变化提示时滚到这里。 */
 export const CHANGES_ID = 'changes';
 
-/** 等你定的不超过这么多件时，宽屏上直接摊开，手机上也都列出来。 */
+/** 等你定的不超过这么多件时直接摊开；手机上收着，但都列出来。 */
 const NEEDS_FEW = 2;
 /** 再多就压成一行一件，列这么多件；手机上只列最急的一件（dashboard.css）。 */
 const NEEDS_SHOWN = 3;
@@ -63,9 +63,17 @@ function Lead() {
   const { needsYou, active, blocked, waiting } = model.totals;
   // 快到期的在前，没写截止的照快照的顺序
   const needs = model.projects
-    .flatMap((p) => p.asks.map((ask) => ({ ask, project: p, due: askDue(ask, model.tasks) })))
+    .flatMap((p) => p.asks.map((ask) => ({ key: `${ask.kind}:${ask.id}`, ask, project: p, due: askDue(ask, model.tasks) })))
     .sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999'));
   const few = needs.length <= NEEDS_FEW;
+  // 看过的记下来，true 是开着：刷新后来了更急的，正在看的这一件还列着，也不会自己收起。只有一两件时都算看过，手机以外摊着就是开着
+  const [kept, setKept] = useState<Readonly<Record<string, boolean>>>({});
+  const spread = few && !isPhone();
+  const missed = few ? needs.filter((n) => (spread ? kept[n.key] !== true : !(n.key in kept))) : [];
+  if (missed.length > 0) setKept({ ...kept, ...Object.fromEntries(missed.map((n) => [n.key, spread])) });
+  const listed = needs.filter((n, i) => i < NEEDS_SHOWN || n.key in kept);
+  const more = needs.length - listed.length;
+  const morePhone = needs.length - listed.filter((n, i) => i === 0 || n.key in kept).length;
   const unsure = brokenSources(state.data, 'decisions').length > 0 || state.fallback.decisions !== undefined;
   const say = (n: number, text: string, view: 'decisions' | 'tasks' | 'schedule') => (
     <Link to={href({ view })} className="db-say">
@@ -101,20 +109,28 @@ function Lead() {
       {needs.length > 0 || unsure ? (
         <Block title="等你定的事" sections={['decisions']} className="db-needs">
           {needs.length > 0 ? (
-            <ul className={`paper${few ? ' is-few' : ''}`}>
-              {needs.slice(0, NEEDS_SHOWN).map(({ ask, project, due }) => (
-                <NeedRow key={`${ask.kind}:${ask.id}`} ask={ask} project={project} due={due} few={few} />
+            <ul className="paper">
+              {listed.map(({ key, ask, project, due }) => (
+                <NeedRow
+                  key={key}
+                  ask={ask}
+                  project={project}
+                  due={due}
+                  className={`${few ? ' is-few' : kept[key] ? '' : ' is-line'}${key in kept ? ' is-kept' : ''}`}
+                  open={kept[key] === true}
+                  onToggle={() => setKept((was) => ({ ...was, [key]: !was[key] }))}
+                />
               ))}
-              {needs.length > NEEDS_SHOWN ? (
+              {more > 0 ? (
                 <li className="db-more db-more-needs">
-                  <Link to={href({ view: 'decisions' })}>还有 {needs.length - NEEDS_SHOWN} 件等你定，看全部</Link>
+                  <Link to={href({ view: 'decisions' })}>还有 {more} 件等你定，看全部</Link>
                 </li>
               ) : null}
-              {few ? null : (
+              {morePhone > 0 ? (
                 <li className="db-more db-more-phone">
-                  <Link to={href({ view: 'decisions' })}>还有 {needs.length - 1} 件等你定，看全部</Link>
+                  <Link to={href({ view: 'decisions' })}>还有 {morePhone} 件等你定，看全部</Link>
                 </li>
-              )}
+              ) : null}
             </ul>
           ) : (
             <Nothing>目前没有看到等你定的事。</Nothing>
@@ -124,6 +140,9 @@ function Lead() {
     </section>
   );
 }
+
+/** 等你定的按手机排（都收着）的宽度，和 dashboard.css 里的 744px 一致。 */
+const isPhone = () => typeof window === 'undefined' || window.matchMedia('(max-width: 743px)').matches;
 
 /** 受阻的是哪几个项目：它们的卡片不一定在首屏，在这里点名。 */
 function Stuck() {
@@ -164,17 +183,20 @@ function askHref(a: Ask, href: DashboardContextValue['href']): string | null {
 
 /**
  * 等你定的一件事：待决定、等你的任务、还没批的方案三种来源，样子一样。
- * 收起时只有项目、标题、截止；建议、影响、说明点一下展开。只有一两件时手机以外一直摊开，多了才压成一行（is-line）。
+ * 收起时只有项目、标题、截止；建议、影响、说明点一下展开。只有一两件时手机以外一直摊开（is-few），多了才压成一行（is-line）。
  */
-function NeedRow({ ask, project, due, few }: { ask: Ask; project: ProjectModel; due: string | null; few: boolean }) {
+function NeedRow({ ask, project, due, className, open, onToggle }: { ask: Ask; project: ProjectModel; due: string | null; className: string; open: boolean; onToggle: () => void }) {
   const { href } = useDashboard();
-  const [open, setOpen] = useState(false);
   const to = askHref(ask, href);
   const entry = ask.kind === 'decision' ? ask.entry : null;
   const summary = entry ? entry.summary : ask.kind === 'task' ? (ask.task.summary ?? ask.task.next) : null;
-  const inside = entry?.recommendation || entry?.impact ? '建议和影响' : '详情';
+  const approval = ask.kind === 'plan' ? ask.plan.approval : null;
+  const advice = Boolean(entry?.recommendation || entry?.impact);
+  // 点开也没有更多可看的（只有标题和去处）：手机以外不给展开按钮
+  const bare = !summary && !advice && !approval && to !== null;
+  const label = open ? '收起' : advice ? '建议和影响' : '详情';
   return (
-    <li className={`db-need${open ? ' is-open' : few ? '' : ' is-line'}`}>
+    <li className={`db-need${className}${open ? ' is-open' : ''}${bare ? ' is-bare' : ''}`}>
       <div className="db-need-main">
         <p className="db-need-from">
           <Link to={projectHref(href, project.id)}>{project.name}</Link>
@@ -202,7 +224,7 @@ function NeedRow({ ask, project, due, few }: { ask: Ask; project: ProjectModel; 
             {entry.impact}
           </p>
         ) : null}
-        {ask.kind === 'plan' && ask.plan.approval ? <ApprovalChips approval={ask.plan.approval} /> : null}
+        {approval ? <ApprovalChips approval={approval} /> : null}
       </div>
       <div className="db-need-go">
         {to ? (
@@ -213,8 +235,8 @@ function NeedRow({ ask, project, due, few }: { ask: Ask; project: ProjectModel; 
           <span className="faint">在和 Agent 的对话里告诉它</span>
         )}
       </div>
-      <button type="button" className="db-need-toggle" aria-expanded={open} aria-label={`${inside}：${askTitle(ask)}`} onClick={() => setOpen(!open)}>
-        <span>{open ? '收起' : inside}</span>
+      <button type="button" className="db-need-toggle" aria-expanded={open} aria-label={`${label}：${askTitle(ask)}`} onClick={onToggle}>
+        <span>{label}</span>
         <IconCaretDown />
       </button>
     </li>
@@ -310,12 +332,15 @@ const LEAD_ORDER: readonly ProjectLead[] = ['needs_you', 'blocked', 'active', 'w
 function Projects() {
   const { model } = useDashboard();
   const [all, setAll] = useState(false);
+  // 单栏时点开过的项目：刷新后排到后面去了也照样列着
+  const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
   const projects = model.projects.filter((p) => p.id !== null);
   const loose = model.projects.find((p) => p.id === null);
   // 有动作的在前（等你 › 受阻 › 在做 › 等外部 › 已交付），同一档照快照的顺序；没动作的每个一行
   const busy = projects.filter((p) => p.lead !== 'quiet').sort((a, b) => LEAD_ORDER.indexOf(a.lead) - LEAD_ORDER.indexOf(b.lead));
   const quiet = projects.filter((p) => p.lead === 'quiet');
-  const more = projects.length - PROJECTS_NARROW;
+  const isExtra = (p: ProjectModel, i: number) => i >= PROJECTS_NARROW && !Object.hasOwn(opened, p.id!);
+  const more = [...busy, ...quiet].filter(isExtra).length;
   const looseCount = loose ? rowsOf(loose).flat().length : 0;
   return (
     <div className="db-main">
@@ -324,16 +349,16 @@ function Projects() {
         {busy.length > 0 ? (
           <div className="db-cards">
             {busy.map((p, i) => (
-              <ProjectCard key={p.id} project={p} extra={i >= PROJECTS_NARROW} />
+              <ProjectCard key={p.id} project={p} extra={isExtra(p, i)} open={opened[p.id!] === true} onToggle={() => setOpened((was) => ({ ...was, [p.id!]: was[p.id!] !== true }))} />
             ))}
           </div>
         ) : null}
         {quiet.length > 0 ? (
-          <div className={`db-quiet paper${busy.length >= PROJECTS_NARROW ? ' is-extra' : ''}`}>
+          <div className={`db-quiet paper${extraClass(quiet.every((p, i) => isExtra(p, busy.length + i)))}`}>
             <h3>暂无动作</h3>
             <ul>
               {quiet.map((p, i) => (
-                <QuietRow key={p.id} project={p} extra={busy.length + i >= PROJECTS_NARROW} />
+                <QuietRow key={p.id} project={p} extra={isExtra(p, busy.length + i)} />
               ))}
             </ul>
           </div>
@@ -359,9 +384,8 @@ function Projects() {
 const extraClass = (extra: boolean) => (extra ? ' is-extra' : '');
 
 /** 单栏时收成名字、阶段、状态和一句现状（is-brief），点一下展开其余的；宽屏一直是全的。 */
-function ProjectCard({ project: p, extra }: { project: ProjectModel; extra: boolean }) {
+function ProjectCard({ project: p, extra, open, onToggle }: { project: ProjectModel; extra: boolean; open: boolean; onToggle: () => void }) {
   const { href } = useDashboard();
-  const [open, setOpen] = useState(false);
   const project = p.project!;
   const last = p.events[0];
   return (
@@ -375,7 +399,7 @@ function ProjectCard({ project: p, extra }: { project: ProjectModel; extra: bool
         <UnreadMark section="projects" id={project.id} />
         <LeadMark lead={p.lead} />
       </header>
-      <button type="button" className="db-project-toggle" aria-expanded={open} aria-label={`下一步和手上的事：${p.name}`} onClick={() => setOpen(!open)}>
+      <button type="button" className="db-project-toggle" aria-expanded={open} aria-label={`下一步和手上的事：${p.name}`} onClick={onToggle}>
         <IconCaretDown />
       </button>
       <div className="db-project-now">

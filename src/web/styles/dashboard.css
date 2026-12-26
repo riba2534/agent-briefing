@@ -192,17 +192,20 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
   .db-quiet li{grid-template-columns:minmax(0,14em) auto minmax(0,1fr) auto auto}
   .db-quiet-sum{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }
-/* 够宽就两张并排，卡片里面改成上下排；单数时最后一张占满一行，还是左右排 */
-@container (min-width:880px){
-  .db-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .db-cards>.db-project:last-child:nth-child(odd){grid-column:1 / -1}
-  .db-cards>.db-project:not(:last-child:nth-child(odd)){grid-template-columns:minmax(0,1fr);align-content:start}
-  .db-cards>.db-project:not(:last-child:nth-child(odd)) .db-work-meta{max-width:9em}
+/* 宽屏上够宽就两张并排，卡片里面改成上下排；单数时最后一张占满一行，还是左右排。单栏时项目收着，不并排 */
+@media (min-width:1180px){
+  @container (min-width:880px){
+    .db-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .db-cards>.db-project:last-child:nth-child(odd){grid-column:1 / -1}
+    .db-cards>.db-project:not(:last-child:nth-child(odd)){grid-template-columns:minmax(0,1fr);align-content:start}
+    .db-cards>.db-project:not(:last-child:nth-child(odd)) .db-work-meta{max-width:9em}
+  }
 }
 
 /* 等你定的事。摊开的：左边是什么事，右边建议和影响，再右边去处理。
-   收起的：手机上两行一件；更宽时一行一件（.is-line），项目名、标题对齐成列，只有一两件（.is-few）时一直摊开 */
-@media (max-width:599px){
+   收起的：手机上两行一件；更宽时一行一件（.is-line），项目名、标题对齐成列，只有一两件（.is-few）时一直摊开。
+   744 以下一行里放不下项目名、标题、截止和按钮，都按手机排 */
+@media (max-width:743px){
   .db-need-main{padding-right:44px}
   .db-need-toggle{position:absolute;top:0;right:0;width:52px;height:52px;padding:0}
   .db-need-toggle span{display:none}
@@ -212,7 +215,7 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
   .db-need:not(.is-open) .db-need-from>*{flex:none}
   .db-need:not(.is-open) .db-need-project{display:block;flex:0 1 auto;min-width:0;overflow:hidden;color:var(--ink-3);text-overflow:ellipsis;white-space:nowrap}
   .db-need:not(.is-open) h3{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-  .db-needs ul:not(.is-few)>:is(.db-need~.db-need,.db-more-needs){display:none}
+  .db-need~.db-need:not(.is-kept),.db-more-needs{display:none}
   .db-more-phone{display:block}
   .db-stuck>a:nth-of-type(3){display:none}
   .db-overview{gap:var(--s-5)}
@@ -220,25 +223,26 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
   /* 收起时一行放下名字、阶段和状态：还早的截止展开再看，快到期、逾期的照样露着 */
   .db-project[data-lead]:not(.is-open) .db-due:not(.soon,.over){display:none}
 }
-@media (min-width:600px){
+@media (min-width:744px){
   .db-need{grid-template-columns:minmax(0,1fr) auto auto;column-gap:var(--s-6)}
   .db-need-go{grid-column:2;grid-row:1}
   .db-need-toggle{grid-column:3;grid-row:1}
-  .is-few>.db-need{grid-template-columns:minmax(0,1fr) auto}
-  .is-few>.db-need .db-need-toggle{display:none}
+  .db-need.is-few{grid-template-columns:minmax(0,1fr) auto}
+  .db-need:is(.is-few,.is-bare) .db-need-toggle{display:none}
   .db-need.is-line{align-items:center;column-gap:var(--s-3);min-height:48px;padding-block:6px;padding-right:12px}
   .db-need.is-line :is(.db-need-sum,.db-need-advice,.db-need-go:not(:has(a))){display:none}
   .db-need.is-line .db-need-main{display:grid;grid-template-columns:9em minmax(0,1fr) auto auto;align-items:baseline;gap:0 var(--s-3)}
   .db-need.is-line .db-need-from{display:contents}
   .db-need.is-line .db-need-from>*{grid-row:1;font-size:var(--fs-xs);font-weight:560}
   .db-need.is-line .db-need-from>a{grid-column:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .db-need.is-line h3{grid-column:2;grid-row:1;margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .db-need.is-line h3{grid-column:2;grid-row:1;margin:0}
+  .db-need.is-line:not(.is-bare) h3{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 }
 @media (min-width:900px){
   .db-need{grid-template-columns:minmax(0,5fr) minmax(0,6fr) auto auto;gap:var(--s-3) var(--s-6);align-items:center}
   .db-need-go{grid-column:3}
   .db-need-toggle{grid-column:4}
-  .is-few>.db-need{grid-template-columns:minmax(0,5fr) minmax(0,6fr) auto}
+  .db-need.is-few{grid-template-columns:minmax(0,5fr) minmax(0,6fr) auto}
   .db-need.is-line{grid-template-columns:minmax(0,1fr) auto auto}
   .db-need.is-line .db-need-go{grid-column:2}
   .db-need.is-line .db-need-toggle{grid-column:3}
