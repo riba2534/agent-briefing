@@ -174,6 +174,13 @@ describe('网站升级：库里的账是上一版程序记的', () => {
     expect((await view(t, alice)).revision).toBe(2);
   });
 
+  it('升级后先来一次内容没变的核对，再来真的变化：照样先重记再比', async () => {
+    const { t, alice } = await upgraded(AHEAD);
+    expect((await put(t, alice, 2, '02:15', clone(AHEAD))).body).toMatchObject({ changed: false });
+    await publishSnapshot(t, alice, 2, '02:20', edited(AHEAD, 'tasks', 'copy', { state: 'done' }));
+    expect((await view(t, alice)).unread).toEqual({ tasks: ['copy'] });
+  });
+
   it('旧发布方一直不写效果验证：只在升级后第一次重记，之后不再把上一份整个翻出来', async () => {
     const { t, alice } = await upgraded(LEGACY);
     await publishSnapshot(t, alice, 2, '02:20', edited(LEGACY, 'tasks', 'copy', { state: 'done' }));
