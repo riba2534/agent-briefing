@@ -7,6 +7,7 @@ import { buildModel } from '../../../shared/dashboard/model';
 import type { DashboardPageRef, DashboardPendingPage } from '../../../shared/dashboard/web';
 import type { PageListItemDTO } from '../../../shared/web-api';
 import { ActionsView } from './ActionsView';
+import { AskList } from './ask-rows';
 import { DecisionsView } from './DecisionsView';
 import { HealthView } from './HealthView';
 import { MaterialsView, ReportList } from './MaterialsView';
@@ -247,16 +248,21 @@ describe('待决定', () => {
   ];
   const view = (o: ValueOptions = {}, d = full) => render(<DecisionsView />, d, { search: '?view=decisions', state: { refs: REFS, pending: queue }, ...o });
   /** 列出来的条数：待决定、待批方案、等你的任务各占一行。 */
-  const rows = (html: string) => [...html.matchAll(/<li class="(?:ds-row ds-ask|ds-task)/g)].length;
+  const rows = (html: string) => [...html.matchAll(/<li class="db-need ds-ask/g)].length;
+  const ids = (html: string) => all(html, / data-(?:ask|task)="([^"]+)"/g);
+  /** 都展开的样子。 */
+  const opened = (d: typeof full, o: ValueOptions = {}) =>
+    render(<AskList asks={dashboardValue(d, o).model.asks.map((x) => x.ask)} rows={{ isOpen: () => true, toggle: () => {}, flash: null }} />, d, o);
 
-  it('开头说明看过不算同意；按项目列三类，去处理链到批阅页', () => {
+  it('开头说明看过不算同意；三类排成一列，每件写着项目，去处理链到批阅页', () => {
     const html = view();
     expect(html).toContain('在这里看过不算同意');
-    expect(all(html, /<section class="ds-group" aria-label="([^"]+)"/g)).toEqual(['家庭照片归档', '博客改版', '独立事项']);
+    expect(ids(html)).toEqual(['dc-storage', 'loose-domain', 'pg_home']);
+    expect(all(html, /class="db-need-from"><a href="[^"]*\?project=([^"]+)"/g)).toEqual(['photo-archive', '-', 'blog-redesign']);
     const d = item(html, 'data-ask="dc-storage"');
-    expect(text(d)).toContain('建议先留一个月，确认新硬盘没问题再删。');
+    expect(text(d)).toContain('建议建议变了先留一个月，确认新硬盘没问题再删。');
     expect(d).toContain('现在删能立刻腾出 400 GB');
-    expect(d).toContain('5 天后截止');
+    expect(all(d, /class="db-due[^"]*"[^>]*>([^<]+)</g)).toEqual(['预计 4 天内要定', '5 天后截止']);
     expect(d).toMatch(/href="\/p\/pg_storage"[^>]*>去处理<\/a>/);
     const plan = item(html, 'data-ask="pg_home"');
     expect(plan).toMatch(/href="\/p\/pg_home"[^>]*>去处理<\/a>/);
@@ -267,6 +273,7 @@ describe('待决定', () => {
   it.each([
     ['示例', full, { refs: REFS, pending: queue }],
     ['大数据', big, { refs: REFS, pending: queue }],
+    ['正好 20 件', snapshot({ ...EMPTY, decisions: Array.from({ length: 20 }, (_, i) => ({ id: `d${i}`, title: `第 ${i} 件` })) }), {}],
     ['等你的任务已有对应的待决定', snapshot({ decisions: [{ id: 'd', title: '续不续', task_id: 'loose-domain' }] }), {}],
   ])('列出来的条数、标题旁的数字都等于 totals.needsYou：%s', (_name, d, state) => {
     const html = render(<DecisionsView />, d, { state });
@@ -276,12 +283,107 @@ describe('待决定', () => {
     expect(html).toContain(`等你定的事<span class="n">${n}</span>`);
   });
 
-  it('待阅的汇报单独一行、不计数；没有别的事的项目合成最后一句', () => {
+  it('先后就是 model.asks 的先后，不按项目打散；超过 20 件先列 20 件，写明一共几件', () => {
+    const decisions = Array.from({ length: 27 }, (_, i) => ({ id: `d${i}`, project_id: ['photo-archive', 'blog-redesign'][i % 2], title: `第 ${i} 件`, priority_rank: 27 - i }));
+    const html = view({ state: {} }, snapshot({ tasks: [], decisions }));
+    expect(ids(html)).toEqual(Array.from({ length: 20 }, (_, i) => `d${26 - i}`));
+    expect(text(html)).toContain('再看 7 件一共 27 件，列了 20 件');
+    expect(html).toContain('等你定的事<span class="n">27</span>');
+  });
+
+  it('筛选：各带数字，为 0 的不列；数字跟着项目走；没有符合的说清楚；别处用的 kind 当没写', () => {
+    const d = snapshot({
+      tasks: [],
+      decisions: [
+        { id: 'a', project_id: 'photo-archive', title: 'a', priority_rank: 1, is_focus: true, recommendation: '用小图' },
+        { id: 'b', project_id: 'photo-archive', title: 'b', priority_rank: 2, decision_due_at: '2026-01-18T10:00:00+08:00' },
+        { id: 'c', project_id: 'blog-redesign', title: 'c', priority_rank: 3, reason: '还没数过' },
+      ],
+    });
+    const look = (search = '') => view({ search: `?view=decisions${search}`, state: { pending: [queue[1]!] } }, d);
+    const choices = (html: string) => all(html, /class="ds-choice"[^>]*>([^<]+<span class="n">\d+)/g).map(text);
+    expect(choices(look())).toEqual(['全部4', '本期重点1', '有截止1', '没有建议2']);
+    // 待批的方案有没有建议写在它自己那一页，不算在「没有建议」里
+    expect(ids(look('&kind=no-advice'))).toEqual(['b', 'c']);
+    expect(ids(look('&kind=focus'))).toEqual(['a']);
+    expect(ids(look('&kind=due'))).toEqual(['b']);
+    expect(ids(look('&project=photo-archive&kind=no-advice'))).toEqual(['b']);
+    expect(choices(look('&project=blog-redesign'))).toEqual(['全部2', '没有建议1']);
+    expect(ids(look('&kind=progress'))).toHaveLength(4);
+    const none = look('&project=blog-redesign&kind=focus');
+    expect(choices(none)).toEqual(['全部2', '本期重点0', '没有建议1']);
+    expect(text(none)).toContain('没有符合条件的等你定的事：只看本期重点的、项目是博客改版。清除筛选');
+    // 总数一直是全部的，和导航上的一样
+    expect(none).toContain('等你定的事<span class="n">4</span>');
+  });
+
+  it('展开：建议变了的对照着写，对照里写过的不再写一遍；关联任务、同时在等的、定了以后、授权、两个截止的完整时间；下次核对写明不是截止', () => {
+    const [first] = full.decisions;
+    const d = { ...full, tasks: full.tasks.map((t) => (t.id === 'photo-verify' ? { ...t, state: 'needs_you' as const } : t)), decisions: [{ ...first!, task_id: 'photo-recent', authority: '删东西前都要问', evidence: [{ label: '抽查记录', url: 'https://example.com/check', page: null }] }] };
+    const fold = item(view({}, d), 'data-ask="dc-storage"');
+    for (const word of ['原来建议', '关联任务', '授权', '下次核对', '抽查记录']) expect(fold, word).not.toContain(word);
+    expect(fold).toContain('建议变了');
+    const html = item(opened(d), 'data-ask="dc-storage"');
+    const facts = all(html, /<dt[^>]*>((?:(?!<\/dt>).)*)<\/dt>/g).map(text);
+    expect(facts).toEqual(['原来建议', '现在建议', '理由', '为什么改', '代价', '证据', '关联任务', '同时在等你', '定了以后', '授权', '最晚决定', '业务截止', '下次核对']);
+    expect(text(html)).toContain('原来建议核对完总数就删。现在建议先留一个月');
+    expect(html).toMatch(/同时在等你<\/dt><dd><ul class="ds-deps"><li><span class="ds-dep"><a href="[^"]*view=tasks&amp;task=photo-verify"/);
+    expect(text(html)).toContain('最晚决定2026-01-19，估的业务截止2026-01-20 12:00下次核对2026-01-16 10:00（Agent 自己再核对一次，不是截止）');
+  });
+
+  it('没写为什么改就说没写；上一次的建议和现在一样不算变；没有建议的分两种说', () => {
+    const d = snapshot({
+      ...EMPTY,
+      decisions: [
+        { id: 'a', title: 'a', recommendation: '用小图', previous_recommendation: '用原图' },
+        { id: 'b', title: 'b', recommendation: '用小图', previous_recommendation: '用小图' },
+        { id: 'c', title: 'c', reason: '还没数过' },
+        { id: 'd', title: 'd' },
+        { id: 'e', title: 'e', previous_recommendation: '用原图' },
+      ],
+    });
+    const html = opened(d);
+    const of = (id: string) => text(item(html, `data-ask="${id}"`));
+    expect(of('a')).toContain('为什么改没写为什么改');
+    expect(of('a')).not.toContain('代价');
+    expect(of('b')).not.toContain('建议变了');
+    expect(of('c')).toContain('还没有建议：还没数过');
+    expect(of('d')).toContain('发布方没写建议');
+    expect(of('e')).toContain('现在建议发布方没写建议');
+  });
+
+  it('旧快照（没有任何新字段）：没有空栏，也没有新字段的说法；没有更多可看的不给展开', () => {
+    const d = snapshot({
+      ...EMPTY,
+      projects: [{ id: 'p', name: '项目' }],
+      tasks: [{ id: 't', project_id: 'p', title: '等你的', state: 'needs_you', next: '你选一种' }],
+      decisions: [{ id: 'd', project_id: 'p', title: '定一下', summary: '试过了', recommendation: '用小图', impact: '晚一天', due_at: '2026-01-20T12:00:00+08:00' }, { id: 'short', title: '短的', recommendation: '用小图' }],
+    });
+    for (const html of [view({ state: {} }, d), opened(d)]) {
+      expect(text(html)).not.toMatch(/关于：|理由|本期重点|建议变了|同时在等|最晚决定|下次核对|undefined|null/);
+      expect(html).not.toMatch(/<dd><\/dd>|<p[^>]*><\/p>/);
+    }
+    const html = view({ state: {} }, d);
+    expect(text(item(html, 'data-task="t"'))).toContain('下一步你选一种');
+    expect(item(html, 'data-ask="d"')).toContain('aria-label="展开：定一下"');
+    expect(item(html, 'data-ask="short"')).not.toContain('aria-expanded');
+  });
+
+  it('地址里的 ?task= 指着一件等你的任务：在项目详情里展开、亮一下，滚得过去', () => {
+    const html = render(<ProjectDetail />, full, { search: '?project=-&task=loose-domain' });
+    expect(html).toMatch(/<li class="db-need ds-ask is-target is-open is-full" data-task="loose-domain" id="task-loose-domain" tabindex="-1">/);
+    expect(text(item(html, 'data-task="loose-domain"'))).toContain('最晚决定2026-01-28，估的业务截止2026-01-30');
+    expect(html).toContain('?view=tasks&amp;task=loose-domain"');
+  });
+
+  it('待阅的汇报合成一行、不计数；按项目看时只算这个项目的', () => {
     const html = view();
     expect(html).not.toContain('data-ask="pg_r1"');
-    expect(all(html, /还有 (\d+) 份汇报待阅/g)).toEqual(['1', '1']);
-    expect(html).toContain('href="/p/pg_r1"');
+    expect(all(html, /还有 (\d+) 份汇报待阅/g)).toEqual(['2']);
     expect(rows(html)).toBe(3);
+    const one = view({ search: '?view=decisions&project=photo-archive' });
+    expect(all(one, /还有 (\d+) 份汇报待阅/g)).toEqual(['1']);
+    expect(one).toContain('href="/p/pg_r1"');
   });
 
   it('没有页面可去的写「在和 Agent 的对话里告诉它」；那一页已经批过的说明在等 Agent 更新', () => {
