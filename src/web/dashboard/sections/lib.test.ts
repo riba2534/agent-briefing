@@ -323,6 +323,19 @@ it('材料按地址去重、写明各处出处；同一页的不同写法算一�
   ]);
 });
 
+it('材料里有效果验证的证据；待决定没写项目、写了是哪一份时，归到那件事的项目', () => {
+  const link = (x: string) => [{ label: x, url: `https://example.com/${x}` }];
+  const d = snapshot({
+    ...EMPTY,
+    projects: [{ id: 'p', name: '项目' }],
+    tasks: [{ id: 't', project_id: 'p', title: '相册', state: 'running' }, { id: 't1', parent_id: 't', title: '挑照片', state: 'done' }],
+    decisions: [{ id: 'd', task_id: 't1', title: '挑几张', state: 'decided', links: link('how-many') }],
+    verifications: [{ id: 'v', project_id: 'p', title: '家人满意', state: 'effective', evidence: link('replies') }],
+  });
+  const m = buildModel(d);
+  expect(projectMaterials(m.byId.get('p')!, d, m, {}).flatMap((x) => x.from)).toEqual(['待决定「挑几张」', '效果验证「家人满意」的证据']);
+});
+
 it('数据核对：指向不存在的项目、任务各数一遍；历史动态里的单独数', () => {
   const d = snapshot({
     ...EMPTY,
