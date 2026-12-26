@@ -71,6 +71,9 @@ const book = (t: TestContext) => [
   t.deps.db.all('SELECT section, item_id, facts, changed_revision, at, project_id, kind, data FROM dashboard_items ORDER BY section, item_id'),
 ];
 
+/** 账上记的：按哪版规则、记到第几次变化、哪次核对。 */
+type Mark = { rules: string; revision: number; checked_at: string };
+
 const markRead = (t: TestContext, actor: Actor, revision: number) => call(webRequest(t, actor.auth, 'POST', webPath(actor, '/read'), { revision }));
 
 /** 上一版网站发过两次、本人都看过了，然后升级到现在的程序。 */
@@ -161,6 +164,23 @@ describe('网站升级：库里的账是上一版程序记的', () => {
     expect([v.unread, v.parts.verifications!.length]).toEqual([{}, 2]);
   });
 
+  it('只核对、内容没变时账也跟着走：之后有变化不用重记', async () => {
+    const { t, alice } = await setup();
+    await publishSnapshot(t, alice, 0, '02:00', clone(AHEAD));
+    expect((await put(t, alice, 1, '02:10', clone(AHEAD))).body).toMatchObject({ changed: false, checked_at: '2026-01-15T02:10:00.000Z' });
+    // 上一份原文弄坏：要是去翻它就会报错
+    t.deps.db.run(`UPDATE dashboards SET data = '坏的'`);
+    await publishSnapshot(t, alice, 1, '02:20', edited(AHEAD, 'tasks', 'copy', { state: 'done' }));
+    expect((await view(t, alice)).revision).toBe(2);
+  });
+
+  it('升级后先来一次内容没变的核对，再来真的变化：照样先重记再比', async () => {
+    const { t, alice } = await upgraded(AHEAD);
+    expect((await put(t, alice, 2, '02:15', clone(AHEAD))).body).toMatchObject({ changed: false });
+    await publishSnapshot(t, alice, 2, '02:20', edited(AHEAD, 'tasks', 'copy', { state: 'done' }));
+    expect((await view(t, alice)).unread).toEqual({ tasks: ['copy'] });
+  });
+
   it('旧发布方一直不写效果验证：只在升级后第一次重记，之后不再把上一份整个翻出来', async () => {
     const { t, alice } = await upgraded(LEGACY);
     await publishSnapshot(t, alice, 2, '02:20', edited(LEGACY, 'tasks', 'copy', { state: 'done' }));
@@ -171,21 +191,20 @@ describe('网站升级：库里的账是上一版程序记的', () => {
   });
 
   it.each([
-    ['回滚到上一版、又升级回来', (n: number) => ({ rules: 'keep', revision: n - 1 })],
-    ['换了一版指纹规则', (n: number) => ({ rules: 'old', revision: n })],
+    ['回滚到上一版、又升级回来', (now: Mark) => ({ ...now, revision: now.revision - 1 })],
+    ['换了一版指纹规则', (now: Mark) => ({ ...now, rules: 'old' })],
   ])('%s：账接不上，先重记再比，没变的不算新，变了的照常', async (_how, stale) => {
     const { t, alice } = await upgraded(AHEAD);
     // 本人只看到第 2 次：第 3 次变的那条还没看，别的早就看过，重记时不能都算成刚变过
     await publishSnapshot(t, alice, 2, '02:20', edited(AHEAD, 'tasks', 'copy', { state: 'done' }));
-    const mark = () => JSON.parse(t.deps.db.get<{ good_data: string }>(`SELECT good_data FROM dashboard_parts WHERE part = 'health'`)!.good_data) as { rules: string; revision: number };
+    const mark = () => JSON.parse(t.deps.db.get<{ good_data: string }>(`SELECT good_data FROM dashboard_parts WHERE part = 'health'`)!.good_data) as Mark;
     const now = mark();
     expect(now.revision).toBe(3);
-    const was = stale(3);
-    t.deps.db.run(`UPDATE dashboard_parts SET good_data = ? WHERE part = 'health'`, JSON.stringify({ ...was, rules: was.rules === 'keep' ? now.rules : was.rules }));
+    t.deps.db.run(`UPDATE dashboard_parts SET good_data = ? WHERE part = 'health'`, JSON.stringify(stale(now)));
     t.deps.db.run(`UPDATE dashboard_items SET facts = 'old:' || facts WHERE section <> 'events'`);
     await publishSnapshot(t, alice, 3, '02:30', edited(edited(AHEAD, 'tasks', 'copy', { state: 'done' }), 'decisions', 'font', { question: '正文换不换字体' }));
     expect((await view(t, alice)).unread).toEqual({ decisions: ['font'], tasks: ['copy'] });
-    expect(mark()).toEqual({ rules: now.rules, revision: 4 });
+    expect(mark()).toMatchObject({ rules: now.rules, revision: 4 });
   });
 
   it.each([
@@ -215,15 +234,18 @@ describe('网站升级：库里的账是上一版程序记的', () => {
     }
   });
 
-  it('回滚期间核对过的时间算数：换回来以后来源取不到，写的是最近一次核对，不是回滚以前的', async () => {
+  it.each([
+    ['内容变过', 4],
+    ['只核对过、内容没变', 3],
+  ])('回滚期间核对过的时间算数（%s）：换回来以后来源取不到，写的是最近一次核对，不是回滚以前的', async (_how, revision) => {
     const { t, alice } = await upgraded(AHEAD);
     await publishSnapshot(t, alice, 2, '02:20', edited(AHEAD, 'tasks', 'copy', { state: 'done' }));
     // 上一版不认识效果验证：别的节的时间往前走，它的停在 02:20
-    t.deps.db.run(`UPDATE dashboards SET revision = 4, checked_at = '2026-01-15T02:50:00.000Z'`);
+    t.deps.db.run(`UPDATE dashboards SET revision = ?, checked_at = '2026-01-15T02:50:00.000Z'`, revision);
     t.deps.db.run(`UPDATE dashboard_parts SET good_checked_at = '2026-01-15T02:50:00.000Z' WHERE part <> 'verifications' AND good_checked_at IS NOT NULL`);
     const broken = { ...edited(AHEAD, 'tasks', 'copy', { state: 'done' }), decisions: [], verifications: [] };
     broken.health.sources[0].state = 'error';
-    await publishSnapshot(t, alice, 4, '02:55', broken);
+    await publishSnapshot(t, alice, revision, '02:55', broken);
     const { fallback } = await view(t, alice);
     expect([fallback.decisions?.checkedAt, fallback.verifications?.checkedAt]).toEqual(['2026-01-15T02:50:00.000Z', '2026-01-15T02:50:00.000Z']);
   });

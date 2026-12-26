@@ -135,8 +135,8 @@ export function publishSnapshot(deps: AppDeps, key: ApiKeyContext, slug: string,
         id,
       );
     } else {
+      trackCheck(db, id, input.data, revision, input.checkedAt);
       db.run('UPDATE dashboards SET checked_at = ? WHERE id = ?', input.checkedAt, id);
-      trackCheck(db, id, input.data, input.checkedAt);
     }
     return { row: findDashboard(db, key.spaceId, slug)!, changed: isChanged };
   };

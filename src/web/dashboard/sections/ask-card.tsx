@@ -201,8 +201,8 @@ export function AskCard({ ask, project, depth, expanded, onToggle, className = '
             {ask.target?.answered ? <MarkLabel kind="done">已处理</MarkLabel> : entry ? null : <span className="chip db-need-kind">{task ? '等你的任务' : '待批方案'}</span>}
             {entry?.is_focus ? <span className="chip outline">本期重点</span> : null}
             {ask.kind === 'plan' ? null : <UnreadMark section={entry ? 'decisions' : 'tasks'} id={ask.id} />}
-            {deadlines.map((d) => (
-              <DeadlineMark key={d.kind} deadline={d} />
+            {deadlines.map((d, i) => (
+              <DeadlineMark key={i} deadline={d} />
             ))}
           </span>
         </div>
@@ -236,8 +236,8 @@ export function AskCard({ ask, project, depth, expanded, onToggle, className = '
       </div>
       {full && facts.length > 0 ? (
         <dl className="ds-facts db-need-more">
-          {facts.map(([k, v]) => (
-            <Fact key={k} label={k}>
+          {facts.map(([k, v], i) => (
+            <Fact key={i} label={k}>
               {v}
             </Fact>
           ))}
