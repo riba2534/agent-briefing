@@ -4,9 +4,9 @@ import { TASK_STATE_LABEL, type TaskState } from '../../../shared/dashboard/type
 import { useDashboard } from '../context';
 import { Block, Nothing } from '../parts';
 import type { DashboardQuery } from '../url';
-import { filterTasks, findProject, NO_OWNER, stateCounts, taskOwners } from './lib';
+import { entriesHave, entrySize, filterTasks, findProject, NO_OWNER, stateCounts, taskOwners } from './lib';
 import { Choices, Fold, NoMatch, ownerLabel, Pick, ProjectGroup, ProjectPick, SearchBox, type Choice } from './rows';
-import { TaskList, useTaskRows } from './task-rows';
+import { TaskEntries, useTaskRows } from './task-rows';
 
 /** 状态那一排的先后：等你的最前，再按事情往下走的顺序。 */
 const STATE_ORDER = ['needs_you', 'running', 'preparing', 'reviewing', 'rework', 'verifying', 'delivered', 'waiting', 'paused', 'discovered', 'done', 'canceled'] as const satisfies readonly TaskState[];
@@ -44,7 +44,7 @@ export function TasksView() {
           label="按谁在做筛选"
           all="所有人在做的"
           value={query.owner}
-          options={taskOwners(model.tasks.values()).map((o) => ({ value: o, label: ownerLabel(o) }))}
+          options={taskOwners([...model.tasks.values()].filter((t) => !model.headings.has(t.id))).map((o) => ({ value: o, label: ownerLabel(o) }))}
           onChange={(owner) => set({ owner })}
         />
         <Choices label="按状态筛选" value={picked} options={states} onChange={(s) => set({ state: s as TaskState | null })} />
@@ -57,11 +57,11 @@ export function TasksView() {
           onClear={clear}
         />
       ) : null}
-      {groups.map(({ project: p, tasks, finished }) => (
+      {groups.map(({ project: p, tasks, live, closed }) => (
         <ProjectGroup key={projectKey(p.id)} project={p} count={tasks.length > 0 ? `${tasks.length} 件` : '没有没做完的'} stage>
-          {tasks.length > 0 ? <TaskList tasks={tasks} rows={rows} /> : null}
-          <Fold label="已完成、已取消" count={finished.length} open={query.q !== '' || finished.some((t) => t.id === query.task)}>
-            <TaskList tasks={finished} rows={rows} />
+          {live.length > 0 ? <TaskEntries entries={live} rows={rows} unfold={query.q !== ''} /> : null}
+          <Fold label="已完成、已取消" count={entrySize(closed)} open={query.q !== '' || entriesHave(closed, query.task)}>
+            <TaskEntries entries={closed} rows={rows} />
           </Fold>
         </ProjectGroup>
       ))}

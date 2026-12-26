@@ -2,7 +2,8 @@
   工作台各块（项目详情、任务、动态、待决定、日程、代办、资料、状态）的样式。颜色只用 base.css 的设计变量。
   版面：一块是标题 + 筛选条 + 按项目（或按天、按类型）分的几组，每组一张白纸，里面一行一条，行之间细分隔线。
   行怎么排看它所在的白纸有多宽（容器查询）：窄的状态和时间在上、正文在下，宽的状态、正文、谁在做、时间各占一列对齐。
-  琥珀色只给「等你」，强调色给「新」和 Agent 的建议，橙字是快到期、该问了、可能不全。
+  琥珀色只给「等你」，强调色给「新」和 Agent 的建议，橙字是快到期、该核对了、可能不全。
+  一件事下面的几份、在等谁、效果验证在 dashboard-tasks.css。
 */
 
 /* ---------- 版面 ---------- */
@@ -218,9 +219,9 @@
 }
 /* 很宽时谁在做、截止、时间各成一列对齐；下一步、影响和依据挪到右边，省得中间空一大片 */
 @container (min-width:1040px){
-  .ds-row:not(.ds-ask)>.ds-side{display:grid;grid-template-columns:minmax(0,112px) 92px 104px;gap:0 12px;justify-items:end;align-items:baseline;max-width:none}
+  .ds-row:not(.ds-ask)>.ds-side{display:grid;grid-template-columns:minmax(0,112px) 108px 104px;gap:0 12px;justify-items:end;align-items:baseline;max-width:none}
   .ds-row:not(.ds-ask)>.ds-side>.ds-owner{grid-column:1;justify-self:start;max-width:100%}
-  .ds-row:not(.ds-ask)>.ds-side>.db-due{grid-column:2;grid-row:1}
+  .ds-row:not(.ds-ask)>.ds-side>.ds-dues{grid-column:2;grid-row:1}
   .ds-row:not(.ds-ask)>.ds-side>.ds-when{grid-column:3;grid-row:1}
   .ds-row{grid-template-columns:var(--ds-state) minmax(0,1.5fr) minmax(0,1fr) auto 14px;grid-template-areas:"state main next side caret"}
   .ds-row>.ds-next{display:block;padding-top:1px}

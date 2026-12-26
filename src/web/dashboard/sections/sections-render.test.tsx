@@ -131,15 +131,15 @@ describe('任务', () => {
     expect(verify).toContain('href="/s/sp_1/dashboard/work-progress?view=tasks&amp;task=photo-copy"');
     const probe = text(item(html, 'data-task="garden-probe"'));
     expect(probe).toContain('等卖家发货，预计 1 月 18 日到');
-    expect(probe).toContain('下次问 01-18 10:00');
+    expect(probe).toContain('下次核对 01-18 10:00');
   });
 
-  it('在等谁、等了多久；过了该问的时间说「该问了」', () => {
+  it('在等谁、等了多久；过了核对的时间说「该核对了」', () => {
     const d = snapshot({ ...EMPTY, tasks: [{ id: 't', title: 'x', state: 'waiting', waiting_for: { who: '卖家', what: '发货', since: '2026-01-12T10:00:00+08:00' }, next_check_at: '2026-01-15T09:00:00+08:00' }] });
     const row = text(item(render(<TasksView />, d), 'data-task="t"'));
     expect(row).toContain('等卖家：发货');
     expect(row).toContain('已等 3 天');
-    expect(row).toContain('该问了，原定 今天 09:00');
+    expect(row).toContain('该核对了，原定 今天 09:00');
   });
 
   it('依赖的任务不在清单里时写出来，不当成已经解除', () => {
@@ -307,9 +307,9 @@ describe('待决定', () => {
 });
 
 describe('日程', () => {
-  it('三块：今天的日程、承诺、等外部', () => {
+  it('四块：今天的日程、承诺、在等、效果验证', () => {
     const html = render(<ScheduleView />, full);
-    expect(all(html, /<section class="db-block" aria-label="([^"]+)"/g)).toEqual(['日程', '本人承诺', '等外部']);
+    expect(all(html, /<section class="db-block" aria-label="([^"]+)"/g)).toEqual(['日程', '本人承诺', '在等', '效果验证']);
     expect(html.indexOf('aria-label="今天"')).toBeLessThan(html.indexOf('data-agenda="ag-1"'));
     expect(item(html, 'data-agenda="ag-1"')).toContain('15:00–15:30');
     expect(item(html, 'data-agenda="ag-2"')).toContain('10:00');
@@ -476,7 +476,7 @@ describe('项目详情', () => {
       decisions: [{ id: 'd', project_id: 'p', task_id: 'asked', title: '定一下' }],
     });
     const html = view('p', {}, d);
-    expect(all(html, /<section class="ds-group" aria-label="([^"]+)"/g)).toEqual(['在做', '等你', '受阻、等外部', '还没开始']);
+    expect(all(html, /<section class="ds-group" aria-label="([^"]+)"/g)).toEqual(['在做', '等你', '受阻、在等', '还没开始']);
     expect(html).toContain('等你定的事<span class="n">2</span>');
     expect(all(html, / data-task="([^"]+)"/g)).toEqual(['you', 'run', 'asked', 'stuck', 'todo', 'done']);
     expect(text(html)).toContain('等你2 件，在上面「等你定的事」里');

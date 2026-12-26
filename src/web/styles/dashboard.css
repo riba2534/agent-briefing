@@ -144,6 +144,7 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
 .db-change-title a{color:var(--ink)}
 .db-change-title a:hover{color:var(--accent-ink)}
 .db-change-detail{color:var(--ink-2);font-size:var(--fs-sm);line-height:1.6;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.db-change-then{color:var(--ink);font-size:var(--fs-sm);font-weight:560;line-height:1.6}
 .db-seen{display:flex;align-items:center;gap:10px;padding:6px 18px;color:var(--ink-3);font-size:var(--fs-xs)}
 .db-seen::before,.db-seen::after{content:"";flex:1;height:1px;background:var(--edge)}
 
@@ -174,6 +175,7 @@ html:has(.db-page):has(:is(.topbar, .db-nav):focus-within){scroll-padding-top:0}
 .db-work-title>a:hover{color:var(--accent-ink)}
 .db-work-title .db-new{margin-left:8px}
 .db-work-why{color:var(--ink-2);font-size:var(--fs-xs);font-weight:400;line-height:1.6}
+.db-work-of,.db-change-of{display:block;color:var(--ink-3);font-size:var(--fs-xs);font-weight:500;line-height:1.6;overflow-wrap:anywhere}
 .db-owner{min-width:0;color:var(--ink-3);font-size:var(--fs-xs);overflow-wrap:anywhere}
 .db-project-last{margin-top:8px!important;color:var(--ink-3);font-size:var(--fs-xs);line-height:1.6}
 .db-project-last time{margin-right:4px;font-variant-numeric:tabular-nums}
@@ -314,6 +316,8 @@ html[data-input="touch"] .db-head-links a::after{content:"";position:absolute;le
 html[data-input="touch"] .db-says{line-height:44px}
 html[data-input="touch"] .db-arrived button{height:44px}
 html[data-input="touch"] :is(.db-work,.db-quiet li){padding-block:12px}
+/* 触屏没有悬停：时间、截止不挡整行的链接 */
+html[data-input="touch"] :is(.db-change,.db-work,.db-quiet li) :is(time,.db-due){pointer-events:none}
 html[data-input="touch"] .db-project-work{margin-top:-11px}
 html[data-input="touch"] .db-need-toggle{min-height:44px}
 html[data-input="touch"] :is(.db-stuck,.db-need.is-line .db-need-from>a){line-height:44px}

@@ -14,7 +14,7 @@ import { eventChange } from '../changes';
 import { useDashboard } from '../context';
 import { Due, Links, PageLink, Time, UnreadMark } from '../parts';
 import type { EventFeed } from './feed';
-import { groupByDay, NO_OWNER, type AgendaSlot, type Material } from './lib';
+import { groupByDay, homeProject, NO_OWNER, taskName, type AgendaSlot, type Material } from './lib';
 import '../../styles/dashboard-sections.css';
 
 /* ---------------- 小部件 ---------------- */
@@ -230,7 +230,7 @@ function EventRow({ event: e, refs, showProject }: { event: DashboardEvent; refs
           {showProject && project !== null ? <ProjectName id={project} /> : null}
           {task ? (
             <Link className="ds-of" to={href({ view: 'tasks', task: task.id })}>
-              {task.title}
+              {taskName(task, model)}
             </Link>
           ) : null}
           <Links links={[...e.evidence, ...e.links]} refs={refs} />
@@ -332,7 +332,7 @@ export function StateWord({ entry }: { entry: DashboardEntry }) {
 export function AgendaRow({ slot, showProject = true, withDay = false }: { slot: AgendaSlot; showProject?: boolean; withDay?: boolean }) {
   const { model, now } = useDashboard();
   const e = slot.entry;
-  const project = ownerProject(e, model.byId);
+  const project = homeProject(e, model);
   const day = withDay && slot.day && !slot.dated ? `${bjDayLabel(slot.day, now)} ` : '';
   return (
     <li className={`ds-slot${slot.over ? ' is-over' : ''}`} data-agenda={e.id}>
@@ -361,7 +361,7 @@ export function AgendaRow({ slot, showProject = true, withDay = false }: { slot:
 export function CommitmentRow({ entry: c, showProject = true }: { entry: DashboardEntry; showProject?: boolean }) {
   const { model } = useDashboard();
   const open = isOpenEntry(c);
-  const project = ownerProject(c, model.byId);
+  const project = homeProject(c, model);
   return (
     <li className={`ds-slot${open ? '' : ' is-over'}`} data-commitment={c.id}>
       <p className="ds-slot-when">

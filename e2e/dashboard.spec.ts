@@ -136,7 +136,7 @@ test('打开固定地址：首屏说清等你定、在做、受阻各几件，�
   await openDashboard(page, touch, space);
 
   const says = page.locator('.db-says');
-  await expect(says).toHaveText('3 件等你定，2 件在做，1 件受阻，1 件等外部');
+  await expect(says).toHaveText('3 件等你定，2 件在做，1 件受阻，1 件在等');
   await expect(says).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.db-need').first().locator('h3')).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.db-need').first().locator('h3')).toHaveText('旧硬盘上的照片要不要删');
@@ -176,7 +176,7 @@ test('事情很多时（15 件等你定、9 个项目、291 件任务、200 条�
   const phone = width < 600;
   const columns = width >= 1180;
 
-  expect(await inFirstScreen(page, '.db-says')).toEqual(['15 件等你定，22 件在做，3 件受阻，20 件等外部']);
+  expect(await inFirstScreen(page, '.db-says')).toEqual(['15 件等你定，22 件在做，3 件受阻，20 件在等']);
   expect(await inFirstScreen(page, '.db-stuck a'), '受阻的是哪几个项目').toEqual(phone ? ['示例项目 3', '示例项目 4'] : ['示例项目 3', '示例项目 4', '示例项目 5']);
   // 最急的在最前面：截止写在任务上的也算
   expect((await inFirstScreen(page, '.db-need h3')).map((s) => s.split('：')[0])).toEqual(phone ? ['第 1 件要定的'] : ['第 1 件要定的', '第 2 件要定的', '第 3 件要定的']);
@@ -648,7 +648,7 @@ test('任务：搜索、按状态和谁在做筛选写进地址；没有结果�
   await expect.poll(shown).toEqual(['photo-copy']);
 
   // 深链接：一条没做完的，一条收在「已完成」里的
-  for (const [id, sees] of [['garden-probe', '下次查看'], ['blog-home', '新首页']] as const) {
+  for (const [id, sees] of [['garden-probe', '下次核对'], ['blog-home', '新首页']] as const) {
     await openDashboard(page, touch, space, `?task=${id}`);
     const row = page.locator(`#task-${id}`);
     await expect(row.locator('details')).toHaveAttribute('open', '');

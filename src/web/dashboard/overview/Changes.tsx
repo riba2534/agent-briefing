@@ -1,10 +1,12 @@
 /** 概览里「最近的变化」：上次看过之后的在前，再是更早的几条。 */
 import { Link } from 'react-router';
 import { ownerProject } from '../../../shared/dashboard/model';
+import { EVENT_KIND_LABEL, type DashboardTask, type TaskState } from '../../../shared/dashboard/types';
 import { IconCaretRight } from '../../components/icons';
 import { eventChange, foldChanges, type Change } from '../changes';
 import { useDashboard, type DashboardContextValue } from '../context';
 import { Block, Nothing, Time } from '../parts';
+import { PartOf } from '../sections/task-mark';
 import { projectHref } from './ask';
 
 /** 「最近的变化」这一块的 id：点新变化提示时滚到这里。 */
@@ -75,20 +77,45 @@ function changeHref(c: Change, { model, href }: DashboardContextValue): string {
   return projectHref(href, ownerProject({ project_id: c.projectId }, model.byId));
 }
 
+const WORKING: readonly TaskState[] = ['preparing', 'running', 'reviewing', 'rework'];
+
+/** 续办：写着上次交出的成果、现在又回到在做。没写成果的不猜，只说现在的状态。 */
+const isAgain = (t: DashboardTask): boolean => t.last_result !== undefined && WORKING.includes(t.state);
+
+/**
+ * 一条动态之后任务又变了：同一件事只列这条动态（见 foldChanges），所以在这里补一句，免得停在「交付了」。
+ */
+function sinceThen(c: Change, task: DashboardTask): string | null {
+  if (c.section !== 'events') return null;
+  if (task.state === 'canceled') return '现在已取消';
+  return c.word === EVENT_KIND_LABEL.result && isAgain(task) ? '现在又在做' : null;
+}
+
 function ChangeRow({ change: c, isNew }: { change: Change; isNew: boolean }) {
   const ctx = useDashboard();
   const { model } = ctx;
+  const task = c.taskId === null ? undefined : model.tasks.get(c.taskId);
+  const again = c.section === 'tasks' && task !== undefined && isAgain(task);
+  const then = isNew && task ? sinceThen(c, task) : null;
   const project = c.projectId !== null && c.section !== 'projects' ? model.byId.get(c.projectId) : undefined;
   return (
     <li className={`db-change${isNew ? ' is-new' : ''}`}>
       <p className="db-change-top">
-        <span className="db-change-word">{c.word}</span>
+        <span className="db-change-word">{again ? '又在做' : c.word}</span>
         {project ? <span className="db-change-from">{project.name}</span> : null}
         <Time at={c.at} className="db-change-at" />
       </p>
       <p className="db-change-title">
         <Link to={changeHref(c, ctx)}>{c.title}</Link>
       </p>
+      {task ? <PartOf task={task} className="db-change-of" /> : null}
+      {then ? <p className="db-change-then">{then}</p> : null}
+      {again ? (
+        <p className="db-change-detail">
+          <span className="db-k">上次交的</span>
+          {task.last_result}
+        </p>
+      ) : null}
       {c.detail ? <p className="db-change-detail">{c.detail}</p> : null}
     </li>
   );

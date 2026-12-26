@@ -6,7 +6,8 @@ import { TASK_STATE_LABEL, type DashboardTask } from '../../../shared/dashboard/
 import { IconCaretDown, IconCaretRight } from '../../components/icons';
 import { MarkLabel } from '../../ui/StatusChip';
 import { useDashboard } from '../context';
-import { Block, DeadlineMark, Due, LeadMark, Nothing, TaskStateMark, Time, UnreadMark } from '../parts';
+import { Block, DeadlineMark, Due, LeadMark, Nothing, Time, UnreadMark } from '../parts';
+import { PartOf, TaskMark } from '../sections/task-mark';
 import { askHref, askTitle, projectHref } from './ask';
 
 /** 一个项目里最多列几行（等你定的 + 任务）。 */
@@ -23,7 +24,7 @@ export function Projects() {
   const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
   const projects = model.projects.filter((p) => p.id !== null);
   const loose = model.projects.find((p) => p.id === null);
-  // 有动作的在前（等你 › 受阻 › 在做 › 等外部 › 已交付），同一档照快照的顺序；没动作的每个一行
+  // 有动作的在前（等你 › 受阻 › 在做 › 在等 › 已交付），同一档照快照的顺序；没动作的每个一行
   const busy = projects.filter((p) => p.lead !== 'quiet').sort((a, b) => LEAD_ORDER.indexOf(a.lead) - LEAD_ORDER.indexOf(b.lead));
   const quiet = projects.filter((p) => p.lead === 'quiet');
   const isExtra = (p: ProjectModel, i: number) => i >= PROJECTS_NARROW && !Object.hasOwn(opened, p.id!);
@@ -160,7 +161,7 @@ function AskedRow({ ask }: { ask: Ask }) {
 
 type Row = { task: DashboardTask } | { ask: Ask };
 
-/** 一个项目手上的事，分四类排好：等你定的（待决定、方案，再是等你的任务）› 受阻的 › 在做的 › 等外部的，每件只出现一次。 */
+/** 一个项目手上的事，分四类排好：等你定的（待决定、方案，再是等你的任务）› 受阻的 › 在做的 › 在等的，每件只出现一次。 */
 function rowsOf(p: ProjectModel): Row[][] {
   const { blocked, active, waiting } = p.groups;
   const mine = p.asks.flatMap((a) => (a.kind === 'task' ? [a.task] : []));
@@ -188,10 +189,11 @@ function WorkRow({ task }: { task: DashboardTask }) {
   const why = group === 'blocked' ? blockedText(task, model.tasks) : group === 'waiting' ? waitingText(task) : task.state === 'rework' ? task.summary : null;
   return (
     <li className={`db-work${group === 'needs_you' ? ' is-needs' : ''}`}>
-      {group === 'blocked' ? <MarkLabel kind="conflict">受阻</MarkLabel> : <TaskStateMark state={task.state} />}
+      {group === 'blocked' ? <MarkLabel kind="conflict">受阻</MarkLabel> : <TaskMark task={task} />}
       <div className="db-work-title">
         <Link to={href({ view: 'tasks', task: task.id })}>{task.title}</Link>
         <UnreadMark section="tasks" id={task.id} />
+        <PartOf task={task} className="db-work-of" />
         {why ? <p className="db-work-why">{why}</p> : null}
       </div>
       <span className="db-work-meta">

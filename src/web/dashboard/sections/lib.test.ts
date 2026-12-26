@@ -7,16 +7,28 @@ import { EMPTY_QUERY } from '../url';
 import {
   agendaSlot,
   checkData,
+  decisionOf,
   dividerIndex,
+  entrySize,
   filterTasks,
   groupActions,
   groupByDay,
+  groupWaiting,
+  homeProject,
+  nestTasks,
+  partsText,
   projectMaterials,
   sortCommitments,
+  sortVerifications,
   sortWaiting,
   splitAgenda,
+  splitEntries,
   stateCounts,
+  taskName,
   taskOwners,
+  verificationLabel,
+  verificationsOf,
+  type TaskEntry,
 } from './lib';
 import { EMPTY, NOW, snapshot } from './test-fixtures';
 
@@ -58,7 +70,7 @@ describe('任务', () => {
     expect(stateCounts(model, { ...EMPTY_QUERY, project: 'blog-redesign', state: 'done' })).toEqual({ open: 1, by: { rework: 1, done: 1 } });
   });
 
-  it('等外部：该问的在前，没写的在后', () => {
+  it('在等的：该核对的在前，没写的在后', () => {
     const d = snapshot({
       ...EMPTY,
       tasks: [
@@ -69,6 +81,126 @@ describe('任务', () => {
       ],
     });
     expect(sortWaiting(d.tasks).map((t) => t.id)).toEqual(['soon', 'late', 'since', 'none']);
+  });
+});
+
+describe('一件事和它下面的几份', () => {
+  const t = (id: string, state: string, over: object = {}) => ({ id, title: `标题 ${id}`, state, project_id: 'p', ...over });
+  const build = (tasks: object[], over: object = {}) => buildModel(snapshot({ ...EMPTY, projects: [{ id: 'p', name: '一' }, { id: 'q', name: '二' }], tasks, ...over }));
+  const m = build([
+    t('solo', 'running', { updated_at: '2026-01-15T09:00:00+08:00' }),
+    t('top', 'running', { title: '整理相册', summary: '分四份交' }),
+    t('b', 'done', { parent_id: 'top' }),
+    t('a', 'needs_you', { parent_id: 'top', owner: '甲' }),
+    t('c', 'delivered', { parent_id: 'top' }),
+    t('d', 'canceled', { parent_id: 'top' }),
+    t('old', 'done'),
+    t('old-1', 'done', { parent_id: 'old' }),
+  ]);
+  const shape = (l: readonly TaskEntry[]) => l.map((e) => [e.task.id, e.counted, e.parts.map((x) => x.id), e.finished.map((x) => x.id)]);
+  const find = (f: object) => {
+    const [g] = filterTasks(m, { ...EMPTY_QUERY, ...f });
+    return g && { tasks: g.tasks.map((x) => x.id), live: shape(g.live), closed: shape(g.closed) };
+  };
+
+  it('几份收在标题下面、照快照的先后；标题不计数；做完的收在这件事里，整件都了结的在最后', () => {
+    expect(find({})).toEqual({
+      tasks: ['a', 'solo', 'c'],
+      live: [
+        ['top', false, ['a', 'c'], ['b', 'd']],
+        ['solo', true, [], []],
+      ],
+      closed: [['old', true, ['old-1'], []]],
+    });
+    expect(entrySize(filterTasks(m, EMPTY_QUERY)[0]!.closed)).toBe(2);
+    expect(stateCounts(m, EMPTY_QUERY)).toEqual({ open: 3, by: { running: 1, done: 3, needs_you: 1, delivered: 1, canceled: 1 } });
+  });
+
+  it('按状态、按谁在做筛选：符合条件的那几份仍带着标题，标题不因此算一件', () => {
+    expect(find({ state: 'done' })).toEqual({ tasks: ['b', 'old', 'old-1'], live: [['top', false, ['b'], []], ['old', true, ['old-1'], []]], closed: [] });
+    expect(find({ owner: '甲' })).toEqual({ tasks: ['a'], live: [['top', false, ['a'], []]], closed: [] });
+    // 只有标题自己是「在做」：不算
+    expect(find({ state: 'running' })!.tasks).toEqual(['solo']);
+  });
+
+  it('搜标题那件事的名字、现状，找到它下面的几份；搜一份的名字只有那一份', () => {
+    expect(find({ q: '整理相册' })!.live).toEqual([['top', false, ['a', 'c'], ['b', 'd']]]);
+    expect(find({ q: '分四份' })!.tasks).toEqual(['a', 'c']);
+    expect(find({ q: '标题 b' })).toEqual({ tasks: [], live: [['top', false, [], ['b']]], closed: [] });
+  });
+
+  it('地址里指着标题那件事：不管筛选条件，下面几份都在；指着一份时只多它', () => {
+    expect(find({ state: 'running', task: 'top' })!.live).toEqual([['top', false, ['b', 'a', 'c', 'd'], []], ['solo', true, [], []]]);
+    expect(find({ state: 'running', task: 'c' })!.live).toEqual([['solo', true, [], []], ['top', false, ['c'], []]]);
+  });
+
+  it('下面都做完了，它自己算一件；它自己在等你、下面没人在问，也算一件', () => {
+    const live = (tasks: object[]) => {
+      const model = build(tasks);
+      return shape(splitEntries(nestTasks(model.byId.get('p')!.tasks, model, true), model.headings).live);
+    };
+    expect(live([t('x', 'verifying'), t('x1', 'done', { parent_id: 'x' })])).toEqual([['x', true, [], ['x1']]]);
+    expect(live([t('x', 'needs_you'), t('x1', 'running', { parent_id: 'x' })])).toEqual([['x', true, ['x1'], []]]);
+    // 它自己结了、下面还有没做完的：还是标题，不收走
+    expect(live([t('x', 'done'), t('x1', 'running', { parent_id: 'x' })])).toEqual([['x', false, ['x1'], []]]);
+  });
+
+  it('各份的小结按各处同一套分类数：在做、等你、受阻……', () => {
+    const parts = m.families.children.get('top')!;
+    expect(partsText(parts, m.tasks)).toBe('4 份：1 等你、1 已交付、1 已完成、1 已取消');
+    const mixed = build([t('x', 'running'), ...['running', 'reviewing', 'needs_you', 'delivered', 'discovered', 'paused'].map((s, i) => t(`x${i}`, s, { parent_id: 'x' })), t('x9', 'running', { parent_id: 'x', blocked_by: ['x0'] })]);
+    expect(partsText(mixed.families.children.get('x')!, mixed.tasks)).toBe('7 份：2 在做、1 等你、1 受阻、1 已暂停、1 已交付、1 还没开始');
+  });
+
+  it('没写项目的一份跟着那件事的项目，写了是哪一份的承诺、验证也跟着；单独提到时带上那件事的标题', () => {
+    const model = build([t('x', 'running'), t('x1', 'running', { parent_id: 'x', project_id: null }), t('y', 'running', { project_id: null })], { verifications: [{ id: 'v', title: 'v', task_id: 'x1' }, { id: 'w', title: 'w', task_id: 'y' }] });
+    expect(['x', 'x1', 'y'].map((id) => homeProject(model.tasks.get(id)!, model))).toEqual(['p', 'p', null]);
+    expect(model.byId.get('p')!.verifications.map((v) => homeProject(v, model))).toEqual(['p']);
+    expect(['x1', 'y'].map((id) => taskName(model.tasks.get(id)!, model))).toEqual(['标题 x：标题 x1', '标题 y']);
+  });
+});
+
+describe('在等的和它的待决定', () => {
+  const w = (id: string, kind?: string, over: object = {}) => ({ id, title: id, state: 'waiting', waiting_kind: kind, ...over });
+  it('按等你、等别人、等日子、内部在做、没写等谁分开；空的类不列', () => {
+    const list = snapshot({ ...EMPTY, tasks: [w('n'), w('i', 'internal'), w('e2', 'external', { next_check_at: '2026-01-20T10:00:00+08:00' }), w('e1', 'external', { next_check_at: '2026-01-16T10:00:00+08:00' }), w('o', 'owner')] }).tasks;
+    expect(groupWaiting(list).map((g) => [g.kind, g.tasks.map((t) => t.id)])).toEqual([
+      ['owner', ['o']],
+      ['external', ['e1', 'e2']],
+      ['internal', ['i']],
+      [null, ['n']],
+    ]);
+  });
+
+  it('待决定认它自己的，没有就认那件事的；兄弟的不算', () => {
+    const model = buildModel(
+      snapshot({
+        ...EMPTY,
+        tasks: [w('top'), w('a', 'owner', { parent_id: 'top' }), w('b', 'owner', { parent_id: 'top' }), w('up'), w('c', 'owner', { parent_id: 'up' }), w('d', 'owner', { parent_id: 'up' })],
+        decisions: [{ id: 'da', title: 'a 怎么定', task_id: 'a' }, { id: 'dup', title: '整件怎么定', task_id: 'up' }],
+      }),
+    );
+    expect(['a', 'b', 'c'].map((id) => decisionOf(model.tasks.get(id)!, model)?.id ?? null)).toEqual(['da', null, 'dup']);
+  });
+});
+
+describe('效果验证', () => {
+  const v = (id: string, state: string | undefined, over: object = {}) => ({ id, title: id, state, ...over });
+  it('该验证的在前，再是没有效果、说不准、没写标准、没到时候，不认识的在后；有效的单独放', () => {
+    const list = snapshot({
+      ...EMPTY,
+      verifications: [v('ok', 'effective'), v('later', 'not_due', { due_at: '2026-01-20T10:00:00+08:00' }), v('sooner', 'not_due', { due_at: '2026-01-17T10:00:00+08:00' }), v('else', 'planned'), v('none', undefined), v('std', 'no_standard'), v('unk', 'unknown'), v('bad', 'not_effective'), v('due', 'due')],
+    }).verifications;
+    const r = sortVerifications(list);
+    expect(r.open.map((x) => x.id)).toEqual(['due', 'bad', 'unk', 'std', 'sooner', 'later', 'else', 'none']);
+    expect(r.closed.map((x) => x.id)).toEqual(['ok']);
+    expect(['due', 'planned', 'toString', null].map(verificationLabel)).toEqual(['该验证了', 'planned', 'toString', '没写结论']);
+  });
+
+  it('一件任务只认指着它自己的，该先看的在前', () => {
+    const list = snapshot({ ...EMPTY, verifications: [v('1', 'effective', { task_id: 't' }), v('2', 'due', { task_id: 't' }), v('3', 'due', { task_id: 'top' }), v('4', 'due')] }).verifications;
+    expect(verificationsOf('t', list).map((x) => x.id)).toEqual(['2', '1']);
+    expect(verificationsOf('x', list)).toEqual([]);
   });
 });
 
@@ -189,6 +321,19 @@ it('材料按地址去重、写明各处出处；同一页的不同写法算一�
     [`url:${same}`, ['项目说明', '任务「任务一」的证据'], '2026-01-15T01:00:00.000Z'],
     ['page:pg_a', ['任务「任务一」', '待决定「定过的」'], '2026-01-15T01:00:00.000Z'],
   ]);
+});
+
+it('材料里有效果验证的证据；待决定没写项目、写了是哪一份时，归到那件事的项目', () => {
+  const link = (x: string) => [{ label: x, url: `https://example.com/${x}` }];
+  const d = snapshot({
+    ...EMPTY,
+    projects: [{ id: 'p', name: '项目' }],
+    tasks: [{ id: 't', project_id: 'p', title: '相册', state: 'running' }, { id: 't1', parent_id: 't', title: '挑照片', state: 'done' }],
+    decisions: [{ id: 'd', task_id: 't1', title: '挑几张', state: 'decided', links: link('how-many') }],
+    verifications: [{ id: 'v', project_id: 'p', title: '家人满意', state: 'effective', evidence: link('replies') }],
+  });
+  const m = buildModel(d);
+  expect(projectMaterials(m.byId.get('p')!, d, m, {}).flatMap((x) => x.from)).toEqual(['待决定「挑几张」', '效果验证「家人满意」的证据']);
 });
 
 it('数据核对：指向不存在的项目、任务各数一遍；历史动态里的单独数', () => {
