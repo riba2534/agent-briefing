@@ -335,6 +335,8 @@ test('矮窗口（高 420）里打开顶栏的「切换空间」菜单、Tab 过
       await pressAt(page, touch, page.locator('.topbar .space-switch'));
       if (!(await until(page, async () => (await page.locator('.space-menu').count()) > 0))) return '菜单没打开';
       await animationsDone(page, '.space-menu');
+      // 空间列表是打开以后才去取的：没到之前菜单里没有几项，再按 Tab 焦点就出了菜单，页面跟着滚
+      if (!(await until(page, async () => (await page.locator('.space-menu .menu-scroll .menu-item').count()) > 8))) return '空间列表没出来';
       return '';
     }],
     ['Tab 过菜单项', async () => {

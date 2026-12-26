@@ -195,6 +195,9 @@ test('工作台页头：三个入口排在一行，不挤成按钮墙；触屏�
 });
 
 test.describe('工作台打不开', () => {
+  // 要拦页面发的请求：Service Worker 转发的请求 page.route 拦不到（WebKit）
+  test.use({ serviceWorkers: 'block' });
+
   for (const [name, status, body, says] of [
     ['出错', 500, { error: { code: 'internal', message: '服务器出错了' } }, '没能加载出来'],
     ['没有了', 404, { error: { code: 'dashboard_not_found', message: '这个空间里没有工作台' } }, '这里还没有工作台'],
