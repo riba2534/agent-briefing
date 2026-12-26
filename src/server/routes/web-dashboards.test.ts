@@ -71,14 +71,35 @@ describe('归属和登录', () => {
     expect((await view(t, bob)).read).toBeNull();
   });
 
-  it('空间对象带上工作台；没有工作台的空间和以前一样', async () => {
+  it('空间对象带上工作台和发没发过快照，先建的在前；没有工作台的空间和以前一样', async () => {
     const { t, alice } = await setup();
     const space = async () => (await call(webRequest(t, alice.auth, 'GET', `/api/web/spaces/${alice.space.id}`))).body.space as SpaceDTO;
     expect(await space()).not.toHaveProperty('dashboards');
+    // 只存了模板：打开是空页
+    const made = await call(webRequest(t, alice.auth, 'POST', `/api/web/spaces/${alice.space.id}/dashboards/home/templates`, { html: '<p>照片</p>', css: '', js: '' }));
+    expect(made.status).toBe(201);
+    expect((await space()).dashboards).toEqual([{ slug: 'home', hasSnapshot: false }]);
+    t.clock.now = new Date(t.clock.now.getTime() + 1000);
     await publishSnapshot(t, alice, 0, '02:00', clone(MINIMAL_SNAPSHOT));
-    expect((await space()).dashboards).toEqual([{ slug: SLUG }]);
+    const both = [{ slug: 'home', hasSnapshot: false }, { slug: SLUG, hasSnapshot: true }];
+    expect((await space()).dashboards).toEqual(both);
     const list = (await call(webRequest(t, alice.auth, 'GET', '/api/web/spaces'))).body.items as SpaceDTO[];
-    expect(list.map((s) => s.dashboards)).toEqual([[{ slug: SLUG }]]);
+    expect(list.map((s) => s.dashboards)).toEqual([both]);
+  });
+
+  it('空间对象：只有自己的工作台；别人的空间和不存在的空间、未登录，响应分不出那里有没有工作台', async () => {
+    const { t, alice, bob } = await setup();
+    await publishSnapshot(t, alice, 0, '02:00', clone(MINIMAL_SNAPSHOT));
+    const ask = async (auth: Actor['auth'] | null, id: string) => {
+      const res = await webRequest(t, auth, 'GET', `/api/web/spaces/${id}`);
+      return [res.status, await res.text()];
+    };
+    const theirs = await ask(bob.auth, alice.space.id);
+    expect(theirs[0]).toBe(404);
+    expect(theirs).toEqual(await ask(bob.auth, 'sp_0000000000000000'));
+    expect(await ask(null, alice.space.id)).toEqual(await ask(null, 'sp_0000000000000000'));
+    const mine = (await call(webRequest(t, bob.auth, 'GET', '/api/web/spaces'))).body.items as SpaceDTO[];
+    expect(mine.map((s) => [s.id, s.dashboards])).toEqual([[bob.space.id, undefined]]);
   });
 });
 

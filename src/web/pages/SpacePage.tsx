@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useLocation, useMatch, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, Navigate, useLocation, useMatch, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, errorMessage, errorStatus } from '../api';
 import { useToast } from '../ui/toast';
 import { useForegroundRefresh } from '../ui/foreground';
@@ -44,8 +44,11 @@ import { StatusMark } from '../ui/StatusChip';
 import { findFolder, folderTrail } from './lib/folders';
 import {
   boardHref,
+  boardName,
   emptyListText,
-  landsOnBoard,
+  homeDashboard,
+  landingHref,
+  listHref,
   pageListPath,
   parseScope,
   parseStatus,
@@ -73,7 +76,7 @@ type Dialog =
 
 /**
  * 空间（/s/:spaceId）：左侧视图和目录树，右侧按状态分标签（有汇报时还能按类型筛选）的页面列表；
- * /s/:spaceId/board 右侧是看板。空间里有事项、展示页时，从别处进来（地址不带参数）默认落在看板。
+ * /s/:spaceId/board 右侧是看板。地址不带参数时，空间有工作台就换到工作台；没有工作台、有事项或展示页的，从别处进来落在看板。
  */
 export default function SpacePage() {
   const { spaceId = '' } = useParams();
@@ -83,7 +86,7 @@ export default function SpacePage() {
 
 function SpaceView({ spaceId }: { spaceId: string }) {
   const [params] = useSearchParams();
-  const { search } = useLocation();
+  const { search, key: visit } = useLocation();
   const navigate = useNavigate();
   const toast = useToast();
   const onBoard = useMatch('/s/:spaceId/board') !== null;
@@ -97,14 +100,11 @@ function SpaceView({ spaceId }: { spaceId: string }) {
   const list = useApiGet<PageListResponse>(onBoard ? null : pageListPath(spaceId, scope, status, type));
   const board = useApiGet<BoardResponse>(onBoard ? `/api/web/spaces/${enc}/board` : null);
 
-  // 进入空间的第一屏：地址不带参数、空间里有事项或展示页时换到看板（只在刚进来时换一次，之后点「全部页面」照常看列表）
-  const landed = useRef(false);
-  const spaceCounts = space.data?.space.counts;
-  useEffect(() => {
-    if (landed.current || !spaceCounts) return;
-    landed.current = true;
-    if (!onBoard && landsOnBoard(search, spaceCounts)) navigate(boardHref(spaceId), { replace: true });
-  }, [spaceCounts, onBoard, search, navigate, spaceId]);
+  // 这次打开（location.key）要不要换到工作台、看板，空间拿到时定一次：列表看到一半 Agent 发来第一份快照，回到前台重新取也不会被带走
+  const [landing, setLanding] = useState<{ visit: string; to: string | null } | null>(null);
+  if (space.data && landing?.visit !== visit) {
+    setLanding({ visit, to: onBoard ? null : landingHref(space.data.space, search, landing === null) });
+  }
 
   // 这个空间用到了汇报：显示类型筛选、待处理改用两类都通顺的说法。见过一次就一直算（换状态标签页时筛选不忽隐忽现）
   const [reportsSeen, setReportsSeen] = useState(false);
@@ -179,6 +179,14 @@ function SpaceView({ spaceId }: { spaceId: string }) {
   usePageTitle(spaceData?.name);
 
   if (!spaceData) return <SpaceNotReady error={space.error} onRetry={space.reload} />;
+  if (landing?.to) {
+    return (
+      <AppShell space={{ id: spaceData.id, name: spaceData.name }}>
+        <Navigate to={landing.to} replace />
+        <Loading block />
+      </AppShell>
+    );
+  }
 
   const reloadStructure = () => {
     space.reload();
@@ -203,7 +211,10 @@ function SpaceView({ spaceId }: { spaceId: string }) {
   const inAllView = scope.kind === 'all' && !onBoard;
   const viewOn = (s: StatusFilter) =>
     inAllView && (s === 'all' ? !['pending', 'reviewed', 'archived'].includes(status) : status === s);
-  const needsYou = c.itemsNeedYou ?? 0;
+  // 有工作台时等你定的事都在工作台上，看板上的事项可能早就过时，不拿它的数字喊人
+  const home = homeDashboard(spaceData.dashboards);
+  const needsYou = home === null ? (c.itemsNeedYou ?? 0) : 0;
+  const dashboards = [...(spaceData.dashboards ?? [])].sort((a, b) => Number(b.slug === home) - Number(a.slug === home));
 
   const sidebar = (
     <aside className="sidebar" aria-label="空间导航" ref={sideRef}>
@@ -212,7 +223,7 @@ function SpaceView({ spaceId }: { spaceId: string }) {
       </Link>
       <div className="side-title">视图</div>
       <div className="side-group">
-        {spaceData.dashboards?.map((d) => (
+        {dashboards.map((d) => (
           <Link key={d.slug} to={dashboardPath(spaceId, d.slug)} className="side-link">
             <IconDashboard className="side-ico" />
             <span className="label">{dashboardName(d.slug)}</span>
@@ -225,7 +236,7 @@ function SpaceView({ spaceId }: { spaceId: string }) {
           onClick={closeDrawer}
         >
           <IconTray className="side-ico" />
-          <span className="label">看板</span>
+          <span className="label">{boardName(spaceData.dashboards)}</span>
           {needsYou > 0 ? (
             <span className="count hot" title={`${needsYou} 件事在等你`}>
               {needsYou}
@@ -233,7 +244,7 @@ function SpaceView({ spaceId }: { spaceId: string }) {
           ) : null}
         </Link>
         <Link
-          to={spaceHref(spaceId, { kind: 'all' })}
+          to={listHref(spaceData, { kind: 'all' })}
           className={`side-link${viewOn('all') ? ' on' : ''}`}
           aria-current={viewOn('all') ? 'page' : undefined}
           onClick={closeDrawer}
@@ -630,7 +641,7 @@ function MainPane({
                 role="tab"
                 aria-selected={t.key === status}
                 className={t.key === status ? 'on' : undefined}
-                to={spaceHref(spaceId, scope, t.key, type)}
+                to={listHref(space, scope, t.key, type)}
               >
                 {t.label}
                 <span className={`n${t.key === 'pending' && t.count > 0 ? ' hot' : ''}`}>{t.count}</span>
@@ -644,7 +655,7 @@ function MainPane({
                   key={t.key}
                   aria-current={t.key === type ? 'true' : undefined}
                   className={t.key === type ? 'on' : undefined}
-                  to={spaceHref(spaceId, scope, status, t.key)}
+                  to={listHref(space, scope, status, t.key)}
                 >
                   {t.label}
                   <span className="n">{t.count}</span>

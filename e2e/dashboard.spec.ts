@@ -849,7 +849,7 @@ test('别人空间的工作台和不存在的空间一样打不开；没有工�
   await putSnapshot(space, snapshot());
   await toForeground(page);
   await expect(page.locator('.db-says')).toContainText('2 件在做');
-  await openPage(page, `/s/${space.id}`);
+  await openPage(page, `/s/${space.id}?status=all`);
   await expect(page.locator('.side-link', { hasText: '工作台' })).toHaveAttribute('href', root(space));
   expect(touch || (await page.locator('.side-link', { hasText: '工作台' }).isVisible())).toBe(true);
 });
@@ -1036,10 +1036,10 @@ test('触屏：工作台里能点的地方至少 44px 高', async ({ page, touch
   }
 });
 
-test('有了工作台以后，看板、列表和批阅页照常；页头的「看板」回到空间看板，看板上能再进工作台', async ({ page, touch, size, space }) => {
+test('有了工作台以后，看板、列表和批阅页照常；页头的「历史看板」去空间看板，看板上能再进工作台', async ({ page, touch, size, space }) => {
   const { launch } = await seed(space);
   await openDashboard(page, touch, space);
-  await press(touch, page.locator('.db-head').getByRole('link', { name: '看板' }));
+  await press(touch, page.locator('.db-head').getByRole('link', { name: '历史看板' }));
   await page.waitForURL(`**/s/${space.id}/board`);
   await expect(page.locator('.board .bd-col')).toHaveCount(4);
   await expect(page.locator('.lv-card', { hasText: '博客改版' })).toContainText('新首页什么时候换上');

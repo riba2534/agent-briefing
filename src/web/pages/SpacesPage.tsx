@@ -11,7 +11,7 @@ import { IconPlus } from '../components/icons';
 import { SpaceNotesLine } from '../components/NotesHint';
 import { Loading, LoadError } from '../components/StateViews';
 import { StatusMark } from '../ui/StatusChip';
-import { pendingSplit, pendingSummary, SPACE_DESC_MAX, SPACE_NAME_MAX, spaceHref } from './lib/space-view';
+import { homeDashboard, pendingSplit, pendingSummary, SPACE_DESC_MAX, SPACE_NAME_MAX, spaceHref } from './lib/space-view';
 import { InstallHint } from '../pwa/install';
 import { reportPendingSpaces } from '../pwa/badge';
 import { useForegroundRefresh } from '../ui/foreground';
@@ -134,7 +134,8 @@ export function SpaceCard({ space }: { space: SpaceDTO }) {
             <b>{c.keys}</b> 个 key
           </span>
         </div>
-        <SpaceItemsLine counts={c} />
+        {/* 有工作台时等你定几件看工作台，这里不再另报一个数 */}
+        <SpaceItemsLine counts={homeDashboard(space.dashboards) === null ? c : { items: c.items }} />
         <SpaceNotesLine count={c.unseenNotes} />
       </div>
     </Link>
@@ -143,7 +144,7 @@ export function SpaceCard({ space }: { space: SpaceDTO }) {
 
 /**
  * 空间卡片上的事项：「事项 3 件 · 等你 1 件」（没完结的事项，等你的用琥珀点）。没有事项（或旧服务端）时不显示。
- * 卡片本身点了进空间，有事项、展示页时默认落在看板。
+ * 卡片本身点了进空间，默认落在工作台；没有工作台、有事项或展示页时落在看板。
  */
 export function SpaceItemsLine({ counts }: { counts: Pick<SpaceDTO['counts'], 'items' | 'itemsNeedYou'> }) {
   const items = counts.items ?? 0;
