@@ -64,7 +64,7 @@ test('一件写全了的：第一行有重点和两个截止，早的在前；�
   await expect(row.locator('.chip')).toHaveText('本期重点');
   await expect(row.locator('.db-due')).toHaveText(['预计 3 天内要定', '6 天后截止']);
   await expect(row.locator('h3')).toHaveText('旧硬盘上的照片要不要删');
-  await expect(row.locator('.db-need-about')).toHaveText('关于：清理旧硬盘');
+  await expect(row.locator('.db-need-about')).toHaveText(['关于：清理旧硬盘', '连同「核对照片总数」一起等你']);
   await expect(row.locator('.db-need-rec')).toContainText('先留一个月，确认新硬盘没问题再删。');
   await expect(row).toContainText('理由抽查时有 3 个文件读得很慢');
   await expect(row).toContainText('影响现在删能立刻腾出 400 GB');
