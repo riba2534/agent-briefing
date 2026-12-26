@@ -2,9 +2,11 @@
  * 把快照整理成界面要用的样子：任务按项目归组，算出每个项目现在在做什么、卡在哪、等不等机主。纯函数，时间从参数传进来。
  * 所有说法只来自快照里写着的事实，不推算进度百分比。
  */
+import { deadlineEnd, type Deadline } from './time';
 import {
   DASHBOARD_STALE_MS,
   isOpenEntry,
+  WAITING_KIND_LABEL,
   type DashboardData,
   type DashboardEntry,
   type DashboardEvent,
@@ -12,7 +14,9 @@ import {
   type DashboardSection,
   type DashboardSource,
   type DashboardTask,
+  type Deadlines,
   type TaskState,
+  type WaitingKind,
 } from './types';
 import type { DashboardPageRef, DashboardPendingPage } from './web';
 
@@ -34,21 +38,21 @@ export function openBlockers(t: DashboardTask, tasks: ReadonlyMap<string, Dashbo
   });
 }
 
-/** 被别的任务挡住的算受阻，哪怕写着在做；写明了在等外面的谁、等什么的，算等外部。 */
+/** 被别的任务挡住的算受阻，哪怕写着在做；写明了在等谁、等什么的，算在等。 */
 export function taskGroup(t: DashboardTask, tasks: ReadonlyMap<string, DashboardTask>): TaskGroup {
   if (!isOpenTask(t)) return 'closed';
   if (t.state === 'needs_you') return 'needs_you';
-  if (t.state === 'waiting' && t.waiting_for !== null) return 'waiting';
+  if (t.state === 'waiting' && (t.waiting_for !== null || t.waiting_kind !== undefined)) return 'waiting';
   if (openBlockers(t, tasks).length > 0) return 'blocked';
   if (ACTIVE_TASKS.includes(t.state)) return 'active';
   return t.state === 'waiting' || t.state === 'paused' || t.state === 'delivered' ? t.state : 'todo';
 }
 
-/** 在等谁、等什么：「等卖家：发货」；没写的不提，等外部的任务什么都没写时说一声。 */
+/** 在等谁、等什么：「等卖家：发货」；没写的不提，在等的任务什么都没写时说一声。 */
 export function waitingText(t: Pick<DashboardTask, 'state' | 'waiting_for'>): string | null {
   const what = [t.waiting_for?.who, t.waiting_for?.what].filter(Boolean).join('：');
   if (what) return `等${what}`;
-  return t.state === 'waiting' ? '等外部，没写在等什么' : null;
+  return t.state === 'waiting' ? '没写在等什么' : null;
 }
 
 /** 要等哪几件做完；没被挡住为 null。快照里没有的那件只能写编号。 */
@@ -57,14 +61,20 @@ export function blockedText(t: DashboardTask, tasks: ReadonlyMap<string, Dashboa
   return names.length > 0 ? `要等${names.join('、')}做完` : null;
 }
 
-/** 项目现在最该先说的一件事：等你 › 受阻 › 在做 › 等外部 › 已交付 › 没有动作。 */
+/** 在等的分成几类，按该先看的先后；null 是没写等谁，不猜。 */
+export const WAITING_ORDER: readonly (WaitingKind | null)[] = ['owner', 'external', 'date', 'internal', null];
+
+/** 这一类在等的叫什么：「等别人」；没写等谁的就叫「在等」。 */
+export const waitingLabel = (kind: WaitingKind | null | undefined): string => (kind ? WAITING_KIND_LABEL[kind] : '在等');
+
+/** 项目现在最该先说的一件事：等你 › 受阻 › 在做 › 在等 › 已交付 › 没有动作。 */
 export type ProjectLead = 'needs_you' | 'blocked' | 'active' | 'waiting' | 'delivered' | 'quiet';
 
 export const PROJECT_LEAD_LABEL: Record<ProjectLead, string> = {
   needs_you: '等你决定',
   blocked: '受阻',
   active: '在做',
-  waiting: '等外部',
+  waiting: '在等',
   delivered: '已交付',
   quiet: '暂无动作',
 };
@@ -80,9 +90,64 @@ export interface AskTarget {
  * 同一件事只有一条：待决定指着的任务、待决定或任务指着的方案，都不再单独列。
  */
 export type Ask =
-  | { kind: 'decision'; id: string; entry: DashboardEntry; target: AskTarget | null }
+  | { kind: 'decision'; id: string; entry: DashboardEntry; target: AskTarget | null; /** 同一件事下面别的也在等你、没有单独写决定的几份：由这一条代表，不另外列。 */ covers: DashboardTask[] }
   | { kind: 'task'; id: string; task: DashboardTask; target: AskTarget | null }
   | { kind: 'plan'; id: string; plan: DashboardPendingPage; target: AskTarget };
+
+/** 一个截止和它是哪一种：decision 是最晚什么时候要本人定，due 是业务上的截止。 */
+export interface KindedDeadline extends Deadline {
+  kind: 'decision' | 'due';
+}
+
+/** 一条里写着的截止，早的在前；同一刻先说要本人定的那个。下次复查（next_check_at）不是截止，不在这里。 */
+export function deadlinesOf(x: Deadlines): KindedDeadline[] {
+  const out: KindedDeadline[] = [];
+  const add = (kind: KindedDeadline['kind'], at: string | null | undefined, precision: Deadlines['due_precision'], basis: Deadlines['due_basis']) => {
+    if (at) out.push({ kind, at, ...(precision === 'day' ? { day: true } : {}), ...(basis === 'estimated' ? { estimated: true } : {}) });
+  };
+  add('decision', x.decision_due_at, x.decision_due_precision, x.decision_due_basis);
+  add('due', x.due_at, x.due_precision, x.due_basis);
+  return out.sort((a, b) => deadlineEnd(a) - deadlineEnd(b));
+}
+
+/** 等你定的一件事的截止：待决定自己没写哪一个、但写了是哪件任务的，那一个用任务的。方案没有截止。 */
+export function askDeadlines(a: Ask, tasks: ReadonlyMap<string, DashboardTask>): KindedDeadline[] {
+  if (a.kind === 'plan') return [];
+  if (a.kind === 'task') return deadlinesOf(a.task);
+  const own = deadlinesOf(a.entry);
+  const task = a.entry.task_id === null ? undefined : tasks.get(a.entry.task_id);
+  const more = task ? deadlinesOf(task).filter((d) => !own.some((o) => o.kind === d.kind)) : [];
+  return more.length === 0 ? own : [...own, ...more].sort((x, y) => deadlineEnd(x) - deadlineEnd(y));
+}
+
+const rankOf = (a: Ask): number | null => (a.kind === 'decision' ? (a.entry.priority_rank ?? null) : null);
+
+/**
+ * 等你定的先看哪件。发布方写了先后（priority_rank）的照它排，不重新算：卡片、汇总和这里才是同一个顺序。
+ * 没写的（旧快照、等你的任务、网站上的待批方案）按较早的那个截止插进去：排在比它早到期的后面；没有截止的在最后，照原来的先后。
+ */
+export function orderAsks<T>(items: readonly T[], askOf: (x: T) => Ask, tasks: ReadonlyMap<string, DashboardTask>): T[] {
+  const all = items.map((item, i) => {
+    const ask = askOf(item);
+    const first = askDeadlines(ask, tasks)[0];
+    return { item, i, rank: rankOf(ask), end: first ? deadlineEnd(first) : null, focus: ask.kind === 'decision' && ask.entry.is_focus === true };
+  });
+  const byEnd = (a: (typeof all)[number], b: (typeof all)[number]) => (a.end ?? Infinity) - (b.end ?? Infinity) || a.i - b.i;
+  // Infinity - Infinity 是 NaN，按「一样」算，再比原来的先后
+  const out = all.filter((x) => x.rank !== null).sort((a, b) => a.rank! - b.rank! || byEnd(a, b) || a.i - b.i);
+  for (const x of all.filter((y) => y.rank === null).sort((a, b) => byEnd(a, b) || a.i - b.i)) {
+    if (x.end === null) {
+      out.push(x);
+      continue;
+    }
+    const earlier = out.findLastIndex((y) => y.end !== null && y.end <= x.end!);
+    const later = out.findIndex((y) => y.end !== null && y.end > x.end!);
+    // 前面都没写截止时，放在本期重点之后、其余之前
+    const at = earlier >= 0 ? earlier + 1 : later >= 0 ? later : out.findLastIndex((y) => y.focus) + 1;
+    out.splice(at, 0, x);
+  }
+  return out.map((x) => x.item);
+}
 
 /** 批过、看过了的方案和汇报，或者已经归档的。 */
 const isSettled = (ref: DashboardPageRef): boolean => (ref.type === 'plan' || ref.type === 'report') && ref.status !== 'pending';
@@ -111,9 +176,11 @@ export interface ProjectModel {
   id: string | null;
   project: DashboardProject | null;
   name: string;
+  /** 这个项目的全部任务，父项、子项都在。 */
   tasks: DashboardTask[];
+  /** 按组分好的，件数也由它得出。还有没做完的子项的父项不在里面：它只是个标题，数的是下面各份（见 taskFamilies）。 */
   groups: Record<TaskGroup, DashboardTask[]>;
-  /** 等你定的，每件一条。 */
+  /** 等你定的，每件一条，按 orderAsks 的先后。 */
   asks: Ask[];
   /** 快照里还写着待决定，但那一页你已经处理过了，等 Agent 更新；不算等你定。 */
   answered: Extract<Ask, { kind: 'decision' }>[];
@@ -122,6 +189,9 @@ export interface ProjectModel {
   commitments: DashboardEntry[];
   agenda: DashboardEntry[];
   actions: DashboardEntry[];
+  verifications: DashboardEntry[];
+  /** 归在别的项目、但写明和这个项目有关的（also）：只列出来，不算进这个项目的件数。 */
+  related: { tasks: DashboardTask[]; asks: Ask[] };
   /** 新的在前。 */
   events: DashboardEvent[];
   /** 关联的已有页面。 */
@@ -136,8 +206,48 @@ export interface DashboardModel {
   projects: ProjectModel[];
   byId: Map<string, ProjectModel>;
   tasks: Map<string, DashboardTask>;
+  families: TaskFamilies;
+  /** 只当标题的父项（下面还有没做完的子项）：不计数、不进分组，列任务时放在子项上面。 */
+  headings: ReadonlySet<string>;
+  /** 所有项目里等你定的，按 orderAsks 的先后：概览、待决定、导航上的数字都用它，不截断。 */
+  asks: { ask: Ask; project: ProjectModel }[];
   /** 各处写件数都用它：needsYou 是 asks 的条数，其余是对应那一组任务的条数。 */
   totals: { needsYou: number; active: number; blocked: number; waiting: number };
+}
+
+/** 父子任务：一件事有几份独立交付物时，每份一条，归在同一个父项下面。 */
+export interface TaskFamilies {
+  /** 子项 id → 最上面那个父项。只收同一个项目里的（子项没写项目时跟着父项）；父项不在、指向自己、成环的不算。 */
+  parent: ReadonlyMap<string, DashboardTask>;
+  /** 父项 id → 它的全部子项，快照里的先后。 */
+  children: ReadonlyMap<string, readonly DashboardTask[]>;
+}
+
+export function taskFamilies(list: readonly DashboardTask[], tasks: ReadonlyMap<string, DashboardTask>, projects: { has: (id: string) => boolean }): TaskFamilies {
+  const parent = new Map<string, DashboardTask>();
+  const children = new Map<string, DashboardTask[]>();
+  for (const t of list) {
+    let top: DashboardTask | undefined;
+    const seen = new Set([t.id]);
+    for (let up = t.parent_id; up !== undefined; up = top.parent_id) {
+      const next = tasks.get(up);
+      if (!next) break;
+      if (seen.has(next.id)) {
+        top = undefined;
+        break;
+      }
+      seen.add(next.id);
+      top = next;
+    }
+    if (!top) continue;
+    const own = ownerProject(t, projects);
+    if (own !== null && own !== ownerProject(top, projects)) continue;
+    parent.set(t.id, top);
+    const c = children.get(top.id);
+    if (c) c.push(t);
+    else children.set(top.id, [t]);
+  }
+  return { parent, children };
 }
 
 export const LOOSE_NAME = '独立事项';
@@ -167,10 +277,20 @@ export function buildModel(
 ): DashboardModel {
   const known = new Set(data.projects.map((p) => p.id));
   const tasks = new Map(data.tasks.map((t) => [t.id, t]));
-  const byProject = <T extends { project_id: string | null }>(items: readonly T[]): Map<string | null, T[]> => {
+  const families = taskFamilies(data.tasks, tasks, known);
+  // 子项没写项目时跟着父项；待决定、承诺这些没写项目、但写了是哪份子项的，跟着它的父项
+  const homeOfTask = (t: DashboardTask): string | null => ownerProject(families.parent.get(t.id) ?? t, known);
+  const homeOf = (x: { project_id: string | null }): string | null => {
+    const own = ownerProject(x, known);
+    if (own !== null) return own;
+    if ('blocked_by' in x) return homeOfTask(x as DashboardTask);
+    const task = 'task_id' in x && typeof x.task_id === 'string' && x.project_id === null ? tasks.get(x.task_id) : undefined;
+    return task && families.parent.has(task.id) ? homeOfTask(task) : null;
+  };
+  const byProject = <T extends { project_id: string | null }>(items: readonly T[], home: (x: T) => string | null = homeOf): Map<string | null, T[]> => {
     const out = new Map<string | null, T[]>();
     for (const x of items) {
-      const key = ownerProject(x, known);
+      const key = home(x);
       const list = out.get(key);
       if (list) list.push(x);
       else out.set(key, [x]);
@@ -178,22 +298,38 @@ export function buildModel(
     return out;
   };
 
-  const decisions = data.decisions.filter(isOpenEntry).map((entry) => ({ kind: 'decision' as const, id: entry.id, project_id: entry.project_id, entry, target: askTarget(entry, refs, pending) }));
-  const told = new Set(decisions.flatMap((d) => d.entry.task_id ?? []));
+  const open = data.decisions.filter(isOpenEntry);
+  const told = new Set(open.flatMap((d) => d.task_id ?? []));
+  // 父子两层说的是同一件事时只列一条：决定指着父项，盖住没有单独决定的子项；下面有一份在问，父项就不再单列
+  const topOf = (t: DashboardTask): DashboardTask | undefined => families.parent.get(t.id);
+  const isAsking = (t: DashboardTask) => told.has(t.id) || t.state === 'needs_you';
+  const isCovered = (t: DashboardTask): boolean => told.has(t.id) || told.has(topOf(t)?.id ?? '') || (families.children.get(t.id) ?? []).some(isAsking);
+  const coveredBy = (id: string | null): DashboardTask[] => (id === null ? [] : (families.children.get(id) ?? []).filter((t) => t.state === 'needs_you' && !told.has(t.id)));
+  const decisions = open.map((entry) => ({ kind: 'decision' as const, id: entry.id, project_id: homeOf(entry), entry, target: askTarget(entry, refs, pending), covers: coveredBy(entry.task_id) }));
   const mine = data.tasks
-    .filter((t) => t.state === 'needs_you' && !told.has(t.id))
-    .map((task) => ({ kind: 'task' as const, id: task.id, project_id: task.project_id, task, target: askTarget(task, refs, pending) }));
+    .filter((t) => t.state === 'needs_you' && !isCovered(t))
+    .map((task) => ({ kind: 'task' as const, id: task.id, project_id: homeOf(task), task, target: askTarget(task, refs, pending) }));
   const covered = new Set([...decisions, ...mine].flatMap((a) => a.target?.id ?? []));
   const queue = pending.filter((p) => !covered.has(p.id));
 
   const by = {
     tasks: byProject(data.tasks),
-    events: byProject([...data.events].sort(byAtDesc)),
+    // 动态只认自己写的项目：翻更早的那个接口也是这样分的，两边要一致
+    events: byProject([...data.events].sort(byAtDesc), (e) => ownerProject(e, known)),
     asks: byProject<(typeof decisions)[number] | (typeof mine)[number]>([...decisions, ...mine]),
     commitments: byProject(data.commitments),
     agenda: byProject(data.agenda),
     actions: byProject([...data.actions].sort(byAtDesc)),
+    verifications: byProject(data.verifications),
   };
+  // 还有没做完的子项的父项只是标题；自己也在等你、下面又没有一份在问的除外，不能因为当了标题就没人看见
+  const lone = new Set(mine.map((a) => a.id));
+  const isUnit = (t: DashboardTask) => lone.has(t.id) || !(families.children.get(t.id) ?? []).some(isOpenTask);
+  // 写明还和别的项目有关的，多数快照里没有几件，先挑出来
+  const alsoOf = (a: (typeof decisions)[number] | (typeof mine)[number]): readonly string[] =>
+    a.kind === 'task' ? (a.task.also ?? []) : [...(a.entry.also ?? []), ...(a.entry.task_id === null ? [] : (tasks.get(a.entry.task_id)?.also ?? []))];
+  const sharedTasks = data.tasks.filter((t) => t.also !== undefined && isOpenTask(t) && isUnit(t));
+  const sharedAsks = [...decisions, ...mine].filter((a) => !a.target?.answered && alsoOf(a).length > 0);
   const claimed = new Set<string>();
 
   const make = (id: string | null, project: DashboardProject | null): ProjectModel => {
@@ -207,12 +343,20 @@ export function buildModel(
     for (const p of attached) claimed.add(p.id);
 
     const groups = Object.fromEntries(TASK_GROUPS.map((g) => [g, []])) as unknown as Record<TaskGroup, DashboardTask[]>;
-    for (const t of list) groups[taskGroup(t, tasks)].push(t);
+    for (const t of list) if (isUnit(t)) groups[taskGroup(t, tasks)].push(t);
     const own = by.asks.get(id) ?? [];
-    const asks: Ask[] = [
-      ...own.filter((a) => !a.target?.answered),
-      ...attached.filter((p) => p.type === 'plan').map((plan): Ask => ({ kind: 'plan', id: plan.id, plan, target: { id: plan.id, answered: false } })),
-    ];
+    const asks = orderAsks<Ask>(
+      [
+        ...own.filter((a) => !a.target?.answered),
+        ...attached.filter((p) => p.type === 'plan').map((plan): Ask => ({ kind: 'plan', id: plan.id, plan, target: { id: plan.id, answered: false } })),
+      ],
+      (a) => a,
+      tasks,
+    );
+    const related = {
+      tasks: id === null ? [] : sharedTasks.filter((t) => t.also!.includes(id) && homeOf(t) !== id),
+      asks: id === null ? [] : sharedAsks.filter((a) => alsoOf(a).includes(id) && a.project_id !== id),
+    };
     const lead: ProjectLead = asks.length > 0 ? 'needs_you' : ((['blocked', 'active', 'waiting', 'delivered'] as const).find((g) => groups[g].length > 0) ?? 'quiet');
     const times = [events[0]?.at, project?.updated_at, ...list.map((t) => t.updated_at)].filter((x): x is string => !!x).sort();
     return {
@@ -227,6 +371,8 @@ export function buildModel(
       commitments: by.commitments.get(id) ?? [],
       agenda: by.agenda.get(id) ?? [],
       actions: by.actions.get(id) ?? [],
+      verifications: by.verifications.get(id) ?? [],
+      related,
       events,
       page,
       lead,
@@ -237,13 +383,20 @@ export function buildModel(
   const projects = data.projects.map((p) => make(p.id, p));
   // 独立事项放最后算：没被任何项目认领的待处理页面归到这里
   const loose = make(null, null);
-  const any = [loose.tasks, loose.events, loose.asks, loose.answered, loose.reports, loose.commitments, loose.agenda, loose.actions].some((l) => l.length > 0);
+  const any = [loose.tasks, loose.events, loose.asks, loose.answered, loose.reports, loose.commitments, loose.agenda, loose.actions, loose.verifications].some((l) => l.length > 0);
   const all = any ? [...projects, loose] : projects;
   const sum = (f: (p: ProjectModel) => number) => all.reduce((n, p) => n + f(p), 0);
   return {
     projects: all,
     byId: new Map(projects.map((p) => [p.id!, p])),
     tasks,
+    families,
+    headings: new Set(data.tasks.filter((t) => !isUnit(t)).map((t) => t.id)),
+    asks: orderAsks(
+      all.flatMap((project) => project.asks.map((ask) => ({ ask, project }))),
+      (x) => x.ask,
+      tasks,
+    ),
     totals: {
       needsYou: sum((p) => p.asks.length),
       active: sum((p) => p.groups.active.length),
@@ -263,19 +416,29 @@ export function brokenSources(data: Pick<DashboardData, 'health'>, section: Dash
   return data.health.sources.filter((s) => (s.state === 'error' || s.state === 'unknown') && s.sections.includes(section));
 }
 
+/** 第一版就有的字段：每一项都写进指纹，没写的是 null。改动这张表会让升级前的指纹全部对不上，所有条目都会变成「新」。 */
+const FACT_KEYS: Record<DashboardSection, readonly string[]> = {
+  projects: ['name', 'stage', 'summary', 'next', 'owner', 'due_at'],
+  tasks: ['project_id', 'title', 'state', 'summary', 'next', 'owner', 'due_at', 'waiting_for', 'blocked_by'],
+  events: ['project_id', 'kind', 'at', 'title', 'detail'],
+  decisions: ['project_id', 'title', 'summary', 'state', 'due_at', 'recommendation', 'impact', 'page'],
+  commitments: ['project_id', 'title', 'summary', 'state', 'due_at', 'actor', 'next'],
+  agenda: ['project_id', 'title', 'summary', 'state', 'starts_at', 'ends_at'],
+  actions: ['project_id', 'title', 'summary', 'state', 'kind', 'object', 'authority'],
+  verifications: ['project_id', 'title', 'summary', 'state', 'due_at', 'next'],
+};
+
+/** 后来加的字段：写了才进指纹，连着名字一起放在最后，没写的条目指纹和以前一样。 */
+const ADDED_FACT_KEYS: Partial<Record<DashboardSection, readonly string[]>> = {
+  tasks: ['stage', 'last_result', 'can_prepare', 'decision_due_at'],
+  decisions: ['question', 'reason', 'previous_recommendation', 'change_reason', 'decision_due_at'],
+};
+
 /**
- * 一条内容里算得上「实质变化」的部分：它变了才提示「有更新」。更新时间、下次检查时间、材料链接变了不算。
+ * 一条内容里算得上「实质变化」的部分：它变了才提示「有更新」。更新时间、下次检查时间、先后、归类、材料链接变了不算。
  */
 export function materialFacts(section: DashboardSection, item: DashboardData[DashboardSection][number]): string {
   const o = item as unknown as Record<string, unknown>;
-  const keys: Record<DashboardSection, readonly string[]> = {
-    projects: ['name', 'stage', 'summary', 'next', 'owner', 'due_at'],
-    tasks: ['project_id', 'title', 'state', 'summary', 'next', 'owner', 'due_at', 'waiting_for', 'blocked_by'],
-    events: ['project_id', 'kind', 'at', 'title', 'detail'],
-    decisions: ['project_id', 'title', 'summary', 'state', 'due_at', 'recommendation', 'impact', 'page'],
-    commitments: ['project_id', 'title', 'summary', 'state', 'due_at', 'actor', 'next'],
-    agenda: ['project_id', 'title', 'summary', 'state', 'starts_at', 'ends_at'],
-    actions: ['project_id', 'title', 'summary', 'state', 'kind', 'object', 'authority'],
-  };
-  return JSON.stringify(keys[section].map((k) => o[k] ?? null));
+  const added = (ADDED_FACT_KEYS[section] ?? []).flatMap((k) => (o[k] === undefined ? [] : [[k, o[k]]]));
+  return JSON.stringify([...FACT_KEYS[section].map((k) => o[k] ?? null), ...added]);
 }

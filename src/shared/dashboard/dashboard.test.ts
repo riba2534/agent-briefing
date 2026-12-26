@@ -130,7 +130,7 @@ describe('快照校验', () => {
     raw.tasks[0].waiting_for = { who: '供应商', what: '发货单', since: '2026-01-14T15:00:00+08:00' };
     const r = validateSnapshot(raw);
     expect(r.ok && r.data.tasks[0]!.waiting_for).toEqual({ who: '供应商', what: '发货单', since: '2026-01-14T07:00:00.000Z' });
-    expect(r.ok && r.data.tasks[4]!.waiting_for).toMatchObject({ who: null, what: '卖家发货，预计 1 月 18 日到' });
+    expect(r.ok && r.data.tasks.find((t) => t.id === 'garden-probe')!.waiting_for).toMatchObject({ who: null, what: '卖家发货，预计 1 月 18 日到' });
     raw.tasks[0].waiting_for = { since: '昨天' };
     expect(issuesOf(raw)).toMatchObject([{ field: 'data.tasks[0].waiting_for.since' }]);
   });
@@ -250,7 +250,7 @@ describe('视图模型', () => {
     const say = (state: 'waiting' | 'running', who: string | null, what: string | null) => waitingText({ state, waiting_for: { who, what, since: null } });
     expect(say('waiting', '卖家', '发货')).toBe('等卖家：发货');
     expect(say('running', null, '发货')).toBe('等发货');
-    expect(say('waiting', null, null)).toBe('等外部，没写在等什么');
+    expect(say('waiting', null, null)).toBe('没写在等什么');
     expect(waitingText({ state: 'running', waiting_for: null })).toBeNull();
   });
 

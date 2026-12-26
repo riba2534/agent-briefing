@@ -5,7 +5,8 @@ import { useDashboard } from '../context';
 import { Block, Nothing } from '../parts';
 import type { DashboardQuery } from '../url';
 import { filterTasks, findProject, NO_OWNER, stateCounts, taskOwners } from './lib';
-import { Choices, Fold, NoMatch, ownerLabel, Pick, ProjectGroup, ProjectPick, SearchBox, TaskList, useTaskRows, type Choice } from './rows';
+import { Choices, Fold, NoMatch, ownerLabel, Pick, ProjectGroup, ProjectPick, SearchBox, type Choice } from './rows';
+import { TaskList, useTaskRows } from './task-rows';
 
 /** 状态那一排的先后：等你的最前，再按事情往下走的顺序。 */
 const STATE_ORDER = ['needs_you', 'running', 'preparing', 'reviewing', 'rework', 'verifying', 'delivered', 'waiting', 'paused', 'discovered', 'done', 'canceled'] as const satisfies readonly TaskState[];

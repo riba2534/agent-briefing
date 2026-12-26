@@ -51,9 +51,9 @@ const cut = (html: string, marker: string, end: string) => html.slice(html.index
 const REFS: DashboardState['refs'] = { 'photo-storage': { id: 'pg_storage', slug: null, title: '旧硬盘', type: 'plan', status: 'pending' } };
 
 describe('概览：一句话和等你定的事', () => {
-  it('几件等你定、在做、受阻、等外部', () => {
+  it('几件等你定、在做、受阻、在等', () => {
     const says = cut(render(state(FULL_SNAPSHOT)), '<p class="db-says"', '</p>');
-    expect(text(says)).toBe('2 件等你定，2 件在做，1 件受阻，1 件等外部');
+    expect(text(says)).toBe('2 件等你定，2 件在做，1 件受阻，1 件在等');
     expect(says).toContain('mark needs');
   });
 
@@ -70,7 +70,7 @@ describe('概览：一句话和等你定的事', () => {
 
   it('写建议、影响、截止，去原来的批阅页处理；快到期的在前；没有页面的任务去看任务', () => {
     const raw = full();
-    raw.tasks.find((t: Json) => t.id === 'loose-domain').due_at = '2026-01-16T09:00:00+08:00';
+    Object.assign(raw.tasks.find((t: Json) => t.id === 'loose-domain'), { due_at: '2026-01-16T09:00:00+08:00', due_precision: 'minute' });
     const needs = cut(render(state(raw, { refs: REFS })), 'aria-label="等你定的事"', '</section>');
     expect(needs.indexOf('给旧域名续费')).toBeLessThan(needs.indexOf('旧硬盘上的照片要不要删'));
     expect(needs).toContain('明天 09:00 截止');

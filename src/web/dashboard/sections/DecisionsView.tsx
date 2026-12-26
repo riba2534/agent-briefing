@@ -3,7 +3,9 @@ import { byAtDesc, ownerProject, projectKey } from '../../../shared/dashboard/mo
 import { entryWord, isOpenEntry, type DashboardEntry } from '../../../shared/dashboard/types';
 import { useDashboard } from '../context';
 import { Block, Links, Nothing, Time } from '../parts';
-import { AskList, Fold, More, ProjectGroup, ProjectName, ReportsLine, useTaskRows } from './rows';
+import { AskList, ReportsLine } from './ask-rows';
+import { Fold, More, ProjectGroup, ProjectName } from './rows';
+import { useTaskRows } from './task-rows';
 
 function ClosedRow({ decision: d }: { decision: DashboardEntry }) {
   const { model } = useDashboard();

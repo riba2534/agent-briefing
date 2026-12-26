@@ -4,7 +4,8 @@ import type { DashboardEntry } from '../../../shared/dashboard/types';
 import { useDashboard } from '../context';
 import { Block, Nothing } from '../parts';
 import { sortCommitments, sortWaiting, splitAgenda } from './lib';
-import { AgendaRow, CommitmentRow, DayName, Fold, More, TaskList, useTaskRows } from './rows';
+import { AgendaRow, CommitmentRow, DayName, Fold, More } from './rows';
+import { TaskList, useTaskRows } from './task-rows';
 
 /** 日程：今天在最前，往后按天；没写时间的在后，过去的收起。 */
 export function AgendaList({ list, showProject = true }: { list: readonly DashboardEntry[]; showProject?: boolean }) {

@@ -72,14 +72,52 @@ export function spaced(text: string): string {
   return text.replace(/^(?=\d)/, ' ').replace(/(?<=\d)$/, ' ');
 }
 
-/** 截止的说法：「今天 18:00 截止」「3 天后截止」「已逾期 2 天」；soon 表示一天内到期或已逾期。 */
-export function dueLabel(iso: string | null, now: Date): { text: string; soon: boolean; overdue: boolean } | null {
-  if (!iso || Number.isNaN(Date.parse(iso))) return null;
-  const late = now.getTime() - Date.parse(iso);
-  const gap = dayGap(bjDay(now.toISOString()), bjDay(iso));
-  if (late > 0) return { text: gap === 0 ? `已过 ${bjClock(iso)}` : `已逾期 ${-gap} 天`, soon: true, overdue: true };
-  if (gap === 0) return { text: `今天 ${bjClock(iso)} 截止`, soon: true, overdue: false };
-  return { text: gap === 1 ? `明天 ${bjClock(iso)} 截止` : `${gap} 天后截止`, soon: gap === 1, overdue: false };
+/** 一个截止：day 只有日期（那一天里的任意时刻），estimated 是发布方估的。 */
+export interface Deadline {
+  at: string;
+  day?: boolean;
+  estimated?: boolean;
+}
+
+/** 到哪一刻算过了：只有日期的，北京时间那一天过完才算。排序也用它。 */
+export function deadlineEnd(d: Deadline): number {
+  return d.day ? Date.parse(`${bjDay(d.at)}T00:00:00Z`) - OFFSET_MS + DAY_MS - 1 : Date.parse(d.at);
+}
+
+/** 截止写全：「2026-01-15 18:00」；只有日期的不带钟点，估的标出来：「2026-01-15，估的」。 */
+export function deadlineText(d: Deadline): string {
+  return `${d.day ? bjDay(d.at) : bjDateTime(d.at)}${d.estimated ? '，估的' : ''}`;
+}
+
+export interface DueLabel {
+  text: string;
+  /** 一天内到期或已经过了。 */
+  soon: boolean;
+  overdue: boolean;
+}
+
+/**
+ * 截止的说法：「今天 18:00 截止」「3 天后截止」「已逾期 2 天」；decide 是最晚什么时候要本人定：「今天 18:00 前要定」「3 天内要定」「过了 2 天还没定」。
+ * 只有日期的不说钟点；估的写「预计」。
+ */
+export function dueLabel(due: Deadline | string | null, now: Date, decide = false): DueLabel | null {
+  const d = typeof due === 'string' ? { at: due } : due;
+  if (!d || Number.isNaN(Date.parse(d.at))) return null;
+  const gap = dayGap(bjDay(now.toISOString()), bjDay(d.at));
+  const overdue = now.getTime() > deadlineEnd(d);
+  const clock = bjClock(d.at);
+  const say = (): string => {
+    if (overdue) {
+      const late = gap === 0 ? ` ${clock}` : ` ${-gap} 天`;
+      if (d.estimated) return `已过预计的时间${late}`;
+      if (decide) return gap === 0 ? `已过${late}，还没定` : `过了${late}还没定`;
+      return gap === 0 ? `已过${late}` : `已逾期${late}`;
+    }
+    const when = gap === 0 ? '今天' : gap === 1 ? '明天' : null;
+    const text = when === null ? (decide ? `${gap} 天内要定` : `${gap} 天后截止`) : d.day ? `${when}${decide ? '要定' : '截止'}` : `${when} ${clock} ${decide ? '前要定' : '截止'}`;
+    return d.estimated ? `预计${spaced(text)}`.trimEnd() : text;
+  };
+  return { text: say(), soon: overdue || gap <= 1, overdue };
 }
 
 /** 过去了多久：「3 分钟」「5 小时」「2 天」。 */

@@ -6,9 +6,13 @@ import { relatedLinkUrl } from '../briefing/front-matter';
 import {
   DASHBOARD_SCHEMA_VERSION,
   DASHBOARD_SECTIONS,
+  DUE_BASES,
+  DUE_PRECISIONS,
   HEALTH_STATES,
+  OPTIONAL_SECTIONS,
   SECTION_LABEL,
   TASK_STATES,
+  WAITING_KINDS,
   type DashboardData,
   type DashboardEntry,
   type DashboardEvent,
@@ -21,6 +25,7 @@ import {
   type DashboardSource,
   type DashboardTask,
   type DashboardWaiting,
+  type Deadlines,
   type HealthState,
   type TaskState,
 } from './types';
@@ -33,7 +38,7 @@ export interface SnapshotIssue {
 }
 
 export interface SnapshotWarning {
-  code: 'unknown_project' | 'unknown_task';
+  code: 'unknown_project' | 'unknown_task' | 'ignored_value';
   message: string;
   field: string;
 }
@@ -47,6 +52,7 @@ export const SECTION_MAX: Record<DashboardSection, number> = {
   commitments: 500,
   agenda: 1000,
   actions: 1000,
+  verifications: 500,
 };
 
 export const ID_MAX = 200;
@@ -56,6 +62,9 @@ const SHORT_MAX = 200;
 /** 一条的 links、evidence 各最多多少个。 */
 export const LINKS_MAX = 20;
 const BLOCKERS_MAX = 50;
+/** also 最多写几个项目。 */
+export const ALSO_MAX = 20;
+export const RANK_MAX = 1_000_000;
 const URL_MAX = 2000;
 /** 一次最多列出这么多个问题，免得一份全错的快照返回几兆的错误。 */
 const ISSUES_MAX = 50;
@@ -195,6 +204,78 @@ class Reader {
     if (v.length > BLOCKERS_MAX) this.bad(`${at}.${key}`, `最多 ${BLOCKERS_MAX} 个`);
     return [...new Set(v as string[])].slice(0, BLOCKERS_MAX);
   }
+
+  warn(code: SnapshotWarning['code'], field: string, message: string): void {
+    if (this.warnings.length < ISSUES_MAX) this.warnings.push({ code, field, message });
+  }
+
+  /*
+   * 第一版之后加的字段用下面这几个读：没写就没有这个键；写得不对只提醒、当没写，不拒收整份。
+   * 第一版说过不认识的字段照收，已经在用同名字段放别的东西的发布方，不能因为网站升级就开始发不出去。
+   */
+  private skip(field: string, message: string): undefined {
+    this.warn('ignored_value', field, `${field} ${message}，当没写`);
+    return undefined;
+  }
+
+  addedText(o: Raw, key: string, at: string, max: number): string | undefined {
+    const v = o[key];
+    if (blank(v)) return undefined;
+    if (typeof v !== 'string') return this.skip(`${at}.${key}`, '不是字符串');
+    const s = v.trim();
+    if (s.length > max) this.warn('ignored_value', `${at}.${key}`, `${at}.${key} 最多 ${max} 个字符，后面的没有显示`);
+    return clip(s, max);
+  }
+
+  addedTime(o: Raw, key: string, at: string): string | undefined {
+    const v = o[key];
+    if (blank(v)) return undefined;
+    return parseTime(v) ?? this.skip(`${at}.${key}`, '不是带时区的时间');
+  }
+
+  addedWord<T extends string>(o: Raw, key: string, at: string, words: readonly T[]): T | undefined {
+    const v = o[key];
+    if (blank(v)) return undefined;
+    return words.find((w) => w === v) ?? this.skip(`${at}.${key}`, `只认 ${words.join('、')}`);
+  }
+
+  addedRank(o: Raw, key: string, at: string): number | undefined {
+    const v = o[key];
+    if (blank(v)) return undefined;
+    return Number.isInteger(v) && (v as number) >= 1 && (v as number) <= RANK_MAX ? (v as number) : this.skip(`${at}.${key}`, `不是 1 到 ${RANK_MAX} 的整数`);
+  }
+
+  addedFlag(o: Raw, key: string, at: string): boolean | undefined {
+    const v = o[key];
+    if (blank(v)) return undefined;
+    return typeof v === 'boolean' ? v : this.skip(`${at}.${key}`, '不是 true 或 false');
+  }
+
+  addedIds(o: Raw, key: string, at: string): string[] | undefined {
+    const v = o[key];
+    if (blank(v)) return undefined;
+    if (!Array.isArray(v) || v.some((x) => typeof x !== 'string' || x.trim() === '')) return this.skip(`${at}.${key}`, '不是 id 的列表');
+    const ids = [...new Set(v as string[])];
+    if (ids.length > ALSO_MAX) this.warn('ignored_value', `${at}.${key}`, `${at}.${key} 最多 ${ALSO_MAX} 个，后面的没有用`);
+    return ids.length > 0 ? ids.slice(0, ALSO_MAX) : undefined;
+  }
+}
+
+/** 去掉没写的键。 */
+function written<T extends object>(o: T): T {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+}
+
+/** 两个截止里后加的几个字段；精度和来源只有写了对应的时间才留。 */
+function deadlines(r: Reader, o: Raw, at: string, due: string | null): Omit<Deadlines, 'due_at'> {
+  const decision = r.addedTime(o, 'decision_due_at', at);
+  return written({
+    due_precision: due === null ? undefined : r.addedWord(o, 'due_precision', at, DUE_PRECISIONS),
+    due_basis: due === null ? undefined : r.addedWord(o, 'due_basis', at, DUE_BASES),
+    decision_due_at: decision,
+    decision_due_precision: decision && r.addedWord(o, 'decision_due_precision', at, DUE_PRECISIONS),
+    decision_due_basis: decision && r.addedWord(o, 'decision_due_basis', at, DUE_BASES),
+  } as Omit<Deadlines, 'due_at'>);
 }
 
 function linked(r: Reader, o: Raw, at: string) {
@@ -232,6 +313,7 @@ function task(r: Reader, o: Raw, at: string): DashboardTask {
   const state = o.state;
   const ok = typeof state === 'string' && (TASK_STATES as readonly string[]).includes(state);
   if (!ok) r.bad(`${at}.state`, `只能是 ${TASK_STATES.join('、')} 之一`);
+  const due = r.time(o, 'due_at', at);
   return {
     id: r.id(o, at),
     project_id: r.text(o, 'project_id', at, ID_MAX),
@@ -241,11 +323,21 @@ function task(r: Reader, o: Raw, at: string): DashboardTask {
     next: r.text(o, 'next', at, TEXT_MAX),
     owner: r.text(o, 'owner', at, SHORT_MAX),
     updated_at: r.time(o, 'updated_at', at),
-    due_at: r.time(o, 'due_at', at),
+    due_at: due,
     next_check_at: r.time(o, 'next_check_at', at),
     blocked_by: r.ids(o, 'blocked_by', at),
     waiting_for: waiting(r, o, at),
     ...linked(r, o, at),
+    ...deadlines(r, o, at, due),
+    ...written({
+      parent_id: r.addedText(o, 'parent_id', at, ID_MAX),
+      deliverable_id: r.addedText(o, 'deliverable_id', at, ID_MAX),
+      stage: r.addedText(o, 'stage', at, SHORT_MAX),
+      last_result: r.addedText(o, 'last_result', at, TEXT_MAX),
+      waiting_kind: r.addedWord(o, 'waiting_kind', at, WAITING_KINDS),
+      can_prepare: r.addedText(o, 'can_prepare', at, TEXT_MAX),
+      also: r.addedIds(o, 'also', at),
+    }),
   };
 }
 
@@ -265,6 +357,7 @@ function event(r: Reader, o: Raw, at: string): DashboardEvent {
 }
 
 function entry(r: Reader, o: Raw, at: string): DashboardEntry {
+  const due = r.time(o, 'due_at', at);
   return {
     id: r.id(o, at),
     project_id: r.text(o, 'project_id', at, ID_MAX),
@@ -275,7 +368,7 @@ function entry(r: Reader, o: Raw, at: string): DashboardEntry {
     state: r.text(o, 'state', at, 40),
     next: r.text(o, 'next', at, TEXT_MAX),
     actor: r.text(o, 'actor', at, SHORT_MAX),
-    due_at: r.time(o, 'due_at', at),
+    due_at: due,
     recommendation: r.text(o, 'recommendation', at, TEXT_MAX),
     impact: r.text(o, 'impact', at, TEXT_MAX),
     authority: r.text(o, 'authority', at, TEXT_MAX),
@@ -285,6 +378,17 @@ function entry(r: Reader, o: Raw, at: string): DashboardEntry {
     ends_at: r.time(o, 'ends_at', at),
     page: r.text(o, 'page', at, SHORT_MAX),
     ...linked(r, o, at),
+    ...deadlines(r, o, at, due),
+    ...written({
+      question: r.addedText(o, 'question', at, TEXT_MAX),
+      reason: r.addedText(o, 'reason', at, TEXT_MAX),
+      previous_recommendation: r.addedText(o, 'previous_recommendation', at, TEXT_MAX),
+      change_reason: r.addedText(o, 'change_reason', at, TEXT_MAX),
+      next_check_at: r.addedTime(o, 'next_check_at', at),
+      priority_rank: r.addedRank(o, 'priority_rank', at),
+      is_focus: r.addedFlag(o, 'is_focus', at),
+      also: r.addedIds(o, 'also', at),
+    }),
   };
 }
 
@@ -376,6 +480,7 @@ const READERS: { [K in DashboardSection]: (r: Reader, o: Raw, at: string) => Das
   commitments: entry,
   agenda: entry,
   actions: entry,
+  verifications: entry,
 };
 
 function section<K extends DashboardSection>(r: Reader, name: K, v: unknown): DashboardData[K] {
@@ -401,8 +506,33 @@ function section<K extends DashboardSection>(r: Reader, name: K, v: unknown): Da
   return out as DashboardData[K];
 }
 
+/** 第一版之后加的一节：没写是空的；不对的那几条丢掉、提醒一句，不拒收整份（理由同 Reader 的 added…）。 */
+function addedSection<K extends DashboardSection>(r: Reader, name: K, v: unknown): DashboardData[K] {
+  const at = `data.${name}`;
+  if (v === undefined || v === null) return [] as unknown as DashboardData[K];
+  if (!Array.isArray(v)) {
+    r.warn('ignored_value', at, `${at} 不是列表，当没写`);
+    return [] as unknown as DashboardData[K];
+  }
+  if (v.length > SECTION_MAX[name]) r.warn('ignored_value', at, `${at} 最多 ${SECTION_MAX[name]} 条，后面的没有显示`);
+  const seen = new Set<string>();
+  return v.slice(0, SECTION_MAX[name]).flatMap((raw, i) => {
+    const p = `${at}[${i}]`;
+    const one = new Reader();
+    const item = isRecord(raw) ? READERS[name](one, raw, p) : null;
+    const why = item === null ? `${p} 不是对象` : (one.issues[0]?.message ?? (seen.has(item.id) ? `${p}.id 重复了` : null));
+    if (why !== null || item === null) {
+      r.warn('ignored_value', p, `${why}，这一条没有显示`);
+      return [];
+    }
+    for (const w of one.warnings) r.warn(w.code, w.field, w.message);
+    seen.add(item.id);
+    return [item];
+  }) as unknown as DashboardData[K];
+}
+
 function readData(r: Reader, o: Raw): DashboardData {
-  const lists = Object.fromEntries(DASHBOARD_SECTIONS.map((k) => [k, section(r, k, o[k])])) as unknown as DashboardLists;
+  const lists = Object.fromEntries(DASHBOARD_SECTIONS.map((k) => [k, OPTIONAL_SECTIONS.includes(k) ? addedSection(r, k, o[k]) : section(r, k, o[k])])) as unknown as DashboardLists;
   return { ...lists, health: health(r, o.health) };
 }
 
@@ -418,7 +548,7 @@ function checkRefs(r: Reader, d: DashboardData): void {
       if (item.project_id !== null && !projects.has(item.project_id)) {
         r.warnings.push({ code: 'unknown_project', field: `${at}.project_id`, message: `${at} 的项目「${clip(item.project_id, 60)}」不在 projects 里，按独立事项显示` });
       }
-      const refs = name === 'tasks' ? (item as DashboardTask).blocked_by : [(item as DashboardEvent | DashboardEntry).task_id];
+      const refs = name === 'tasks' ? [...(item as DashboardTask).blocked_by, (item as DashboardTask).parent_id ?? null] : [(item as DashboardEvent | DashboardEntry).task_id];
       for (const id of refs) {
         if (id !== null && !tasks.has(id)) r.warnings.push({ code: 'unknown_task', field: at, message: `${at} 提到的任务「${clip(id, 60)}」不在 tasks 里` });
       }

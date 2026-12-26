@@ -80,7 +80,7 @@ export function filterTasks(model: DashboardModel, f: TaskFilter): TaskListGroup
   const all = f.state === null || f.state === 'open';
   return model.projects.flatMap((project) => {
     const mine = sortTasks(
-      project.tasks.filter((t) => t.id === f.task || (matchTask(t, project.id, f) && (all || t.state === f.state))),
+      project.tasks.filter((t) => t.id === f.task || (!model.headings.has(t.id) && matchTask(t, project.id, f) && (all || t.state === f.state))),
       model.tasks,
     );
     const tasks = all ? mine.filter(isOpenTask) : mine;
@@ -95,7 +95,7 @@ export function stateCounts(model: DashboardModel, f: TaskFilter): { open: numbe
   let open = 0;
   for (const p of model.projects) {
     for (const t of p.tasks) {
-      if (!matchTask(t, p.id, f)) continue;
+      if (model.headings.has(t.id) || !matchTask(t, p.id, f)) continue;
       by[t.state] = (by[t.state] ?? 0) + 1;
       if (isOpenTask(t)) open++;
     }
@@ -298,7 +298,7 @@ export function checkData(data: DashboardData, model: DashboardModel): DataCheck
     if (s === 'projects') continue;
     for (const x of data[s]) {
       const noProject = x.project_id !== null && !model.byId.has(x.project_id);
-      const noTask = 'blocked_by' in x ? x.blocked_by.some(lost) : lost(x.task_id);
+      const noTask = 'blocked_by' in x ? [...x.blocked_by, x.parent_id ?? null].some(lost) : lost(x.task_id);
       if (s === 'events') out.oldEvents += noProject || noTask ? 1 : 0;
       else {
         out.lostProject += noProject ? 1 : 0;

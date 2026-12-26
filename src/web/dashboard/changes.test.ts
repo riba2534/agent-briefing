@@ -10,8 +10,9 @@ describe('两份数据之间变了什么', () => {
   it('新出现的、有实质变化的算；只有更新时间变了、从列表里消失的不算', () => {
     const a = data();
     const b = data();
-    b.tasks[0]!.state = 'reviewing';
-    b.tasks[1]!.updated_at = '2026-01-15T09:59:00.000Z';
+    const task = (id: string) => b.tasks.find((t) => t.id === id)!;
+    task('photo-copy').state = 'reviewing';
+    task('photo-verify').updated_at = '2026-01-15T09:59:00.000Z';
     b.events.unshift({ ...b.events[0]!, id: 'ev-6', title: '新的一条' });
     b.agenda = [];
     expect(changedItems(a, b)).toEqual({ tasks: ['photo-copy'], events: ['ev-6'] });
@@ -28,7 +29,7 @@ describe('合成一处一处的变化', () => {
     const list = foldChanges(data(), { events: ['ev-5'], tasks: ['blog-toc', 'loose-domain'], decisions: ['dc-storage'] });
     expect(list.map((c) => [c.word, c.title])).toEqual([
       ['受阻', '目录在横屏时仍挡住标题'],
-      ['等你定', '旧硬盘上的照片要不要删'],
+      ['建议变了', '旧硬盘上的照片要不要删'],
       ['等你', '给旧域名续费'],
     ]);
   });

@@ -63,7 +63,7 @@ export function foldChanges(data: DashboardLists, ids: ItemIds): Change[] {
     out.push({ section: 'tasks', id: t.id, word: TASK_STATE_LABEL[t.state], title: t.title, detail: t.summary, at: t.updated_at, projectId: t.project_id, taskId: t.id });
   }
   for (const d of pick('decisions')) {
-    out.push({ section: 'decisions', id: d.id, word: isOpenEntry(d) ? '等你定' : '已了结', title: d.title, detail: d.summary, at: d.at, projectId: d.project_id, taskId: d.task_id });
+    out.push({ section: 'decisions', id: d.id, word: !isOpenEntry(d) ? '已了结' : d.previous_recommendation ? '建议变了' : '等你定', title: d.question ?? d.title, detail: d.summary, at: d.at, projectId: d.project_id, taskId: d.task_id });
   }
   for (const s of ['commitments', 'agenda', 'actions'] as const) {
     for (const x of pick(s)) {

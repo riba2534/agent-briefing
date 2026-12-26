@@ -26,6 +26,7 @@ const EMPTY_DATA: DashboardData = {
   commitments: [],
   agenda: [],
   actions: [],
+  verifications: [],
   health: { state: 'unknown', issues: [], metrics: [], sources: [] },
 };
 

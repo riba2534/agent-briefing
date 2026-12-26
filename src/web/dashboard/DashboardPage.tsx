@@ -21,7 +21,8 @@ import { DashboardProvider, useDashboard, type DashboardContextValue, type Dashb
 import { DashboardNav } from './DashboardNav';
 import { isNoDashboard, useDashboardFeed, useServerNow } from './data';
 import { dashboardName } from './name';
-import { CHANGES_ID, Overview } from './Overview';
+import { Overview } from './Overview';
+import { CHANGES_ID } from './overview/Changes';
 import { HoldScroll, useTabScroll } from './scroll';
 import { ActionsView } from './sections/ActionsView';
 import { DecisionsView } from './sections/DecisionsView';
