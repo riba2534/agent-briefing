@@ -4,9 +4,9 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
-import { buildModel, isDashboardStale } from '../../shared/dashboard/model';
+import { buildModel, homeProject, isDashboardStale } from '../../shared/dashboard/model';
 import { bjDateTime, bjRelative, elapsedText, spaced } from '../../shared/dashboard/time';
-import type { DashboardSection } from '../../shared/dashboard/types';
+import type { DashboardEntry, DashboardSection, DashboardTask } from '../../shared/dashboard/types';
 import type { SpaceDTO } from '../../shared/web-api';
 import { errorMessage } from '../api';
 import { AppShell } from '../components/AppShell';
@@ -16,7 +16,7 @@ import { EmptyState, LoadError, Loading, SpaceNotReady } from '../components/Sta
 import { allPagesHref, boardHref, boardName, spaceHref } from '../pages/lib/space-view';
 import { useSession } from '../session';
 import { useToast } from '../ui/toast';
-import { changedItems, foldChanges } from './changes';
+import { changedItems, foldChanges, type ItemIds } from './changes';
 import { DashboardProvider, useDashboard, type DashboardContextValue, type DashboardState } from './context';
 import { DashboardNav } from './DashboardNav';
 import { isNoDashboard, useDashboardFeed, useServerNow } from './data';
@@ -184,8 +184,10 @@ export function DashboardView({ spaceId, dashboards, state, now, error, onRefres
   // 打开之后、或上次点提示之后又来的变化。从「还没发过快照」到第一份，不算变化
   const [baseline, setBaseline] = useState(state);
   if (baseline.revision === 0 && state.revision > 0) setBaseline(state);
-  const arrived = useMemo(() => foldChanges(state.data, changedItems(baseline.data, state.data)).length, [baseline, state.data]);
-  const unread = useMemo(() => foldChanges(state.data, state.unread).length, [state.data, state.unread]);
+  const [arrived, unread] = useMemo(() => {
+    const count = (ids: ItemIds) => foldChanges(state.data, ids, (x: DashboardTask | DashboardEntry) => homeProject(x, model)).length;
+    return [count(changedItems(baseline.data, state.data)), count(state.unread)];
+  }, [baseline, state.data, state.unread, model]);
 
   const content = useRef<HTMLDivElement>(null);
   const key = `${spaceId}/${slug}/${shown}/${shown === 'project' ? query.project : ''}`;

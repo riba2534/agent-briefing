@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { ownerProject, pageRef, projectKey, type ProjectModel } from '../../../shared/dashboard/model';
+import { deadlinesOf, homeProject, ownerProject, pageRef, projectKey, type ProjectModel } from '../../../shared/dashboard/model';
 import { bjClock, bjDateTime, bjDayLabel, bjDayParts } from '../../../shared/dashboard/time';
 import { entryWord, EVENT_KIND_LABEL, isOpenEntry, type DashboardEntry, type DashboardEvent } from '../../../shared/dashboard/types';
 import { EVENTS_QUERY_MAX } from '../../../shared/dashboard/web';
@@ -12,9 +12,10 @@ import { IconCaretRight, IconSearch } from '../../components/icons';
 import { TypeTag } from '../../ui/StatusChip';
 import { eventChange } from '../changes';
 import { useDashboard } from '../context';
-import { Due, Links, PageLink, Time, UnreadMark } from '../parts';
+import { Links, PageLink, Time, UnreadMark } from '../parts';
 import type { EventFeed } from './feed';
-import { groupByDay, homeProject, NO_OWNER, taskName, type AgendaSlot, type Material } from './lib';
+import { DeadlineMarks } from './task-mark';
+import { groupByDay, NO_OWNER, taskName, type AgendaSlot, type Material } from './lib';
 import '../../styles/dashboard-sections.css';
 
 /* ---------------- 小部件 ---------------- */
@@ -362,10 +363,11 @@ export function CommitmentRow({ entry: c, showProject = true }: { entry: Dashboa
   const { model } = useDashboard();
   const open = isOpenEntry(c);
   const project = homeProject(c, model);
+  const deadlines = deadlinesOf(c);
   return (
     <li className={`ds-slot${open ? '' : ' is-over'}`} data-commitment={c.id}>
       <p className="ds-slot-when">
-        {open ? c.due_at ? <Due at={c.due_at} /> : <span className="ds-quiet">没写截止</span> : <StateWord entry={c} />}
+        {open ? deadlines.length > 0 ? <DeadlineMarks deadlines={deadlines} /> : <span className="ds-quiet">没写截止</span> : <StateWord entry={c} />}
       </p>
       <div className="ds-main">
         <p className="ds-title">

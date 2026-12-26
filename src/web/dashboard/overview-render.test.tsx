@@ -139,12 +139,11 @@ describe('概览：事情多的时候', () => {
 
   it('一两件时摊开；再多压成一行一件，只列三件，建议和影响都还在；「看全部」写明还有几件', () => {
     const two = needs(render(state(many(2))));
-    expect([...two.matchAll(/class="db-need is-few is-kept"/g)]).toHaveLength(2);
+    expect([...two.matchAll(/class="db-need is-kept"/g)]).toHaveLength(2);
     expect(two).not.toContain('is-line');
     expect(two).not.toContain('看全部');
     const lots = needs(render(state(many(15))));
     expect([...lots.matchAll(/class="db-need is-line"/g)]).toHaveLength(3);
-    expect(lots).not.toContain('is-few');
     for (const i of [0, 1, 2]) expect(text(lots)).toMatch(new RegExp(`建议 ${i}.*影响 ${i}`));
     // 手机上只列一件，另写一句
     expect(text(cut(lots, 'db-more-needs', '</li>'))).toContain('还有 12 件等你定，看全部');
@@ -203,10 +202,19 @@ describe('概览：事情多的时候', () => {
     raw.tasks = ['running', 'running', 'waiting'].map((s, i) => ({ id: `t${i}`, project_id: 'photo-archive', title: `手上的 ${i}`, state: s }));
     raw.tasks.push({ id: 'b', project_id: 'photo-archive', title: '卡着的', state: 'running', blocked_by: ['t0'] });
     const photo = cut(render(state(raw)), 'data-lead="needs_you"', '</article>');
-    const rows = [...photo.matchAll(/class="db-work(?: is-needs)?"/g)];
+    const rows = [...photo.matchAll(/class="db-work"/g)];
     expect(rows).toHaveLength(4);
     for (const title of ['要定的 0', '卡着的', '手上的 0', '手上的 2']) expect(photo).toContain(title);
     expect(photo).toMatch(/还有 6 件/);
+  });
+
+  it('等你定的先后和待决定页一样：快到期的任务不会排到没有截止的待决定后面', () => {
+    const raw = many(5);
+    for (const d of raw.decisions) delete d.due_at;
+    raw.tasks = [{ id: 'pay', project_id: 'photo-archive', title: '续费', state: 'needs_you', due_at: '2026-01-15T18:00:00+08:00' }];
+    const photo = cut(render(state(raw)), 'data-lead="needs_you"', '</article>');
+    expect(photo.indexOf('续费')).toBeGreaterThan(-1);
+    expect(photo.indexOf('续费')).toBeLessThan(photo.indexOf('要定的 0'));
   });
 
   it('项目超过五个：单栏时先不列的标出来，没动作的也算在内；五个以内没有「还有」', () => {

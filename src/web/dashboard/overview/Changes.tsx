@@ -1,7 +1,7 @@
 /** 概览里「最近的变化」：上次看过之后的在前，再是更早的几条。 */
 import { Link } from 'react-router';
-import { ownerProject } from '../../../shared/dashboard/model';
-import { EVENT_KIND_LABEL, type DashboardTask, type TaskState } from '../../../shared/dashboard/types';
+import { homeProject, ownerProject, WORKING_TASKS } from '../../../shared/dashboard/model';
+import { EVENT_KIND_LABEL, type DashboardTask } from '../../../shared/dashboard/types';
 import { IconCaretRight } from '../../components/icons';
 import { eventChange, foldChanges, type Change } from '../changes';
 import { useDashboard, type DashboardContextValue } from '../context';
@@ -17,8 +17,8 @@ const CHANGES_SHOWN = 8;
 const CHANGES_NARROW = 3;
 
 export function Changes() {
-  const { state, href } = useDashboard();
-  const fresh = foldChanges(state.data, state.unread);
+  const { state, model, href } = useDashboard();
+  const fresh = foldChanges(state.data, state.unread, (x) => homeProject(x, model));
   const seen = new Set(state.unread.events);
   const older = [...state.data.events].filter((e) => !seen.has(e.id)).slice(0, Math.max(0, CHANGES_SHOWN - fresh.length)).map(eventChange);
   const row = (c: Change, isNew: boolean) => <ChangeRow key={`${c.section}:${c.id}`} change={c} isNew={isNew} />;
@@ -66,21 +66,19 @@ export function Changes() {
 }
 
 /**
- * 一处变化点了去哪：有任务的去看任务，等你定的、日程、代办去各自的那一块，其余去项目。
+ * 一处变化点了去哪：有任务的去看任务，等你定的、日程、承诺、效果验证、代办去各自的那一块，其余去项目。
  * 动态是历史，提到的任务、项目可能已经从清单里去掉了：任务不在就去项目，项目也不在就去独立事项。
  */
 function changeHref(c: Change, { model, href }: DashboardContextValue): string {
   if (c.section === 'decisions') return href({ view: 'decisions' });
   if (c.taskId !== null && model.tasks.has(c.taskId)) return href({ view: 'tasks', task: c.taskId });
-  if (c.section === 'commitments' || c.section === 'agenda') return href({ view: 'schedule' });
+  if (c.section === 'commitments' || c.section === 'agenda' || c.section === 'verifications') return href({ view: 'schedule' });
   if (c.section === 'actions') return href({ view: 'actions' });
   return projectHref(href, ownerProject({ project_id: c.projectId }, model.byId));
 }
 
-const WORKING: readonly TaskState[] = ['preparing', 'running', 'reviewing', 'rework'];
-
 /** 续办：写着上次交出的成果、现在又回到在做。没写成果的不猜，只说现在的状态。 */
-const isAgain = (t: DashboardTask): boolean => t.last_result !== undefined && WORKING.includes(t.state);
+const isAgain = (t: DashboardTask): boolean => t.last_result !== undefined && WORKING_TASKS.includes(t.state);
 
 /**
  * 一条动态之后任务又变了：同一件事只列这条动态（见 foldChanges），所以在这里补一句，免得停在「交付了」。

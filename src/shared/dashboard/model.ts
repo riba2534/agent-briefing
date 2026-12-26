@@ -21,7 +21,9 @@ import {
 import type { DashboardPageRef, DashboardPendingPage } from './web';
 
 const CLOSED_TASKS: readonly TaskState[] = ['done', 'canceled'];
-const ACTIVE_TASKS: readonly TaskState[] = ['preparing', 'running', 'reviewing', 'rework', 'verifying'];
+/** 手上正在做的；交付以后的验证也算在做，但不算又做了一遍。 */
+export const WORKING_TASKS: readonly TaskState[] = ['preparing', 'running', 'reviewing', 'rework'];
+const ACTIVE_TASKS: readonly TaskState[] = [...WORKING_TASKS, 'verifying'];
 
 export const isOpenTask = (t: Pick<DashboardTask, 'state'>): boolean => !CLOSED_TASKS.includes(t.state);
 
@@ -68,7 +70,8 @@ export const WAITING_ORDER: readonly (WaitingKind | null)[] = ['owner', 'externa
 export const waitingLabel = (kind: WaitingKind | null | undefined): string => (kind ? WAITING_KIND_LABEL[kind] : '在等');
 
 /** 项目现在最该先说的一件事：等你 › 受阻 › 在做 › 在等 › 已交付 › 没有动作。 */
-export type ProjectLead = 'needs_you' | 'blocked' | 'active' | 'waiting' | 'delivered' | 'quiet';
+export const PROJECT_LEADS = ['needs_you', 'blocked', 'active', 'waiting', 'delivered', 'quiet'] as const;
+export type ProjectLead = (typeof PROJECT_LEADS)[number];
 
 export const PROJECT_LEAD_LABEL: Record<ProjectLead, string> = {
   needs_you: '等你决定',
@@ -87,17 +90,32 @@ export interface AskTarget {
 
 /**
  * 等你定的一件事：没了结的待决定、等你的任务、快照里没提到的待批方案。target 是去处理的页面，没有就只能在对话里说。
- * 同一件事只有一条：待决定指着的任务、待决定或任务指着的方案，都不再单独列。
+ * 同一件事只有一条：待决定指着的任务、待决定或任务指着的方案，都不再单独列。project_id 是归在哪个项目（见 homeProject）。
  */
-export type Ask =
-  | { kind: 'decision'; id: string; entry: DashboardEntry; target: AskTarget | null; /** 同一件事下面别的也在等你、没有单独写决定的几份：由这一条代表，不另外列。 */ covers: DashboardTask[] }
-  | { kind: 'task'; id: string; task: DashboardTask; target: AskTarget | null }
-  | { kind: 'plan'; id: string; plan: DashboardPendingPage; target: AskTarget };
+export type Ask = { id: string; project_id: string | null } & (
+  | { kind: 'decision'; entry: DashboardEntry; target: AskTarget | null; /** 同一件事下面别的也在等你、没有单独写决定的几份：由这一条代表，不另外列。 */ covers: DashboardTask[] }
+  | { kind: 'task'; task: DashboardTask; target: AskTarget | null }
+  | { kind: 'plan'; plan: DashboardPendingPage; target: AskTarget }
+);
+
+/** 几种等你定的混在一起时的键。 */
+export const askKey = (a: Ask): string => `${a.kind}:${a.id}`;
+
+/** 待决定的标题：写了原问题的用原问题。 */
+export const decisionTitle = (d: DashboardEntry): string => d.question ?? d.title;
+
+/** 要定的是什么。 */
+export const askTitle = (a: Ask): string => (a.kind === 'decision' ? decisionTitle(a.entry) : a.kind === 'task' ? a.task.title : a.plan.title);
+
+/** 建议变过：写了上一次的建议，而且和现在的不一样。 */
+export const isAdviceChanged = (d: DashboardEntry): boolean => d.previous_recommendation !== undefined && d.previous_recommendation !== d.recommendation;
 
 /** 一个截止和它是哪一种：decision 是最晚什么时候要本人定，due 是业务上的截止。 */
 export interface KindedDeadline extends Deadline {
   kind: 'decision' | 'due';
 }
+
+export const DEADLINE_LABEL: Record<KindedDeadline['kind'], string> = { decision: '最晚决定', due: '业务截止' };
 
 /** 一条里写着的截止，早的在前；同一刻先说要本人定的那个。下次复查（next_check_at）不是截止，不在这里。 */
 export function deadlinesOf(x: Deadlines): KindedDeadline[] {
@@ -120,22 +138,21 @@ export function askDeadlines(a: Ask, tasks: ReadonlyMap<string, DashboardTask>):
   return more.length === 0 ? own : [...own, ...more].sort((x, y) => deadlineEnd(x) - deadlineEnd(y));
 }
 
-const rankOf = (a: Ask): number | null => (a.kind === 'decision' ? (a.entry.priority_rank ?? null) : null);
-
 /**
  * 等你定的先看哪件。发布方写了先后（priority_rank）的照它排，不重新算：卡片、汇总和这里才是同一个顺序。
  * 没写的（旧快照、等你的任务、网站上的待批方案）按较早的那个截止插进去：排在比它早到期的后面；没有截止的在最后，照原来的先后。
  */
 export function orderAsks<T>(items: readonly T[], askOf: (x: T) => Ask, tasks: ReadonlyMap<string, DashboardTask>): T[] {
-  const all = items.map((item, i) => {
+  const all = items.map((item) => {
     const ask = askOf(item);
+    const entry = ask.kind === 'decision' ? ask.entry : null;
     const first = askDeadlines(ask, tasks)[0];
-    return { item, i, rank: rankOf(ask), end: first ? deadlineEnd(first) : null, focus: ask.kind === 'decision' && ask.entry.is_focus === true };
+    return { item, rank: entry?.priority_rank ?? null, end: first ? deadlineEnd(first) : null, focus: entry?.is_focus === true };
   });
-  const byEnd = (a: (typeof all)[number], b: (typeof all)[number]) => (a.end ?? Infinity) - (b.end ?? Infinity) || a.i - b.i;
-  // Infinity - Infinity 是 NaN，按「一样」算，再比原来的先后
-  const out = all.filter((x) => x.rank !== null).sort((a, b) => a.rank! - b.rank! || byEnd(a, b) || a.i - b.i);
-  for (const x of all.filter((y) => y.rank === null).sort((a, b) => byEnd(a, b) || a.i - b.i)) {
+  // 都没有截止时相减是 NaN，排序按「一样」算，留着原来的先后
+  const byEnd = (a: { end: number | null }, b: { end: number | null }) => (a.end ?? Infinity) - (b.end ?? Infinity);
+  const out = all.filter((x) => x.rank !== null).sort((a, b) => a.rank! - b.rank! || byEnd(a, b));
+  for (const x of all.filter((y) => y.rank === null).sort(byEnd)) {
     if (x.end === null) {
       out.push(x);
       continue;
@@ -178,7 +195,9 @@ export interface ProjectModel {
   name: string;
   /** 这个项目的全部任务，父项、子项都在。 */
   tasks: DashboardTask[];
-  /** 按组分好的，件数也由它得出。还有没做完的子项的父项不在里面：它只是个标题，数的是下面各份（见 taskFamilies）。 */
+  /** 其中算一件的：还有没做完的子项的父项不在里面，它只是个标题，数的是下面各份（见 taskFamilies）。数件数、筛选都用它。 */
+  units: DashboardTask[];
+  /** units 按组分好的，件数也由它得出。 */
   groups: Record<TaskGroup, DashboardTask[]>;
   /** 等你定的，每件一条，按 orderAsks 的先后。 */
   asks: Ask[];
@@ -191,7 +210,7 @@ export interface ProjectModel {
   actions: DashboardEntry[];
   verifications: DashboardEntry[];
   /** 归在别的项目、但写明和这个项目有关的（also）：只列出来，不算进这个项目的件数。 */
-  related: { tasks: DashboardTask[]; asks: Ask[] };
+  related: { tasks: DashboardTask[]; asks: Exclude<Ask, { kind: 'plan' }>[] };
   /** 新的在前。 */
   events: DashboardEvent[];
   /** 关联的已有页面。 */
@@ -211,6 +230,8 @@ export interface DashboardModel {
   headings: ReadonlySet<string>;
   /** 所有项目里等你定的，按 orderAsks 的先后：概览、待决定、导航上的数字都用它，不截断。 */
   asks: { ask: Ask; project: ProjectModel }[];
+  /** 任务 id → 直接指着它的那一件等你定的；你已经处理过、等 Agent 更新的也在。 */
+  askByTask: ReadonlyMap<string, Ask>;
   /** 各处写件数都用它：needsYou 是 asks 的条数，其余是对应那一组任务的条数。 */
   totals: { needsYou: number; active: number; blocked: number; waiting: number };
 }
@@ -223,7 +244,7 @@ export interface TaskFamilies {
   children: ReadonlyMap<string, readonly DashboardTask[]>;
 }
 
-export function taskFamilies(list: readonly DashboardTask[], tasks: ReadonlyMap<string, DashboardTask>, projects: { has: (id: string) => boolean }): TaskFamilies {
+function taskFamilies(list: readonly DashboardTask[], tasks: ReadonlyMap<string, DashboardTask>, projects: { has: (id: string) => boolean }): TaskFamilies {
   const parent = new Map<string, DashboardTask>();
   const children = new Map<string, DashboardTask[]>();
   for (const t of list) {
@@ -270,6 +291,21 @@ export function byAtDesc<T extends { at: string | null; id: string }>(a: T, b: T
   return x === y ? (a.id < b.id ? 1 : -1) : x < y ? 1 : -1;
 }
 
+/**
+ * 一条内容归在哪个项目。自己写了、而且在清单里的照它；没写项目、但属于哪件事的某一份时，跟着那件事。
+ * 动态不走这里，只认自己写的项目：翻更早的那个接口也是这样分的，两边要一致。
+ */
+export function homeProject(
+  x: DashboardTask | DashboardEntry,
+  { byId, tasks, families }: { byId: { has: (id: string) => boolean }; tasks: ReadonlyMap<string, DashboardTask>; families: TaskFamilies },
+): string | null {
+  const own = ownerProject(x, byId);
+  if (own !== null) return own;
+  const task = 'blocked_by' in x ? x : x.project_id === null && x.task_id !== null ? tasks.get(x.task_id) : undefined;
+  const top = task && families.parent.get(task.id);
+  return top ? ownerProject(top, byId) : null;
+}
+
 export function buildModel(
   data: DashboardData,
   refs: Readonly<Record<string, DashboardPageRef>> = {},
@@ -278,16 +314,8 @@ export function buildModel(
   const known = new Set(data.projects.map((p) => p.id));
   const tasks = new Map(data.tasks.map((t) => [t.id, t]));
   const families = taskFamilies(data.tasks, tasks, known);
-  // 子项没写项目时跟着父项；待决定、承诺这些没写项目、但写了是哪份子项的，跟着它的父项
-  const homeOfTask = (t: DashboardTask): string | null => ownerProject(families.parent.get(t.id) ?? t, known);
-  const homeOf = (x: { project_id: string | null }): string | null => {
-    const own = ownerProject(x, known);
-    if (own !== null) return own;
-    if ('blocked_by' in x) return homeOfTask(x as DashboardTask);
-    const task = 'task_id' in x && typeof x.task_id === 'string' && x.project_id === null ? tasks.get(x.task_id) : undefined;
-    return task && families.parent.has(task.id) ? homeOfTask(task) : null;
-  };
-  const byProject = <T extends { project_id: string | null }>(items: readonly T[], home: (x: T) => string | null = homeOf): Map<string | null, T[]> => {
+  const homeOf = (x: DashboardTask | DashboardEntry) => homeProject(x, { byId: known, tasks, families });
+  const byProject = <T>(items: readonly T[], home: (x: T) => string | null): Map<string | null, T[]> => {
     const out = new Map<string | null, T[]>();
     for (const x of items) {
       const key = home(x);
@@ -313,14 +341,13 @@ export function buildModel(
   const queue = pending.filter((p) => !covered.has(p.id));
 
   const by = {
-    tasks: byProject(data.tasks),
-    // 动态只认自己写的项目：翻更早的那个接口也是这样分的，两边要一致
+    tasks: byProject(data.tasks, homeOf),
     events: byProject([...data.events].sort(byAtDesc), (e) => ownerProject(e, known)),
-    asks: byProject<(typeof decisions)[number] | (typeof mine)[number]>([...decisions, ...mine]),
-    commitments: byProject(data.commitments),
-    agenda: byProject(data.agenda),
-    actions: byProject([...data.actions].sort(byAtDesc)),
-    verifications: byProject(data.verifications),
+    asks: byProject<(typeof decisions)[number] | (typeof mine)[number]>([...decisions, ...mine], (a) => a.project_id),
+    commitments: byProject(data.commitments, homeOf),
+    agenda: byProject(data.agenda, homeOf),
+    actions: byProject([...data.actions].sort(byAtDesc), homeOf),
+    verifications: byProject(data.verifications, homeOf),
   };
   // 还有没做完的子项的父项只是标题；自己也在等你、下面又没有一份在问的除外，不能因为当了标题就没人看见
   const lone = new Set(mine.map((a) => a.id));
@@ -343,12 +370,13 @@ export function buildModel(
     for (const p of attached) claimed.add(p.id);
 
     const groups = Object.fromEntries(TASK_GROUPS.map((g) => [g, []])) as unknown as Record<TaskGroup, DashboardTask[]>;
-    for (const t of list) if (isUnit(t)) groups[taskGroup(t, tasks)].push(t);
+    const units = list.filter(isUnit);
+    for (const t of units) groups[taskGroup(t, tasks)].push(t);
     const own = by.asks.get(id) ?? [];
     const asks = orderAsks<Ask>(
       [
         ...own.filter((a) => !a.target?.answered),
-        ...attached.filter((p) => p.type === 'plan').map((plan): Ask => ({ kind: 'plan', id: plan.id, plan, target: { id: plan.id, answered: false } })),
+        ...attached.filter((p) => p.type === 'plan').map((plan): Ask => ({ kind: 'plan', id: plan.id, project_id: id, plan, target: { id: plan.id, answered: false } })),
       ],
       (a) => a,
       tasks,
@@ -357,13 +385,14 @@ export function buildModel(
       tasks: id === null ? [] : sharedTasks.filter((t) => t.also!.includes(id) && homeOf(t) !== id),
       asks: id === null ? [] : sharedAsks.filter((a) => alsoOf(a).includes(id) && a.project_id !== id),
     };
-    const lead: ProjectLead = asks.length > 0 ? 'needs_you' : ((['blocked', 'active', 'waiting', 'delivered'] as const).find((g) => groups[g].length > 0) ?? 'quiet');
+    const lead: ProjectLead = asks.length > 0 ? 'needs_you' : (PROJECT_LEADS.find((l) => l !== 'quiet' && groups[l].length > 0) ?? 'quiet');
     const times = [events[0]?.at, project?.updated_at, ...list.map((t) => t.updated_at)].filter((x): x is string => !!x).sort();
     return {
       id,
       project,
       name: project?.name ?? LOOSE_NAME,
       tasks: list,
+      units,
       groups,
       asks,
       answered: own.flatMap((a) => (a.kind === 'decision' && a.target?.answered ? [a] : [])),
@@ -385,6 +414,11 @@ export function buildModel(
   const loose = make(null, null);
   const any = [loose.tasks, loose.events, loose.asks, loose.answered, loose.reports, loose.commitments, loose.agenda, loose.actions, loose.verifications].some((l) => l.length > 0);
   const all = any ? [...projects, loose] : projects;
+  const askByTask = new Map<string, Ask>();
+  for (const a of all.flatMap((p) => [...p.asks, ...p.answered])) {
+    const task = a.kind === 'decision' ? a.entry.task_id : a.kind === 'task' ? a.id : null;
+    if (task !== null && !askByTask.has(task)) askByTask.set(task, a);
+  }
   const sum = (f: (p: ProjectModel) => number) => all.reduce((n, p) => n + f(p), 0);
   return {
     projects: all,
@@ -397,6 +431,7 @@ export function buildModel(
       (x) => x.ask,
       tasks,
     ),
+    askByTask,
     totals: {
       needsYou: sum((p) => p.asks.length),
       active: sum((p) => p.groups.active.length),
@@ -428,17 +463,54 @@ const FACT_KEYS: Record<DashboardSection, readonly string[]> = {
   verifications: ['project_id', 'title', 'summary', 'state', 'due_at', 'next'],
 };
 
-/** 后来加的字段：写了才进指纹，连着名字一起放在最后，没写的条目指纹和以前一样。 */
-const ADDED_FACT_KEYS: Partial<Record<DashboardSection, readonly string[]>> = {
-  tasks: ['stage', 'last_result', 'can_prepare', 'decision_due_at'],
-  decisions: ['question', 'reason', 'previous_recommendation', 'change_reason', 'decision_due_at'],
+/** 一种条目里可以不写的键：第一版之后加的字段都是。 */
+type AddedKey<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[keyof T];
+
+/**
+ * 后来加的字段算不算实质变化。每加一个字段都要在这里写明，漏了通不过类型检查。
+ * 算的那些写了才进指纹，照这里的先后、连着名字放在最后：没写的条目指纹和以前一样。
+ */
+const ADDED_FACTS: { tasks: Record<AddedKey<DashboardTask>, boolean>; decisions: Record<AddedKey<DashboardEntry>, boolean> } = {
+  tasks: {
+    stage: true,
+    last_result: true,
+    can_prepare: true,
+    decision_due_at: true,
+    due_precision: false,
+    due_basis: false,
+    decision_due_precision: false,
+    decision_due_basis: false,
+    parent_id: false,
+    deliverable_id: false,
+    waiting_kind: false,
+    also: false,
+  },
+  decisions: {
+    question: true,
+    reason: true,
+    previous_recommendation: true,
+    change_reason: true,
+    decision_due_at: true,
+    due_precision: false,
+    due_basis: false,
+    decision_due_precision: false,
+    decision_due_basis: false,
+    next_check_at: false,
+    priority_rank: false,
+    is_focus: false,
+    also: false,
+  },
 };
+const addedKeys = (section: DashboardSection): string[] => (section === 'tasks' || section === 'decisions' ? Object.entries(ADDED_FACTS[section]).flatMap(([k, counts]) => (counts ? [k] : [])) : []);
+
+/** 指纹是按哪些字段算的：它变了，库里以前记的指纹就不能直接拿来比（见 server/dashboards/parts.ts 的 recount）。 */
+export const FACT_RULES = JSON.stringify(Object.entries(FACT_KEYS).map(([s, keys]) => [s, keys, addedKeys(s as DashboardSection)]));
 
 /**
  * 一条内容里算得上「实质变化」的部分：它变了才提示「有更新」。更新时间、下次检查时间、先后、归类、材料链接变了不算。
  */
 export function materialFacts(section: DashboardSection, item: DashboardData[DashboardSection][number]): string {
   const o = item as unknown as Record<string, unknown>;
-  const added = (ADDED_FACT_KEYS[section] ?? []).flatMap((k) => (o[k] === undefined ? [] : [[k, o[k]]]));
+  const added = addedKeys(section).flatMap((k) => (o[k] === undefined ? [] : [[k, o[k]]]));
   return JSON.stringify([...FACT_KEYS[section].map((k) => o[k] ?? null), ...added]);
 }

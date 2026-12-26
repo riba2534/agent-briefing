@@ -44,7 +44,7 @@ export function TasksView() {
           label="按谁在做筛选"
           all="所有人在做的"
           value={query.owner}
-          options={taskOwners([...model.tasks.values()].filter((t) => !model.headings.has(t.id))).map((o) => ({ value: o, label: ownerLabel(o) }))}
+          options={taskOwners(model.projects.flatMap((p) => p.units)).map((o) => ({ value: o, label: ownerLabel(o) }))}
           onChange={(owner) => set({ owner })}
         />
         <Choices label="按状态筛选" value={picked} options={states} onChange={(s) => set({ state: s as TaskState | null })} />

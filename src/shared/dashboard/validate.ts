@@ -227,29 +227,19 @@ class Reader {
     return clip(s, max);
   }
 
-  addedTime(o: Raw, key: string, at: string): string | undefined {
-    const v = o[key];
-    if (blank(v)) return undefined;
-    return parseTime(v) ?? this.skip(`${at}.${key}`, '不是带时区的时间');
+  /** 一个值要么整个能用，要么当没写。 */
+  private added<T>(o: Raw, key: string, at: string, read: (v: unknown) => T | null, why: string): T | undefined {
+    return blank(o[key]) ? undefined : (read(o[key]) ?? this.skip(`${at}.${key}`, why));
   }
 
-  addedWord<T extends string>(o: Raw, key: string, at: string, words: readonly T[]): T | undefined {
-    const v = o[key];
-    if (blank(v)) return undefined;
-    return words.find((w) => w === v) ?? this.skip(`${at}.${key}`, `只认 ${words.join('、')}`);
-  }
+  addedTime = (o: Raw, key: string, at: string) => this.added(o, key, at, parseTime, '不是带时区的时间');
 
-  addedRank(o: Raw, key: string, at: string): number | undefined {
-    const v = o[key];
-    if (blank(v)) return undefined;
-    return Number.isInteger(v) && (v as number) >= 1 && (v as number) <= RANK_MAX ? (v as number) : this.skip(`${at}.${key}`, `不是 1 到 ${RANK_MAX} 的整数`);
-  }
+  addedWord = <T extends string>(o: Raw, key: string, at: string, words: readonly T[]) => this.added(o, key, at, (v) => words.find((w) => w === v) ?? null, `只认 ${words.join('、')}`);
 
-  addedFlag(o: Raw, key: string, at: string): boolean | undefined {
-    const v = o[key];
-    if (blank(v)) return undefined;
-    return typeof v === 'boolean' ? v : this.skip(`${at}.${key}`, '不是 true 或 false');
-  }
+  addedRank = (o: Raw, key: string, at: string) =>
+    this.added(o, key, at, (v) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= RANK_MAX ? v : null), `不是 1 到 ${RANK_MAX} 的整数`);
+
+  addedFlag = (o: Raw, key: string, at: string) => this.added(o, key, at, (v) => (typeof v === 'boolean' ? v : null), '不是 true 或 false');
 
   addedIds(o: Raw, key: string, at: string): string[] | undefined {
     const v = o[key];
@@ -543,14 +533,13 @@ function checkRefs(r: Reader, d: DashboardData): void {
   for (const name of DASHBOARD_SECTIONS) {
     if (name === 'projects') continue;
     d[name].forEach((item, i) => {
-      if (r.warnings.length >= ISSUES_MAX) return;
       const at = `data.${name}[${i}]`;
       if (item.project_id !== null && !projects.has(item.project_id)) {
-        r.warnings.push({ code: 'unknown_project', field: `${at}.project_id`, message: `${at} 的项目「${clip(item.project_id, 60)}」不在 projects 里，按独立事项显示` });
+        r.warn('unknown_project', `${at}.project_id`, `${at} 的项目「${clip(item.project_id, 60)}」不在 projects 里，按独立事项显示`);
       }
       const refs = name === 'tasks' ? [...(item as DashboardTask).blocked_by, (item as DashboardTask).parent_id ?? null] : [(item as DashboardEvent | DashboardEntry).task_id];
       for (const id of refs) {
-        if (id !== null && !tasks.has(id)) r.warnings.push({ code: 'unknown_task', field: at, message: `${at} 提到的任务「${clip(id, 60)}」不在 tasks 里` });
+        if (id !== null && !tasks.has(id)) r.warn('unknown_task', at, `${at} 提到的任务「${clip(id, 60)}」不在 tasks 里`);
       }
     });
   }

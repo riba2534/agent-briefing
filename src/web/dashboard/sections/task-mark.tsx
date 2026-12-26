@@ -1,4 +1,5 @@
 /** 任务的状态、截止、它是哪件事的哪一份：任务行、概览的项目卡片共用。 */
+import { Link } from 'react-router';
 import { waitingLabel, type KindedDeadline } from '../../../shared/dashboard/model';
 import type { DashboardTask } from '../../../shared/dashboard/types';
 import { MarkLabel } from '../../ui/StatusChip';
@@ -26,5 +27,17 @@ export function DeadlineMarks({ deadlines }: { deadlines: readonly KindedDeadlin
         <DeadlineMark key={d.kind} deadline={d} />
       ))}
     </span>
+  );
+}
+
+/** 别处提到的一件任务：标题链接过去，后面是它现在的状态；part 时写出它属于哪件事。 */
+export function TaskRef({ task, part = false }: { task: DashboardTask; part?: boolean }) {
+  const { href } = useDashboard();
+  return (
+    <>
+      <Link to={href({ view: 'tasks', task: task.id })}>{task.title}</Link>
+      <TaskMark task={task} />
+      {part ? <PartOf task={task} className="ds-quiet" /> : null}
+    </>
   );
 }

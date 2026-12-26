@@ -1,8 +1,10 @@
 /**
  * 工作台各块的纯函数：任务筛选和分组、动态按天、日程排到哪一天、材料归拢、数据核对。时间从参数传进来，一律按北京时间算。
  */
-import { bjClock, bjDay, bjDayLabel } from '../../../shared/dashboard/time';
+import { bjClock, bjDay, bjDayLabel, deadlineEnd } from '../../../shared/dashboard/time';
 import {
+  deadlinesOf,
+  homeProject,
   isOpenTask,
   ownerProject,
   pageRef,
@@ -37,15 +39,6 @@ export const NO_OWNER = '-';
 /** 按地址里的写法找项目。 */
 export function findProject(model: Pick<DashboardModel, 'projects'>, key: string | null): ProjectModel | undefined {
   return model.projects.find((p) => projectKey(p.id) === key);
-}
-
-/** 一条内容归在哪个项目，和 buildModel 同一个算法：自己没写项目、但属于哪件事的某一份时，跟着那件事。 */
-export function homeProject(x: DashboardTask | DashboardEntry, model: Pick<DashboardModel, 'byId' | 'tasks' | 'families'>): string | null {
-  const own = ownerProject(x, model.byId);
-  if (own !== null) return own;
-  const task = 'blocked_by' in x ? x : x.project_id === null && x.task_id !== null ? model.tasks.get(x.task_id) : undefined;
-  const top = task && model.families.parent.get(task.id);
-  return top ? ownerProject(top, model.byId) : null;
 }
 
 /** 单独提到一件任务时怎么叫：是哪件事的一份时带上那件事的标题。 */
@@ -165,9 +158,7 @@ export interface TaskListGroup {
   project: ProjectModel;
   /** 符合条件的；没选状态时只有没做完的。只当标题的父项不在里面。 */
   tasks: DashboardTask[];
-  /** 没选状态时，符合别的条件、已经做完或取消的。 */
-  finished: DashboardTask[];
-  /** 上面两列按「哪件事的」收拢以后，怎么列：live 直接列，closed 收在这一组最后。 */
+  /** 符合条件的按「哪件事的」收拢以后，怎么列：live 直接列；没选状态时，已经做完或取消的在 closed，收在这一组最后。 */
   live: TaskEntry[];
   closed: TaskEntry[];
 }
@@ -182,13 +173,12 @@ export function filterTasks(model: DashboardModel, f: TaskFilter): TaskListGroup
       return matchTask(t, project.id, f, parent) && (all || t.state === f.state);
     };
     const mine = sortTasks(
-      project.tasks.filter((t) => !model.headings.has(t.id) && picked(t)),
+      project.units.filter(picked),
       model.tasks,
     );
     const tasks = all ? mine.filter(isOpenTask) : mine;
-    const finished = all ? mine.filter((t) => !isOpenTask(t)) : [];
     const entries = nestTasks(mine, model, all);
-    return mine.length > 0 ? [{ project, tasks, finished, ...(all ? splitEntries(entries, model.headings) : { live: entries, closed: [] }) }] : [];
+    return mine.length > 0 ? [{ project, tasks, ...(all ? splitEntries(entries, model.headings) : { live: entries, closed: [] }) }] : [];
   });
 }
 
@@ -197,8 +187,8 @@ export function stateCounts(model: DashboardModel, f: TaskFilter): { open: numbe
   const by: Partial<Record<TaskState, number>> = {};
   let open = 0;
   for (const p of model.projects) {
-    for (const t of p.tasks) {
-      if (model.headings.has(t.id) || !matchTask(t, p.id, f, model.families.parent.get(t.id))) continue;
+    for (const t of p.units) {
+      if (!matchTask(t, p.id, f, model.families.parent.get(t.id))) continue;
       by[t.state] = (by[t.state] ?? 0) + 1;
       if (isOpenTask(t)) open++;
     }
@@ -225,10 +215,9 @@ export function groupWaiting(list: readonly DashboardTask[]): { kind: WaitingKin
 }
 
 /** 这件任务（或者它属于的那件事）对应的待决定；那一页你已经处理过、等 Agent 更新的也算。 */
-export function decisionOf(t: DashboardTask, model: DashboardModel): Extract<Ask, { kind: 'decision' }> | null {
-  const all = model.projects.flatMap((p) => [...p.asks, ...p.answered]).filter((a) => a.kind === 'decision');
-  const of = (id: string | undefined) => (id === undefined ? undefined : all.find((a) => a.entry.task_id === id));
-  return of(t.id) ?? of(model.families.parent.get(t.id)?.id) ?? null;
+export function decisionOf(t: DashboardTask, { askByTask, families }: Pick<DashboardModel, 'askByTask' | 'families'>): Extract<Ask, { kind: 'decision' }> | null {
+  const parent = families.parent.get(t.id);
+  return [t, ...(parent ? [parent] : [])].flatMap((x) => askByTask.get(x.id) ?? []).find((a) => a.kind === 'decision') ?? null;
 }
 
 /* ---------------- 效果验证 ---------------- */
@@ -249,7 +238,7 @@ export function sortVerifications(list: readonly DashboardEntry[]): { open: Dash
     return i < 0 ? VERIFICATION_ORDER.length : i;
   };
   return {
-    open: list.filter(isOpenEntry).sort((a, b) => rank(a) - rank(b) || byTime(a.due_at, b.due_at, 1) || byTime(a.at, b.at, -1)),
+    open: list.filter(isOpenEntry).sort((a, b) => rank(a) - rank(b) || dueEnd(a) - dueEnd(b) || byTime(a.at, b.at, -1)),
     closed: list.filter((v) => !isOpenEntry(v)).sort((a, b) => byTime(a.at, b.at, -1)),
   };
 }
@@ -352,10 +341,16 @@ export function splitAgenda(list: readonly DashboardEntry[], now: Date): AgendaD
   };
 }
 
+/** 有几个截止时按早的那个排；没写的排最后（两个都没写时相减是 NaN，接着比下一项）。 */
+const dueEnd = (e: DashboardEntry): number => {
+  const first = deadlinesOf(e)[0];
+  return first ? deadlineEnd(first) : Infinity;
+};
+
 /** 没了结的承诺：截止早的在前（逾期的自然最前），没写截止的在后。 */
 export function sortCommitments(list: readonly DashboardEntry[]): { open: DashboardEntry[]; closed: DashboardEntry[] } {
   return {
-    open: list.filter(isOpenEntry).sort((a, b) => byTime(a.due_at, b.due_at, 1) || byTime(a.at, b.at, -1)),
+    open: list.filter(isOpenEntry).sort((a, b) => dueEnd(a) - dueEnd(b) || byTime(a.at, b.at, -1)),
     closed: list.filter((e) => !isOpenEntry(e)).sort((a, b) => byTime(a.at ?? a.due_at, b.at ?? b.due_at, -1)),
   };
 }
@@ -438,7 +433,7 @@ export interface DataCheck {
 }
 
 export function checkData(data: DashboardData, model: DashboardModel): DataCheck {
-  const out: DataCheck = { projects: data.projects.length, tasks: data.tasks.length - model.headings.size, events: data.events.length, lostProject: 0, lostTask: 0, oldEvents: 0 };
+  const out: DataCheck = { projects: data.projects.length, tasks: model.projects.reduce((n, p) => n + p.units.length, 0), events: data.events.length, lostProject: 0, lostTask: 0, oldEvents: 0 };
   const lost = (id: string | null) => id !== null && !model.tasks.has(id);
   for (const s of DASHBOARD_SECTIONS) {
     if (s === 'projects') continue;

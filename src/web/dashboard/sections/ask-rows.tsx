@@ -1,6 +1,6 @@
 /** 各块里等你定的几件（卡片见 ask-card.tsx），以及待阅的汇报。 */
 import { Link } from 'react-router';
-import type { Ask, ProjectModel } from '../../../shared/dashboard/model';
+import { askKey, type Ask, type ProjectModel } from '../../../shared/dashboard/model';
 import type { DashboardPendingPage } from '../../../shared/dashboard/web';
 import { pageHref, spaceHref } from '../../pages/lib/space-view';
 import { useDashboard } from '../context';
@@ -19,8 +19,6 @@ export function ReportsLine({ reports }: { reports: readonly DashboardPendingPag
     </p>
   );
 }
-
-export const askKey = (a: Ask): string => `${a.kind}:${a.id}`;
 
 /**
  * 一件等你定的。展开状态记在这一块上（rows）：来了新快照、换了筛选，展开的还是展开的。

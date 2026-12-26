@@ -1,5 +1,5 @@
 /** 自动代办：按类型列出对象、依据和证据。 */
-import { ownerProject } from '../../../shared/dashboard/model';
+import { homeProject } from '../../../shared/dashboard/model';
 import { entryWord, isOpenEntry, type DashboardEntry } from '../../../shared/dashboard/types';
 import { useDashboard } from '../context';
 import { Block, Links, Nothing, Time, UnreadMark } from '../parts';
@@ -8,7 +8,7 @@ import { Choices, Fact, More, NoMatch, ProjectName } from './rows';
 
 function ActionRow({ action: a }: { action: DashboardEntry }) {
   const { model } = useDashboard();
-  const project = ownerProject(a, model.byId);
+  const project = homeProject(a, model);
   return (
     <li className="ds-action" data-action={a.id}>
       <div className="ds-main">

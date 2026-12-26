@@ -1,13 +1,12 @@
 /** 概览最上面：几件等你定、几件在做、几件受阻一句话，受阻的是哪个项目，和等你定的事。 */
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router';
-import { askDeadlines, brokenSources, type DashboardModel } from '../../../shared/dashboard/model';
+import { askDeadlines, askKey, brokenSources, type DashboardModel } from '../../../shared/dashboard/model';
 import { dueLabel } from '../../../shared/dashboard/time';
 import { MarkLabel, StatusMark } from '../../ui/StatusChip';
 import { useDashboard } from '../context';
 import { Block, Nothing } from '../parts';
 import { AskCard, type AskDepth } from '../sections/ask-card';
-import { askKey } from '../sections/ask-rows';
 import { projectHref } from './ask';
 
 /** 等你定的不超过这么多件时直接摊开，长的限行数；手机上收着，但都列出来。 */
@@ -77,7 +76,7 @@ export function Lead() {
                   depth={depthOf(key)}
                   expanded={isExpanded(depthOf(key))}
                   onToggle={() => toggle(key)}
-                  className={`${few ? ' is-few' : depthOf(key) === 'line' ? ' is-line' : ''}${key in kept ? ' is-kept' : ''}`}
+                  className={`${!few && depthOf(key) === 'line' ? ' is-line' : ''}${key in kept ? ' is-kept' : ''}`}
                 />
               ))}
               <Rest className="db-more-needs" asks={needs.filter((n) => !listed.includes(n))} />
@@ -133,7 +132,7 @@ function Stuck() {
           {p.name}
         </Link>
       ))}
-      {stuck.length >= STUCK_SHOWN ? <span className="db-stuck-n">等 {stuck.length} 个项目</span> : null}
+      {stuck.length >= STUCK_SHOWN ? <span>等 {stuck.length} 个项目</span> : null}
     </p>
   );
 }

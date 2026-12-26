@@ -1,21 +1,20 @@
 /** 概览里的项目：现在怎样、下一步、谁在做什么、卡在哪；没动作的压成一行。 */
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { askDeadlines, blockedText, deadlinesOf, taskGroup, waitingText, type Ask, type ProjectLead, type ProjectModel } from '../../../shared/dashboard/model';
+import { askDeadlines, askKey, askTitle, blockedText, deadlinesOf, PROJECT_LEADS, taskGroup, waitingText, type Ask, type ProjectModel } from '../../../shared/dashboard/model';
 import { TASK_STATE_LABEL, type DashboardTask } from '../../../shared/dashboard/types';
 import { IconCaretDown, IconCaretRight } from '../../components/icons';
 import { MarkLabel } from '../../ui/StatusChip';
 import { useDashboard } from '../context';
 import { Block, DeadlineMark, Due, LeadMark, Nothing, Time, UnreadMark } from '../parts';
 import { PartOf, TaskMark } from '../sections/task-mark';
-import { askHref, askTitle, projectHref } from './ask';
+import { askHref, projectHref } from './ask';
 
 /** 一个项目里最多列几行（等你定的 + 任务）。 */
 const ROWS_SHOWN = 4;
 /** 单栏时先列这么多个项目，其余点一下再列，不把变化挤到太下面。 */
 const PROJECTS_NARROW = 5;
 
-const LEAD_ORDER: readonly ProjectLead[] = ['needs_you', 'blocked', 'active', 'waiting', 'delivered', 'quiet'];
 
 export function Projects() {
   const { model } = useDashboard();
@@ -25,7 +24,7 @@ export function Projects() {
   const projects = model.projects.filter((p) => p.id !== null);
   const loose = model.projects.find((p) => p.id === null);
   // 有动作的在前（等你 › 受阻 › 在做 › 在等 › 已交付），同一档照快照的顺序；没动作的每个一行
-  const busy = projects.filter((p) => p.lead !== 'quiet').sort((a, b) => LEAD_ORDER.indexOf(a.lead) - LEAD_ORDER.indexOf(b.lead));
+  const busy = projects.filter((p) => p.lead !== 'quiet').sort((a, b) => PROJECT_LEADS.indexOf(a.lead) - PROJECT_LEADS.indexOf(b.lead));
   const quiet = projects.filter((p) => p.lead === 'quiet');
   const isExtra = (p: ProjectModel, i: number) => i >= PROJECTS_NARROW && !Object.hasOwn(opened, p.id!);
   const more = [...busy, ...quiet].filter(isExtra).length;
@@ -122,7 +121,7 @@ function ProjectWork({ project: p }: { project: ProjectModel }) {
   ].flatMap(([n, word]) => (n ? [`${word} ${n} 件`] : []));
   return (
     <div className="db-project-work">
-      <ul>{shown.map((r) => ('ask' in r ? <AskedRow key={`${r.ask.kind}:${r.ask.id}`} ask={r.ask} /> : <WorkRow key={r.task.id} task={r.task} />))}</ul>
+      <ul>{shown.map((r) => ('ask' in r ? <AskedRow key={askKey(r.ask)} ask={r.ask} /> : <WorkRow key={r.task.id} task={r.task} />))}</ul>
       {hidden > 0 || rest.length > 0 ? (
         <p className="db-rest">
           {hidden > 0 ? (
@@ -143,7 +142,7 @@ function AskedRow({ ask }: { ask: Ask }) {
   const { model, href } = useDashboard();
   const to = askHref(ask, href);
   return (
-    <li className="db-work is-needs">
+    <li className="db-work">
       <MarkLabel kind="needs" tone="pending">
         等你定
       </MarkLabel>
@@ -161,12 +160,11 @@ function AskedRow({ ask }: { ask: Ask }) {
 
 type Row = { task: DashboardTask } | { ask: Ask };
 
-/** 一个项目手上的事，分四类排好：等你定的（待决定、方案，再是等你的任务）› 受阻的 › 在做的 › 在等的，每件只出现一次。 */
+/** 一个项目手上的事，分四类排好：等你定的（先后和待决定页一样）› 受阻的 › 在做的 › 在等的，每件只出现一次。 */
 function rowsOf(p: ProjectModel): Row[][] {
   const { blocked, active, waiting } = p.groups;
-  const mine = p.asks.flatMap((a) => (a.kind === 'task' ? [a.task] : []));
-  const asked: Row[] = p.asks.filter((a) => a.kind !== 'task').map((ask) => ({ ask }));
-  return [[...asked, ...mine.map((task) => ({ task }))], ...[blocked, active, waiting].map((list) => list.map((task) => ({ task })))];
+  const asked = p.asks.map((ask): Row => (ask.kind === 'task' ? { task: ask.task } : { ask }));
+  return [asked, ...[blocked, active, waiting].map((list) => list.map((task) => ({ task })))];
 }
 
 /** 最多列 ROWS_SHOWN 行：每一类先各占一行，剩下的按先后补满。等你定的再多，也看得到在做什么、卡在哪。 */
@@ -188,7 +186,7 @@ function WorkRow({ task }: { task: DashboardTask }) {
   // 卡在哪、等什么；没卡着的只有返工时说一句现状
   const why = group === 'blocked' ? blockedText(task, model.tasks) : group === 'waiting' ? waitingText(task) : task.state === 'rework' ? task.summary : null;
   return (
-    <li className={`db-work${group === 'needs_you' ? ' is-needs' : ''}`}>
+    <li className="db-work">
       {group === 'blocked' ? <MarkLabel kind="conflict">受阻</MarkLabel> : <TaskMark task={task} />}
       <div className="db-work-title">
         <Link to={href({ view: 'tasks', task: task.id })}>{task.title}</Link>

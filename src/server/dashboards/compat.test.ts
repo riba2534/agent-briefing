@@ -56,7 +56,7 @@ function asPreviousVersion(t: TestContext): void {
   db.run(`DELETE FROM dashboard_items WHERE section = 'verifications'`);
   const data = normalizeSnapshot(JSON.parse(db.get<{ data: string }>('SELECT data FROM dashboards')!.data));
   const sources = data.health.sources.map((x) => ({ ...x, sections: x.sections.filter((n) => n !== 'verifications') }));
-  db.run(`UPDATE dashboard_parts SET hash = ? WHERE part = 'health'`, sha256Hex(JSON.stringify({ ...data.health, sources })));
+  db.run(`UPDATE dashboard_parts SET hash = ?, good_data = NULL WHERE part = 'health'`, sha256Hex(JSON.stringify({ ...data.health, sources })));
   for (const section of DASHBOARD_SECTIONS) {
     if (section === 'verifications' || section === 'events') continue;
     const items = data[section].map((x) => pick(x, firstKeys(section))) as unknown as DashboardData[typeof section];
@@ -159,6 +159,41 @@ describe('网站升级：库里的账是上一版程序记的', () => {
     await publishSnapshot(t, alice, 4, '02:40', { ...clone(LEGACY), verifications: AHEAD.verifications });
     const v = await view(t, alice, '?since=4');
     expect([v.unread, v.parts.verifications!.length]).toEqual([{}, 2]);
+  });
+
+  it('旧发布方一直不写效果验证：只在升级后第一次重记，之后不再把上一份整个翻出来', async () => {
+    const { t, alice } = await upgraded(LEGACY);
+    await publishSnapshot(t, alice, 2, '02:20', edited(LEGACY, 'tasks', 'copy', { state: 'done' }));
+    // 上一份原文弄坏：再去翻它就会报错
+    t.deps.db.run(`UPDATE dashboards SET data = '坏的'`);
+    await publishSnapshot(t, alice, 3, '02:30', clone(LEGACY));
+    expect((await view(t, alice)).unread).toEqual({ tasks: ['copy'] });
+  });
+
+  it.each([
+    ['回滚到上一版、又升级回来', (n: number) => ({ rules: 'keep', revision: n - 1 })],
+    ['换了一版指纹规则', (n: number) => ({ rules: 'old', revision: n })],
+  ])('%s：账接不上，先重记再比，没变的不算新，变了的照常', async (_how, stale) => {
+    const { t, alice } = await upgraded(AHEAD);
+    await publishSnapshot(t, alice, 2, '02:20', edited(AHEAD, 'tasks', 'copy', { state: 'done' }));
+    await markRead(t, alice, 3);
+    const mark = () => JSON.parse(t.deps.db.get<{ good_data: string }>(`SELECT good_data FROM dashboard_parts WHERE part = 'health'`)!.good_data) as { rules: string; revision: number };
+    const now = mark();
+    expect(now.revision).toBe(3);
+    const was = stale(3);
+    t.deps.db.run(`UPDATE dashboard_parts SET good_data = ? WHERE part = 'health'`, JSON.stringify({ ...was, rules: was.rules === 'keep' ? now.rules : was.rules }));
+    t.deps.db.run(`UPDATE dashboard_items SET facts = 'old:' || facts WHERE section <> 'events'`);
+    await publishSnapshot(t, alice, 3, '02:30', edited(edited(AHEAD, 'tasks', 'copy', { state: 'done' }), 'decisions', 'font', { question: '正文换不换字体' }));
+    expect((await view(t, alice)).unread).toEqual({ decisions: ['font'] });
+    expect(mark()).toEqual({ rules: now.rules, revision: 4 });
+  });
+
+  it('升级后的第一份里效果验证真的变了、新加了一条：照常算没看过，没变的不算', async () => {
+    const { t, alice } = await upgraded(AHEAD);
+    const next = edited(AHEAD, 'verifications', 'v-2019', { state: 'effective' });
+    next.verifications.push({ id: 'v-new', title: '备份能不能恢复', state: 'due' });
+    await publishSnapshot(t, alice, 2, '02:20', next);
+    expect((await view(t, alice)).unread).toEqual({ verifications: ['v-2019', 'v-new'] });
   });
 
   it('升级后的第一份把效果验证清空了：页面跟着变空，不是留着上一份的', async () => {

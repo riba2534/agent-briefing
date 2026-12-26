@@ -89,7 +89,7 @@ export function deadlineText(d: Deadline): string {
   return `${d.day ? bjDay(d.at) : bjDateTime(d.at)}${d.estimated ? '，估的' : ''}`;
 }
 
-export interface DueLabel {
+interface DueLabel {
   text: string;
   /** 一天内到期或已经过了。 */
   soon: boolean;

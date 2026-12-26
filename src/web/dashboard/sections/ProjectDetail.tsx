@@ -1,16 +1,15 @@
 /** 项目详情：现状、下一步、任务分解、待决定、效果验证、承诺、动态和材料，以及别的项目里和它有关的。 */
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { askDeadlines, brokenSources, deadlinesOf, NO_PROJECT, projectKey, taskGroup, type Ask, type ProjectModel } from '../../../shared/dashboard/model';
-import type { DashboardSection, DashboardTask } from '../../../shared/dashboard/types';
+import { askDeadlines, askKey, askTitle, brokenSources, deadlinesOf, homeProject, NO_PROJECT, projectKey, taskGroup, type ProjectModel } from '../../../shared/dashboard/model';
+import { isOpenEntry, type DashboardSection, type DashboardTask } from '../../../shared/dashboard/types';
 import { IconCaretRight } from '../../components/icons';
 import { pageHref } from '../../pages/lib/space-view';
 import { MarkLabel } from '../../ui/StatusChip';
 import { useDashboard } from '../context';
-import { askTitle } from '../overview/ask';
 import { Block, Due, LeadMark, Nothing, Time, UnreadMark } from '../parts';
 import { useEventFeed } from './feed';
-import { BREAKDOWN, entriesHave, entrySize, findProject, homeProject, nestTasks, projectMaterials, sortCommitments, sortTasks, sortVerifications, splitEntries } from './lib';
+import { BREAKDOWN, entriesHave, entrySize, findProject, nestTasks, projectMaterials, sortTasks, splitEntries } from './lib';
 import { AskList, ReportsLine } from './ask-rows';
 import { EventDays, FeedFoot, Fold, MaterialList, ProjectName } from './rows';
 import { AgendaList, CommitmentList } from './ScheduleView';
@@ -117,24 +116,20 @@ function Breakdown({ p, rows }: { p: ProjectModel; rows: TaskRows }) {
 function Related({ p }: { p: ProjectModel }) {
   const { model, href } = useDashboard();
   const { asks, tasks } = p.related;
-  const homeOf = (a: Ask) => model.asks.find((x) => x.ask.kind === a.kind && x.ask.id === a.id)?.project.id ?? null;
   return (
     <ul className="ds-list">
-      {asks.map((a) => {
-        const home = homeOf(a);
-        return (
-          <li key={`${a.kind}:${a.id}`} className="ds-ref" data-related={a.id}>
-            <MarkLabel kind="needs" tone="pending">
-              等你定
-            </MarkLabel>
-            <span className="ds-ref-main">
-              <Link to={a.kind === 'task' ? href({ view: 'tasks', task: a.id }) : href({ view: 'decisions', project: projectKey(home) })}>{askTitle(a)}</Link>
-              <DeadlineMarks deadlines={askDeadlines(a, model.tasks)} />
-            </span>
-            <ProjectName id={home} />
-          </li>
-        );
-      })}
+      {asks.map((a) => (
+        <li key={askKey(a)} className="ds-ref" data-related={a.id}>
+          <MarkLabel kind="needs" tone="pending">
+            等你定
+          </MarkLabel>
+          <span className="ds-ref-main">
+            <Link to={a.kind === 'task' ? href({ view: 'tasks', task: a.id }) : href({ view: 'decisions', project: projectKey(a.project_id) })}>{askTitle(a)}</Link>
+            <DeadlineMarks deadlines={askDeadlines(a, model.tasks)} />
+          </span>
+          <ProjectName id={a.project_id} />
+        </li>
+      ))}
       {tasks
         .filter((t) => !asks.some((a) => a.kind === 'task' && a.id === t.id))
         .map((t) => (
@@ -210,11 +205,11 @@ export function ProjectDetail() {
               <AskList asks={p.answered} rows={rows} />
             </Fold>
           </Block>
-          <Block title="任务" count={p.tasks.filter((t) => !model.headings.has(t.id)).length} sections={['tasks']}>
+          <Block title="任务" count={p.units.length} sections={['tasks']}>
             <Breakdown p={p} rows={rows} />
           </Block>
           {show(p.verifications.length, 'verifications') ? (
-            <Block title="效果验证" count={sortVerifications(p.verifications).open.length} sections={['verifications']}>
+            <Block title="效果验证" count={p.verifications.filter(isOpenEntry).length} sections={['verifications']}>
               <VerificationList list={p.verifications} showProject={false} />
             </Block>
           ) : null}
@@ -225,7 +220,7 @@ export function ProjectDetail() {
             </Block>
           ) : null}
           {show(p.commitments.length, 'commitments') ? (
-            <Block title="本人承诺" count={sortCommitments(p.commitments).open.length} sections={['commitments']}>
+            <Block title="本人承诺" count={p.commitments.filter(isOpenEntry).length} sections={['commitments']}>
               <CommitmentList list={p.commitments} showProject={false} />
             </Block>
           ) : null}

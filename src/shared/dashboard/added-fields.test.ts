@@ -163,11 +163,12 @@ describe('等你定的先后', () => {
   const ask = (id: string, over: Partial<DashboardEntry> = {}): Ask => ({
     kind: 'decision',
     id,
+    project_id: null,
     entry: { ...normalizeSnapshot(base()).decisions[0]!, id, task_id: null, due_at: null, ...over },
     target: null,
     covers: [],
   });
-  const plan = (id: string): Ask => ({ kind: 'plan', id, plan: { id, slug: null, title: id, type: 'plan', item: null, approval: null }, target: { id, answered: false } });
+  const plan = (id: string): Ask => ({ kind: 'plan', id, project_id: null, plan: { id, slug: null, title: id, type: 'plan', item: null, approval: null }, target: { id, answered: false } });
   const order = (...asks: Ask[]) => ids(orderAsks(asks, (a) => a, new Map()));
   const jan = (day: number) => `2026-01-${day}T10:00:00.000Z`;
 

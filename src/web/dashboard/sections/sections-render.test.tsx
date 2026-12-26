@@ -327,7 +327,7 @@ describe('待决定', () => {
     const facts = all(html, /<dt[^>]*>((?:(?!<\/dt>).)*)<\/dt>/g).map(text);
     expect(facts).toEqual(['原来建议', '现在建议', '理由', '为什么改', '代价', '证据', '关联任务', '同时在等你', '定了以后', '授权', '最晚决定', '业务截止', '下次核对']);
     expect(text(html)).toContain('原来建议核对完总数就删。现在建议先留一个月');
-    expect(html).toMatch(/同时在等你<\/dt><dd><ul class="ds-deps"><li><span class="ds-dep"><a href="[^"]*view=tasks&amp;task=photo-verify"/);
+    expect(html).toMatch(/同时在等你<\/dt><dd><ul class="ds-deps"><li class="ds-dep"><a href="[^"]*view=tasks&amp;task=photo-verify"/);
     expect(text(html)).toContain('最晚决定2026-01-19，估的业务截止2026-01-20 12:00下次核对2026-01-16 10:00（Agent 自己再核对一次，不是截止）');
   });
 

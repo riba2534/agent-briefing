@@ -266,7 +266,7 @@ CREATE TABLE IF NOT EXISTS dashboard_parts (
   hash TEXT NOT NULL,
   changed_revision INTEGER NOT NULL,
   good_checked_at TEXT,
-  good_data TEXT,                      -- JSON 列表
+  good_data TEXT,                      -- JSON 列表；health 那一行没有「上次好的」，放账是按哪版规则、记到第几次的（见 dashboards/parts.ts 的 markOf）
   PRIMARY KEY (dashboard_id, part)
 );
 

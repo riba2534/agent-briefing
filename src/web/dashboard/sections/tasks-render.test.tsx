@@ -87,7 +87,7 @@ describe('任务：一件事和它下面的几份', () => {
   it('两个截止都写，早的在前；展开写全', () => {
     const cover = text(item(view(), 'data-task="cover"'));
     expect(cover).toContain('明天要定5 天后截止');
-    expect(cover).toContain('最晚决定2026-01-16截止2026-01-20 12:00');
+    expect(cover).toContain('最晚决定2026-01-16业务截止2026-01-20 12:00');
   });
 
   it('筛选、搜索后符合条件的几份仍带着标题；搜标题找得到下面的几份；筛掉几份时说明列出几份', () => {
@@ -217,7 +217,7 @@ describe('在等', () => {
     expect(ext).toContain('等别人在等的 ext');
     expect(ext).toContain('等卖家：发货已等 3 天该核对了，原定 今天 09:00可以先做先把旧的拆下来');
     expect(ext).toContain('5 天后截止');
-    expect(ext).toContain('截止2026-01-20 12:00下次核对2026-01-15 09:00');
+    expect(ext).toContain('业务截止2026-01-20 12:00下次核对2026-01-15 09:00');
     expect(text(item(html, 'data-task="day"'))).toContain('下次核对 01-31 10:00');
     expect(text(item(html, 'data-task="int"'))).toContain('没写在等什么');
   });
@@ -274,6 +274,20 @@ describe('效果验证', () => {
     expect(ok).toContain('抽查记录');
     // 说明里只重复了一遍结论：不算写了标准
     expect(ok).toContain('没写怎么算有效');
+  });
+
+  it('只写了日期的：承诺和什么时候看都不说钟点，当天没过完不算过了', () => {
+    const day = '2026-01-15T00:00:00+08:00';
+    const html = render(
+      <ScheduleView />,
+      data({
+        commitments: [{ id: 'c', title: '把相册发给家人', due_at: day, due_precision: 'day', due_basis: 'estimated' }],
+        verifications: [{ id: 'v', title: '有没有人看', state: 'not_due', due_at: day, due_precision: 'day' }],
+      }),
+    );
+    expect(text(html)).toContain('预计今天截止把相册发给家人');
+    expect(text(item(html, 'data-verification="v"'))).toContain('到 今天 看');
+    expect(text(html)).not.toMatch(/00:00|已经过了|已过/);
   });
 
   it('任务行：交付、做完的才有小标记；没有验证记录的不写任何结论，也不拿标题那件事的', () => {

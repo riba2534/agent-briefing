@@ -5,17 +5,18 @@
  */
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { askDeadlines, blockedText, waitingText, type Ask, type KindedDeadline, type ProjectModel } from '../../../shared/dashboard/model';
+import { askDeadlines, askTitle, blockedText, DEADLINE_LABEL, isAdviceChanged, waitingText, type Ask, type KindedDeadline, type ProjectModel } from '../../../shared/dashboard/model';
 import { bjDateTime, deadlineText } from '../../../shared/dashboard/time';
-import type { DashboardEntry, DashboardLink, DashboardTask } from '../../../shared/dashboard/types';
+import type { DashboardEntry, DashboardLink } from '../../../shared/dashboard/types';
 import { IconCaretDown, IconSparkle } from '../../components/icons';
 import { ApprovalChips } from '../../live/project';
 import { MarkLabel } from '../../ui/StatusChip';
 import { useDashboard, type DashboardContextValue } from '../context';
-import { askTitle, projectHref } from '../overview/ask';
-import { DeadlineMark, Links, TaskStateMark, UnreadMark } from '../parts';
+import { projectHref } from '../overview/ask';
+import { DeadlineMark, Links, UnreadMark } from '../parts';
 import { AskWhere } from './ask-where';
 import { Fact } from './rows';
+import { TaskRef } from './task-mark';
 import '../../styles/dashboard-asks.css';
 
 /** 显示到哪一层：line 只有第一行和标题（概览里件数多时）；brief 加上建议、影响、现状，长的限行数；full 是全文，再加依据、关联任务这些。 */
@@ -24,20 +25,6 @@ export type AskDepth = 'line' | 'brief' | 'full';
 /** 比这长、或者分了段的，brief 里最窄的那一栏可能放不下，要给展开（各段最多几行见 dashboard-asks.css）。 */
 const LONG = 30;
 const isLong = (s: string | null | undefined): boolean => !!s && (s.length > LONG || s.includes('\n'));
-
-/** 建议变过：写了上一次的建议，而且和现在的不一样。 */
-const isChanged = (d: DashboardEntry): boolean => d.previous_recommendation !== undefined && d.previous_recommendation !== d.recommendation;
-
-function TaskLink({ task, parent }: { task: DashboardTask; parent?: DashboardTask }) {
-  const { href } = useDashboard();
-  return (
-    <span className="ds-dep">
-      <Link to={href({ view: 'tasks', task: task.id })}>{task.title}</Link>
-      <TaskStateMark state={task.state} />
-      {parent ? <span className="ds-quiet">属于「{parent.title}」</span> : null}
-    </span>
-  );
-}
 
 const linksOf = (links: readonly DashboardLink[]): ReactNode => (links.length > 0 ? <Links links={links} /> : null);
 
@@ -50,14 +37,14 @@ function moreFacts(ask: Ask, deadlines: readonly KindedDeadline[], { model, href
     const { entry: d, covers } = ask;
     const task = d.task_id === null ? undefined : model.tasks.get(d.task_id);
     own.push(
-      ['关联任务', task ? <TaskLink task={task} parent={model.families.parent.get(task.id)} /> : null],
+      ['关联任务', task ? <span className="ds-dep"><TaskRef task={task} part /></span> : null],
       [
         '同时在等你',
         covers.length > 0 ? (
           <ul className="ds-deps">
             {covers.map((t) => (
-              <li key={t.id}>
-                <TaskLink task={t} />
+              <li key={t.id} className="ds-dep">
+                <TaskRef task={t} />
               </li>
             ))}
           </ul>
@@ -79,9 +66,9 @@ function moreFacts(ask: Ask, deadlines: readonly KindedDeadline[], { model, href
   }
   own.push(
     // 建议变过的，依据写在对照里
-    ['依据', ask.kind === 'decision' && isChanged(ask.entry) ? null : linksOf(x.evidence)],
+    ['依据', ask.kind === 'decision' && isAdviceChanged(ask.entry) ? null : linksOf(x.evidence)],
     ['资料', linksOf(x.links)],
-    ...deadlines.map((d): [string, ReactNode] => [d.kind === 'decision' ? '最晚决定' : '业务截止', deadlineText(d)]),
+    ...deadlines.map((d): [string, ReactNode] => [DEADLINE_LABEL[d.kind], deadlineText(d)]),
     [
       '下次核对',
       x.next_check_at ? (
@@ -100,7 +87,7 @@ const noAdvice = (d: DashboardEntry): string => (d.reason ? `还没有建议：$
 
 /** 建议、理由、影响。变过的先标出来，展开以后换成对照。 */
 function Advice({ entry: d, full }: { entry: DashboardEntry; full: boolean }) {
-  const changed = isChanged(d);
+  const changed = isAdviceChanged(d);
   const mark = changed ? <span className="db-new">建议变了</span> : null;
   if (full && changed) {
     return (
@@ -184,7 +171,7 @@ export function AskCard({ ask, project, depth, expanded, onToggle, className = '
   const full = depth === 'full';
   const deadlines = askDeadlines(ask, model.tasks);
   const facts = moreFacts(ask, deadlines, dashboard);
-  const more = facts.length > 0 || (entry !== null && isChanged(entry)) || [title, about, now, entry?.recommendation, entry?.reason, entry?.impact, approval?.target].some(isLong);
+  const more = facts.length > 0 || (entry !== null && isAdviceChanged(entry)) || [title, about, now, entry?.recommendation, entry?.reason, entry?.impact, approval?.target].some(isLong);
   // 只有标题和去处，点开也没有更多可看的：概览里手机以外不给展开按钮
   const bare = ask.kind === 'plan' && !approval;
   const label = expanded ? '收起' : depth === 'line' ? (entry?.recommendation || entry?.impact ? '建议和影响' : '详情') : '展开';

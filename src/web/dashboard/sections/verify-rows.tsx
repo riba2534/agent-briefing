@@ -1,10 +1,12 @@
 /** 交付以后有没有效果：每条的结论、怎么算有效、什么时候看、证据和关联的任务。只照快照写的说，没有验证记录的任务什么都不写。 */
 import { Link } from 'react-router';
+import { deadlinesOf, homeProject } from '../../../shared/dashboard/model';
+import { bjDay, bjDayLabel, deadlineEnd } from '../../../shared/dashboard/time';
 import type { DashboardEntry } from '../../../shared/dashboard/types';
 import { MarkLabel, type MarkKind } from '../../ui/StatusChip';
 import { useDashboard } from '../context';
 import { Links, Nothing, Time, UnreadMark } from '../parts';
-import { homeProject, sortVerifications, taskName, verificationLabel } from './lib';
+import { sortVerifications, taskName, verificationLabel } from './lib';
 import { Fold, More, ProjectName } from './rows';
 
 /** 记号各不相同，也和「已交付」的墨色对勾分得开。 */
@@ -22,12 +24,13 @@ const isConcluded = (v: DashboardEntry): boolean => v.state === 'effective' || v
 function LookAt({ entry: v }: { entry: DashboardEntry }) {
   const { now } = useDashboard();
   if (isConcluded(v)) return null;
-  if (v.due_at === null) return <span>没写什么时候看</span>;
-  const late = Date.parse(v.due_at) < now.getTime();
+  const due = deadlinesOf(v).find((d) => d.kind === 'due');
+  if (!due) return <span>没写什么时候看</span>;
+  const late = deadlineEnd(due) < now.getTime();
   return (
     <span className={late ? 'ds-late' : undefined}>
       {late ? '原定 ' : '到 '}
-      <Time at={v.due_at} /> 看{late ? '，已经过了' : ''}
+      {due.day ? bjDayLabel(bjDay(due.at), now) : <Time at={due.at} />} 看{late ? '，已经过了' : ''}
     </span>
   );
 }

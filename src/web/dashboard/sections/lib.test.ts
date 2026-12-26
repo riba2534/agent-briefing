@@ -1,6 +1,6 @@
 /** 工作台各块的纯函数：筛选、分组、日程切天、承诺排序、材料去重、数据核对。 */
 import { describe, expect, it } from 'vitest';
-import { buildModel } from '../../../shared/dashboard/model';
+import { buildModel, homeProject } from '../../../shared/dashboard/model';
 import type { DashboardData, DashboardEntry } from '../../../shared/dashboard/types';
 import type { DashboardPageRef } from '../../../shared/dashboard/web';
 import { EMPTY_QUERY } from '../url';
@@ -14,7 +14,6 @@ import {
   groupActions,
   groupByDay,
   groupWaiting,
-  homeProject,
   nestTasks,
   partsText,
   projectMaterials,
@@ -42,11 +41,11 @@ describe('任务', () => {
   it('默认只有没做完的，做完的单独放；选了状态就只有那个状态', () => {
     const all = filterTasks(model, EMPTY_QUERY);
     expect(ids(all)).not.toContain('blog-home');
-    expect(all.flatMap((g) => g.finished.map((t) => t.id))).toEqual(['blog-home']);
+    expect(all.flatMap((g) => g.closed.map((e) => e.task.id))).toEqual(['blog-home']);
     expect(filterTasks(model, { ...EMPTY_QUERY, state: 'open' })).toEqual(all);
     const done = filterTasks(model, { ...EMPTY_QUERY, state: 'done' });
     expect(ids(done)).toEqual(['blog-home']);
-    expect(done[0]!.finished).toEqual([]);
+    expect(done[0]!.closed).toEqual([]);
   });
 
   it('搜索标题、现状、下一步、在等什么，不分大小写；项目和执行者「-」是没写的', () => {

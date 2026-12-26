@@ -1,11 +1,11 @@
 /** 待决定：全部等你定的排成一列，先后和概览一样；可以只看重点、有截止、没有建议的，或者一个项目的。去原页面处理。 */
 import { useEffect, useRef, useState } from 'react';
-import { askDeadlines, byAtDesc, projectKey, type Ask, type DashboardModel } from '../../../shared/dashboard/model';
+import { askDeadlines, askKey, byAtDesc, decisionTitle, homeProject, projectKey, type Ask, type DashboardModel } from '../../../shared/dashboard/model';
 import { entryWord, isOpenEntry, type DashboardEntry } from '../../../shared/dashboard/types';
 import { useDashboard } from '../context';
 import { Block, Links, Nothing, Time } from '../parts';
-import { AskItem, askKey, ReportsLine } from './ask-rows';
-import { findProject, homeProject } from './lib';
+import { AskItem, ReportsLine } from './ask-rows';
+import { findProject } from './lib';
 import { Choices, Fold, More, NoMatch, Pick, ProjectName } from './rows';
 import { useTaskRows, type TaskRows } from './task-rows';
 
@@ -27,7 +27,7 @@ function ClosedRow({ decision: d }: { decision: DashboardEntry }) {
         <span className="chip">{entryWord(d.state!)}</span>
       </p>
       <div className="ds-main">
-        <p className="ds-title">{d.question ?? d.title}</p>
+        <p className="ds-title">{decisionTitle(d)}</p>
         {d.summary ? <p className="ds-text">{d.summary}</p> : null}
         <div className="ds-meta">
           <ProjectName id={homeProject(d, model)} />

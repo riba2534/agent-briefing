@@ -22,7 +22,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { tsImport } from 'tsx/esm/api';
 
 const shared = (name) => tsImport(`../src/shared/dashboard/${name}.ts`, import.meta.url);
-const [{ FULL_SNAPSHOT }, { DASHBOARD_SECTIONS, OPTIONAL_SECTIONS }, { normalizeSnapshot }, { askDeadlines, buildModel }, { deadlineText }] = await Promise.all(
+const [{ FULL_SNAPSHOT }, { DASHBOARD_SECTIONS, OPTIONAL_SECTIONS }, { normalizeSnapshot }, { askDeadlines, askKey, askTitle, buildModel, DEADLINE_LABEL }, { deadlineText }] = await Promise.all(
   ['fixture', 'types', 'validate', 'model', 'time'].map(shared),
 );
 
@@ -201,10 +201,9 @@ function check(res, status, fields = {}) {
 
 /** 等你定的一件写成一行：名次、问题、截止。 */
 function askLine({ ask }, tasks) {
-  const title = ask.kind === 'decision' ? (ask.entry.question ?? ask.entry.title) : ask.kind === 'task' ? ask.task.title : ask.plan.title;
   const rank = ask.kind === 'decision' && ask.entry.priority_rank !== undefined ? `先后 ${ask.entry.priority_rank}` : '没写先后';
-  const due = askDeadlines(ask, tasks).map((d) => `${d.kind === 'decision' ? '最晚要定' : '截止'} ${deadlineText(d)}`);
-  return `${title.replace(/\s+/g, ' ').slice(0, 80)}（${[ask.kind === 'decision' ? '待决定' : '等你的任务', ask.id, rank, ...due].join('，')}）`;
+  const due = askDeadlines(ask, tasks).map((d) => `${DEADLINE_LABEL[d.kind]} ${deadlineText(d)}`);
+  return `${askTitle(ask).replace(/\s+/g, ' ').slice(0, 80)}（${[ask.kind === 'decision' ? '待决定' : '等你的任务', ask.id, rank, ...due].join('，')}）`;
 }
 
 /** 屏幕上最多列多少件等你定的。 */
@@ -240,7 +239,7 @@ async function run({ auth, mine, other }) {
   await step('读回一致', async () => check(await read(mine.key), 200, { revision: 1, content_hash, data, updated_at: first.updated_at }));
   await step('网页接口读回', async () => {
     const { parts, model } = await web();
-    const ids = (m) => m.asks.map(({ ask }) => `${ask.kind}:${ask.id}`);
+    const ids = (m) => m.asks.map(({ ask }) => askKey(ask));
     const seen = addedCounts(parts);
     const notes = [];
     if (OPTIONAL_SECTIONS.every((s) => s in parts)) {

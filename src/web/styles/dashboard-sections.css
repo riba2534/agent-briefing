@@ -47,7 +47,7 @@
 /* ---------- 白纸和行 ---------- */
 .ds-list{margin:0;padding:0;list-style:none;border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-paper);container-type:inline-size}
 .ds-list>li + li{border-top:1px solid var(--hair)}
-.ds-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"state side caret" "main main main" "next next next";align-items:center;gap:6px 10px;padding:12px 14px 8px}
+.ds-row{display:grid;grid-template-columns:fit-content(68%) minmax(0,1fr) auto;grid-template-areas:"state side caret" "main main main" "next next next";align-items:center;gap:6px 10px;padding:12px 14px 8px}
 .ds-row>.ds-state{grid-area:state;display:flex;align-items:center;min-width:0;min-height:22px}
 .ds-row>.ds-main{grid-area:main}
 .ds-row>.ds-next{grid-area:next}
@@ -97,7 +97,6 @@
 .ds-fact dd{min-width:0;max-width:78ch;margin:0;color:var(--ink);white-space:pre-line;overflow-wrap:anywhere}
 .ds-deps{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none}
 .ds-dep{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px}
-.ds-dep .status{font-size:var(--fs-xs)}
 
 /* ---------- 等你定的（卡片见 dashboard-asks.css） ---------- */
 .ds-tell{color:var(--ink-2);font-size:var(--fs-xs);line-height:1.6}
@@ -209,10 +208,10 @@
 }
 /* 很宽时谁在做、截止、时间各成一列对齐；下一步、影响和依据挪到右边，省得中间空一大片 */
 @container (min-width:1040px){
-  .ds-row:not(.ds-ask)>.ds-side{display:grid;grid-template-columns:minmax(0,112px) 108px 104px;gap:0 12px;justify-items:end;align-items:baseline;max-width:none}
-  .ds-row:not(.ds-ask)>.ds-side>.ds-owner{grid-column:1;justify-self:start;max-width:100%}
-  .ds-row:not(.ds-ask)>.ds-side>.ds-dues{grid-column:2;grid-row:1}
-  .ds-row:not(.ds-ask)>.ds-side>.ds-when{grid-column:3;grid-row:1}
+  .ds-row>.ds-side{display:grid;grid-template-columns:minmax(0,112px) 108px 104px;gap:0 12px;justify-items:end;align-items:baseline;max-width:none}
+  .ds-row>.ds-side>.ds-owner{grid-column:1;justify-self:start;max-width:100%}
+  .ds-row>.ds-side>.ds-dues{grid-column:2;grid-row:1}
+  .ds-row>.ds-side>.ds-when{grid-column:3;grid-row:1}
   .ds-row{grid-template-columns:var(--ds-state) minmax(0,1.5fr) minmax(0,1fr) auto 14px;grid-template-areas:"state main next side caret"}
   .ds-row>.ds-next{display:block;padding-top:1px}
   .ds-next-more{display:none}

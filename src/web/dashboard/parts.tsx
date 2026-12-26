@@ -4,7 +4,7 @@
  */
 import { Component, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { brokenSources, pageRef, PROJECT_LEAD_LABEL, type KindedDeadline, type ProjectLead } from '../../shared/dashboard/model';
+import { brokenSources, DEADLINE_LABEL, pageRef, PROJECT_LEAD_LABEL, type KindedDeadline, type ProjectLead } from '../../shared/dashboard/model';
 import { bjDateTime, bjRelative, deadlineText, dueLabel, spaced } from '../../shared/dashboard/time';
 import { HEALTH_LABEL, TASK_STATE_LABEL, type DashboardLink, type DashboardSection, type HealthState, type TaskState } from '../../shared/dashboard/types';
 import { pageHref } from '../pages/lib/space-view';
@@ -175,7 +175,7 @@ export function DeadlineMark({ deadline: d }: { deadline: KindedDeadline }) {
   const due = dueLabel(d, now, d.kind === 'decision');
   if (!due) return null;
   return (
-    <span className={`db-due${due.overdue ? ' over' : due.soon ? ' soon' : ''}`} title={`${d.kind === 'decision' ? '最晚决定' : '业务截止'}：${deadlineText(d)}（北京时间）`}>
+    <span className={`db-due${due.overdue ? ' over' : due.soon ? ' soon' : ''}`} title={`${DEADLINE_LABEL[d.kind]}：${deadlineText(d)}（北京时间）`}>
       {due.text}
     </span>
   );

@@ -1,16 +1,16 @@
 /** 工作台各块共用的任务行：展开状态、跳到某一条、受阻和在等的说明；一件事有几份交付物时，几份列在它的标题下面。 */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { blockedText, deadlinesOf, isOpenTask, projectKey, waitingText } from '../../../shared/dashboard/model';
+import { blockedText, DEADLINE_LABEL, deadlinesOf, decisionTitle, homeProject, isOpenTask, projectKey, waitingText } from '../../../shared/dashboard/model';
 import { bjDateTime, deadlineText, elapsedText } from '../../../shared/dashboard/time';
-import type { DashboardTask, TaskState } from '../../../shared/dashboard/types';
+import type { DashboardEntry, DashboardTask, TaskState } from '../../../shared/dashboard/types';
 import { IconCaretDown } from '../../components/icons';
 import { useDashboard } from '../context';
 import { Links, Time, UnreadMark } from '../parts';
 import { AskWhere, TELL_AGENT } from './ask-where';
-import { decisionOf, homeProject, partsText, verificationsOf, type TaskEntry } from './lib';
+import { decisionOf, partsText, verificationsOf, type TaskEntry } from './lib';
 import { Fact, Fold, ProjectName } from './rows';
-import { DeadlineMarks, PartOf, TaskMark } from './task-mark';
+import { DeadlineMarks, PartOf, TaskMark, TaskRef } from './task-mark';
 import { VerificationMark } from './verify-rows';
 import '../../styles/dashboard-tasks.css';
 
@@ -72,13 +72,11 @@ export function useTaskRows(): TaskRows {
 
 /** 依赖的一条任务：标题链接过去，后面是它现在的状态。 */
 function Blocker({ id }: { id: string }) {
-  const { model, href } = useDashboard();
-  const t = model.tasks.get(id);
+  const t = useDashboard().model.tasks.get(id);
   if (!t) return <li className="ds-dep">{id}（不在清单里）</li>;
   return (
     <li className="ds-dep">
-      <Link to={href({ view: 'tasks', task: id })}>{t.title}</Link>
-      <TaskMark task={t} />
+      <TaskRef task={t} />
     </li>
   );
 }
@@ -124,10 +122,8 @@ function HoldLine({ task }: { task: DashboardTask }) {
 const HANDED_OVER: readonly TaskState[] = ['delivered', 'verifying', 'done'];
 
 /** 交付以后有没有效果的小标记：写该先看的那一条，还有别的写共几条。没有验证记录就什么都不写。 */
-function Verdict({ task }: { task: DashboardTask }) {
-  const { state } = useDashboard();
-  const list = HANDED_OVER.includes(task.state) ? verificationsOf(task.id, state.data.verifications) : [];
-  if (list.length === 0) return null;
+function Verdict({ task, list }: { task: DashboardTask; list: readonly DashboardEntry[] }) {
+  if (list.length === 0 || !HANDED_OVER.includes(task.state)) return null;
   return (
     <span className="ds-verdict">
       <span className="db-k">效果</span>
@@ -142,7 +138,7 @@ function OwnerNote({ task }: { task: DashboardTask }) {
   const { model, href } = useDashboard();
   const ask = decisionOf(task, model);
   if (!ask) return <p className="ds-task-note">没有单独的待决定，不算在「等你定」的件数里。</p>;
-  const link = <Link to={href({ view: 'decisions', project: projectKey(homeProject(ask.entry, model)) })}>{ask.entry.question ?? ask.entry.title}</Link>;
+  const link = <Link to={href({ view: 'decisions', project: projectKey(ask.project_id) })}>{decisionTitle(ask.entry)}</Link>;
   return (
     <p className="ds-task-note">
       {ask.target?.answered ? '你已经处理过，等 Agent 更新：' : '要你定的在「等你定」里，件数算在那边：'}
@@ -183,7 +179,8 @@ export interface TaskRowProps {
  */
 export function TaskRow({ task, rows, showProject = false, nested = false, as: Tag = 'li', listed }: TaskRowProps) {
   const { state, model, href } = useDashboard();
-  const ask = task.state === 'needs_you' ? model.asks.find((a) => a.ask.kind === 'task' && a.ask.id === task.id)?.ask : undefined;
+  const asked = model.askByTask.get(task.id);
+  const ask = asked?.kind === 'task' ? asked : undefined;
   const parent = model.families.parent.get(task.id);
   const none = parent !== undefined || task.deliverable_id !== undefined ? missing : null;
   const deadlines = deadlinesOf(task);
@@ -205,7 +202,7 @@ export function TaskRow({ task, rows, showProject = false, nested = false, as: T
             <PartsLine task={task} listed={listed} />
             {task.summary ? <span className="ds-line">{task.summary}</span> : null}
             <HoldLine task={task} />
-            <Verdict task={task} />
+            <Verdict task={task} list={verifications} />
             {ask ? <span className="ds-quiet">{ask.target ? '有页面可以处理，展开看' : TELL_AGENT}</span> : null}
           </span>
           {/* 够宽时单独一列；窄了只在没写现状时显示，其余在展开以后的「下一步」里 */}
@@ -255,7 +252,7 @@ export function TaskRow({ task, rows, showProject = false, nested = false, as: T
             <Fact label="谁在做">{task.owner ?? missing}</Fact>
             {task.state === 'waiting' && task.waiting_kind ? <Fact label="开始等">{task.waiting_for?.since ? bjDateTime(task.waiting_for.since) : missing}</Fact> : null}
             {deadlines.map((d) => (
-              <Fact key={d.kind} label={d.kind === 'decision' ? '最晚决定' : '截止'}>
+              <Fact key={d.kind} label={DEADLINE_LABEL[d.kind]}>
                 {deadlineText(d)}
               </Fact>
             ))}

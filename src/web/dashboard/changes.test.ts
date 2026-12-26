@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FULL_SNAPSHOT } from '../../shared/dashboard/fixture';
+import { buildModel, homeProject } from '../../shared/dashboard/model';
 import type { DashboardData } from '../../shared/dashboard/types';
 import { normalizeSnapshot } from '../../shared/dashboard/validate';
 import { changedItems, foldChanges } from './changes';
@@ -36,6 +37,20 @@ describe('合成一处一处的变化', () => {
 
   it('项目的说法变了：底下已经有别的变化时不再列，没有时才列', () => {
     expect(foldChanges(data(), { projects: ['blog-redesign', 'garden-sensor'], events: ['ev-5'] }).map((c) => c.id)).toEqual(['ev-5', 'garden-sensor']);
+  });
+
+  it('效果验证单独变了也算一处：漏了它，页头会说没有新变化', () => {
+    expect(foldChanges(data(), { verifications: ['vf-home'] }).map((c) => [c.section, c.word, c.title])).toEqual([['verifications', '效果验证', '新首页是不是更快打开']]);
+  });
+
+  it('上一次的建议和现在一样时不说「建议变了」；没写项目的跟着它属于的那件事', () => {
+    const d = data();
+    d.decisions[0]!.previous_recommendation = d.decisions[0]!.recommendation!;
+    const verify = d.tasks.find((t) => t.id === 'photo-verify')!;
+    verify.project_id = null;
+    const model = buildModel(d);
+    const list = foldChanges(d, { decisions: ['dc-storage'], tasks: ['photo-verify'] }, (x) => homeProject(x, model));
+    expect(list.map((c) => [c.word, c.projectId])).toEqual([['等你定', 'photo-archive'], ['刚发现', 'photo-archive']]);
   });
 
   it('已经不在数据里的不算；了结的待决定说「已了结」；不认识的动态种类说「动态」', () => {
